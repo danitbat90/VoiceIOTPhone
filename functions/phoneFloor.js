@@ -675,7 +675,7 @@ export async function completeGuestCheckout(db, auth, data) {
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     visit.session.id = sessionId;
     const restaurantSnap = await tx.get(db.collection("restaurants").doc(visit.session.restaurantId));
-    const provider = resolvePaymentProvider(restaurantSnap.exists ? restaurantSnap.data().paymentProviderId : "demo");
+    const provider = resolvePaymentProvider(restaurantSnap.exists ? restaurantSnap.data().paymentProviderId : undefined);
     if (provider.checkout !== "demo_card" || String(data?.providerId ?? "") !== "demo") {
       fail("failed-precondition", "This restaurant is not using the demo card checkout.");
     }

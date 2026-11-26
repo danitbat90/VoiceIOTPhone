@@ -18,8 +18,8 @@ const CARD_SECRET_KEYS = new Set([
 ]);
 
 export function resolvePaymentProvider(id) {
-  if (id == null || String(id).trim() === "") return PAYMENT_PROVIDERS.demo;
-  return PAYMENT_PROVIDERS[String(id)] ?? PAYMENT_PROVIDERS.none;
+  if (id === "demo") return PAYMENT_PROVIDERS.demo;
+  return PAYMENT_PROVIDERS.none;
 }
 
 export function assertNoCardSecrets(data) {

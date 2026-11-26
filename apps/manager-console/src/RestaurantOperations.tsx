@@ -1545,7 +1545,7 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
             supportedLanguages: csv(data.get("languages")),
             currency: String(data.get("currency")),
             operatingMode: String(data.get("mode")) as RestaurantProfile["operatingMode"],
-            paymentProviderId: String(data.get("paymentProviderId")) === "none" ? "none" : "demo",
+            paymentProviderId: String(data.get("paymentProviderId") ?? "") === "demo" ? "demo" : "none",
             active: data.get("active") === "on",
             orderingEnabled: data.get("orderingEnabled") === "on",
             voiceEnabled: data.get("voiceEnabled") === "on",
@@ -1580,7 +1580,7 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
         <Field label={he ? "מטבע" : "Currency"}><input name="currency" defaultValue={restaurant.currency} /></Field>
         <Field label={he ? "מצב הפעלה" : "Operating mode"}><select name="mode" defaultValue={restaurant.operatingMode}><option value="SIMULATION">Simulation</option><option value="PILOT">Pilot</option><option value="PRODUCTION">Production</option></select></Field>
         <Field label={he ? "ספק סליקה" : "Card checkout"}>
-          <select name="paymentProviderId" defaultValue={restaurant.paymentProviderId ?? "demo"}>
+          <select name="paymentProviderId" defaultValue={restaurant.paymentProviderId === "demo" ? "demo" : "none"}>
             <option value="demo">{he ? "דמו — מסך כרטיס לדוגמה" : "Demo — sample card screen"}</option>
             <option value="none">{he ? "בלי סליקה — המלצר רושם תשלום" : "No checkout — the waiter records payment"}</option>
           </select>

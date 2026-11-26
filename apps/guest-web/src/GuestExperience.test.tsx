@@ -718,4 +718,40 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("Payment received. The bill was updated.");
     expect(host?.textContent).not.toContain("4242424242424242");
   });
+
+  it("hides the demo card form unless checkout mode is demo_card", async () => {
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 1800,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 1800,
+        paidMinor: 0,
+        outstandingMinor: 1800,
+        sharedPayableMinor: 1800,
+        checkout: { providerId: "none" as const, mode: "none" as const },
+        orders: [{
+          orderId: "order-1",
+          status: "SUBMITTED",
+          subtotalMinor: 1800,
+          lines: [
+            { lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [] },
+          ],
+        }],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    await act(async () => { orderButton?.click(); });
+    const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    await act(async () => { box?.click(); });
+    expect(host?.querySelector("form.guest-card-form")).toBeNull();
+    expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay by card")).toBe(false);
+    expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay the remaining bill")).toBe(false);
+  });
 });

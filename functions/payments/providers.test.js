@@ -3,12 +3,17 @@ import test from "node:test";
 import { TableSessionError } from "../tableSession.js";
 import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "./providers.js";
 
-test("a missing provider uses the demo checkout and an unknown id stays closed", () => {
-  assert.equal(resolvePaymentProvider(undefined).id, "demo");
-  assert.equal(resolvePaymentProvider("").checkout, "demo_card");
+test("only an explicit demo provider opens demo checkout", () => {
+  assert.equal(resolvePaymentProvider(undefined).id, "none");
+  assert.equal(resolvePaymentProvider(undefined).checkout, "none");
+  assert.equal(resolvePaymentProvider(null).id, "none");
+  assert.equal(resolvePaymentProvider("").checkout, "none");
+  assert.equal(resolvePaymentProvider("demo").id, "demo");
   assert.equal(resolvePaymentProvider("demo").checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("none").id, "none");
   assert.equal(resolvePaymentProvider("none").checkout, "none");
-  assert.equal(resolvePaymentProvider("tranzila").checkout, "none");
+  assert.equal(resolvePaymentProvider("bit").id, "none");
+  assert.equal(resolvePaymentProvider("bit").checkout, "none");
 });
 
 test("card numbers and codes are rejected before a charge exists", () => {

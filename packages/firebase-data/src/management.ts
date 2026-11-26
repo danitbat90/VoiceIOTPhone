@@ -60,6 +60,10 @@ function mapUser(uid: string, data: Record<string, unknown>): UserProfile {
   };
 }
 
+function paymentProviderIdFromDocument(value: unknown): RestaurantProfile["paymentProviderId"] {
+  return value === "demo" ? "demo" : "none";
+}
+
 function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantProfile {
   return {
     id,
@@ -87,9 +91,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     orderingEnabled: data.orderingEnabled !== false,
     voiceEnabled: data.voiceEnabled === true,
     operatingMode: (data.operatingMode as RestaurantProfile["operatingMode"]) ?? "PILOT",
-    paymentProviderId: data.paymentProviderId == null || data.paymentProviderId === "" || data.paymentProviderId === "demo"
-      ? "demo"
-      : "none",
+    paymentProviderId: paymentProviderIdFromDocument(data.paymentProviderId),
     storeTranscripts: data.storeTranscripts !== false,
     transcriptRetentionDays: normalizeTranscriptRetentionDays(data.transcriptRetentionDays),
   };
@@ -397,7 +399,7 @@ export async function createRestaurant(
     orderingEnabled: true,
     voiceEnabled: false,
     operatingMode: "PILOT",
-    paymentProviderId: "demo",
+    paymentProviderId: "none",
     storeTranscripts: true,
     transcriptRetentionDays: 30,
     createdAt: serverTimestamp(),

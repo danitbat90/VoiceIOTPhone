@@ -280,6 +280,7 @@ emulatorTest("a platform admin can view every station and run kitchen and floor 
 emulatorTest("demo checkout settles the selected amount and never stores a card number", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).set({ paymentProviderId: "demo" }, { merge: true });
   const submitted = await send(db, table);
   const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
   const payload = {
@@ -307,6 +308,59 @@ emulatorTest("demo checkout settles the selected amount and never stores a card 
   await db.collection("restaurants").doc(table.restaurantId).set({ paymentProviderId: "none" }, { merge: true });
   await assert.rejects(
     () => completeGuestCheckout(db, table.guest, { ...payload, idempotencyKey: key("off"), billAmountMinor: 1 }),
-    (error) => error instanceof TableSessionError,
+    (error) => error instanceof TableSessionError && error.code === "failed-precondition",
   );
+});
+
+emulatorTest("guest checkout fails closed unless demo is explicit and does not change the bill", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const submitted = await send(db, table);
+  const orderRef = db.collection("orders").doc(submitted.orderId);
+  const lineId = (await orderRef.get()).data().lines[0].lineId;
+  const restaurantRef = db.collection("restaurants").doc(table.restaurantId);
+  const sessionRef = db.collection("tableSessions").doc(table.sessionId);
+
+  async function billSnapshot() {
+    const order = (await orderRef.get()).data();
+    const session = (await sessionRef.get()).data();
+    const payments = await db.collection("payments").where("tableSessionId", "==", table.sessionId).get();
+    const line = order.lines[0];
+    return {
+      payments: payments.size,
+      quantityPaid: Number(line.quantityPaid ?? 0),
+      quantityReserved: Number(line.quantityReserved ?? 0),
+      paidMinor: Number(session.paidMinor ?? 0),
+      outstandingMinor: Number(session.outstandingMinor ?? 0),
+    };
+  }
+
+  async function expectBlocked() {
+    const before = await billSnapshot();
+    await assert.rejects(
+      () => completeGuestCheckout(db, table.guest, {
+        sessionId: table.sessionId,
+        providerId: "demo",
+        last4: "4242",
+        billAmountMinor: 10000,
+        idempotencyKey: key("blocked"),
+        selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }],
+      }),
+      (error) => error instanceof TableSessionError && error.code === "failed-precondition",
+    );
+    assert.deepEqual(await billSnapshot(), before);
+    assert.equal(before.payments, 0);
+    assert.equal(before.quantityPaid, 0);
+    assert.equal(before.paidMinor, 0);
+  }
+
+  await expectBlocked();
+  await restaurantRef.set({ paymentProviderId: "" }, { merge: true });
+  await expectBlocked();
+  await restaurantRef.set({ paymentProviderId: "none" }, { merge: true });
+  await expectBlocked();
+  await restaurantRef.set({ paymentProviderId: "bit" }, { merge: true });
+  await expectBlocked();
+  await restaurantRef.delete();
+  await expectBlocked();
 });
