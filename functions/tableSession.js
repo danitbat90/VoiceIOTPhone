@@ -1,0 +1,358 @@
+import { randomBytes } from "node:crypto";
+import { Timestamp } from "firebase-admin/firestore";
+
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const ENTRY_ACTIONS = new Set(["issue", "disable", "enable", "revoke"]);
+const JOIN_ATTEMPTS = 25;
+
+export class TableSessionError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = "TableSessionError";
+    this.code = code;
+  }
+}
+
+function fail(code, message) {
+  throw new TableSessionError(code, message);
+}
+
+/** QR and NFC both use this path. The host is the deployed guest origin. */
+export function guestTableEntryPath(publicToken) {
+  return `/g/${encodeURIComponent(publicToken)}`;
+}
+
+export function generateTableEntryToken(random = randomBytes) {
+  return random(32).toString("base64url");
+}
+
+export function normalizePublicToken(value) {
+  if (typeof value !== "string") fail("invalid-argument", "publicToken is required.");
+  const token = value.trim();
+  if (!TOKEN_PATTERN.test(token)) fail("invalid-argument", "publicToken is required.");
+  return token;
+}
+
+export function assertAnonymousGuest(auth) {
+  if (!auth?.uid || typeof auth.uid !== "string" || auth.uid.length === 0 || auth.uid.length > 128 || auth.uid.includes("/")) {
+    fail("unauthenticated", "Guest authentication is required.");
+  }
+  const provider = auth.token?.firebase?.sign_in_provider;
+  if (provider !== "anonymous") fail("permission-denied", "Guest entry requires anonymous authentication.");
+  return auth.uid;
+}
+
+function normalizeDocId(value, label) {
+  if (typeof value !== "string") fail("invalid-argument", `${label} is required.`);
+  const id = value.trim();
+  if (id.length === 0 || id.length > 200 || id.includes("/") || id === "." || id === "..") {
+    fail("invalid-argument", `${label} is required.`);
+  }
+  return id;
+}
+
+function normalizeAction(value) {
+  const action = value === undefined || value === null || value === "" ? "issue" : String(value);
+  if (!ENTRY_ACTIONS.has(action)) fail("invalid-argument", "action must be issue, disable, enable, or revoke.");
+  return action;
+}
+
+function timestampIso(value) {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate().toISOString();
+  if (value instanceof Date) return value.toISOString();
+  return null;
+}
+
+function displayNameOrNull(value) {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+const ENTRY_TOKEN_PATTERN = TOKEN_PATTERN;
+
+export function tableEntryAuditAction(action, table) {
+  const token = table?.publicToken;
+  const hadToken = typeof token === "string" && ENTRY_TOKEN_PATTERN.test(token);
+  if (action === "issue") return hadToken ? "TABLE_ENTRY_TOKEN_REPLACED" : "TABLE_ENTRY_TOKEN_ISSUED";
+  if (action === "disable") return "TABLE_ENTRY_TOKEN_DISABLED";
+  if (action === "enable") return "TABLE_ENTRY_TOKEN_ENABLED";
+  return "TABLE_ENTRY_TOKEN_REVOKED";
+}
+
+function writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action, now) {
+  tx.set(db.collection("auditLogs").doc(), {
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    tableId,
+    tableLabel: typeof table.label === "string" ? table.label : "",
+    action: tableEntryAuditAction(action, table),
+    actorId: staffUid,
+    actorRole: String(profile.role ?? ""),
+    at: now,
+  });
+}
+
+function staffMayManageTable(profile, table) {
+  if (!profile || profile.active !== true) return false;
+  if (profile.role === "PLATFORM_ADMIN") return true;
+  if (profile.role === "RESTAURANT_OWNER") {
+    return Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
+  }
+  return profile.role === "SHIFT_MANAGER"
+    && profile.restaurantId === table.restaurantId
+    && profile.branchId === table.branchId;
+}
+
+function assertTokenState(table) {
+  if (table.publicTokenState === "REVOKED") fail("failed-precondition", "Table entry token is revoked.");
+  if (table.publicTokenState === "DISABLED") fail("failed-precondition", "Table entry token is disabled.");
+  if (table.publicTokenState !== "ACTIVE") fail("not-found", "Table entry token is not valid.");
+}
+
+function pointerId(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 200 || value.includes("/") || value === "." || value === "..") {
+    return null;
+  }
+  return value;
+}
+
+function isOpenVisitForTable(session, tableId, restaurantId, branchId) {
+  return Boolean(session
+    && session.status === "OPEN"
+    && session.tableId === tableId
+    && session.restaurantId === restaurantId
+    && session.branchId === branchId);
+}
+
+function failMultipleOpenSessions(tableId) {
+  fail(
+    "internal",
+    `Multiple OPEN sessions exist for table ${tableId}. No session was selected, created, or modified. Reconcile manually: keep one OPEN session for this table, close the others without deleting their history, and set tables/${tableId}.activeTableSessionId to the remaining session id.`,
+  );
+}
+
+function openSessionsForTable(db, tableId) {
+  return db.collection("tableSessions").where("tableId", "==", tableId).where("status", "==", "OPEN").limit(2);
+}
+
+function currencyOf(restaurant) {
+  const currency = restaurant?.currency;
+  return typeof currency === "string" && /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
+}
+
+function emptyLedger(currency) {
+  return {
+    currency,
+    grossItemsMinor: 0,
+    serviceChargeMinor: 0,
+    grossTotalMinor: 0,
+    paidMinor: 0,
+    reservedMinor: 0,
+    sharedPayableMinor: 0,
+    outstandingMinor: 0,
+    tipTotalMinor: 0,
+    paymentsWithTipsCount: 0,
+    openOrderCount: 0,
+    activeTaskCount: 0,
+  };
+}
+
+function joinResult(sessionId, session, participant, sessionCreated, participantCreated, display = {}) {
+  return {
+    sessionCreated,
+    participantCreated,
+    session: {
+      id: sessionId,
+      restaurantId: session.restaurantId,
+      branchId: session.branchId,
+      tableId: session.tableId,
+      tableLabel: session.tableLabel ?? "",
+      restaurantName: displayNameOrNull(display.restaurantName) ?? "",
+      branchName: displayNameOrNull(display.branchName),
+      status: session.status,
+      openedAt: timestampIso(session.openedAt),
+    },
+    participant: {
+      authUid: participant.authUid,
+      displayName: displayNameOrNull(participant.displayName),
+      joinedAt: timestampIso(participant.joinedAt),
+    },
+  };
+}
+
+/**
+ * Create or join the single OPEN visit for the table named by `publicToken`.
+ * The table document is the lock. Pointer repair and session creation commit with it.
+ * Client restaurant, branch, table, session, and participant ids are not parameters.
+ */
+export async function joinOrCreateTableSessionForGuest(db, input) {
+  const authUid = input?.authUid;
+  if (typeof authUid !== "string" || authUid.length === 0 || authUid.length > 128 || authUid.includes("/")) {
+    fail("unauthenticated", "Guest authentication is required.");
+  }
+  const publicToken = normalizePublicToken(input?.publicToken);
+  const located = await db.collection("tables").where("publicToken", "==", publicToken).limit(2).get();
+  if (located.size !== 1) fail("not-found", "Table entry token is not valid.");
+  const tableRef = located.docs[0].ref;
+
+  return db.runTransaction(async (tx) => {
+    const tableSnap = await tx.get(tableRef);
+    if (!tableSnap.exists) fail("not-found", "Table entry token is not valid.");
+    const table = tableSnap.data();
+    if (table.publicToken !== publicToken) fail("not-found", "Table entry token is not valid.");
+    assertTokenState(table);
+    if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
+
+    const restaurantId = typeof table.restaurantId === "string" ? table.restaurantId : "";
+    const branchId = typeof table.branchId === "string" ? table.branchId : "";
+    if (!restaurantId || !branchId || restaurantId.includes("/") || branchId.includes("/")) {
+      fail("failed-precondition", "The table hierarchy is inconsistent.");
+    }
+    const tableId = tableSnap.id;
+    const restaurantRef = db.collection("restaurants").doc(restaurantId);
+    const branchRef = db.collection("branches").doc(branchId);
+    const pointer = pointerId(table.activeTableSessionId);
+    const existingSessionRef = pointer ? db.collection("tableSessions").doc(pointer) : null;
+    const reads = [tx.get(restaurantRef), tx.get(branchRef)];
+    if (existingSessionRef) reads.push(tx.get(existingSessionRef));
+    const snaps = await Promise.all(reads);
+    const restaurantSnap = snaps[0];
+    const branchSnap = snaps[1];
+    const existingSessionSnap = existingSessionRef ? snaps[2] : null;
+
+    if (!restaurantSnap.exists || restaurantSnap.data().active === false) {
+      fail("failed-precondition", "This restaurant is not active.");
+    }
+    if (!branchSnap.exists) fail("failed-precondition", "The table hierarchy is inconsistent.");
+    const branch = branchSnap.data();
+    if (branch.restaurantId !== restaurantId || table.restaurantId !== restaurantId || table.branchId !== branchId) {
+      fail("failed-precondition", "The table hierarchy is inconsistent.");
+    }
+    if (branch.active === false) fail("failed-precondition", "This branch is not active.");
+    if (branch.orderingEnabled === false) fail("failed-precondition", "This branch is not eligible for guest entry.");
+
+    const existing = existingSessionSnap?.exists ? existingSessionSnap.data() : null;
+    const openMatch = isOpenVisitForTable(existing, tableId, restaurantId, branchId);
+    const now = Timestamp.now();
+    let sessionRef = existingSessionRef;
+    let session = existing;
+    let sessionCreated = false;
+    let repairPointer = false;
+    if (!openMatch) {
+      const found = await tx.get(openSessionsForTable(db, tableId));
+      if (found.size > 1) failMultipleOpenSessions(tableId);
+      if (found.size === 1) {
+        const candidate = found.docs[0].data();
+        if (!isOpenVisitForTable(candidate, tableId, restaurantId, branchId)) {
+          fail("failed-precondition", "The table's open session does not match this table.");
+        }
+        sessionRef = found.docs[0].ref;
+        session = candidate;
+        repairPointer = true;
+      } else {
+        sessionRef = db.collection("tableSessions").doc();
+        sessionCreated = true;
+        repairPointer = true;
+        session = {
+          restaurantId,
+          branchId,
+          tableId,
+          tableLabel: typeof table.label === "string" ? table.label : "",
+          status: "OPEN",
+          openedAt: now,
+          closedAt: null,
+          closureType: null,
+          exceptionalReason: null,
+          closedByUid: null,
+          outstandingAtCloseMinor: null,
+          ...emptyLedger(currencyOf(restaurantSnap.data())),
+        };
+      }
+    }
+
+    const participantRef = sessionRef.collection("participants").doc(authUid);
+    const participantSnap = await tx.get(participantRef);
+    if (sessionCreated) tx.set(sessionRef, session);
+    if (repairPointer) tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
+
+    let participant = participantSnap.exists ? participantSnap.data() : null;
+    let participantCreated = false;
+    if (!participantSnap.exists) {
+      participantCreated = true;
+      participant = {
+        restaurantId,
+        branchId,
+        tableSessionId: sessionRef.id,
+        tableId: tableSnap.id,
+        authUid,
+        displayName: null,
+        joinedAt: now,
+      };
+      tx.set(participantRef, participant);
+    }
+
+    return joinResult(sessionRef.id, session, participant, sessionCreated, participantCreated, {
+      restaurantName: restaurantSnap.data()?.name,
+      branchName: branch.name,
+    });
+  }, { maxAttempts: JOIN_ATTEMPTS });
+}
+
+/** Callable entry. Only `publicToken` is read from the payload. The uid comes from `auth`. */
+export async function performGuestJoin(db, auth, data) {
+  const authUid = assertAnonymousGuest(auth);
+  return joinOrCreateTableSessionForGuest(db, {
+    authUid,
+    publicToken: data?.publicToken,
+  });
+}
+
+/**
+ * Staff-only token administration. The table's stored restaurant and branch decide authority.
+ * Payload restaurant, branch, and session ids are ignored.
+ */
+export async function performIssueTableEntryToken(db, staffUid, data) {
+  if (typeof staffUid !== "string" || staffUid.length === 0 || staffUid.includes("/")) {
+    fail("unauthenticated", "Staff authentication is required.");
+  }
+  const tableId = normalizeDocId(data?.tableId, "tableId");
+  const action = normalizeAction(data?.action);
+  const tableRef = db.collection("tables").doc(tableId);
+  const userRef = db.collection("users").doc(staffUid);
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
+    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
+    if (!tableSnap.exists) fail("not-found", "Table does not exist.");
+    const table = tableSnap.data();
+    if (!staffMayManageTable(userSnap.data(), table)) fail("permission-denied", "Caller cannot manage this table.");
+
+    const now = Timestamp.now();
+    const profile = userSnap.data();
+    if (action === "issue") {
+      const publicToken = generateTableEntryToken();
+      tx.update(tableRef, { publicToken, publicTokenState: "ACTIVE", updatedAt: now });
+      writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action, now);
+      return {
+        tableId,
+        publicToken,
+        entryPath: guestTableEntryPath(publicToken),
+        publicTokenState: "ACTIVE",
+      };
+    }
+
+    if (typeof table.publicToken !== "string" || !TOKEN_PATTERN.test(table.publicToken)) {
+      fail("failed-precondition", "This table has no entry token.");
+    }
+    if (action === "enable") {
+      if (table.publicTokenState === "REVOKED") fail("failed-precondition", "A revoked table entry token cannot be enabled.");
+      tx.update(tableRef, { publicTokenState: "ACTIVE", updatedAt: now });
+      writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action, now);
+      return { tableId, publicTokenState: "ACTIVE" };
+    }
+    const publicTokenState = action === "disable" ? "DISABLED" : "REVOKED";
+    tx.update(tableRef, { publicTokenState, updatedAt: now });
+    writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action, now);
+    return { tableId, publicTokenState };
+  });
+}

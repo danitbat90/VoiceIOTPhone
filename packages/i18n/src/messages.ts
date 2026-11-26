@@ -1,0 +1,419 @@
+import type { Locale } from "./locales";
+
+export interface Messages {
+  language: string;
+  theme: string;
+  themeLight: string;
+  themeDark: string;
+  brand: string;
+  common: {
+    table: string;
+    tableWithLabel: (label: string) => string;
+    working: string;
+  };
+  device: {
+    connectFailed: string;
+    notSeeded: string;
+  };
+  manager: {
+    connecting: string;
+    welcome: string;
+    welcomeSub: string;
+    email: string;
+    password: string;
+    startShift: string;
+    signingIn: string;
+    inactiveManager: string;
+    profileFailed: string;
+    signInFailed: string;
+    greeting: (name: string) => string;
+    live: string;
+    reconnecting: string;
+    offline: string;
+    queueViewsAria: string;
+    actionFailed: string;
+  };
+  guest: {
+    loadingApp: string;
+    loadingAuth: string;
+    loadingJoin: string;
+    loadingMenu: string;
+    invalidToken: string;
+    revokedToken: string;
+    disabledToken: string;
+    orderingDisabled: string;
+    tableUnavailable: string;
+    network: string;
+    authFailed: string;
+    menuFailed: string;
+    emptyMenu: string;
+    assistantUnavailable: string;
+    retry: string;
+    connected: string;
+    menuTitle: string;
+    askPlaceholder: string;
+    send: string;
+    thinking: string;
+    assistantError: string;
+    unavailableItem: string;
+    menuUnknown: string;
+    orderingLater: string;
+    closeChat: string;
+    openChat: string;
+    sessionClosed: string;
+    textMode: string;
+    voiceMode: string;
+    addToOrder: string;
+    adding: string;
+    yourOrder: string;
+    orderEmpty: string;
+    unsentCart: string;
+    submitOrder: string;
+    submittingOrder: string;
+    tableBill: string;
+    preparation: string;
+    payThis: string;
+    selectToSplit: string;
+    splitBillTitle: string;
+    saveSplitBill: string;
+    savedSplitBill: string;
+    demoPay: string;
+    demoPayTitle: string;
+    demoPayNote: string;
+    demoPayRemaining: string;
+    cardNumber: string;
+    cardExpiry: string;
+    cardCvv: string;
+    cardName: string;
+    cardInvalid: string;
+    demoPaid: string;
+    cancelHold: string;
+    askWaiter: string;
+    orderFailed: string;
+    voiceFailed: string;
+    voiceInsecure: string;
+    voicePhone: (url: string) => string;
+    chooseOptions: string;
+    quantity: string;
+    options: string;
+    browseMenu: string;
+    talkToWaiter: string;
+    spotlightTitle: string;
+    backToMenu: string;
+    waiter: string;
+  };
+}
+
+const en: Messages = {
+  language: "Language",
+  theme: "Theme",
+  themeLight: "Light",
+  themeDark: "Dark",
+  brand: "Voice IoT Waiter",
+  common: {
+    table: "Table",
+    tableWithLabel: (label) => `TABLE ${label}`,
+    working: "Working…",
+  },
+  device: {
+    connectFailed: "Couldn’t connect this table device.",
+    notSeeded: "Device not seeded in Firestore. Run npm run seed:firestore",
+  },
+  manager: {
+    connecting: "Connecting…",
+    welcome: "Welcome back",
+    welcomeSub: "Open your floor queue to see table orders as they come in.",
+    email: "Work email",
+    password: "Password",
+    startShift: "Start my shift",
+    signingIn: "Signing in…",
+    inactiveManager: "This account isn’t an active shift manager.",
+    profileFailed: "Couldn’t load manager profile.",
+    signInFailed: "Couldn’t sign in. Check your email and password.",
+    greeting: (name) => `Hi ${name} — stay on top of the floor`,
+    live: "Live",
+    reconnecting: "Reconnecting…",
+    offline: "Offline",
+    queueViewsAria: "Queue views",
+    actionFailed: "That didn’t work — try again.",
+  },
+  guest: {
+    loadingApp: "Opening the restaurant…",
+    loadingAuth: "Connecting you…",
+    loadingJoin: "Joining your table…",
+    loadingMenu: "Loading the menu…",
+    invalidToken: "This table link is not valid.",
+    revokedToken: "This table link is no longer active.",
+    disabledToken: "This table link is turned off.",
+    orderingDisabled: "This restaurant is not seating guests from the table link right now.",
+    tableUnavailable: "This table is not available right now.",
+    network: "We could not reach the restaurant. Check your connection and try again.",
+    authFailed: "We could not connect this browser. Try again.",
+    menuFailed: "We could not load the menu.",
+    emptyMenu: "This branch has no dishes on the menu right now.",
+    assistantUnavailable: "The menu assistant is unavailable right now.",
+    retry: "Try again",
+    connected: "You are connected to this table",
+    menuTitle: "Menu",
+    askPlaceholder: "Ask about a dish, a price, or ingredients",
+    send: "Send",
+    thinking: "Checking the menu…",
+    assistantError: "We could not get an answer. Try again.",
+    unavailableItem: "Unavailable",
+    menuUnknown: "That is not in the menu information we have, so there is no guessed answer.",
+    orderingLater: "Use Add to order on the menu. I can still answer questions about dishes.",
+    closeChat: "Close",
+    openChat: "Ask about the menu",
+    sessionClosed: "This table session has ended, so that message was not saved.",
+    textMode: "Text",
+    voiceMode: "Voice mode live",
+    addToOrder: "Add to order",
+    adding: "Adding…",
+    yourOrder: "Your order",
+    orderEmpty: "No items yet",
+    unsentCart: "Not sent yet",
+    submitOrder: "Confirm and send",
+    submittingOrder: "Sending",
+    tableBill: "Table bill",
+    preparation: "Preparation",
+    payThis: "Pay this separately",
+    selectToSplit: "Choose the items for a separate bill",
+    splitBillTitle: "Bill for the selected items",
+    saveSplitBill: "Save this separate bill",
+    savedSplitBill: "Separate bill saved for the waiter",
+    demoPay: "Pay by card",
+    demoPayTitle: "Sample card payment",
+    demoPayNote: "This is a demo. The card number stays on this phone and is not saved.",
+    demoPayRemaining: "Pay the remaining bill",
+    cardNumber: "Card number",
+    cardExpiry: "Expiry",
+    cardCvv: "CVV",
+    cardName: "Name on card",
+    cardInvalid: "Those card details are not valid.",
+    demoPaid: "Payment received. The bill was updated.",
+    cancelHold: "Cancel this hold",
+    askWaiter: "Ask the waiter to record payment",
+    orderFailed: "The item could not be added.",
+    voiceFailed: "Voice could not start. Allow the microphone and try again.",
+    voiceInsecure: "This browser blocks the microphone on an http address. On this computer open http://127.0.0.1:5174. A phone needs HTTPS before live voice can connect.",
+    voicePhone: (url) => `This phone cannot open 127.0.0.1. Open ${url} and accept the certificate warning. Live voice can connect after that.`,
+    chooseOptions: "Choose an option, then tap the dish again to add it.",
+    quantity: "Quantity",
+    options: "Options",
+    browseMenu: "Browse the menu",
+    talkToWaiter: "Talk to the digital waiter",
+    spotlightTitle: "On the menu",
+    backToMenu: "All categories",
+    waiter: "Digital waiter",
+  },
+};
+
+const he: Messages = {
+  language: "שפה",
+  theme: "ערכת נושא",
+  themeLight: "בהיר",
+  themeDark: "כהה",
+  brand: "Voice IoT Waiter",
+  common: {
+    table: "שולחן",
+    tableWithLabel: (label) => `שולחן ${label}`,
+    working: "עובדים…",
+  },
+  device: {
+    connectFailed: "לא הצלחנו לחבר את מכשיר השולחן.",
+    notSeeded: "המכשיר לא אותחל ב-Firestore. הריצו npm run seed:firestore",
+  },
+  manager: {
+    connecting: "מתחברים…",
+    welcome: "ברוכים השבים",
+    welcomeSub: "פתחו את תור הרצפה כדי לראות הזמנות מהשולחנות בזמן אמת.",
+    email: "אימייל עבודה",
+    password: "סיסמה",
+    startShift: "התחלת משמרת",
+    signingIn: "מתחברים…",
+    inactiveManager: "החשבון הזה אינו מנהל משמרת פעיל.",
+    profileFailed: "לא הצלחנו לטעון את פרופיל המנהל.",
+    signInFailed: "ההתחברות נכשלה. בדקו אימייל וסיסמה.",
+    greeting: (name) => `היי ${name} — שמרו על קצב הרצפה`,
+    live: "חי",
+    reconnecting: "מתחברים מחדש…",
+    offline: "לא מחובר",
+    queueViewsAria: "תצוגות תור",
+    actionFailed: "זה לא עבד — נסו שוב.",
+  },
+  guest: {
+    loadingApp: "פותחים את המסעדה…",
+    loadingAuth: "מחברים אתכם…",
+    loadingJoin: "מצטרפים לשולחן…",
+    loadingMenu: "טוענים את התפריט…",
+    invalidToken: "הקישור לשולחן לא תקין.",
+    revokedToken: "הקישור לשולחן כבר לא פעיל.",
+    disabledToken: "הקישור לשולחן כבוי כרגע.",
+    orderingDisabled: "המסעדה לא מקבלת אורחים מהקישור לשולחן כרגע.",
+    tableUnavailable: "השולחן לא זמין כרגע.",
+    network: "לא הצלחנו להגיע למסעדה. בדקו את החיבור ונסו שוב.",
+    authFailed: "לא הצלחנו לחבר את הדפדפן. נסו שוב.",
+    menuFailed: "לא הצלחנו לטעון את התפריט.",
+    emptyMenu: "אין כרגע מנות בתפריט של הסניף.",
+    assistantUnavailable: "העוזר לתפריט לא זמין כרגע.",
+    retry: "נסו שוב",
+    connected: "אתם מחוברים לשולחן",
+    menuTitle: "התפריט",
+    askPlaceholder: "שאלה על מנה, מחיר או רכיבים",
+    send: "שליחה",
+    thinking: "בודקים בתפריט…",
+    assistantError: "לא הצלחנו לקבל תשובה. נסו שוב.",
+    unavailableItem: "לא זמין",
+    menuUnknown: "המידע הזה לא נמצא בתפריט, אז אין תשובה משוערת.",
+    orderingLater: "כדי להוסיף מנה, השתמשו בכפתור הוספה להזמנה. אפשר עדיין לשאול על המנות.",
+    closeChat: "סגירה",
+    openChat: "שאלו על התפריט",
+    sessionClosed: "הביקור בשולחן הסתיים, אז ההודעה לא נשמרה.",
+    textMode: "טקסט",
+    voiceMode: "שיחה קולית חיה",
+    addToOrder: "הוספה להזמנה",
+    adding: "מוסיפים…",
+    yourOrder: "ההזמנה",
+    orderEmpty: "עדיין אין מנות",
+    unsentCart: "עדיין לא נשלח",
+    submitOrder: "אישור ושליחה",
+    submittingOrder: "שולחת",
+    tableBill: "חשבון השולחן",
+    preparation: "הכנה",
+    payThis: "לשלם על זה בנפרד",
+    selectToSplit: "סמנו את הפריטים לחשבון נפרד",
+    splitBillTitle: "חשבון על הפריטים שנבחרו",
+    saveSplitBill: "שמירת החשבון הנפרד",
+    savedSplitBill: "החשבון הנפרד שמור למלצר",
+    demoPay: "תשלום בכרטיס",
+    demoPayTitle: "תשלום לדוגמה",
+    demoPayNote: "זה מסך הדגמה. מספר הכרטיס נשאר בטלפון ולא נשמר.",
+    demoPayRemaining: "תשלום על יתרת החשבון",
+    cardNumber: "מספר כרטיס",
+    cardExpiry: "תוקף",
+    cardCvv: "CVV",
+    cardName: "שם על הכרטיס",
+    cardInvalid: "פרטי הכרטיס לא תקינים.",
+    demoPaid: "התשלום נקלט והחשבון עודכן.",
+    cancelHold: "לבטל את השמירה",
+    askWaiter: "לבקש מהמלצר לרשום תשלום",
+    orderFailed: "לא הצלחנו להוסיף את המנה.",
+    voiceFailed: "השיחה הקולית לא התחברה. אשרו את המיקרופון ונסו שוב.",
+    voiceInsecure: "הדפדפן חוסם את המיקרופון בכתובת http. במחשב פתחו http://127.0.0.1:5174. בטלפון השיחה הקולית נפתחת רק בכתובת מאובטחת.",
+    voicePhone: (url) => `הטלפון לא יכול לפתוח את 127.0.0.1. פתחו בטלפון את ${url} ואשרו את אזהרת האישור. אחר כך השיחה הקולית יכולה להתחבר.`,
+    chooseOptions: "בחרו אפשרות, ואז לחצו שוב על המנה כדי להוסיף אותה.",
+    quantity: "כמות",
+    options: "אפשרויות",
+    browseMenu: "עיון בתפריט",
+    talkToWaiter: "לדבר עם המלצר הדיגיטלי",
+    spotlightTitle: "מהתפריט",
+    backToMenu: "כל הקטגוריות",
+    waiter: "מלצר דיגיטלי",
+  },
+};
+
+const ru: Messages = {
+  language: "Язык",
+  theme: "Тема",
+  themeLight: "Светлая",
+  themeDark: "Тёмная",
+  brand: "Voice IoT Waiter",
+  common: {
+    table: "Стол",
+    tableWithLabel: (label) => `СТОЛ ${label}`,
+    working: "Обработка…",
+  },
+  device: {
+    connectFailed: "Не удалось подключить устройство стола.",
+    notSeeded: "Устройство не создано в Firestore. Запустите npm run seed:firestore",
+  },
+  manager: {
+    connecting: "Подключение…",
+    welcome: "С возвращением",
+    welcomeSub: "Откройте очередь зала, чтобы видеть заказы столов в реальном времени.",
+    email: "Рабочий email",
+    password: "Пароль",
+    startShift: "Начать смену",
+    signingIn: "Вход…",
+    inactiveManager: "Этот аккаунт не является активным менеджером смены.",
+    profileFailed: "Не удалось загрузить профиль менеджера.",
+    signInFailed: "Не удалось войти. Проверьте email и пароль.",
+    greeting: (name) => `Привет, ${name} — следите за залом`,
+    live: "Онлайн",
+    reconnecting: "Переподключение…",
+    offline: "Офлайн",
+    queueViewsAria: "Виды очереди",
+    actionFailed: "Не сработало — попробуйте снова.",
+  },
+  guest: {
+    loadingApp: "Открываем ресторан…",
+    loadingAuth: "Подключаем вас…",
+    loadingJoin: "Присоединяем к столу…",
+    loadingMenu: "Загружаем меню…",
+    invalidToken: "Ссылка на стол недействительна.",
+    revokedToken: "Ссылка на стол больше не активна.",
+    disabledToken: "Ссылка на стол сейчас отключена.",
+    orderingDisabled: "Ресторан сейчас не принимает гостей по ссылке на стол.",
+    tableUnavailable: "Этот стол сейчас недоступен.",
+    network: "Не удалось связаться с рестораном. Проверьте соединение и попробуйте снова.",
+    authFailed: "Не удалось подключить этот браузер. Попробуйте снова.",
+    menuFailed: "Не удалось загрузить меню.",
+    emptyMenu: "В меню этого филиала сейчас нет блюд.",
+    assistantUnavailable: "Помощник по меню сейчас недоступен.",
+    retry: "Попробовать снова",
+    connected: "Вы подключены к этому столу",
+    menuTitle: "Меню",
+    askPlaceholder: "Спросите о блюде, цене или составе",
+    send: "Отправить",
+    thinking: "Проверяем меню…",
+    assistantError: "Не удалось получить ответ. Попробуйте снова.",
+    unavailableItem: "Нет в наличии",
+    menuUnknown: "Этой информации нет в меню, поэтому мы не угадываем ответ.",
+    orderingLater: "Чтобы добавить блюдо, используйте кнопку добавления в заказ. Вопросы о меню по-прежнему можно задавать.",
+    closeChat: "Закрыть",
+    openChat: "Спросить о меню",
+    sessionClosed: "Сессия стола завершена, поэтому это сообщение не сохранено.",
+    textMode: "Текст",
+    voiceMode: "Живой голос",
+    addToOrder: "Добавить в заказ",
+    adding: "Добавляем…",
+    yourOrder: "Ваш заказ",
+    orderEmpty: "Пока нет блюд",
+    unsentCart: "Ещё не отправлено",
+    submitOrder: "Подтвердить и отправить",
+    submittingOrder: "Отправка",
+    tableBill: "Счёт стола",
+    preparation: "Готовка",
+    payThis: "Оплатить отдельно",
+    selectToSplit: "Отметьте блюда для отдельного счёта",
+    splitBillTitle: "Счёт только за выбранные блюда",
+    saveSplitBill: "Сохранить отдельный счёт",
+    savedSplitBill: "Отдельный счёт сохранён для официанта",
+    demoPay: "Оплатить картой",
+    demoPayTitle: "Пробная оплата картой",
+    demoPayNote: "Это демонстрация. Номер карты остаётся на телефоне и не сохраняется.",
+    demoPayRemaining: "Оплатить остаток счёта",
+    cardNumber: "Номер карты",
+    cardExpiry: "Срок",
+    cardCvv: "CVV",
+    cardName: "Имя на карте",
+    cardInvalid: "Данные карты неверны.",
+    demoPaid: "Оплата принята, счёт обновлён.",
+    cancelHold: "Отменить резерв",
+    askWaiter: "Попросить официанта записать оплату",
+    orderFailed: "Не удалось добавить блюдо.",
+    voiceFailed: "Голосовой разговор не подключился. Разрешите микрофон и попробуйте снова.",
+    voiceInsecure: "Браузер блокирует микрофон на адресе http. На компьютере откройте http://127.0.0.1:5174. На телефоне для живого голоса нужен HTTPS.",
+    voicePhone: (url) => `Телефон не открывает 127.0.0.1. Откройте на телефоне ${url} и подтвердите предупреждение о сертификате. После этого живой голос сможет подключиться.`,
+    chooseOptions: "Выберите вариант, затем нажмите блюдо ещё раз, чтобы добавить его.",
+    quantity: "Количество",
+    options: "Опции",
+    browseMenu: "Смотреть меню",
+    talkToWaiter: "Поговорить с цифровым официантом",
+    spotlightTitle: "Из меню",
+    backToMenu: "Все категории",
+    waiter: "Цифровой официант",
+  },
+};
+
+export const MESSAGES: Record<Locale, Messages> = { he, en, ru };

@@ -1,0 +1,562 @@
+import { FieldValue } from "firebase-admin/firestore";
+import { callerCanOperate } from "./agent/canonicalOrder.js";
+import { resolvePaymentProvider } from "./payments/providers.js";
+import { TableSessionError } from "./tableSession.js";
+
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
+const STATION_NAME = /^.{1,40}$/u;
+
+function fail(code, message) {
+  throw new TableSessionError(code, message);
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function minorUnits(major) {
+  const amount = Number(major);
+  if (!Number.isFinite(amount) || amount < 0) fail("failed-precondition", "Canonical menu price is invalid.");
+  return Math.round(amount * 100);
+}
+
+function serviceChargeMinor(grossItemsMinor, config) {
+  const enabled = config?.enabled === true;
+  const rateBps = Number(config?.rateBps ?? 0);
+  if (!Number.isInteger(rateBps) || rateBps < 0) fail("failed-precondition", "Branch service charge is invalid.");
+  if (!enabled || rateBps === 0 || grossItemsMinor === 0) return 0;
+  return Math.round((grossItemsMinor * rateBps) / 10000);
+}
+
+function assertAnonymous(auth) {
+  if (!auth?.uid || auth.uid.includes("/")) fail("unauthenticated", "Guest authentication is required.");
+  const provider = auth.token?.firebase?.sign_in_provider;
+  if (provider && provider !== "anonymous") fail("permission-denied", "Guest ordering requires anonymous authentication.");
+}
+
+async function requireStaff(db, uid, restaurantId, branchId) {
+  if (!uid) fail("unauthenticated", "Staff authentication is required.");
+  const snap = await db.collection("users").doc(uid).get();
+  if (!snap.exists || !callerCanOperate(snap.data(), restaurantId, branchId)) {
+    fail("permission-denied", "Caller cannot manage this branch.");
+  }
+  return snap.data();
+}
+
+function audit(tx, db, { restaurantId, branchId, actorId, role, action, detail }) {
+  const ref = db.collection("auditLogs").doc();
+  tx.set(ref, {
+    restaurantId,
+    branchId,
+    actorId,
+    role: role ?? null,
+    action,
+    detail,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+}
+
+function cartLines(rawLines) {
+  const lines = asArray(rawLines).slice(0, 20);
+  return lines.map((line) => {
+    const lineId = String(line?.lineId ?? "").trim().slice(0, 80);
+    const menuItemId = String(line?.menuItemId ?? "").trim().slice(0, 200);
+    const quantity = Number(line?.quantity);
+    const notes = String(line?.notes ?? "").trim().slice(0, 500);
+    const modifierOptionIds = asArray(line?.modifierOptionIds).map((id) => String(id ?? "").trim()).filter(Boolean).slice(0, 30);
+    if (!lineId || !menuItemId) fail("invalid-argument", "Each cart line needs a lineId and menuItemId.");
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) fail("invalid-argument", "Cart quantity must be an integer from 1 to 20.");
+    return { lineId, menuItemId, quantity, modifierOptionIds, notes };
+  });
+}
+
+export async function saveGuestDraftCart(db, auth, data) {
+  assertAnonymous(auth);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  const lines = cartLines(data?.lines);
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const participantRef = sessionRef.collection("participants").doc(auth.uid);
+  const [sessionSnap, participantSnap] = await Promise.all([sessionRef.get(), participantRef.get()]);
+  if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+  if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+  const session = sessionSnap.data();
+  const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
+  await cartRef.set({
+    restaurantId: session.restaurantId,
+    branchId: session.branchId,
+    tableSessionId: sessionId,
+    tableId: session.tableId,
+    authUid: auth.uid,
+    lines,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return { lines };
+}
+
+function componentAmount(unitPriceMinor, quantity, quantityCancelled = 0) {
+  return unitPriceMinor * Math.max(0, quantity - quantityCancelled);
+}
+
+export function orderGrossMinor(order) {
+  return asArray(order.lines).reduce((sum, line) => {
+    const item = componentAmount(Number(line.unitPriceMinor ?? 0), Number(line.quantity ?? 0), Number(line.quantityCancelled ?? 0));
+    const modifiers = asArray(line.modifiers).reduce((modifierSum, modifier) => (
+      modifierSum + componentAmount(Number(modifier.unitPriceMinor ?? 0), Number(modifier.quantity ?? 0), Number(modifier.quantityCancelled ?? 0))
+    ), 0);
+    return sum + item + modifiers;
+  }, 0);
+}
+
+export function projectSession(orders, serviceCharge, paidMinor = 0, reservedMinor = 0, tipTotalMinor = 0, paymentsWithTipsCount = 0, activeTaskCount = 0) {
+  const grossItemsMinor = orders.reduce((sum, order) => sum + orderGrossMinor(order), 0);
+  const charge = serviceChargeMinor(grossItemsMinor, serviceCharge);
+  const grossTotalMinor = grossItemsMinor + charge;
+  return {
+    grossItemsMinor,
+    serviceChargeMinor: charge,
+    grossTotalMinor,
+    paidMinor,
+    reservedMinor,
+    sharedPayableMinor: grossTotalMinor - paidMinor - reservedMinor,
+    outstandingMinor: grossTotalMinor - paidMinor,
+    tipTotalMinor,
+    paymentsWithTipsCount,
+    openOrderCount: orders.length,
+    activeTaskCount,
+  };
+}
+
+function remainingQuantity(component) {
+  return Math.max(0, Number(component?.quantity ?? 0)
+    - Number(component?.quantityCancelled ?? 0)
+    - Number(component?.quantityReserved ?? 0)
+    - Number(component?.quantityPaid ?? 0));
+}
+
+function publicBill(session, orders) {
+  return {
+    currency: session.currency || "ILS",
+    grossItemsMinor: Number(session.grossItemsMinor ?? 0),
+    serviceChargeMinor: Number(session.serviceChargeMinor ?? 0),
+    grossTotalMinor: Number(session.grossTotalMinor ?? 0),
+    paidMinor: Number(session.paidMinor ?? 0),
+    outstandingMinor: Number(session.outstandingMinor ?? 0),
+    sharedPayableMinor: Number(session.sharedPayableMinor ?? 0),
+    orders: orders.map((order) => ({
+      orderId: order.id,
+      status: order.status,
+      subtotalMinor: Number(order.subtotalMinor ?? 0),
+      lines: asArray(order.lines).map((line) => {
+        const modifiers = asArray(line.modifiers);
+        const availableQuantity = modifiers.reduce(
+          (min, modifier) => Math.min(min, remainingQuantity(modifier)),
+          remainingQuantity(line),
+        );
+        return {
+          lineId: String(line.lineId ?? ""),
+          name: String(line.nameSnapshot ?? ""),
+          quantity: Number(line.quantity ?? 0),
+          availableQuantity,
+          unitPriceMinor: Number(line.unitPriceMinor ?? 0),
+          extrasMinor: modifiers.reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0),
+          modifiers: modifiers.map((modifier) => String(modifier.nameSnapshot ?? "")),
+        };
+      }),
+    })),
+  };
+}
+
+export async function getGuestTableBill(db, auth, data) {
+  assertAnonymous(auth);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId) fail("invalid-argument", "sessionId is required.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const [sessionSnap, participantSnap, ordersSnap, tasksSnap, accountsSnap] = await Promise.all([
+    sessionRef.get(),
+    sessionRef.collection("participants").doc(auth.uid).get(),
+    db.collection("orders").where("tableSessionId", "==", sessionId).get(),
+    db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
+    db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
+  ]);
+  if (!sessionSnap.exists) fail("failed-precondition", "This table session is not open.");
+  if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+  const session = sessionSnap.data();
+  const restaurantSnap = await db.collection("restaurants").doc(session.restaurantId).get();
+  const provider = resolvePaymentProvider(restaurantSnap.exists ? restaurantSnap.data().paymentProviderId : "");
+  const sameVisit = (row) => row.restaurantId === session.restaurantId && row.branchId === session.branchId;
+  const orders = ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit);
+  const bill = publicBill(session, orders);
+  bill.checkout = { providerId: provider.id, mode: provider.checkout };
+  bill.tasks = tasksSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((task) => ({
+    taskId: task.id,
+    orderId: String(task.orderId ?? ""),
+    name: String(task.nameSnapshot ?? ""),
+    quantity: Number(task.quantity ?? 0),
+    status: String(task.status ?? ""),
+    stationName: String(task.preparationStationNameSnapshot ?? ""),
+  }));
+  bill.accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((account) => ({
+    accountId: account.id,
+    status: String(account.status ?? ""),
+    participantAuthUid: String(account.participantAuthUid ?? ""),
+    billAmountMinor: Number(account.billAmountMinor ?? 0),
+    fullSelectionPriceMinor: Number(account.fullSelectionPriceMinor ?? 0),
+    lines: asArray(account.lines).map((line) => ({
+      name: String(line.nameSnapshot ?? ""),
+      quantity: Number(line.quantity ?? 0),
+    })),
+  }));
+  return bill;
+}
+
+function selectedModifiers(groups, selectedIds, itemName) {
+  const remaining = new Set(selectedIds);
+  const chosen = [];
+  for (const group of groups) {
+    const options = asArray(group.options);
+    const selected = options.filter((option) => remaining.has(String(option.id)));
+    const minimum = Math.max(0, Number(group.minSelections ?? (group.required === true ? 1 : 0)));
+    const maximum = Math.max(minimum, Number(group.maxSelections ?? options.length));
+    if (selected.length < minimum || selected.length > maximum) {
+      fail("failed-precondition", `Invalid modifier selection for ${itemName}.`);
+    }
+    for (const option of selected) {
+      if (option.available === false) fail("failed-precondition", `Unavailable or invalid modifier for ${itemName}.`);
+      remaining.delete(String(option.id));
+      chosen.push({ group, option });
+    }
+  }
+  if (remaining.size) fail("failed-precondition", "A selected modifier does not belong to the menu item.");
+  return chosen;
+}
+
+export async function submitGuestOrder(db, auth, data) {
+  assertAnonymous(auth);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  const idempotencyKey = String(data?.idempotencyKey ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  if (!IDEMPOTENCY_KEY.test(idempotencyKey)) fail("invalid-argument", "idempotencyKey is required.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
+  const idemRef = sessionRef.collection("idempotency").doc(idempotencyKey);
+
+  return db.runTransaction(async (tx) => {
+    const [sessionSnap, participantSnap, cartSnap, idemSnap] = await Promise.all([
+      tx.get(sessionRef),
+      tx.get(sessionRef.collection("participants").doc(auth.uid)),
+      tx.get(cartRef),
+      tx.get(idemRef),
+    ]);
+    if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+    const session = sessionSnap.data();
+    if (idemSnap.exists) {
+      const prior = idemSnap.data();
+      if (prior.authUid !== auth.uid) fail("permission-denied", "This order update does not belong to this guest.");
+      const existing = await tx.get(db.collection("orders").doc(String(prior.orderId)));
+      if (!existing.exists) fail("failed-precondition", "The submitted order could not be reloaded.");
+      return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
+    }
+    const lines = cartLines(cartSnap.exists ? cartSnap.data().lines : []);
+    if (!lines.length) fail("failed-precondition", "The cart is empty.");
+    if (cartSnap.exists && cartSnap.data().authUid !== auth.uid) fail("permission-denied", "This cart belongs to another guest.");
+
+    const branchSnap = await tx.get(db.collection("branches").doc(session.branchId));
+    if (!branchSnap.exists || branchSnap.data().restaurantId !== session.restaurantId) {
+      fail("failed-precondition", "The table hierarchy is inconsistent.");
+    }
+    const branch = branchSnap.data();
+    if (branch.orderingEnabled === false || branch.kitchenStatus !== "OPEN") {
+      fail("failed-precondition", "Ordering is not currently available.");
+    }
+
+    const itemIds = [...new Set(lines.map((line) => line.menuItemId))];
+    const [itemSnaps, groupQueries, branchSettingSnaps] = await Promise.all([
+      Promise.all(itemIds.map((id) => tx.get(db.collection("menuItems").doc(id)))),
+      Promise.all(itemIds.map((id) => tx.get(db.collection("modifierGroups").where("menuItemId", "==", id)))),
+      Promise.all(itemIds.map((id) => tx.get(db.collection("menuItemBranchSettings").doc(`${session.branchId}_${id}`)))),
+    ]);
+    const branchSettings = new Map(itemIds.map((id, index) => [id, branchSettingSnaps[index].exists ? branchSettingSnaps[index].data() : null]));
+    const items = new Map();
+    const menuIds = new Set();
+    for (const snap of itemSnaps) {
+      if (!snap.exists || snap.data().restaurantId !== session.restaurantId) {
+        fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
+      }
+      const item = { id: snap.id, ...snap.data() };
+      if (item.available === false || branchSettings.get(snap.id)?.available === false) {
+        fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
+      }
+      if (item.branchId && item.branchId !== session.branchId) {
+        fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
+      }
+      items.set(snap.id, item);
+      if (item.menuId) menuIds.add(String(item.menuId));
+    }
+    const menuSnaps = await Promise.all([...menuIds].map((id) => tx.get(db.collection("menus").doc(id))));
+    const menus = new Map(menuSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
+    for (const item of items.values()) {
+      const menu = menus.get(String(item.menuId));
+      const branches = asArray(menu?.branchIds).map(String);
+      if (!item.branchId && branches.length && !branches.includes(session.branchId)) {
+        fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
+      }
+    }
+    const groupsByItem = new Map();
+    groupQueries.forEach((snap, index) => {
+      groupsByItem.set(itemIds[index], snap.docs
+        .map((doc) => ({ id: doc.id, ...doc.data() }))
+        .filter((group) => group.restaurantId === session.restaurantId));
+    });
+
+    const stationIds = new Set();
+    const built = [];
+    for (const line of lines) {
+      const item = items.get(line.menuItemId);
+      const chosen = selectedModifiers(groupsByItem.get(line.menuItemId) ?? [], line.modifierOptionIds, item.name || "Menu item");
+      const itemStationId = String(item.preparationStationId ?? "").trim();
+      if (!itemStationId) fail("failed-precondition", `${item.name || "Menu item"} has no preparation station.`);
+      stationIds.add(itemStationId);
+      const modifiers = chosen.map(({ group, option }) => {
+        const stationId = String(option.preparationStationId ?? itemStationId).trim();
+        if (!stationId) fail("failed-precondition", `${option.name || "Modifier"} has no preparation station.`);
+        stationIds.add(stationId);
+        return {
+          optionId: String(option.id),
+          groupId: String(group.id),
+          nameSnapshot: String(option.name ?? ""),
+          unitPriceMinor: minorUnits(option.priceDelta ?? 0),
+          quantity: line.quantity,
+          quantityCancelled: 0,
+          quantityReserved: 0,
+          quantityPaid: 0,
+          preparationStationId: stationId,
+        };
+      });
+      built.push({
+        lineId: line.lineId,
+        menuItemId: item.id,
+        nameSnapshot: String(item.name ?? ""),
+        unitPriceMinor: minorUnits(item.price),
+        quantity: line.quantity,
+        quantityCancelled: 0,
+        quantityReserved: 0,
+        quantityPaid: 0,
+        notes: line.notes,
+        preparationStationId: itemStationId,
+        modifiers,
+      });
+    }
+
+    const stationSnaps = await Promise.all([...stationIds].map((id) => tx.get(db.collection("preparationStations").doc(id))));
+    const stations = new Map();
+    for (const snap of stationSnaps) {
+      if (!snap.exists) fail("failed-precondition", "A preparation station is missing.");
+      const station = snap.data();
+      if (station.restaurantId !== session.restaurantId || station.branchId !== session.branchId) {
+        fail("failed-precondition", "A preparation station belongs to another branch.");
+      }
+      if (station.status !== "ACTIVE") fail("failed-precondition", `${station.name || "A station"} is not accepting new orders.`);
+      stations.set(snap.id, station);
+    }
+    for (const line of built) {
+      line.preparationStationNameSnapshot = String(stations.get(line.preparationStationId).name ?? "");
+      for (const modifier of line.modifiers) {
+        modifier.preparationStationNameSnapshot = String(stations.get(modifier.preparationStationId).name ?? "");
+      }
+    }
+
+    const ordersSnap = await tx.get(db.collection("orders").where("tableSessionId", "==", sessionId));
+    const priorOrders = ordersSnap.docs
+      .map((doc) => doc.data())
+      .filter((order) => order.restaurantId === session.restaurantId && order.branchId === session.branchId && order.status !== "CANCELLED");
+    const subtotalMinor = orderGrossMinor({ lines: built });
+    const order = {
+      restaurantId: session.restaurantId,
+      branchId: session.branchId,
+      tableSessionId: sessionId,
+      tableId: session.tableId,
+      tableLabel: session.tableLabel ?? "",
+      participantAuthUid: auth.uid,
+      participantDisplayName: participantSnap.data().displayName ?? null,
+      status: "SUBMITTED",
+      idempotencyKey,
+      submittedAt: FieldValue.serverTimestamp(),
+      currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
+      subtotalMinor,
+      lines: built,
+    };
+    const projection = projectSession(
+      [...priorOrders, order],
+      branch.serviceCharge,
+      Number(session.paidMinor ?? 0),
+      Number(session.reservedMinor ?? 0),
+      Number(session.tipTotalMinor ?? 0),
+      Number(session.paymentsWithTipsCount ?? 0),
+      Number(session.activeTaskCount ?? 0),
+    );
+    let newTasks = 0;
+    const orderRef = db.collection("orders").doc();
+    const taskWrites = [];
+    for (const line of built) {
+      taskWrites.push({
+        preparationStationId: line.preparationStationId,
+        preparationStationNameSnapshot: line.preparationStationNameSnapshot,
+        orderComponentId: line.lineId,
+        nameSnapshot: line.nameSnapshot,
+        quantity: line.quantity,
+        notes: line.notes,
+      });
+      for (const modifier of line.modifiers) {
+        taskWrites.push({
+          preparationStationId: modifier.preparationStationId,
+          preparationStationNameSnapshot: modifier.preparationStationNameSnapshot,
+          orderComponentId: `${line.lineId}:${modifier.optionId}`,
+          nameSnapshot: modifier.nameSnapshot,
+          quantity: modifier.quantity,
+          notes: line.notes,
+        });
+      }
+    }
+    newTasks = taskWrites.length;
+    projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + newTasks;
+
+    tx.set(orderRef, order);
+    for (const task of taskWrites) {
+      tx.set(db.collection("preparationTasks").doc(), {
+        restaurantId: session.restaurantId,
+        branchId: session.branchId,
+        tableSessionId: sessionId,
+        tableId: session.tableId,
+        tableLabel: session.tableLabel ?? "",
+        orderId: orderRef.id,
+        ...task,
+        status: "PENDING",
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    tx.set(sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(cartRef, { lines: [], updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(idemRef, {
+      authUid: auth.uid,
+      orderId: orderRef.id,
+      tableSessionId: sessionId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { orderId: orderRef.id, alreadySubmitted: false, grossTotalMinor: projection.grossTotalMinor };
+  });
+}
+
+export async function upsertPreparationStation(db, uid, data) {
+  const restaurantId = String(data?.restaurantId ?? "").trim();
+  const branchId = String(data?.branchId ?? "").trim();
+  const name = String(data?.name ?? "").trim();
+  const stationId = String(data?.stationId ?? "").trim();
+  if (!restaurantId || !branchId) fail("invalid-argument", "restaurantId and branchId are required.");
+  if (!STATION_NAME.test(name)) fail("invalid-argument", "Station name is required.");
+  const profile = await requireStaff(db, uid, restaurantId, branchId);
+  const branchSnap = await db.collection("branches").doc(branchId).get();
+  if (!branchSnap.exists || branchSnap.data().restaurantId !== restaurantId) {
+    fail("failed-precondition", "The branch does not belong to this restaurant.");
+  }
+  const ref = stationId ? db.collection("preparationStations").doc(stationId) : db.collection("preparationStations").doc();
+  return db.runTransaction(async (tx) => {
+    const existing = stationId ? await tx.get(ref) : null;
+    if (stationId && (!existing?.exists || existing.data().restaurantId !== restaurantId || existing.data().branchId !== branchId)) {
+      fail("not-found", "Preparation station was not found in this branch.");
+    }
+    const now = FieldValue.serverTimestamp();
+    if (!existing?.exists) {
+      tx.set(ref, {
+        restaurantId,
+        branchId,
+        name,
+        status: "ACTIVE",
+        createdAt: now,
+        updatedAt: now,
+      });
+      audit(tx, db, {
+        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_CREATED", detail: { stationId: ref.id, name },
+      });
+    } else {
+      tx.update(ref, { name, updatedAt: now });
+      audit(tx, db, {
+        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED", detail: { stationId: ref.id, name },
+      });
+    }
+    return { stationId: ref.id, name, status: existing?.exists ? existing.data().status : "ACTIVE" };
+  });
+}
+
+export async function setPreparationStationStatus(db, uid, data) {
+  const stationId = String(data?.stationId ?? "").trim();
+  const status = String(data?.status ?? "").trim();
+  if (!stationId || !["ACTIVE", "PAUSED"].includes(status)) fail("invalid-argument", "Station status must be ACTIVE or PAUSED.");
+  const snap = await db.collection("preparationStations").doc(stationId).get();
+  if (!snap.exists) fail("not-found", "Preparation station was not found.");
+  const station = snap.data();
+  const profile = await requireStaff(db, uid, station.restaurantId, station.branchId);
+  if (station.status === status) return { stationId, status };
+  await db.runTransaction(async (tx) => {
+    const live = await tx.get(snap.ref);
+    if (!live.exists) fail("not-found", "Preparation station was not found.");
+    tx.update(snap.ref, { status, updatedAt: FieldValue.serverTimestamp() });
+    audit(tx, db, {
+      restaurantId: station.restaurantId,
+      branchId: station.branchId,
+      actorId: uid,
+      role: profile.role,
+      action: status === "PAUSED" ? "STATION_PAUSED" : "STATION_RESUMED",
+      detail: { stationId },
+    });
+  });
+  return { stationId, status };
+}
+
+export async function listPreparationStations(db, uid, data) {
+  const restaurantId = String(data?.restaurantId ?? "").trim();
+  const branchId = String(data?.branchId ?? "").trim();
+  if (!restaurantId || !branchId) fail("invalid-argument", "restaurantId and branchId are required.");
+  await requireStaff(db, uid, restaurantId, branchId);
+  const snap = await db.collection("preparationStations").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).get();
+  return {
+    stations: snap.docs.map((doc) => ({
+      id: doc.id,
+      name: String(doc.data().name ?? ""),
+      status: doc.data().status === "PAUSED" ? "PAUSED" : "ACTIVE",
+    })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export async function setMenuItemPreparationStation(db, uid, data) {
+  const menuItemId = String(data?.menuItemId ?? "").trim();
+  const stationId = String(data?.stationId ?? "").trim();
+  if (!menuItemId || !stationId) fail("invalid-argument", "menuItemId and stationId are required.");
+  const [itemSnap, stationSnap] = await Promise.all([
+    db.collection("menuItems").doc(menuItemId).get(),
+    db.collection("preparationStations").doc(stationId).get(),
+  ]);
+  if (!itemSnap.exists || !stationSnap.exists) fail("not-found", "Menu item or station was not found.");
+  const item = itemSnap.data();
+  const station = stationSnap.data();
+  if (item.restaurantId !== station.restaurantId) fail("failed-precondition", "The station belongs to another restaurant.");
+  const profile = await requireStaff(db, uid, station.restaurantId, station.branchId);
+  await db.runTransaction(async (tx) => {
+    tx.update(itemSnap.ref, {
+      preparationStationId: stationId,
+      branchId: station.branchId,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    audit(tx, db, {
+      restaurantId: station.restaurantId,
+      branchId: station.branchId,
+      actorId: uid,
+      role: profile.role,
+      action: "STATION_ASSIGNMENT_CHANGED",
+      detail: { menuItemId, stationId },
+    });
+  });
+  return { menuItemId, stationId };
+}

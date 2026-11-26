@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Install Functions dependencies
+        run: npm ci --prefix functions
+
+      - name: Type-check shared packages and apps
+        run: npm run typecheck
+
+      - name: Test shared contracts
+        run: npm run test:contracts
+
+      - name: Test frontends
+        run: npm run test:frontend
+
+      - name: Test Functions
+        run: npm run test:functions
+
+      - name: Check Functions syntax
+        run: |
+          shopt -s globstar nullglob
+          for file in functions/index.js functions/agent/*.js functions/providers/**/*.js; do
+            node --check "$file"
+          done
+
+      - name: Test Firestore security rules
+        run: npm run test:security
+
+      - name: Build Hosting bundle
+        env:
+          VITE_FIREBASE_API_KEY: test-api-key
+          VITE_APP_CHECK_RECAPTCHA_ENTERPRISE_SITE_KEY: test-site-key
+        run: npm run build:hosting

@@ -1,0 +1,44 @@
+export const LOCALES = ["he", "en", "ru"] as const;
+
+export type Locale = (typeof LOCALES)[number];
+
+export const DEFAULT_LOCALE: Locale = "he";
+
+export const LOCALE_META: Record<
+  Locale,
+  { label: string; nativeLabel: string; dir: "rtl" | "ltr"; htmlLang: string }
+> = {
+  he: { label: "Hebrew", nativeLabel: "עברית", dir: "rtl", htmlLang: "he" },
+  en: { label: "English", nativeLabel: "English", dir: "ltr", htmlLang: "en" },
+  ru: { label: "Russian", nativeLabel: "Русский", dir: "ltr", htmlLang: "ru" },
+};
+
+export const STORAGE_KEY = "voice-iot-locale";
+
+export function isLocale(value: string): value is Locale {
+  return (LOCALES as readonly string[]).includes(value);
+}
+
+export function readStoredLocale(): Locale {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw && isLocale(raw)) return raw;
+  } catch {
+    // Ignore private-mode / SSR storage failures.
+  }
+  return DEFAULT_LOCALE;
+}
+
+export function writeStoredLocale(locale: Locale): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, locale);
+  } catch {
+    // Ignore private-mode storage failures.
+  }
+}
+
+export function applyDocumentLocale(locale: Locale): void {
+  const meta = LOCALE_META[locale];
+  document.documentElement.lang = meta.htmlLang;
+  document.documentElement.dir = meta.dir;
+}

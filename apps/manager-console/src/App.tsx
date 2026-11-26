@@ -1,0 +1,177 @@
+import { getUserProfile, type UserProfile } from "@voice-iot-waiter/firebase-data";
+import { LanguageSwitcher, ThemeToggle, useI18n } from "@voice-iot-waiter/i18n";
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { useEffect, useRef, useState } from "react";
+import { ControlDashboard } from "./ControlDashboard";
+import { KitchenBoard } from "./KitchenBoard";
+import { getDb, getFirebaseAuth, initFirebase, sendResetEmail } from "./firebase";
+import { ManagerQueue } from "./ManagerQueue";
+import { platformLabels } from "./platformLabels";
+import { routeForProfile } from "./profileRouting";
+
+export function App() {
+  const { t, locale } = useI18n();
+  const labels = platformLabels(locale);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const [booting, setBooting] = useState(true);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [liveQueue, setLiveQueue] = useState<{ restaurantId: string; branchId: string; tab?: "kitchen" } | null>(null);
+
+  useEffect(() => {
+    initFirebase();
+    let cancelled = false;
+    let authGeneration = 0;
+    const stopAuth = onAuthStateChanged(getFirebaseAuth(), async (user) => {
+      const generation = ++authGeneration;
+      if (!user) {
+        if (cancelled || generation !== authGeneration) return;
+        setProfile(null);
+        setLiveQueue(null);
+        setBooting(false);
+        return;
+      }
+      try {
+        const loaded = await getUserProfile(getDb(), user.uid);
+        if (cancelled || generation !== authGeneration) return;
+        if (!loaded || !loaded.active) {
+          setLoginError("This login does not have an active platform profile.");
+          await signOut(getFirebaseAuth());
+          return;
+        }
+        const route = routeForProfile(loaded);
+        if (route.kind === "INVALID") {
+          setProfile(null);
+          setLiveQueue(null);
+          setLoginError(route.reason);
+          await signOut(getFirebaseAuth());
+          return;
+        }
+        if (cancelled || generation !== authGeneration) return;
+        setProfile(loaded);
+        setLiveQueue(
+          route.kind === "SHIFT_QUEUE"
+            ? { restaurantId: route.restaurantId, branchId: route.branchId }
+            : null,
+        );
+      } catch (error) {
+        if (cancelled || generation !== authGeneration) return;
+        setLoginError(error instanceof Error ? error.message : tRef.current.manager.profileFailed);
+        await signOut(getFirebaseAuth());
+      } finally {
+        if (!cancelled && generation === authGeneration) setBooting(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      authGeneration += 1;
+      stopAuth();
+    };
+  }, []);
+
+  async function login(event: React.FormEvent) {
+    event.preventDefault();
+    setLoginError(null);
+    setLoginNotice(null);
+    setLoggingIn(true);
+    try {
+      await signInWithEmailAndPassword(getFirebaseAuth(), email.trim().toLowerCase(), password);
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : t.manager.signInFailed);
+    } finally {
+      setLoggingIn(false);
+    }
+  }
+
+  async function resetPassword() {
+    if (!email.trim()) {
+      setLoginError("Enter your email first.");
+      return;
+    }
+    try {
+      await sendResetEmail(email);
+      setLoginNotice(labels.resetSent);
+      setLoginError(null);
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : "Unable to send reset email.");
+    }
+  }
+
+  if (booting) {
+    return <div className="login-screen"><p className="brand">{t.brand}</p><p className="sub">{t.manager.connecting}</p></div>;
+  }
+
+  if (!profile) {
+    return (
+      <div className="login-screen">
+        <div className="login-toolbar"><ThemeToggle /><LanguageSwitcher /></div>
+        <form className="login" onSubmit={login}>
+          <p className="brand">{t.brand}</p>
+          <h1>{t.manager.welcome}</h1>
+          <p className="sub">Platform admin, restaurant owner and shift-manager access</p>
+          <label htmlFor="email">{t.manager.email}</label>
+          <input id="email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <label htmlFor="password">{t.manager.password}</label>
+          <input id="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          {loginError && <p className="login-error" role="alert">{loginError}</p>}
+          {loginNotice && <p className="login-notice" role="status">{loginNotice}</p>}
+          <button type="submit" disabled={loggingIn}>{loggingIn ? t.manager.signingIn : t.manager.startShift}</button>
+          <button className="text-button" type="button" onClick={() => void resetPassword()}>{labels.resetPassword}</button>
+        </form>
+      </div>
+    );
+  }
+
+  const profileRoute = routeForProfile(profile);
+  const kitchenScope = profileRoute.kind === "KITCHEN" || profileRoute.kind === "SHIFT_QUEUE" ? profileRoute : null;
+  if (kitchenScope && (profileRoute.kind === "KITCHEN" || window.location.pathname.includes("/kds"))) {
+    return (
+      <div className="app">
+        <header className="platform-topbar">
+          <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
+          <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><button className="signout" type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button></div>
+        </header>
+        <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER"} />
+      </div>
+    );
+  }
+  if (profileRoute.kind === "INVALID") {
+    return (
+      <div className="login-screen">
+        <p className="brand">{t.brand}</p>
+        <p className="login-error" role="alert">{profileRoute.reason}</p>
+        <button type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button>
+      </div>
+    );
+  }
+  const isManager = profileRoute.kind === "SHIFT_QUEUE";
+  return (
+    <div className={isManager ? "app" : "platform-app"}>
+      <header className="platform-topbar">
+        <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName} · {profile.role.replaceAll("_", " ")}</p></div>
+        <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><button className="signout" type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button></div>
+      </header>
+      {profileRoute.kind === "SHIFT_QUEUE" ? (
+        <ManagerQueue profile={profile} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} />
+      ) : liveQueue ? (
+        <ManagerQueue
+          profile={profile}
+          restaurantId={liveQueue.restaurantId}
+          branchId={liveQueue.branchId}
+          initialTab={liveQueue.tab}
+          onBack={() => setLiveQueue(null)}
+        />
+      ) : (
+        <ControlDashboard
+          profile={profile}
+          onOpenBranch={setLiveQueue}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,19 @@
+{
+  "name": "voice-iot-waiter-functions",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.5.0",
+    "firebase-functions": "^7.3.2",
+    "voice-iot-waiter": "file:.."
+  },
+  "scripts": {
+    "test": "node --test agent/*.test.js providers/*.test.js payments/*.test.js deviceBrowserHandoff.test.js tableSession.test.js guestExperience.test.js phoneOrdering.test.js phoneFloor.test.js",
+    "test:table-sessions": "node --test tableSession.test.js guestExperience.test.js"
+  }
+}

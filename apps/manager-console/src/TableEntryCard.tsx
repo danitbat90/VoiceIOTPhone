@@ -1,0 +1,201 @@
+import {
+  copyGuestEntryUrl,
+  guestTableEntryUrl,
+  issueTableEntryToken,
+  mayManageTableEntry,
+  tableEntryControls,
+  tableEntryPresence,
+  type TableEntryTokenAction,
+  type TableEntryTokenResult,
+  type TableProfile,
+  type UserProfile,
+} from "@voice-iot-waiter/firebase-data";
+import { useEffect, useRef, useState } from "react";
+import { entryQrSvg } from "./entryQr";
+import { getFirebaseFunctions } from "./firebase";
+import type { PlatformLabels } from "./platformLabels";
+
+export interface TableEntryServices {
+  origin: string;
+  issue: (input: { tableId: string; action: TableEntryTokenAction }) => Promise<TableEntryTokenResult>;
+  copyText: (value: string) => Promise<void>;
+  createQrSvg: (url: string) => Promise<string>;
+  confirm: (message: string) => boolean;
+  print: () => void;
+}
+
+function failureText(error: unknown, labels: PlatformLabels): string {
+  const code = typeof error === "object" && error && "code" in error && typeof error.code === "string" ? error.code : "";
+  if (code.endsWith("permission-denied") || code.endsWith("unauthenticated")) return labels.entryDenied;
+  return labels.entryFailed;
+}
+
+function successText(action: TableEntryTokenAction, replaced: boolean, labels: PlatformLabels): string {
+  if (action === "issue") return replaced ? labels.entryReplaced : labels.entryIssued;
+  if (action === "disable") return labels.entryDisabledDone;
+  if (action === "enable") return labels.entryEnabledDone;
+  return labels.entryRevokedDone;
+}
+
+export function TableEntryCard({
+  table,
+  branchName,
+  profile,
+  labels,
+  services,
+  showHeading = true,
+}: {
+  table: TableProfile;
+  branchName?: string;
+  profile: Pick<UserProfile, "role" | "active" | "restaurantIds" | "restaurantId" | "branchId">;
+  labels: PlatformLabels;
+  services?: Partial<TableEntryServices>;
+  showHeading?: boolean;
+}) {
+  const origin = services?.origin ?? window.location.origin;
+  const createQrSvg = services?.createQrSvg ?? entryQrSvg;
+  const issue = services?.issue ?? ((input: { tableId: string; action: TableEntryTokenAction }) => issueTableEntryToken(getFirebaseFunctions(), input));
+  const copyText = services?.copyText ?? (async (value: string) => {
+    if (!navigator.clipboard?.writeText) throw new Error("copy-unavailable");
+    await navigator.clipboard.writeText(value);
+  });
+  const confirm = services?.confirm ?? ((message: string) => window.confirm(message));
+  const print = services?.print ?? (() => window.print());
+
+  const [pending, setPending] = useState<TableEntryTokenResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  const allowed = mayManageTableEntry(profile, table);
+  const caughtUp = Boolean(pending
+    && table.publicTokenState === pending.publicTokenState
+    && (pending.publicToken == null || table.publicToken === pending.publicToken));
+  const publicToken = !pending || caughtUp ? table.publicToken : (pending.publicToken ?? table.publicToken);
+  const publicTokenState = !pending || caughtUp ? table.publicTokenState : pending.publicTokenState;
+  const presence = tableEntryPresence({ publicToken, publicTokenState });
+  const controls = tableEntryControls(presence);
+  const url = publicToken ? guestTableEntryUrl(origin, publicToken) : null;
+
+  useEffect(() => {
+    if (!allowed || !controls.showQr || !url) {
+      setQr(null);
+      return;
+    }
+    let cancelled = false;
+    void createQrSvg(url).then((svg) => {
+      if (!cancelled) setQr(svg);
+    }).catch(() => {
+      if (!cancelled) setQr(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [allowed, controls.showQr, url, createQrSvg]);
+
+  if (!allowed) return null;
+
+  const statusLabel = presence === "ACTIVE"
+    ? labels.entryActive
+    : presence === "DISABLED"
+      ? labels.entryDisabled
+      : presence === "REVOKED"
+        ? labels.entryRevoked
+        : labels.entryNone;
+
+  async function run(action: TableEntryTokenAction) {
+    if (busyRef.current) return;
+    const replaced = action === "issue" && presence !== "NONE";
+    if (replaced && !confirm(labels.entryReplaceConfirm)) return;
+    if (action === "revoke" && !confirm(labels.entryRevokeConfirm)) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await issue({ tableId: table.id, action });
+      setPending(result);
+      setNotice(successText(action, replaced, labels));
+    } catch (caught) {
+      setError(failureText(caught, labels));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    if (!url || busy) return;
+    setError(null);
+    try {
+      await copyGuestEntryUrl(url, copyText);
+      setNotice(labels.entryCopied);
+    } catch {
+      setError(labels.entryCopyFailed);
+    }
+  }
+
+  function printSheet(event: React.MouseEvent<HTMLButtonElement>) {
+    const sheet = event.currentTarget.closest(".table-entry-sheet");
+    document.querySelectorAll(".table-entry-sheet.is-print-target").forEach((node) => node.classList.remove("is-print-target"));
+    sheet?.classList.add("is-print-target");
+    print();
+  }
+
+  return (
+    <section className="table-entry-sheet" aria-label={`${labels.table} ${table.label}`}>
+      <div className="table-entry-heading">
+        {showHeading ? (
+          <div>
+            <h3>{labels.table} {table.label}</h3>
+            {branchName ? <p>{branchName}</p> : null}
+          </div>
+        ) : <div />}
+        <span className={presence === "ACTIVE" ? "status-chip online" : presence === "NONE" ? "status-chip offline" : "status-chip disabled"}>
+          {statusLabel}
+        </span>
+      </div>
+      {presence === "DISABLED" ? <p className="muted-copy">{labels.entryPaused}</p> : null}
+      {presence === "REVOKED" ? <p className="muted-copy">{labels.entryClosed}</p> : null}
+      {controls.showUrl && url ? (
+        <p className="table-entry-url">
+          <a href={url}>{url}</a>
+        </p>
+      ) : null}
+      {controls.showQr && qr ? (
+        <div className="table-entry-qr" role="img" aria-label={labels.entryQrLabel} dangerouslySetInnerHTML={{ __html: qr }} />
+      ) : null}
+      {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
+      {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
+      <div className="device-actions table-entry-actions">
+        {controls.canIssue ? (
+          <button type="button" className="primary-action" disabled={busy} onClick={() => void run("issue")}>
+            {busy ? labels.entryWorking : labels.entryIssue}
+          </button>
+        ) : null}
+        {controls.canReplace ? (
+          <button type="button" disabled={busy} onClick={() => void run("issue")}>
+            {busy ? labels.entryWorking : labels.entryReplace}
+          </button>
+        ) : null}
+        {controls.canDisable ? (
+          <button type="button" disabled={busy} onClick={() => void run("disable")}>{labels.entryDisableLink}</button>
+        ) : null}
+        {controls.canEnable ? (
+          <button type="button" disabled={busy} onClick={() => void run("enable")}>{labels.entryEnableLink}</button>
+        ) : null}
+        {controls.canRevoke ? (
+          <button type="button" className="danger-action" disabled={busy} onClick={() => void run("revoke")}>{labels.entryRevoke}</button>
+        ) : null}
+        {controls.showUrl && url ? (
+          <button type="button" disabled={busy} onClick={() => void copy()}>{labels.entryCopy}</button>
+        ) : null}
+        {controls.showQr && qr ? (
+          <button type="button" disabled={busy} onClick={printSheet}>{labels.entryPrint}</button>
+        ) : null}
+      </div>
+    </section>
+  );
+}

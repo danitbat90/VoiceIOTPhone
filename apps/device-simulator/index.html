@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Voice IoT Waiter — Table Device</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("voice-iot-theme");
+          if (t !== "light" && t !== "dark") t = "light";
+          document.documentElement.dataset.theme = t;
+          document.documentElement.style.colorScheme = t === "dark" ? "only dark" : "only light";
+          document.documentElement.style.backgroundColor = t === "dark" ? "#0D111B" : "#F5F7FC";
+        } catch (e) {
+          document.documentElement.dataset.theme = "light";
+          document.documentElement.style.colorScheme = "only light";
+          document.documentElement.style.backgroundColor = "#F5F7FC";
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Rubik:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,247 @@
+import { GeminiLiveVoiceProvider, type RealtimeClientSecret, type VoiceProviderHandlers } from "@voice-iot-waiter/ai-providers";
+import { signInAnonymously } from "firebase/auth";
+import { httpsCallable } from "firebase/functions";
+import {
+  assistantPayload,
+  ensureAnonymousGuest,
+  joinPayload,
+  menuPayload,
+  type GuestAnswer,
+  type GuestJoinResult,
+  type GuestMenuResult,
+  type GuestCartLine,
+  type GuestOrder,
+  type GuestOrderInput,
+  type GuestServices,
+  type GuestTableBill,
+  type GuestVoiceHandlers,
+} from "./entryFlow";
+import { getFirebaseAuth, getFirebaseFunctions } from "./firebase";
+
+interface JoinWire {
+  session?: {
+    id?: unknown;
+    tableLabel?: unknown;
+    restaurantName?: unknown;
+    branchName?: unknown;
+    status?: unknown;
+  };
+  menu?: GuestMenuResult | null;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function toJoinResult(data: JoinWire): GuestJoinResult {
+  const session = data?.session;
+  const id = text(session?.id);
+  const status = text(session?.status);
+  if (!id || status !== "OPEN") {
+    const error = new Error("This table session is not available.");
+    (error as Error & { code: string }).code = "functions/failed-precondition";
+    throw error;
+  }
+  const branchName = text(session?.branchName);
+  const menu = data.menu && Array.isArray(data.menu.items) ? toMenuResult(data.menu) : undefined;
+  return {
+    session: {
+      id,
+      tableLabel: text(session?.tableLabel),
+      restaurantName: text(session?.restaurantName),
+      branchName: branchName || null,
+      status,
+    },
+    ...(menu ? { menu } : {}),
+  };
+}
+
+function toMenuResult(data: GuestMenuResult | null | undefined): GuestMenuResult {
+  return {
+    restaurantName: text(data?.restaurantName),
+    branchName: text(data?.branchName) || null,
+    tableLabel: text(data?.tableLabel),
+    currency: text(data?.currency) || "ILS",
+    empty: !Array.isArray(data?.items) || data.items.length === 0,
+    categories: Array.isArray(data?.categories) ? data.categories : [],
+    items: Array.isArray(data?.items) ? data.items : [],
+    messages: Array.isArray(data?.messages) ? data.messages : [],
+  };
+}
+
+function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartLine {
+  return {
+    lineId: text(line?.lineId),
+    menuItemId: text(line?.menuItemId),
+    quantity: Number(line?.quantity ?? 1) || 1,
+    modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],
+    notes: text(line?.notes),
+  };
+}
+
+function toOrder(data: Partial<GuestOrder> | null | undefined): GuestOrder {
+  return {
+    orderId: text(data?.orderId) || null,
+    status: text(data?.status) || "DRAFT",
+    currency: text(data?.currency) || "ILS",
+    items: Array.isArray(data?.items) ? data.items : [],
+    subtotal: Number(data?.subtotal ?? 0) || 0,
+    unsentCart: Array.isArray(data?.unsentCart) ? data.unsentCart.map((line) => toCartLine(line)) : undefined,
+    ok: data?.ok,
+    error: text(data?.error),
+  };
+}
+
+function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
+  return {
+    reply: text(data?.reply),
+    groundingStatus: text(data?.groundingStatus),
+    menuInformationUnavailable: data?.menuInformationUnavailable === true,
+    orderingUnavailable: data?.orderingUnavailable === true,
+    assistantUnavailable: data?.assistantUnavailable === true,
+    sessionClosed: data?.sessionClosed === true,
+  };
+}
+
+let activeVoice: GeminiLiveVoiceProvider | null = null;
+
+const LIVE_ORDER_TOOLS = new Set(["add_order_item", "remove_order_item", "update_order_item_quantity", "submit_order"]);
+
+function liveOrderChanged(name: string, data: unknown): boolean {
+  if (!LIVE_ORDER_TOOLS.has(name) || !data || typeof data !== "object") return false;
+  return (data as { ok?: unknown }).ok !== false;
+}
+
+export function createGuestServices(): GuestServices {
+  return {
+    ensureAnonymous: () => ensureAnonymousGuest(getFirebaseAuth(), () => signInAnonymously(getFirebaseAuth())),
+    join: async (publicToken: string) => {
+      const callable = httpsCallable<ReturnType<typeof joinPayload>, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
+      const result = await callable(joinPayload(publicToken));
+      return toJoinResult(result.data);
+    },
+    loadMenu: async (sessionId: string) => {
+      const callable = httpsCallable<ReturnType<typeof menuPayload>, GuestMenuResult>(getFirebaseFunctions(), "getGuestBranchMenu");
+      const result = await callable(menuPayload(sessionId));
+      return toMenuResult(result.data);
+    },
+    ask: async (sessionId: string, message: string, language: string) => {
+      const callable = httpsCallable<ReturnType<typeof assistantPayload>, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
+      const result = await callable(assistantPayload(sessionId, message, language));
+      return toAnswer(result.data);
+    },
+    loadOrder: async (sessionId: string) => {
+      const callable = httpsCallable<{ sessionId: string }, GuestOrder>(getFirebaseFunctions(), "getGuestTableOrder");
+      const result = await callable({ sessionId });
+      return toOrder(result.data);
+    },
+    saveDraftCart: async (sessionId: string, lines: GuestCartLine[]) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "saveGuestDraftCart");
+      await callable({ sessionId, lines });
+    },
+    submitOrder: async (sessionId: string, idempotencyKey: string) => {
+      const callable = httpsCallable<{ sessionId: string; idempotencyKey: string }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
+      const result = await callable({ sessionId, idempotencyKey });
+      return result.data;
+    },
+    loadBill: async (sessionId: string) => {
+      const callable = httpsCallable<{ sessionId: string }, GuestTableBill>(getFirebaseFunctions(), "getGuestTableBill");
+      const result = await callable({ sessionId });
+      return result.data;
+    },
+    reserveItems: async (sessionId: string, selections, idempotencyKey: string) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "createItemPaymentAccount");
+      await callable({ sessionId, idempotencyKey, selections });
+    },
+    cancelReservation: async (accountId: string) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount");
+      await callable({ accountId });
+    },
+    requestPayment: async (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "createGuestPaymentRequest");
+      await callable({ sessionId, billAmountMinor, tipAmountMinor, idempotencyKey });
+    },
+    completeCheckout: async (sessionId, payment, idempotencyKey) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "completeGuestCheckout");
+      await callable({ sessionId, idempotencyKey, ...payment });
+    },
+    addOrderLine: async (sessionId: string, input: GuestOrderInput) => {
+      const callable = httpsCallable<GuestOrderInput & { sessionId: string }, GuestOrder>(getFirebaseFunctions(), "addGuestOrderLine");
+      const result = await callable({ sessionId, ...input });
+      const order = toOrder(result.data);
+      if (order.ok === false) {
+        throw Object.assign(new Error(order.error || "The item could not be added."), { code: "functions/failed-precondition" });
+      }
+      return order;
+    },
+    startVoice: async (sessionId: string, language: string, handlers: GuestVoiceHandlers) => {
+      const microphone = typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
+        ? navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+        : Promise.reject(new Error("Microphone is unavailable."));
+      let playback: AudioContext | null = null;
+      try {
+        playback = new AudioContext({ sampleRate: 24000 });
+        void playback.resume();
+      } catch {
+        playback = null;
+      }
+      await activeVoice?.stop().catch(() => undefined);
+      const provider = new GeminiLiveVoiceProvider({
+        preparedAudio: { microphone, playback },
+        getClientSecret: async () => {
+          const callable = httpsCallable<{ sessionId: string; language: string }, RealtimeClientSecret>(getFirebaseFunctions(), "createGuestLiveVoiceSecret");
+          const result = await callable({ sessionId, language });
+          if (result.data.provider !== "GEMINI" || !result.data.clientSecret) {
+            throw new Error("Guest voice requires a Gemini Live session.");
+          }
+          return result.data;
+        },
+        executeTool: async (input) => {
+          const callable = httpsCallable(getFirebaseFunctions(), "executeGuestLiveVoiceTool");
+          const result = await callable({
+            sessionId: input.sessionId,
+            name: input.name,
+            args: input.args,
+            voiceTurnId: input.voiceTurnId ?? null,
+            callId: input.callId ?? null,
+            language,
+          });
+          if (liveOrderChanged(input.name, result.data)) handlers.onOrderChanged?.();
+          return result.data;
+        },
+      });
+      activeVoice = provider;
+      const bridge: VoiceProviderHandlers = {
+        onReady: handlers.onReady,
+        onSpeechStarted: handlers.onSpeechStarted,
+        onSpeakingChanged: handlers.onSpeakingChanged,
+        onAssistantTranscript: handlers.onAssistantTranscript,
+        onDishPreview: (preview) => handlers.onDishPreview?.(preview ? { name: preview.name, imageUrl: preview.imageUrl } : null),
+        onError: handlers.onError,
+        onTranscript: async (event) => {
+          const text = String(event.text ?? "").trim();
+          if (!text) return;
+          handlers.onGuestTranscript?.(text);
+          try {
+            const callable = httpsCallable<ReturnType<typeof assistantPayload>, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
+            const result = await callable(assistantPayload(sessionId, text, language));
+            const answer = toAnswer(result.data);
+            const reply = answer.sessionClosed ? "" : answer.reply.trim();
+            if (!reply) return;
+            await provider.speak(reply, language);
+          } catch (error) {
+            handlers.onError?.(error instanceof Error ? error : new Error("The waiter could not answer."));
+          }
+        },
+      };
+      await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);
+    },
+    stopVoice: async () => {
+      const current = activeVoice;
+      activeVoice = null;
+      await current?.stop();
+    },
+  };
+}

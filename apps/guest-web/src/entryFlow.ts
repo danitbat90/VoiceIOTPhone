@@ -1,0 +1,309 @@
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+
+export type GuestNotice =
+  | "invalid-token"
+  | "revoked-token"
+  | "disabled-token"
+  | "ordering-disabled"
+  | "table-unavailable"
+  | "network"
+  | "auth"
+  | "menu-failed"
+  | "assistant-unavailable"
+  | "session-closed";
+
+export interface GuestJoinResult {
+  session: {
+    id: string;
+    tableLabel: string;
+    restaurantName: string;
+    branchName: string | null;
+    status: string;
+  };
+  menu?: GuestMenuResult;
+}
+
+export interface GuestMenuModifierOption {
+  id: string;
+  name: string;
+  priceDelta: number;
+  available: boolean;
+}
+
+export interface GuestMenuModifierGroup {
+  id: string;
+  name: string;
+  required: boolean;
+  minSelections: number;
+  maxSelections: number;
+  options: GuestMenuModifierOption[];
+}
+
+export interface GuestMenuItem {
+  id: string;
+  categoryId: string;
+  name: string;
+  description: string;
+  price: number | null;
+  currency: string;
+  imageUrl: string;
+  available: boolean;
+  modifierGroups?: GuestMenuModifierGroup[];
+}
+
+export interface GuestOrderLine {
+  lineId: string;
+  menuItemId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  modifiers: Array<{ optionId: string; optionName: string; groupName: string; priceDelta: number }>;
+  participantAuthUid: string;
+}
+
+export interface GuestOrder {
+  orderId: string | null;
+  status: string;
+  currency: string;
+  items: GuestOrderLine[];
+  subtotal: number;
+  unsentCart?: GuestCartLine[];
+  ok?: boolean;
+  error?: string;
+}
+
+export interface GuestOrderInput {
+  menuItemId: string;
+  quantity: number;
+  modifierOptionIds: string[];
+  clientMutationId: string;
+}
+
+export interface GuestCartLine {
+  lineId: string;
+  menuItemId: string;
+  quantity: number;
+  modifierOptionIds: string[];
+  notes: string;
+}
+
+export interface GuestTableBill {
+  currency: string;
+  grossItemsMinor: number;
+  serviceChargeMinor: number;
+  grossTotalMinor: number;
+  paidMinor: number;
+  outstandingMinor: number;
+  sharedPayableMinor?: number;
+  checkout?: { providerId: string; mode: "demo_card" | "none" };
+  orders: Array<{
+    orderId: string;
+    status: string;
+    subtotalMinor: number;
+    lines: Array<{
+      lineId?: string;
+      name: string;
+      quantity: number;
+      availableQuantity?: number;
+      unitPriceMinor?: number;
+      extrasMinor?: number;
+      modifiers: string[];
+    }>;
+  }>;
+  tasks?: Array<{ taskId: string; orderId: string; name: string; quantity: number; status: string; stationName: string }>;
+  accounts?: Array<{
+    accountId: string;
+    status: string;
+    participantAuthUid: string;
+    billAmountMinor: number;
+    fullSelectionPriceMinor: number;
+    lines: Array<{ name: string; quantity: number }>;
+  }>;
+}
+
+export type GuestVoiceVisual = "idle" | "listening" | "thinking" | "speaking" | "unavailable";
+
+export interface GuestVoiceHandlers {
+  onReady?: () => void;
+  onSpeechStarted?: () => void;
+  onSpeakingChanged?: (speaking: boolean) => void;
+  onAssistantTranscript?: (text: string | null) => void;
+  onGuestTranscript?: (text: string) => void;
+  onDishPreview?: (preview: { name: string; imageUrl: string } | null) => void;
+  onOrderChanged?: () => void;
+  onError?: (error: Error) => void;
+}
+
+export interface GuestMenuCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+  parentCategoryId?: string | null;
+}
+
+export interface GuestChatMessage {
+  role: "GUEST" | "ASSISTANT";
+  text: string;
+  liveTurn?: number;
+  menuInformationUnavailable: boolean;
+  orderingUnavailable: boolean;
+  assistantUnavailable: boolean;
+}
+
+export interface GuestMenuResult {
+  restaurantName: string;
+  branchName: string | null;
+  tableLabel: string;
+  currency: string;
+  empty: boolean;
+  categories: GuestMenuCategory[];
+  items: GuestMenuItem[];
+  messages: GuestChatMessage[];
+  order?: GuestOrder | null;
+}
+
+export interface GuestAnswer {
+  reply: string;
+  groundingStatus: string;
+  menuInformationUnavailable: boolean;
+  orderingUnavailable: boolean;
+  assistantUnavailable: boolean;
+  sessionClosed: boolean;
+}
+
+export interface AuthLike {
+  authStateReady?: () => Promise<void>;
+  currentUser: { isAnonymous: boolean } | null;
+}
+
+export function publicTokenFromPath(pathname: string): string | null {
+  const match = pathname.match(/^\/g\/([^/]+)\/?$/);
+  if (!match) return null;
+  let token = match[1];
+  try {
+    token = decodeURIComponent(token);
+  } catch {
+    return null;
+  }
+  return TOKEN_PATTERN.test(token) ? token : null;
+}
+
+export function joinPayload(publicToken: string): { publicToken: string } {
+  return { publicToken };
+}
+
+export function menuPayload(sessionId: string): { sessionId: string } {
+  return { sessionId };
+}
+
+export function assistantPayload(sessionId: string, message: string, language: string): {
+  sessionId: string;
+  message: string;
+  language: string;
+} {
+  return { sessionId, message, language };
+}
+
+export async function ensureAnonymousGuest(auth: AuthLike, signIn: () => Promise<unknown>): Promise<"existing" | "created"> {
+  if (auth.authStateReady) await auth.authStateReady();
+  if (auth.currentUser?.isAnonymous) return "existing";
+  if (auth.currentUser) {
+    const error = new Error("Guest entry requires anonymous authentication.");
+    (error as Error & { code: string }).code = "auth/permission-denied";
+    throw error;
+  }
+  await signIn();
+  return "created";
+}
+
+function errorParts(error: unknown): { code: string; message: string } {
+  if (typeof error === "object" && error !== null) {
+    const code = "code" in error && typeof error.code === "string" ? error.code : "";
+    const message = "message" in error && typeof error.message === "string" ? error.message : "";
+    return { code, message };
+  }
+  return { code: "", message: error instanceof Error ? error.message : "" };
+}
+
+function isNetworkError(code: string, message: string): boolean {
+  const haystack = `${code} ${message}`.toLowerCase();
+  return code.endsWith("unavailable")
+    || haystack.includes("network")
+    || haystack.includes("failed to fetch")
+    || haystack.includes("offline")
+    || haystack.includes("deadline");
+}
+
+export function classifyGuestError(error: unknown, stage: "join" | "menu" | "assistant"): GuestNotice {
+  const { code, message } = errorParts(error);
+  if (isNetworkError(code, message)) return "network";
+  if (message.includes("revoked")) return "revoked-token";
+  if (message.includes("disabled") && message.toLowerCase().includes("token")) return "disabled-token";
+  if (message.includes("not eligible")) return "ordering-disabled";
+  if (message.includes("could not be loaded")) return "menu-failed";
+  if (message.includes("not open")) return "session-closed";
+  if (message.includes("menu assistant is unavailable")) return "assistant-unavailable";
+  if (stage === "join") {
+    if (code.endsWith("unauthenticated") || code.endsWith("permission-denied")) return "auth";
+    if (code.endsWith("not-found") || code.endsWith("invalid-argument")) return "invalid-token";
+    if (code.endsWith("failed-precondition") || code.endsWith("internal")) return "table-unavailable";
+    return "network";
+  }
+  if (stage === "menu") {
+    if (message.includes("not eligible")) return "ordering-disabled";
+    if (code.endsWith("permission-denied") || code.endsWith("failed-precondition") || code.endsWith("not-found")) {
+      return message.includes("not eligible") ? "ordering-disabled" : "table-unavailable";
+    }
+    return "menu-failed";
+  }
+  if (code.endsWith("unauthenticated") || code.endsWith("permission-denied")) return "auth";
+  return "assistant-unavailable";
+}
+
+export function formatMenuPrice(price: number | null, currency: string, locale: string): string | null {
+  if (price === null || !Number.isFinite(price)) return null;
+  const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
+  const intlLocale = locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-US";
+  try {
+    return new Intl.NumberFormat(intlLocale, { style: "currency", currency: code, maximumFractionDigits: 2 }).format(price);
+  } catch {
+    return `${price} ${code}`;
+  }
+}
+
+export function guestShellCompact(viewportWidth: number): boolean {
+  return viewportWidth <= 480;
+}
+
+export interface GuestServices {
+  ensureAnonymous: () => Promise<unknown>;
+  join: (publicToken: string) => Promise<GuestJoinResult>;
+  loadMenu: (sessionId: string) => Promise<GuestMenuResult>;
+  ask: (sessionId: string, message: string, language: string) => Promise<GuestAnswer>;
+  addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
+  loadOrder?: (sessionId: string) => Promise<GuestOrder>;
+  saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;
+  submitOrder?: (sessionId: string, idempotencyKey: string) => Promise<{ orderId: string; grossTotalMinor: number }>;
+  loadBill?: (sessionId: string) => Promise<GuestTableBill>;
+  reserveItems?: (
+    sessionId: string,
+    selections: Array<{ orderId: string; lineId: string; quantity: number }>,
+    idempotencyKey: string,
+  ) => Promise<void>;
+  cancelReservation?: (accountId: string) => Promise<void>;
+  requestPayment?: (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string) => Promise<void>;
+  completeCheckout?: (
+    sessionId: string,
+    payment: {
+      providerId: "demo";
+      last4: string;
+      billAmountMinor: number;
+      selections?: Array<{ orderId: string; lineId: string; quantity: number }>;
+      accountId?: string;
+    },
+    idempotencyKey: string,
+  ) => Promise<void>;
+  startVoice?: (sessionId: string, language: string, handlers: GuestVoiceHandlers) => Promise<void>;
+  stopVoice?: () => Promise<void>;
+}

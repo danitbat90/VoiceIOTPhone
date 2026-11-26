@@ -1,0 +1,1464 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasProfile() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // Device principals authenticate without a users/{uid} profile. Never call get()
+    // on a missing profile doc — the emulator evaluates every allow list branch and
+    // throws "evaluation error" instead of returning false.
+    function profile() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+        : {
+          'active': false,
+          'role': '',
+          'restaurantIds': [],
+          'restaurantId': null,
+          'branchId': null,
+        };
+    }
+
+    function activeUser() {
+      return hasProfile() && profile().active == true;
+    }
+
+    function isAdmin() {
+      return activeUser() && profile().role == 'PLATFORM_ADMIN';
+    }
+
+    function ownsRestaurant(restaurantId) {
+      return restaurantId is string
+        && activeUser()
+        && profile().role == 'RESTAURANT_OWNER'
+        && profile().get('restaurantIds', []) is list
+        && restaurantId in profile().get('restaurantIds', []);
+    }
+
+    function managesBranch(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && activeUser()
+        && profile().role == 'SHIFT_MANAGER'
+        && profile().get('restaurantId', null) == restaurantId
+        && profile().get('branchId', null) == branchId;
+    }
+
+    function canReadRestaurant(restaurantId) {
+      return restaurantId is string
+        && (isAdmin()
+          || ownsRestaurant(restaurantId)
+          || (activeUser()
+            && profile().role == 'SHIFT_MANAGER'
+            && profile().get('restaurantId', null) == restaurantId));
+    }
+
+    function canOperate(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && restaurantId.size() > 0
+        && branchId.size() > 0
+        && (isAdmin() || ownsRestaurant(restaurantId) || managesBranch(restaurantId, branchId));
+    }
+
+    // List queries are often filtered only by restaurantId. Evaluate isAdmin/owner
+    // without requiring resource.branchId so the emulator does not throw
+    // "Property branchId is undefined on object".
+    function canListByRestaurant(data) {
+      return isAdmin()
+        || (data.get('restaurantId', null) is string && ownsRestaurant(data.restaurantId))
+        || (data.get('restaurantId', null) is string
+          && data.get('branchId', null) is string
+          && managesBranch(data.restaurantId, data.branchId));
+    }
+
+    function canGetByRestaurantBranch(data) {
+      return canOperate(data.get('restaurantId', ''), data.get('branchId', ''));
+    }
+
+    function isDevicePrincipal(deviceData) {
+      return signedIn()
+        && deviceData.get('authUid', null) != null
+        && deviceData.get('authUid', null) == request.auth.uid;
+    }
+
+    function isEnabledDevicePrincipal(deviceData) {
+      return isDevicePrincipal(deviceData) && deviceData.get('enabled', true) == true;
+    }
+
+    function isConversationDevice(sessionData) {
+      let deviceId = sessionData.get('deviceId', '');
+      return signedIn()
+        && deviceId is string
+        && deviceId.size() > 0
+        && (
+          exists(/databases/$(database)/documents/devices/$(deviceId))
+            ? isConversationDeviceData(
+                sessionData,
+                get(/databases/$(database)/documents/devices/$(deviceId)).data
+              )
+            : false
+        );
+    }
+
+    function isConversationDeviceData(sessionData, deviceData) {
+      return isEnabledDevicePrincipal(deviceData)
+        && deviceData.get('restaurantId', null) == sessionData.get('restaurantId', null)
+        && deviceData.get('branchId', null) == sessionData.get('branchId', null)
+        && deviceData.get('tableId', null) == sessionData.get('tableId', null);
+    }
+
+    function isConversationOrderDevice(orderData) {
+      return orderData.get('conversationSessionId', null) is string
+        && exists(/databases/$(database)/documents/conversationSessions/$(orderData.conversationSessionId))
+        && isConversationDevice(
+          get(/databases/$(database)/documents/conversationSessions/$(orderData.conversationSessionId)).data
+        );
+    }
+
+    function validAgentStatus(status) {
+      return status in ['IDLE', 'WAITING', 'RESPONDING', 'NEEDS_HUMAN', 'ERROR'];
+    }
+
+    function validConversationControlMode(mode) {
+      return mode in ['AI_ACTIVE', 'HUMAN_ACTIVE', 'PAUSED'];
+    }
+
+    function validRole(role) {
+      return role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'SHIFT_MANAGER'];
+    }
+
+    function validOrderTransition(fromStatus, toStatus) {
+      return (fromStatus == 'DRAFT' && toStatus in ['PENDING_CONFIRMATION', 'CANCELLED'])
+        || (fromStatus == 'PENDING_CONFIRMATION' && toStatus in ['DRAFT', 'CONFIRMED', 'CANCELLED'])
+        || (fromStatus == 'CONFIRMED' && toStatus in ['SUBMITTED', 'CANCELLED'])
+        || (fromStatus == 'SUBMITTED' && toStatus in ['ACCEPTED', 'CANCELLED'])
+        || (fromStatus == 'ACCEPTED' && toStatus in ['PREPARING', 'CANCELLED'])
+        || (fromStatus == 'PREPARING' && toStatus == 'READY')
+        || (fromStatus == 'READY' && toStatus == 'SERVED');
+    }
+
+    function validKitchenStatus(status) {
+      return status in ['OPEN', 'BUSY', 'PAUSED', 'CLOSED'];
+    }
+
+    function validRestaurantData(data) {
+      return data.get('active', true) is bool
+        && data.get('orderingEnabled', true) is bool
+        && data.get('voiceEnabled', false) is bool
+        && data.get('priceLevel', 2) >= 1
+        && data.get('priceLevel', 2) <= 4
+        && data.get('storeTranscripts', true) is bool
+        && data.get('transcriptRetentionDays', 30) is int
+        && data.get('transcriptRetentionDays', 30) >= 1
+        && data.get('transcriptRetentionDays', 30) <= 365
+        && data.get('operatingMode', 'PILOT') in ['SIMULATION', 'PILOT', 'PRODUCTION']
+        && data.get('paymentProviderId', 'demo') in ['none', 'demo']
+        && data.get('defaultLanguage', 'he') is string
+        && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he')) is string
+        && data.get('supportedLanguages', ['he']) is list
+        && data.get('supportedLanguages', ['he']).size() > 0
+        && data.get('defaultLanguage', 'he') in data.get('supportedLanguages', ['he'])
+        && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he'))
+          in data.get('supportedLanguages', ['he']);
+    }
+
+    function authoritativeStaffLanguage(restaurantId) {
+      return exists(/databases/$(database)/documents/restaurantAiConfigs/$(restaurantId))
+        ? get(/databases/$(database)/documents/restaurantAiConfigs/$(restaurantId)).data.staffLanguage
+        : get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.get('defaultLanguage', 'he');
+    }
+
+    match /users/{uid} {
+      // Own profile: signedIn only so bootstrap works even before/without a Firestore users doc.
+      allow get: if signedIn() && request.auth.uid == uid;
+
+      allow get: if activeUser() && isAdmin();
+
+      allow get: if activeUser()
+        && profile().role == 'RESTAURANT_OWNER'
+        && resource != null
+        && resource.data.role == 'SHIFT_MANAGER'
+        && resource.data.get('restaurantId', null) is string
+        && resource.data.restaurantId in profile().get('restaurantIds', []);
+
+      allow list: if isAdmin()
+        || (activeUser()
+          && profile().role == 'RESTAURANT_OWNER'
+          && resource.data.role == 'SHIFT_MANAGER'
+          && resource.data.get('restaurantId', null) is string
+          && resource.data.restaurantId in profile().get('restaurantIds', []));
+
+      allow create: if (isAdmin()
+          && validRole(request.resource.data.role))
+        || (activeUser()
+          && profile().role == 'RESTAURANT_OWNER'
+          && request.resource.data.role == 'SHIFT_MANAGER'
+          && request.resource.data.restaurantId in profile().restaurantIds
+          && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
+            == request.resource.data.restaurantId);
+
+      allow update: if isAdmin()
+        || (ownsRestaurant(resource.data.restaurantId)
+          && resource.data.role == 'SHIFT_MANAGER'
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.restaurantId == resource.data.restaurantId
+          && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
+            == resource.data.restaurantId);
+
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+
+    match /restaurants/{restaurantId} {
+      // Split get/list: list rules must not use path restaurantId with `in` (emulator Null value error).
+      allow get: if canReadRestaurant(restaurantId);
+      allow list: if isAdmin()
+        || (activeUser()
+          && profile().role == 'RESTAURANT_OWNER'
+          && resource.data.get('ownerIds', []) is list
+          && request.auth.uid in resource.data.get('ownerIds', []));
+      allow create: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.ownerIds is list
+        && validRestaurantData(request.resource.data);
+      allow update: if validRestaurantData(request.resource.data)
+        && (isAdmin()
+          || (ownsRestaurant(restaurantId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['name', 'timezone', 'contactEmail', 'phone', 'active', 'conceptDescription',
+                'cuisineTypes', 'serviceStyle', 'priceLevel', 'targetAudience', 'atmosphereTags',
+                'website', 'logoUrl', 'primaryColor', 'defaultLanguage', 'voiceStartLanguage',
+                'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
+                'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'updatedAt'])));
+      allow delete: if isAdmin();
+    }
+
+    match /branches/{branchId} {
+      allow read: if resource.data.get('restaurantId', null) is string
+        && (isAdmin()
+          || ownsRestaurant(resource.data.restaurantId)
+          || managesBranch(resource.data.restaurantId, branchId));
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && request.resource.data.get('estimatedWaitMinutes', 0) >= 0
+        && validKitchenStatus(request.resource.data.get('kitchenStatus', 'OPEN'));
+      allow update: if ((isAdmin() || ownsRestaurant(resource.data.restaurantId))
+          && request.resource.data.restaurantId == resource.data.restaurantId
+          && request.resource.data.get('estimatedWaitMinutes', 0) >= 0
+          && validKitchenStatus(request.resource.data.get('kitchenStatus', 'OPEN')))
+        || (managesBranch(resource.data.restaurantId, branchId)
+          && request.resource.data.restaurantId == resource.data.restaurantId
+          && request.resource.data.get('estimatedWaitMinutes', 0) >= 0
+          && validKitchenStatus(request.resource.data.get('kitchenStatus', 'OPEN'))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'orderingEnabled', 'kitchenStatus', 'estimatedWaitMinutes', 'weeklyHours', 'updatedAt'
+          ]));
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /tables/{tableId} {
+      allow get: if canGetByRestaurantBranch(resource.data);
+      allow list: if canListByRestaurant(resource.data);
+      // publicToken, publicTokenState, and activeTableSessionId are server-owned.
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
+          == request.resource.data.restaurantId
+        && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId']);
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.get('publicToken', null) == resource.data.get('publicToken', null)
+        && request.resource.data.get('publicTokenState', null) == resource.data.get('publicTokenState', null)
+        && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null);
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /devices/{deviceId} {
+      // Guard staff checks with hasProfile(): device Auth UIDs have no users/{uid}
+      // doc. The emulator evaluates every OR branch and throws "evaluation error"
+      // if staff helpers touch a missing profile without exists().
+      allow get: if isDevicePrincipal(resource.data)
+        || (hasProfile() && canGetByRestaurantBranch(resource.data));
+      allow list: if isDevicePrincipal(resource.data)
+        || (hasProfile() && canListByRestaurant(resource.data));
+
+      // Managed devices are no longer created from the console.
+      allow create: if false;
+
+      // A paired device may only refresh its heartbeat. Staff cannot edit the record.
+      allow update: if isEnabledDevicePrincipal(resource.data)
+        && request.resource.data.status == 'ONLINE'
+        && request.resource.data.lastSeenAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'lastSeenAt']);
+
+      allow delete: if false;
+
+      match /enrollments/{uid} {
+        // Never get(parent).data unconditionally — list rules evaluate even when the
+        // parent device is missing and throw "Null value error" / evaluation error.
+        function parentDeviceExists() {
+          return exists(/databases/$(database)/documents/devices/$(deviceId));
+        }
+
+        function parentDevice() {
+          return parentDeviceExists()
+            ? get(/databases/$(database)/documents/devices/$(deviceId)).data
+            : {
+              'restaurantId': '',
+              'branchId': '',
+              'enabled': false,
+              'authUid': null,
+            };
+        }
+
+        function canManageParent() {
+          return parentDeviceExists()
+            && (isAdmin() || ownsRestaurant(parentDevice().get('restaurantId', '')));
+        }
+
+        allow get: if signedIn() && (
+          request.auth.uid == uid
+          || (hasProfile()
+            && parentDeviceExists()
+            && canOperate(
+              parentDevice().get('restaurantId', ''),
+              parentDevice().get('branchId', ''),
+            ))
+        );
+
+        // List must not get()/exists(parent). Emulator list evaluation throws
+        // "Null value" / evaluation error on parent lookups when the device is
+        // missing or the collection is empty mid-subscribe. Staff may list; UI only
+        // opens paths for devices/{id} it already read under tenant rules.
+        allow list: if hasProfile()
+          && activeUser()
+          && (profile().role == 'PLATFORM_ADMIN'
+            || profile().role == 'RESTAURANT_OWNER'
+            || profile().role == 'SHIFT_MANAGER');
+
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && parentDeviceExists()
+          && request.resource.data.keys().hasOnly([
+            'uid', 'status', 'requestedAt', 'approvedAt', 'approvedBy'
+          ])
+          && request.resource.data.uid == uid
+          && request.resource.data.status == 'PENDING'
+          && request.resource.data.approvedAt == null
+          && request.resource.data.approvedBy == null
+          && parentDevice().get('enabled', true) == true
+          && parentDevice().get('authUid', null) == null;
+
+        allow update: if canManageParent()
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.uid == uid
+          && resource.data.status == 'PENDING'
+          && request.resource.data.status in ['APPROVED', 'REJECTED']
+          && request.resource.data.approvedBy == request.auth.uid
+          && request.resource.data.approvedAt is timestamp
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'approvedAt', 'approvedBy'])
+          && (request.resource.data.status != 'APPROVED'
+            || getAfter(/databases/$(database)/documents/devices/$(deviceId)).data.authUid == uid);
+
+        allow delete: if canManageParent()
+          || (signedIn()
+            && request.auth.uid == uid
+            && parentDeviceExists()
+            && parentDevice().get('authUid', null) != uid);
+      }
+    }
+
+    match /menus/{menuId} {
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if isAdmin() || ownsRestaurant(request.resource.data.restaurantId);
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId;
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /menuCategories/{categoryId} {
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && get(/databases/$(database)/documents/menus/$(request.resource.data.menuId)).data.restaurantId
+          == request.resource.data.restaurantId;
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.menuId == resource.data.menuId;
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /menuItems/{itemId} {
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && request.resource.data.price >= 0
+        && request.resource.data.get('servesPeople', 1) >= 1
+        && request.resource.data.get('ingredientDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
+        && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
+        && request.resource.data.preparationTimeMin >= 0
+        && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
+        && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.restaurantId
+          == request.resource.data.restaurantId
+        && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.menuId
+          == request.resource.data.menuId;
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.menuId == resource.data.menuId
+        && request.resource.data.categoryId == resource.data.categoryId
+        && request.resource.data.get('ingredientDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
+        && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
+        && request.resource.data.get('price', 0) >= 0
+        && request.resource.data.get('servesPeople', 1) >= 1
+        && request.resource.data.get('preparationTimeMin', 0) >= 0
+        && request.resource.data.get('preparationTimeMax', request.resource.data.get('preparationTimeMin', 0))
+          >= request.resource.data.get('preparationTimeMin', 0);
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /modifierGroups/{groupId} {
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && request.resource.data.required is bool
+        && request.resource.data.options is list
+        && request.resource.data.options.size() > 0
+        && request.resource.data.minSelections >= 0
+        && request.resource.data.maxSelections >= request.resource.data.minSelections
+        && request.resource.data.maxSelections <= request.resource.data.options.size()
+        && (!request.resource.data.required || request.resource.data.minSelections >= 1)
+        && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
+          == request.resource.data.restaurantId;
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.menuItemId == resource.data.menuItemId
+        && request.resource.data.get('required', false) is bool
+        && request.resource.data.get('options', []) is list
+        && request.resource.data.get('options', []).size() > 0
+        && request.resource.data.get('minSelections', 0) >= 0
+        && request.resource.data.get('maxSelections', request.resource.data.get('minSelections', 0))
+          >= request.resource.data.get('minSelections', 0)
+        && request.resource.data.get('maxSelections', 0) <= request.resource.data.get('options', []).size()
+        && (!request.resource.data.get('required', false) || request.resource.data.get('minSelections', 0) >= 1);
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /menuItemBranchSettings/{settingId} {
+      allow get: if canGetByRestaurantBranch(resource.data);
+      allow list: if canListByRestaurant(resource.data);
+      allow create: if canOperate(request.resource.data.restaurantId, request.resource.data.branchId)
+        && request.resource.data.available is bool
+        && request.resource.data.preparationTimeMin >= 0
+        && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
+        && request.resource.data.additionalDelayMinutes >= 0
+        && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
+          == request.resource.data.restaurantId
+        && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
+          == request.resource.data.restaurantId;
+      allow update: if canOperate(resource.data.restaurantId, resource.data.branchId)
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.menuItemId == resource.data.menuItemId
+        && request.resource.data.available is bool
+        && request.resource.data.preparationTimeMin >= 0
+        && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
+        && request.resource.data.additionalDelayMinutes >= 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'available', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+
+    match /restaurantKnowledge/{entryId} {
+      function validKnowledge(data) {
+        return data.restaurantId is string
+          && data.kind in ['FAQ', 'POLICY', 'DISH_STORY', 'SERVICE_GUIDE', 'GENERAL']
+          && data.language is string
+          && data.language.size() > 0
+          && data.language.size() <= 20
+          && data.title is string
+          && data.title.size() > 0
+          && data.title.size() <= 200
+          && data.content is string
+          && data.content.size() > 0
+          && data.content.size() <= 12000
+          && data.tags is list
+          && data.tags.size() <= 30
+          && data.active is bool
+          && data.trustClass == 'ADVISORY'
+          && data.sourceLabel is string
+          && data.sourceLabel.size() > 0
+          && data.sourceLabel.size() <= 200
+          && (data.get('branchId', null) == null
+            || (data.branchId is string
+              && exists(/databases/$(database)/documents/branches/$(data.branchId))
+              && get(/databases/$(database)/documents/branches/$(data.branchId)).data.restaurantId == data.restaurantId));
+      }
+
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && request.resource.data.keys().hasOnly([
+          'restaurantId', 'branchId', 'kind', 'language', 'title', 'content', 'tags', 'active',
+          'trustClass', 'sourceLabel', 'createdAt', 'updatedAt'
+        ])
+        && validKnowledge(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.trustClass == 'ADVISORY'
+        && validKnowledge(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'branchId', 'kind', 'language', 'title', 'content', 'tags', 'active', 'sourceLabel', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
+    }
+
+    match /restaurantAiConfigs/{restaurantId} {
+      function validAiConfig(data) {
+        return data.restaurantId == restaurantId
+          && data.provider in ['OPENAI', 'GEMINI', 'ANTHROPIC', 'CUSTOM']
+          && data.enabled is bool
+          && data.model is string
+          && data.model.size() > 0
+          && data.model.size() <= 100
+          && data.temperature is number
+          && data.temperature >= 0
+          && data.temperature <= 0.3
+          && data.voiceProvider in ['OPENAI', 'ELEVENLABS', 'DEEPGRAM', 'GEMINI', 'CUSTOM']
+          && data.realtimeModel is string && data.realtimeModel.size() > 0 && data.realtimeModel.size() <= 100
+          && data.realtimeVoice is string && data.realtimeVoice.size() > 0 && data.realtimeVoice.size() <= 100
+          && data.transcriptionProvider in ['OPENAI', 'DEEPGRAM', 'GEMINI', 'CUSTOM']
+          && data.transcriptionModel is string && data.transcriptionModel.size() > 0 && data.transcriptionModel.size() <= 100
+          && data.ttsProvider in ['OPENAI', 'ELEVENLABS', 'DEEPGRAM', 'GEMINI', 'CUSTOM']
+          && data.translationProvider in ['OPENAI', 'GEMINI', 'CUSTOM', 'NONE']
+          && data.translationModel is string && data.translationModel.size() > 0 && data.translationModel.size() <= 100
+          && data.staffLanguage is string && data.staffLanguage.size() >= 2 && data.staffLanguage.size() <= 20
+          && data.autoDetectLanguage is bool
+          && data.autoTranslateForStaff is bool
+          && data.knowledgeMode in ['FIRESTORE', 'OPENAI_VECTOR', 'HYBRID']
+          && data.maxToolRounds is int
+          && data.maxToolRounds >= 1
+          && data.maxToolRounds <= 8;
+      }
+
+      allow read: if canReadRestaurant(restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(restaurantId))
+        && request.resource.data.keys().hasOnly([
+          'restaurantId', 'provider', 'enabled', 'model', 'temperature',
+          'voiceProvider', 'realtimeModel', 'realtimeVoice', 'transcriptionProvider', 'transcriptionModel',
+          'ttsProvider', 'translationProvider', 'translationModel', 'staffLanguage', 'autoDetectLanguage', 'autoTranslateForStaff',
+          'knowledgeMode', 'maxToolRounds', 'updatedAt'
+        ])
+        && validAiConfig(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if (isAdmin() || ownsRestaurant(restaurantId))
+        && validAiConfig(request.resource.data)
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.get('vectorStoreId', null) == resource.data.get('vectorStoreId', null)
+        && request.resource.data.get('vectorFileId', null) == resource.data.get('vectorFileId', null)
+        && request.resource.data.get('vectorFileIds', {}) == resource.data.get('vectorFileIds', {})
+        && request.resource.data.get('knowledgeSyncStatus', null) == resource.data.get('knowledgeSyncStatus', null)
+        && request.resource.data.get('knowledgeSyncedAt', null) == resource.data.get('knowledgeSyncedAt', null)
+        && request.resource.data.get('knowledgeSyncError', null) == resource.data.get('knowledgeSyncError', null)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'provider', 'enabled', 'model', 'temperature',
+          'voiceProvider', 'realtimeModel', 'realtimeVoice', 'transcriptionProvider', 'transcriptionModel',
+          'ttsProvider', 'translationProvider', 'translationModel', 'staffLanguage', 'autoDetectLanguage', 'autoTranslateForStaff',
+          'knowledgeMode', 'maxToolRounds', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+
+    match /knowledgeSyncRequests/{requestId} {
+      allow read: if canReadRestaurant(resource.data.restaurantId);
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && request.resource.data.keys().hasOnly(['restaurantId', 'actorId', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.restaurantId is string
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.status == 'REQUESTED'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /conversationSessions/{sessionId} {
+      // Never call get() on a missing session doc. List rules evaluate every allow
+      // branch and Firestore does not guarantee && short-circuiting.
+      function session() {
+        return exists(/databases/$(database)/documents/conversationSessions/$(sessionId))
+          ? get(/databases/$(database)/documents/conversationSessions/$(sessionId)).data
+          : {
+            'restaurantId': null,
+            'branchId': null,
+            'tableId': null,
+            'deviceId': null,
+            'status': '',
+          };
+      }
+
+      function sessionExists() {
+        return exists(/databases/$(database)/documents/conversationSessions/$(sessionId));
+      }
+
+      function canStaffAccessSession() {
+        return hasProfile() && sessionExists() && canListByRestaurant(session());
+      }
+
+      function staffCanListSessionMessages() {
+        return hasProfile()
+          && activeUser()
+          && (profile().role == 'PLATFORM_ADMIN' || canStaffAccessSession());
+      }
+
+      function staffCanGetSessionMessage() {
+        return hasProfile()
+          && activeUser()
+          && (profile().role == 'PLATFORM_ADMIN' || canStaffAccessSession());
+      }
+
+      function canListSessionMessages() {
+        // List authorization must not get(session). The emulator evaluates list
+        // expressions even when the parent session is missing, and exists?get:fallback
+        // still throws ("evaluation error … for 'list'"). Ownership fields are
+        // denormalized onto each message; clients must query with a matching filter
+        // (deviceAuthUid for devices, restaurantId[/branchId] for staff).
+        return signedIn() && (
+          resource.data.get('deviceAuthUid', null) == request.auth.uid
+          || (hasProfile() && activeUser() && profile().role == 'PLATFORM_ADMIN')
+          || (hasProfile() && activeUser() && ownsRestaurant(resource.data.get('restaurantId', '')))
+          || (hasProfile() && activeUser() && managesBranch(
+            resource.data.get('restaurantId', ''),
+            resource.data.get('branchId', '')
+          ))
+        );
+      }
+
+      function publicMessageResource() {
+        return resource.data.get('visibility', 'PUBLIC') == 'PUBLIC';
+      }
+
+      function validControlState(data) {
+        return validConversationControlMode(data.get('controlMode', 'AI_ACTIVE'))
+          && data.get('controlRevision', 0) is int
+          && data.get('controlRevision', 0) >= 0
+          && (data.get('humanOwnerId', null) == null || data.get('humanOwnerId', null) is string)
+          && (data.get('takenOverAt', null) == null || data.get('takenOverAt', null) is timestamp)
+          && (data.get('resumedAt', null) == null || data.get('resumedAt', null) is timestamp)
+          && (data.get('lastControlActorId', null) == null || data.get('lastControlActorId', null) is string)
+          && (data.get('activeAgentRunId', null) == null || data.get('activeAgentRunId', null) is string);
+      }
+
+      function immutableSessionIdentity() {
+        return request.resource.data.restaurantId == resource.data.restaurantId
+          && request.resource.data.branchId == resource.data.branchId
+          && request.resource.data.tableId == resource.data.tableId
+          && request.resource.data.get('deviceId', null) == resource.data.get('deviceId', null)
+          && request.resource.data.get('deviceAuthUid', null) == resource.data.get('deviceAuthUid', null)
+          && request.resource.data.channel == resource.data.channel
+          && request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null)
+          && request.resource.data.language == resource.data.language
+          && request.resource.data.languageMode == resource.data.get('languageMode', 'AUTO')
+          && request.resource.data.currentGuestLanguage == resource.data.get('currentGuestLanguage', resource.data.language)
+          && request.resource.data.get('lastDetectedLanguage', null) == resource.data.get('lastDetectedLanguage', null)
+          && request.resource.data.staffLanguage == resource.data.get('staffLanguage', resource.data.language);
+      }
+
+      function validSummary(data) {
+        return data is map
+          && data.keys().hasOnly([
+            'guestCount', 'preferences', 'allergies', 'dietaryRequirements', 'budgetPerGuest',
+            'specialRequests', 'summaryText', 'requiresHumanReview'
+          ])
+          && (data.guestCount == null || (data.guestCount is int && data.guestCount >= 1 && data.guestCount <= 50))
+          && data.preferences is list && data.preferences.size() <= 30
+          && data.allergies is list && data.allergies.size() <= 30
+          && data.dietaryRequirements is list && data.dietaryRequirements.size() <= 30
+          && (data.budgetPerGuest == null || (data.budgetPerGuest is number && data.budgetPerGuest >= 0))
+          && data.specialRequests is list && data.specialRequests.size() <= 30
+          && data.summaryText is string && data.summaryText.size() <= 2000
+          && data.requiresHumanReview is bool;
+      }
+
+      function linkedOrderOk(orderId) {
+        return orderId == null
+          || (orderId is string
+            && exists(/databases/$(database)/documents/orderDrafts/$(orderId))
+            && get(/databases/$(database)/documents/orderDrafts/$(orderId)).data.restaurantId == resource.data.restaurantId
+            && get(/databases/$(database)/documents/orderDrafts/$(orderId)).data.branchId == resource.data.branchId
+            && get(/databases/$(database)/documents/orderDrafts/$(orderId)).data.tableId == resource.data.tableId
+            && get(/databases/$(database)/documents/orderDrafts/$(orderId)).data.get('conversationSessionId', null) == sessionId);
+      }
+
+      function managerTakeoverOk() {
+        return resource.data.status == 'ACTIVE'
+          && request.resource.data.status == 'ACTIVE'
+          && request.resource.data.controlMode == 'HUMAN_ACTIVE'
+          && request.resource.data.controlRevision == resource.data.get('controlRevision', 0) + 1
+          && request.resource.data.humanOwnerId == request.auth.uid
+          && request.resource.data.takenOverAt == request.time
+          && request.resource.data.lastControlActorId == request.auth.uid
+          && request.resource.data.activeAgentRunId == null
+          && request.resource.data.agentStatus == 'NEEDS_HUMAN'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'controlMode', 'controlRevision', 'humanOwnerId', 'takenOverAt',
+            'lastControlActorId', 'activeAgentRunId', 'agentStatus', 'updatedAt'
+          ]);
+      }
+
+      function managerPauseOk() {
+        return resource.data.status == 'ACTIVE'
+          && request.resource.data.status == 'ACTIVE'
+          && request.resource.data.controlMode == 'PAUSED'
+          && request.resource.data.controlRevision == resource.data.get('controlRevision', 0) + 1
+          && request.resource.data.humanOwnerId == null
+          && request.resource.data.lastControlActorId == request.auth.uid
+          && request.resource.data.activeAgentRunId == null
+          && request.resource.data.agentStatus == 'NEEDS_HUMAN'
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'controlMode', 'controlRevision', 'humanOwnerId', 'lastControlActorId',
+            'activeAgentRunId', 'agentStatus', 'updatedAt'
+          ]);
+      }
+
+      function managerSummaryOk() {
+        return resource.data.status in ['ACTIVE', 'SUMMARIZED']
+          && request.resource.data.status == 'SUMMARIZED'
+          && validSummary(request.resource.data.summary)
+          && linkedOrderOk(request.resource.data.get('orderDraftId', null))
+          && request.resource.data.get('agentStatus', 'IDLE') in ['IDLE', 'NEEDS_HUMAN']
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'transcript', 'summary', 'status', 'orderDraftId', 'agentStatus', 'updatedAt'
+          ]);
+      }
+
+      function managerCloseOk() {
+        return resource.data.status in ['ACTIVE', 'SUMMARIZED']
+          && request.resource.data.status == 'CLOSED'
+          && request.resource.data.activeAgentRunId == null
+          && request.resource.data.closedAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'activeAgentRunId', 'closedAt', 'updatedAt'
+          ]);
+      }
+
+      function managerSessionUpdateOk() {
+        return hasProfile()
+          ? (canOperate(resource.data.restaurantId, resource.data.branchId)
+            && immutableSessionIdentity()
+            && validAgentStatus(request.resource.data.get('agentStatus', 'IDLE'))
+            && validControlState(request.resource.data)
+            && (request.resource.data.get('lastMessageId', null) != resource.data.get('lastMessageId', null)
+              ? staffSessionBumpOk(request.resource.data.get('lastMessageId', ''))
+              : request.resource.data.status == 'CLOSED'
+                ? managerCloseOk()
+                : request.resource.data.status == 'SUMMARIZED' && resource.data.status != 'SUMMARIZED'
+                  ? managerSummaryOk()
+                  : request.resource.data.controlMode == 'PAUSED'
+                    ? managerPauseOk()
+                  : request.resource.data.controlMode == 'HUMAN_ACTIVE'
+                    ? managerTakeoverOk()
+                    : noteSessionBumpOk()))
+          : false;
+      }
+
+      function validSessionCreate(data) {
+        return data.keys().hasOnly([
+            'restaurantId', 'branchId', 'tableId', 'deviceId', 'deviceAuthUid', 'channel', 'status', 'language',
+            'languageMode', 'currentGuestLanguage', 'lastDetectedLanguage', 'staffLanguage',
+            'transcript', 'summary', 'conversationFocus', 'orderDraftId', 'agentStatus', 'controlMode', 'controlRevision',
+            'humanOwnerId', 'takenOverAt', 'resumedAt', 'lastControlActorId', 'activeAgentRunId',
+            'lastMessageAt', 'lastMessagePreview', 'lastMessageRole', 'lastMessageId', 'lastGuestMessageId',
+            'messageCount', 'closedAt', 'createdAt', 'updatedAt'
+          ])
+          && data.status == 'ACTIVE'
+          && data.channel in ['TEXT', 'VOICE']
+          // Allow restaurant-supported guest languages (incl. fr when configured).
+          && data.language is string
+          && data.language in get(/databases/$(database)/documents/restaurants/$(data.restaurantId))
+            .data.get('supportedLanguages', ['he', 'en', 'ru'])
+          && data.languageMode == 'AUTO'
+          && data.currentGuestLanguage == data.language
+          && data.lastDetectedLanguage == null
+          // Devices cannot always read restaurantAiConfigs; allow guest language
+          // as staffLanguage on device-owned creates. Staff/manager creates still
+          // should match the authoritative restaurant staff language.
+          && (data.staffLanguage == authoritativeStaffLanguage(data.restaurantId)
+            || (data.deviceId is string
+              && data.deviceId.size() > 0
+              && data.staffLanguage == data.language))
+          && data.transcript == ''
+          && data.summary is map
+          && data.summary.keys().hasOnly([
+            'guestCount', 'preferences', 'allergies', 'dietaryRequirements', 'budgetPerGuest',
+            'specialRequests', 'summaryText', 'requiresHumanReview'
+          ])
+          && data.summary.guestCount == null
+          && data.summary.preferences is list && data.summary.preferences.size() == 0
+          && data.summary.allergies is list && data.summary.allergies.size() == 0
+          && data.summary.dietaryRequirements is list && data.summary.dietaryRequirements.size() == 0
+          && data.summary.budgetPerGuest == null
+          && data.summary.specialRequests is list && data.summary.specialRequests.size() == 0
+          && data.summary.summaryText == ''
+          && data.summary.requiresHumanReview == false
+          && data.get('conversationFocus', null) == null
+          && data.orderDraftId == null
+          && data.agentStatus == 'IDLE'
+          && data.controlMode == 'AI_ACTIVE'
+          && data.controlRevision == 0
+          && data.humanOwnerId == null
+          && data.takenOverAt == null
+          && data.resumedAt == null
+          && data.lastControlActorId == null
+          && data.activeAgentRunId == null
+          && data.lastMessageAt == null
+          && data.lastMessagePreview == ''
+          && data.lastMessageRole == null
+          && data.get('lastMessageId', null) == null
+          && data.get('lastGuestMessageId', null) == null
+          && data.messageCount == 0
+          && data.closedAt == null
+          && data.createdAt == request.time
+          && data.updatedAt == request.time
+          && get(/databases/$(database)/documents/branches/$(data.branchId)).data.restaurantId
+            == data.restaurantId
+          && get(/databases/$(database)/documents/tables/$(data.tableId)).data.restaurantId
+            == data.restaurantId
+          && get(/databases/$(database)/documents/tables/$(data.tableId)).data.branchId
+            == data.branchId
+          && get(/databases/$(database)/documents/tables/$(data.tableId)).data.get('active', true) == true
+          && (data.get('deviceId', null) == null
+            ? data.get('deviceAuthUid', null) == null
+            : (data.deviceAuthUid is string
+              && data.deviceAuthUid.size() > 0
+              && data.deviceAuthUid == get(/databases/$(database)/documents/devices/$(data.deviceId)).data.get('authUid', null)
+              && get(/databases/$(database)/documents/devices/$(data.deviceId)).data.restaurantId
+                == data.restaurantId
+              && get(/databases/$(database)/documents/devices/$(data.deviceId)).data.branchId
+                == data.branchId
+              && get(/databases/$(database)/documents/devices/$(data.deviceId)).data.tableId
+                == data.tableId));
+      }
+
+      function sessionAfter() {
+        return getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)).data;
+      }
+
+      function guestSessionBumpOk(messageId) {
+        let after = sessionAfter();
+        return after.lastMessageId == messageId
+          && after.lastGuestMessageId == messageId
+          && after.lastMessageRole == 'GUEST'
+          && after.messageCount == session().get('messageCount', 0) + 1
+          && after.lastMessageAt == request.time
+          && after.updatedAt == request.time;
+      }
+
+      function staffSessionBumpOk(messageId) {
+        let after = sessionAfter();
+        let message = getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(messageId)).data;
+        return messageId is string
+          && messageId != session().get('lastMessageId', null)
+          && existsAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(messageId))
+          && message.role == 'STAFF'
+          && message.source == 'MANAGER'
+          && message.actorId == request.auth.uid
+          && message.createdAt == request.time
+          && after.lastMessageId == messageId
+          && after.lastMessageRole == 'STAFF'
+          && after.messageCount == session().get('messageCount', 0) + 1
+          && after.lastMessageAt == request.time
+          && after.updatedAt == request.time
+          && after.controlRevision == session().get('controlRevision', 0) + 1
+          && after.lastControlActorId == request.auth.uid
+          && (
+            (after.controlMode == 'HUMAN_ACTIVE'
+              && after.humanOwnerId == request.auth.uid
+              && after.activeAgentRunId == null
+              && after.agentStatus == 'NEEDS_HUMAN'
+              && after.takenOverAt == request.time)
+            || (after.controlMode == 'AI_ACTIVE'
+              && after.humanOwnerId == null
+              && after.activeAgentRunId == null
+              && after.agentStatus == 'IDLE'
+              && after.resumedAt == request.time)
+          )
+          && after.get('lastGuestMessageId', null) == session().get('lastGuestMessageId', null)
+          && after.diff(session()).affectedKeys().hasOnly([
+            'controlMode', 'controlRevision', 'humanOwnerId', 'takenOverAt', 'resumedAt',
+            'lastControlActorId', 'activeAgentRunId', 'agentStatus', 'lastMessageAt',
+            'lastMessagePreview', 'lastMessageRole', 'lastMessageId', 'messageCount', 'updatedAt'
+          ]);
+      }
+
+      function noteSessionBumpOk() {
+        let after = sessionAfter();
+        return after.controlRevision == session().get('controlRevision', 0) + 1
+          && after.lastControlActorId == request.auth.uid
+          && after.updatedAt == request.time
+          && (
+            (after.controlMode == 'HUMAN_ACTIVE'
+              && after.humanOwnerId == request.auth.uid
+              && after.activeAgentRunId == null
+              && after.agentStatus == 'NEEDS_HUMAN'
+              && after.takenOverAt == request.time)
+            || (after.controlMode == 'AI_ACTIVE'
+              && after.humanOwnerId == null
+              && after.activeAgentRunId is string
+              && after.agentStatus == 'WAITING'
+              && after.resumedAt == request.time
+              && existsAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/agentCommands/$(after.activeAgentRunId))
+              && getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/agentCommands/$(after.activeAgentRunId)).data.actorId == request.auth.uid)
+          )
+          && after.diff(session()).affectedKeys().hasOnly([
+            'controlMode', 'controlRevision', 'humanOwnerId', 'takenOverAt', 'resumedAt',
+            'lastControlActorId', 'activeAgentRunId', 'agentStatus', 'updatedAt'
+          ]);
+      }
+
+      function resumeCommandSessionOk(commandId, anchorMessageId) {
+        let after = sessionAfter();
+        return after.controlMode == 'AI_ACTIVE'
+          && after.controlRevision == session().get('controlRevision', 0) + 1
+          && after.humanOwnerId == null
+          && after.lastControlActorId == request.auth.uid
+          && after.activeAgentRunId == commandId
+          && after.agentStatus == 'WAITING'
+          && after.resumedAt == request.time
+          && (after.lastMessageId == anchorMessageId
+            || after.get('lastGuestMessageId', null) == anchorMessageId)
+          && after.diff(session()).affectedKeys().hasOnly([
+            'controlMode', 'controlRevision', 'humanOwnerId', 'resumedAt',
+            'lastControlActorId', 'activeAgentRunId', 'agentStatus', 'updatedAt'
+          ]);
+      }
+
+      function guestMessageAfterOk(messageId, deviceId) {
+        let message = getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(messageId)).data;
+        return existsAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(messageId))
+          && message.role == 'GUEST'
+          && message.source == 'DEVICE'
+          && message.get('visibility', 'PUBLIC') == 'PUBLIC'
+          && message.actorId == deviceId
+          && message.clientMessageId == messageId
+          && message.createdAt == request.time;
+      }
+
+      allow get: if canGetByRestaurantBranch(resource.data)
+        || isConversationDevice(resource.data);
+      allow list: if canListByRestaurant(resource.data)
+        || isConversationDevice(resource.data);
+
+      allow create: if validSessionCreate(request.resource.data)
+        && (canOperate(request.resource.data.restaurantId, request.resource.data.branchId)
+          || isConversationDevice(request.resource.data));
+
+      allow update: if hasProfile()
+        ? managerSessionUpdateOk()
+        : (isConversationDevice(resource.data)
+          && request.resource.data.restaurantId == resource.data.restaurantId
+          && request.resource.data.branchId == resource.data.branchId
+          && request.resource.data.tableId == resource.data.tableId
+          && request.resource.data.deviceId == resource.data.deviceId
+          && request.resource.data.get('deviceAuthUid', null) == resource.data.get('deviceAuthUid', null)
+          && request.resource.data.channel == resource.data.channel
+          && request.resource.data.language == resource.data.language
+          && request.resource.data.languageMode == resource.data.get('languageMode', 'AUTO')
+          && request.resource.data.currentGuestLanguage == resource.data.get('currentGuestLanguage', resource.data.language)
+          && request.resource.data.get('lastDetectedLanguage', null) == resource.data.get('lastDetectedLanguage', null)
+          && request.resource.data.staffLanguage == resource.data.get('staffLanguage', resource.data.language)
+          && request.resource.data.transcript == resource.data.transcript
+          && request.resource.data.summary == resource.data.summary
+          && request.resource.data.orderDraftId == resource.data.orderDraftId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.get('controlMode', 'AI_ACTIVE') == resource.data.get('controlMode', 'AI_ACTIVE')
+          && request.resource.data.get('controlRevision', 0) == resource.data.get('controlRevision', 0)
+          && request.resource.data.get('humanOwnerId', null) == resource.data.get('humanOwnerId', null)
+          && request.resource.data.get('takenOverAt', null) == resource.data.get('takenOverAt', null)
+          && request.resource.data.get('resumedAt', null) == resource.data.get('resumedAt', null)
+          && request.resource.data.get('lastControlActorId', null) == resource.data.get('lastControlActorId', null)
+          && (
+            (resource.data.status == 'ACTIVE'
+              && request.resource.data.status == 'ACTIVE'
+              && request.resource.data.get('activeAgentRunId', null) == resource.data.get('activeAgentRunId', null)
+              && ((resource.data.get('controlMode', 'AI_ACTIVE') == 'AI_ACTIVE' && request.resource.data.agentStatus == 'WAITING')
+                || (resource.data.get('controlMode', 'AI_ACTIVE') in ['HUMAN_ACTIVE', 'PAUSED'] && request.resource.data.agentStatus == 'NEEDS_HUMAN'))
+              && request.resource.data.lastMessageRole == 'GUEST'
+              && request.resource.data.lastMessageId is string
+              && request.resource.data.lastGuestMessageId == request.resource.data.lastMessageId
+              && request.resource.data.lastMessageId != resource.data.get('lastMessageId', null)
+              && guestMessageAfterOk(request.resource.data.lastMessageId, resource.data.deviceId)
+              && request.resource.data.lastMessageAt == request.time
+              && request.resource.data.updatedAt == request.time
+              && request.resource.data.messageCount == resource.data.get('messageCount', 0) + 1
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'agentStatus', 'lastMessageAt', 'lastMessagePreview', 'lastMessageRole', 'lastMessageId',
+                'lastGuestMessageId', 'messageCount', 'updatedAt'
+              ]))
+            || (resource.data.status in ['ACTIVE', 'SUMMARIZED']
+              && request.resource.data.status == 'CLOSED'
+              && request.resource.data.get('activeAgentRunId', null) == null
+              && request.resource.data.closedAt == request.time
+              && request.resource.data.updatedAt == request.time
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'activeAgentRunId', 'closedAt', 'updatedAt'
+              ]))
+          ));
+
+      allow delete: if false;
+
+      function deviceCanGetPublicMessage() {
+        return signedIn()
+          && !hasProfile()
+          && publicMessageResource()
+          && (
+            resource.data.get('deviceAuthUid', null) == request.auth.uid
+            || (
+              sessionExists()
+              && session().get('deviceAuthUid', null) == request.auth.uid
+            )
+          );
+      }
+
+      match /messages/{messageId} {
+        // One get expression. Two allow get lines are both evaluated and can throw.
+        allow get: if exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          ? staffCanGetSessionMessage()
+          : deviceCanGetPublicMessage();
+
+        // Single allow list. Do not read resource.* and do not split device/staff
+        // into separate allow list lines — both are evaluated and throw.
+        allow list: if canListSessionMessages();
+
+        allow create: if request.resource.data.keys().hasOnly([
+            'sessionId', 'restaurantId', 'branchId', 'deviceAuthUid', 'role', 'source', 'visibility', 'channel', 'content',
+            'originalText', 'originalLanguage', 'detectedLanguage', 'responseLanguage',
+            'staffTranslation', 'guestTranslation', 'translationStatus', 'translationError', 'voice',
+            'clientMessageId', 'actorId', 'createdAt'
+          ])
+          && request.resource.data.sessionId == sessionId
+          && request.resource.data.restaurantId == session().restaurantId
+          && request.resource.data.branchId == session().branchId
+          && request.resource.data.deviceAuthUid == session().get('deviceAuthUid', null)
+          && request.resource.data.clientMessageId == messageId
+          && request.resource.data.visibility == 'PUBLIC'
+          && request.resource.data.channel in ['TEXT', 'VOICE']
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0
+          && request.resource.data.content.size() <= 4000
+          && request.resource.data.originalText == request.resource.data.content
+          && (request.resource.data.originalLanguage == null
+            || (request.resource.data.originalLanguage is string && request.resource.data.originalLanguage.size() <= 20))
+          && request.resource.data.detectedLanguage == null
+          && (request.resource.data.responseLanguage == null
+            || (request.resource.data.responseLanguage is string && request.resource.data.responseLanguage.size() <= 20))
+          && request.resource.data.staffTranslation == null
+          && request.resource.data.guestTranslation == null
+          && request.resource.data.translationStatus == 'PENDING'
+          && request.resource.data.translationError == null
+          && (request.resource.data.channel != 'VOICE'
+            || (request.resource.data.voice is map
+              && request.resource.data.voice.transcriptFinal == true
+              && request.resource.data.voice.voiceTurnId is string
+              && request.resource.data.voice.voiceTurnId.size() > 0
+              && request.resource.data.voice.voiceTurnId.size() <= 256))
+          && (request.resource.data.voice == null
+            || (request.resource.data.voice is map
+              && request.resource.data.voice.keys().hasOnly(['provider', 'providerItemId', 'voiceTurnId', 'transcriptFinal'])
+              && request.resource.data.voice.provider in ['OPENAI', 'ELEVENLABS', 'DEEPGRAM', 'GEMINI', 'CUSTOM']
+              && (request.resource.data.voice.providerItemId == null || request.resource.data.voice.providerItemId is string)
+              && (request.resource.data.voice.voiceTurnId == null || request.resource.data.voice.voiceTurnId is string)
+              && request.resource.data.voice.transcriptFinal is bool))
+          && request.resource.data.createdAt == request.time
+          && session().status == 'ACTIVE'
+          && (hasProfile()
+            ? (canOperate(session().restaurantId, session().branchId)
+              && request.resource.data.role == 'STAFF'
+              && request.resource.data.source == 'MANAGER'
+              && request.resource.data.actorId == request.auth.uid
+              && staffSessionBumpOk(messageId))
+            : (isConversationDevice(session())
+              && request.resource.data.role == 'GUEST'
+              && request.resource.data.source == 'DEVICE'
+              && request.resource.data.actorId == session().deviceId
+              && request.resource.data.deviceAuthUid == request.auth.uid
+              && guestSessionBumpOk(messageId)));
+
+        allow update, delete: if false;
+      }
+
+      match /internalNotes/{noteId} {
+        allow read: if canOperate(session().restaurantId, session().branchId);
+        allow create: if canOperate(session().restaurantId, session().branchId)
+          && session().status == 'ACTIVE'
+          && request.resource.data.keys().hasOnly(['sessionId', 'content', 'actorId', 'createdAt'])
+          && request.resource.data.sessionId == sessionId
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0
+          && request.resource.data.content.size() <= 2000
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && noteSessionBumpOk();
+        allow update, delete: if false;
+      }
+
+      match /agentCommands/{commandId} {
+        allow read: if canOperate(session().restaurantId, session().branchId);
+        allow create: if canOperate(session().restaurantId, session().branchId)
+          && session().status == 'ACTIVE'
+          && request.resource.data.keys().hasOnly([
+            'sessionId', 'type', 'actorId', 'reason', 'anchorMessageId', 'controlRevision',
+            'status', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.sessionId == sessionId
+          && request.resource.data.type == 'RESUME_AI'
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.reason is string
+          && request.resource.data.reason.size() > 0
+          && request.resource.data.reason.size() <= 120
+          && request.resource.data.anchorMessageId is string
+          && existsAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(request.resource.data.anchorMessageId))
+          && getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(request.resource.data.anchorMessageId)).data.get('visibility', 'PUBLIC') == 'PUBLIC'
+          && getAfter(/databases/$(database)/documents/conversationSessions/$(sessionId)/messages/$(request.resource.data.anchorMessageId)).data.role in ['GUEST', 'STAFF', 'ASSISTANT']
+          && request.resource.data.controlRevision is int
+          && request.resource.data.controlRevision == session().get('controlRevision', 0) + 1
+          && request.resource.data.status == 'REQUESTED'
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && resumeCommandSessionOk(commandId, request.resource.data.anchorMessageId);
+        allow update, delete: if false;
+      }
+
+      match /agentRuns/{runId} {
+        allow read: if canOperate(session().restaurantId, session().branchId);
+        allow write: if false;
+      }
+    }
+
+    match /orderDrafts/{orderId} {
+      allow get: if canGetByRestaurantBranch(resource.data)
+        || isConversationOrderDevice(resource.data);
+      allow list: if canListByRestaurant(resource.data)
+        || isConversationOrderDevice(resource.data);
+      // Canonical line snapshots and totals are server-owned. Staff clients use
+      // mutateCanonicalOrderDraft; Admin SDK writes bypass these client rules.
+      allow create: if false;
+      allow update: if canOperate(resource.data.restaurantId, resource.data.branchId)
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.tableId == resource.data.tableId
+        && request.resource.data.get('currency', null) == resource.data.get('currency', null)
+        && request.resource.data.get('conversationSessionId', null) == resource.data.get('conversationSessionId', null)
+        && request.resource.data.get('externalMappings', null) == resource.data.get('externalMappings', null)
+        && (
+          (request.resource.data.items == resource.data.items
+            && request.resource.data.subtotal == resource.data.subtotal
+            && request.resource.data.get('guestNotes', '') == resource.data.get('guestNotes', '')
+            && validOrderTransition(resource.data.status, request.resource.data.status)
+            && request.resource.data.lastTransitionId is string
+            && request.resource.data.lastTransitionId != resource.data.get('lastTransitionId', '')
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.statusUpdatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/orderDrafts/$(orderId)/history/$(request.resource.data.lastTransitionId))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'guestConfirmed', 'confirmedAt', 'statusUpdatedAt', 'lastTransitionId', 'updatedAt'
+            ])
+            && (request.resource.data.status != 'CONFIRMED'
+              || (request.resource.data.guestConfirmed == true && request.resource.data.confirmedAt is timestamp))
+            && (!(request.resource.data.status in ['DRAFT', 'PENDING_CONFIRMATION'])
+              || (request.resource.data.guestConfirmed == false && request.resource.data.confirmedAt == null)))
+        );
+      allow delete: if false;
+
+      match /history/{historyId} {
+        function orderBefore() {
+          return get(/databases/$(database)/documents/orderDrafts/$(orderId)).data;
+        }
+
+        function orderAfter() {
+          return getAfter(/databases/$(database)/documents/orderDrafts/$(orderId)).data;
+        }
+
+        allow read: if canOperate(orderBefore().restaurantId, orderBefore().branchId);
+        allow create: if canOperate(orderAfter().restaurantId, orderAfter().branchId)
+          && request.resource.data.keys().hasOnly([
+            'restaurantId', 'branchId', 'fromStatus', 'toStatus', 'actorType', 'actorId', 'createdAt'
+          ])
+          && request.resource.data.createdAt == request.time
+          && historyId == orderAfter().lastTransitionId
+          && request.resource.data.restaurantId == orderAfter().restaurantId
+          && request.resource.data.branchId == orderAfter().branchId
+          && request.resource.data.actorType == 'STAFF'
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.toStatus == orderAfter().status
+          && ((exists(/databases/$(database)/documents/orderDrafts/$(orderId))
+              && request.resource.data.fromStatus == orderBefore().status)
+            || (!exists(/databases/$(database)/documents/orderDrafts/$(orderId))
+              && request.resource.data.fromStatus == null
+              && request.resource.data.toStatus == 'DRAFT'));
+        allow update, delete: if false;
+      }
+    }
+
+    match /agentMenuCatalogVersions/{versionId} {
+      allow read, write: if false;
+    }
+
+    match /agentMenuBranchVersions/{versionId} {
+      allow read, write: if false;
+    }
+
+    match /meta/{documentId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Physical QR pairing claims — Admin SDK / callables only (never client SDK).
+    match /devicePairingClaims/{code} {
+      allow read, write: if false;
+    }
+
+    // One-time browser handoff tickets — Admin SDK / callables only.
+    match /deviceBrowserHandoffs/{ticketHash} {
+      allow read, write: if false;
+    }
+
+    function isSessionParticipant(sessionId) {
+      return signedIn()
+        && sessionId is string
+        && sessionId.size() > 0
+        && exists(/databases/$(database)/documents/tableSessions/$(sessionId)/participants/$(request.auth.uid));
+    }
+
+    function tableSessionData(sessionId) {
+      return get(/databases/$(database)/documents/tableSessions/$(sessionId)).data;
+    }
+
+    function sessionExists(sessionId) {
+      return sessionId is string
+        && sessionId.size() > 0
+        && exists(/databases/$(database)/documents/tableSessions/$(sessionId));
+    }
+
+    // A money document is readable only when its session exists and names the same restaurant and branch.
+    function moneyTenantMatchesSession() {
+      return resource.data.restaurantId is string
+        && resource.data.branchId is string
+        && resource.data.tableSessionId is string
+        && sessionExists(resource.data.tableSessionId)
+        && tableSessionData(resource.data.tableSessionId).get('restaurantId', null) == resource.data.restaurantId
+        && tableSessionData(resource.data.tableSessionId).get('branchId', null) == resource.data.branchId;
+    }
+
+    function canReadSessionMoney() {
+      return moneyTenantMatchesSession()
+        && (canReadBranchMoney(resource.data.restaurantId, resource.data.branchId)
+          || isSessionParticipant(resource.data.tableSessionId));
+    }
+
+    function draftLineOk(line) {
+      return line is map
+        && line.keys().hasAll(['lineId', 'menuItemId', 'quantity', 'modifierOptionIds', 'notes'])
+        && line.keys().hasOnly(['lineId', 'menuItemId', 'quantity', 'modifierOptionIds', 'notes'])
+        && line.lineId is string
+        && line.menuItemId is string
+        && line.quantity is int
+        && line.quantity > 0
+        && line.modifierOptionIds is list
+        && line.notes is string;
+    }
+
+    // Draft lines carry ids, quantities, and notes. Prices inside a line are not a bill.
+    function draftLinesOk(lines) {
+      return lines is list
+        && lines.size() <= 20
+        && (lines.size() < 1 || draftLineOk(lines[0]))
+        && (lines.size() < 2 || draftLineOk(lines[1]))
+        && (lines.size() < 3 || draftLineOk(lines[2]))
+        && (lines.size() < 4 || draftLineOk(lines[3]))
+        && (lines.size() < 5 || draftLineOk(lines[4]))
+        && (lines.size() < 6 || draftLineOk(lines[5]))
+        && (lines.size() < 7 || draftLineOk(lines[6]))
+        && (lines.size() < 8 || draftLineOk(lines[7]))
+        && (lines.size() < 9 || draftLineOk(lines[8]))
+        && (lines.size() < 10 || draftLineOk(lines[9]))
+        && (lines.size() < 11 || draftLineOk(lines[10]))
+        && (lines.size() < 12 || draftLineOk(lines[11]))
+        && (lines.size() < 13 || draftLineOk(lines[12]))
+        && (lines.size() < 14 || draftLineOk(lines[13]))
+        && (lines.size() < 15 || draftLineOk(lines[14]))
+        && (lines.size() < 16 || draftLineOk(lines[15]))
+        && (lines.size() < 17 || draftLineOk(lines[16]))
+        && (lines.size() < 18 || draftLineOk(lines[17]))
+        && (lines.size() < 19 || draftLineOk(lines[18]))
+        && (lines.size() < 20 || draftLineOk(lines[19]));
+    }
+
+    function draftCartShape(data) {
+      return data.keys().hasAll(['restaurantId', 'branchId', 'tableSessionId', 'tableId', 'authUid', 'lines'])
+        && data.keys().hasOnly(['restaurantId', 'branchId', 'tableSessionId', 'tableId', 'authUid', 'lines', 'updatedAt'])
+        && data.restaurantId is string
+        && data.branchId is string
+        && data.tableSessionId is string
+        && data.tableId is string
+        && data.authUid is string
+        && draftLinesOk(data.lines);
+    }
+
+    function draftCartMatchesSession(sessionId) {
+      return sessionExists(sessionId)
+        && request.resource.data.restaurantId == tableSessionData(sessionId).get('restaurantId', null)
+        && request.resource.data.branchId == tableSessionData(sessionId).get('branchId', null)
+        && request.resource.data.tableId == tableSessionData(sessionId).get('tableId', null);
+    }
+
+    function isDeterministicCartId(cartId, sessionId, authUid) {
+      return cartId == sessionId + '_' + authUid;
+    }
+
+    function isWaiter(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && activeUser()
+        && profile().role == 'WAITER'
+        && profile().get('restaurantId', null) == restaurantId
+        && profile().get('branchId', null) == branchId;
+    }
+
+    function isKitchenEmployee(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && activeUser()
+        && profile().role == 'KITCHEN_EMPLOYEE'
+        && profile().get('restaurantId', null) == restaurantId
+        && profile().get('branchId', null) == branchId;
+    }
+
+    function canReadBranchMoney(restaurantId, branchId) {
+      return isAdmin()
+        || ownsRestaurant(restaurantId)
+        || managesBranch(restaurantId, branchId)
+        || isWaiter(restaurantId, branchId);
+    }
+
+    function canReadBranchKitchen(restaurantId, branchId) {
+      return canReadBranchMoney(restaurantId, branchId)
+        || isKitchenEmployee(restaurantId, branchId);
+    }
+
+    function canReadBranchAudit(restaurantId, branchId) {
+      return isAdmin()
+        || ownsRestaurant(restaurantId)
+        || managesBranch(restaurantId, branchId);
+    }
+
+    match /tableSessions/{sessionId} {
+      allow get: if canReadBranchMoney(resource.data.restaurantId, resource.data.branchId)
+        || isSessionParticipant(sessionId);
+      // Open phone visits only. The query must constrain status and the caller's tenant.
+      allow list: if resource.data.status == 'OPEN' && canListByRestaurant(resource.data);
+      allow create, update, delete: if false;
+
+      match /participants/{participantId} {
+        allow get: if request.auth.uid == participantId
+          || canReadBranchMoney(resource.data.restaurantId, resource.data.branchId);
+        allow update: if request.auth.uid == participantId
+          && isSessionParticipant(sessionId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName'])
+          && (request.resource.data.displayName == null
+            || (request.resource.data.displayName is string
+              && request.resource.data.displayName.size() > 0
+              && request.resource.data.displayName.size() <= 40));
+        allow list, create, delete: if false;
+      }
+
+      match /idempotency/{key} {
+        allow read, write: if false;
+      }
+
+      // Guest menu-assistant history is written by the admin SDK only.
+      // Staff may read the phone conversation for their restaurant or branch.
+      match /guestMenuThreads/{threadId} {
+        allow get, list: if canListByRestaurant(resource.data);
+        allow create, update, delete: if false;
+      }
+    }
+
+    match /draftCarts/{cartId} {
+      allow get: if signedIn()
+        && resource.data.authUid == request.auth.uid
+        && isSessionParticipant(resource.data.tableSessionId);
+      allow create: if signedIn()
+        && draftCartShape(request.resource.data)
+        && request.resource.data.authUid == request.auth.uid
+        && isSessionParticipant(request.resource.data.tableSessionId)
+        && draftCartMatchesSession(request.resource.data.tableSessionId)
+        && isDeterministicCartId(cartId, request.resource.data.tableSessionId, request.auth.uid);
+      allow update: if signedIn()
+        && resource.data.authUid == request.auth.uid
+        && draftCartShape(request.resource.data)
+        && request.resource.data.authUid == resource.data.authUid
+        && request.resource.data.restaurantId == resource.data.restaurantId
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.tableSessionId == resource.data.tableSessionId
+        && request.resource.data.tableId == resource.data.tableId
+        && isDeterministicCartId(cartId, resource.data.tableSessionId, resource.data.authUid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lines', 'updatedAt']);
+      allow list, delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if canReadSessionMoney();
+      allow list, create, update, delete: if false;
+    }
+
+    match /itemPaymentAccounts/{accountId} {
+      allow get: if canReadSessionMoney();
+      allow list, create, update, delete: if false;
+    }
+
+    match /paymentIntents/{intentId} {
+      allow get: if canReadSessionMoney();
+      allow list, create, update, delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if canReadSessionMoney();
+      allow list, create, update, delete: if false;
+    }
+
+    match /preparationStations/{stationId} {
+      allow get: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /preparationTasks/{taskId} {
+      allow get: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId)
+        || isSessionParticipant(resource.data.tableSessionId);
+      allow list: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId);
+      allow create, update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if canReadBranchAudit(resource.data.restaurantId, resource.data.branchId);
+      allow list, create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

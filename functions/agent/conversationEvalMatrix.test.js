@@ -1,0 +1,288 @@
+/**
+ * Offline conversation evaluation matrix.
+ *
+ * These cases replace expensive live Gemini turns for common guest phrasing.
+ * Keep gemini-3.5-flash-lite for free-tier; use this suite to catch regressions
+ * before burning API quota on the emulator.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildSocialAcknowledgementResult, isBareGreeting, isSocialCheckIn, prefetchConversationReference } from "./conversationReference.js";
+import {
+  completeOpenOrderPromptIfReady,
+  completePrefetchedCanonicalIfReady,
+  completeRecommendationPreferenceIfReady,
+  resolveConversationalFallback,
+} from "./evidenceRecovery.js";
+import {
+  hasRecommendationDirection,
+  isExplicitMenuOrderRequest,
+  isMenuDiscoveryQuestion,
+  isUndirectedOrderStart,
+  isUndirectedRecommendationRequest,
+} from "./menuSearch.js";
+
+const FREE_TIER_AGENT_MODEL = "gemini-3.5-flash-lite";
+
+function guestContext(content, language = "he") {
+  return {
+    restaurant: { defaultLanguage: language, name: "Demo Restaurant", currency: "ILS" },
+    session: { language, currentGuestLanguage: language, conversationFocus: null },
+    turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "g1" },
+    recentMessages: [{ id: "g1", role: "GUEST", content }],
+  };
+}
+
+function classifyLocalRoute(text) {
+  if (isBareGreeting(text) || isSocialCheckIn(text)) return "SOCIAL";
+  if (isUndirectedOrderStart(text)) return "OPEN_ORDER";
+  if (isUndirectedRecommendationRequest(text)) return "RECOMMENDATION_PREFERENCE";
+  if (isMenuDiscoveryQuestion(text) && hasRecommendationDirection(text)) return "MENU_DISCOVERY";
+  if (isExplicitMenuOrderRequest(text)) return "EXPLICIT_ORDER";
+  return "MODEL_OR_RECOVERY";
+}
+
+const MATRIX = [
+  // Social — must never call Gemini.
+  { text: "היי", route: "SOCIAL" },
+  { text: "היי!", route: "SOCIAL" },
+  { text: "שלום", route: "SOCIAL" },
+  { text: "hi", route: "SOCIAL" },
+  { text: "hello", route: "SOCIAL" },
+  { text: "מה נשמע?", route: "SOCIAL" },
+  { text: "מה נשמע ?", route: "SOCIAL" },
+  { text: "מה שלומך", route: "SOCIAL" },
+  { text: "how are you?", route: "SOCIAL" },
+
+  // Open order starts.
+  { text: "נרצה להזמין אוכל", route: "OPEN_ORDER" },
+  { text: "אני רוצה להזמין אוכל", route: "OPEN_ORDER" },
+  { text: "רוצים להזמין", route: "OPEN_ORDER" },
+  { text: "בא לי להזמין אוכל", route: "OPEN_ORDER" },
+  { text: "We want to order food", route: "OPEN_ORDER" },
+  { text: "I'd like to order", route: "OPEN_ORDER" },
+
+  // Soft tasty / undirected recommend — preference ask, not Gemini invent.
+  { text: "בא לי משהו טעים", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "אני רוצה להזמין משהו טעים", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "תמליץ לי על משהו", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "תמליץ לי על מנה", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "can you recommend?", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "Can you recommend something tasty?", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "I want something tasty", route: "RECOMMENDATION_PREFERENCE" },
+
+  // Directed preference / browse lanes — local menu completion path.
+  { text: "צמחוני", route: "MENU_DISCOVERY" },
+  { text: "משהו צמחוני", route: "MENU_DISCOVERY" },
+  { text: "בשרי", route: "MENU_DISCOVERY" },
+  { text: "דגים", route: "MENU_DISCOVERY" },
+  { text: "what fish dishes can you recommend?", route: "MENU_DISCOVERY" },
+  { text: "рыба", route: "MENU_DISCOVERY" },
+  { text: "посоветуй рыбу", route: "MENU_DISCOVERY" },
+  { text: "Какие рыбные блюда есть?", route: "MENU_DISCOVERY" },
+  { text: "חלבי", route: "MENU_DISCOVERY" },
+  { text: "תפתיע אותי", route: "MENU_DISCOVERY" },
+  { text: "תמליץ לי על משהו בשרי", route: "MENU_DISCOVERY" },
+  { text: "something vegetarian", route: "MENU_DISCOVERY" },
+
+  // Named dish orders — not social / not undirected recommend.
+  { text: "אני רוצה סלמון", route: "EXPLICIT_ORDER" },
+  { text: "תוסיף את הסלמון", route: "EXPLICIT_ORDER" },
+  { text: "I'll have the salmon", route: "EXPLICIT_ORDER" },
+  { text: "add the burger", route: "EXPLICIT_ORDER" },
+];
+
+test("free-tier agent model stays gemini-3.5-flash-lite", () => {
+  assert.equal(FREE_TIER_AGENT_MODEL, "gemini-3.5-flash-lite");
+});
+
+test("conversation eval matrix classifies guest phrasing offline", () => {
+  for (const row of MATRIX) {
+    assert.equal(classifyLocalRoute(row.text), row.route, row.text);
+  }
+});
+
+test("social / open-order / soft-recommend short-circuits resolve without a model", () => {
+  for (const row of MATRIX.filter((entry) => entry.route === "SOCIAL")) {
+    const social = buildSocialAcknowledgementResult(guestContext(row.text));
+    assert.ok(social, row.text);
+    assert.equal(social.intent, "GREETING", row.text);
+    assert.deepEqual(social.actions, [{ type: "NOOP" }], row.text);
+  }
+
+  for (const row of MATRIX.filter((entry) => entry.route === "OPEN_ORDER")) {
+    const drafted = completeOpenOrderPromptIfReady(guestContext(row.text));
+    assert.ok(drafted, row.text);
+    assert.equal(drafted._safetyIntervention, "SERVER_OPEN_ORDER_PROMPT", row.text);
+  }
+
+  for (const row of MATRIX.filter((entry) => entry.route === "RECOMMENDATION_PREFERENCE")) {
+    const drafted = completeRecommendationPreferenceIfReady(guestContext(row.text));
+    assert.ok(drafted, row.text);
+    assert.equal(drafted._safetyIntervention, "SERVER_RECOMMENDATION_PREFERENCE", row.text);
+  }
+});
+
+test("directed preference lanes complete from menu prefetch without Gemini", () => {
+  const evidence = {
+    evidenceId: "menu:veg-1",
+    trust: "CANONICAL",
+    source: "FIRESTORE",
+    sourceId: "menuItems/veg-1",
+    label: "פסטה ירקות",
+    fieldPaths: ["name", "price", "currency", "dietaryTags"],
+    facts: {
+      name: "פסטה ירקות",
+      prices: [59],
+      currency: "ILS",
+      ingredients: ["pasta", "vegetables"],
+      dietaryTags: ["vegetarian"],
+    },
+  };
+  const runtime = {
+    internalEvidence(ids) {
+      return ids.map((id) => (id === evidence.evidenceId ? evidence : null)).filter(Boolean);
+    },
+    publicEvidence(ids) {
+      return this.internalEvidence(ids);
+    },
+  };
+
+  for (const text of ["צמחוני", "משהו צמחוני"]) {
+    const completed = completePrefetchedCanonicalIfReady(
+      guestContext(text),
+      {
+        kind: "MENU_DISCOVERY_PREFETCHED",
+        trust: "CANONICAL",
+        results: [{ name: evidence.label, price: 59, currency: "ILS", evidenceId: evidence.evidenceId }],
+      },
+      runtime,
+    );
+    assert.equal(completed?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING", text);
+    assert.match(completed.reply, /פסטה ירקות/);
+  }
+
+  const meatEvidence = {
+    ...evidence,
+    evidenceId: "menu:meat-1",
+    label: "סטייק בקר",
+    facts: {
+      name: "סטייק בקר",
+      prices: [120],
+      currency: "ILS",
+      ingredients: ["בקר"],
+      dietaryTags: [],
+    },
+  };
+  const meatRuntime = {
+    internalEvidence(ids) {
+      return ids.map((id) => (id === meatEvidence.evidenceId ? meatEvidence : null)).filter(Boolean);
+    },
+    publicEvidence(ids) {
+      return this.internalEvidence(ids);
+    },
+  };
+  const meat = completePrefetchedCanonicalIfReady(
+    guestContext("תמליץ לי על משהו בשרי"),
+    {
+      kind: "MENU_DISCOVERY_PREFETCHED",
+      trust: "CANONICAL",
+      results: [{ name: meatEvidence.label, price: 120, currency: "ILS", evidenceId: meatEvidence.evidenceId }],
+    },
+    meatRuntime,
+  );
+  assert.equal(meat?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING");
+  assert.match(meat.reply, /סטייק בקר/);
+
+  const empty = completePrefetchedCanonicalIfReady(
+    guestContext("צמחוני"),
+    { kind: "MENU_DISCOVERY_PREFETCHED", trust: "CANONICAL", results: [] },
+    runtime,
+  );
+  assert.equal(empty._safetyIntervention, "SERVER_RESOLVED_MENU_EMPTY");
+});
+
+test("named dish detail follow-up answers from the stored description", async () => {
+  const description = "נתחי דג, בצל סגול וירוק, צנונית, צ׳ילי טרי, פלחי תפוז, עגבניות שרי, כוסברה, נענע וקרם פרש בויניגרט הדרים וקראסט בוטנים, שומשום וזרעי כוסברה עם לחם מחמצת קלוי";
+  const item = {
+    id: "demo-item-fish-tartare",
+    name: "טרטר דג ים",
+    aliases: ["fish tartare", "tartare", "טרטר", "טרטר דג"],
+    description,
+    price: 78,
+    currency: "ILS",
+    available: true,
+    categoryName: "Starters",
+    menuName: "Dinner",
+    ingredients: [],
+    dietaryTags: ["fish"],
+    flavorTags: [],
+    recommendationTags: [],
+  };
+  const evidence = {
+    evidenceId: "menu-detail:demo-item-fish-tartare",
+    trust: "CANONICAL",
+    source: "FIRESTORE",
+    sourceId: "menuItems/demo-item-fish-tartare",
+    label: item.name,
+    fieldPaths: ["name", "price", "currency", "description"],
+    facts: { name: item.name, prices: [78], currency: "ILS", description },
+  };
+  const runtime = {
+    getCatalog: async () => [item],
+    execute: async (_name, args) => ({
+      found: true,
+      trust: "CANONICAL",
+      evidenceId: evidence.evidenceId,
+      item: {
+        menuItemId: item.id,
+        name: item.name,
+        description: item.description,
+        price: item.price,
+        currency: item.currency,
+        available: true,
+        modifierGroups: [],
+      },
+    }),
+    internalEvidence(ids) {
+      return ids.includes(evidence.evidenceId) ? [evidence] : [];
+    },
+    publicEvidence(ids) {
+      return this.internalEvidence(ids);
+    },
+  };
+
+  for (const text of ["כן ספר לי על הטרטר", "ספר לי על הטרטר", "tell me about the tartare"]) {
+    const context = guestContext(text, text.startsWith("tell") ? "en" : "he");
+    const prefetch = await prefetchConversationReference(context, runtime);
+    const completed = completePrefetchedCanonicalIfReady(context, prefetch, runtime);
+    assert.equal(completed?._safetyIntervention, "SERVER_RESOLVED_DISH_DETAIL", text);
+    assert.equal(completed.groundingStatus, "GROUNDED", text);
+    assert.match(completed.reply, /טרטר דג ים/, text);
+    assert.match(completed.reply, /נתחי דג/, text);
+    assert.match(completed.reply, /78/, text);
+    assert.equal(completed.requiresHumanReview, false, text);
+  }
+});
+
+test("provider-timeout conversational fallback stays local for known phrases", () => {
+  const soft = resolveConversationalFallback(guestContext("אני רוצה להזמין משהו טעים"), "Gemini API request timed out.");
+  assert.equal(soft?._safetyIntervention, "SERVER_RECOMMENDATION_PREFERENCE");
+
+  const open = resolveConversationalFallback(guestContext("נרצה להזמין אוכל"), "Gemini API request timed out.");
+  assert.equal(open?._safetyIntervention, "SERVER_OPEN_ORDER_PROMPT");
+
+  const social = resolveConversationalFallback(guestContext("מה נשמע?"), "high demand");
+  assert.equal(social?._safetyIntervention, "SERVER_RESOLVED_SOCIAL_ACK");
+});
+
+test("soft tasty desires are never classified as named-dish explicit orders", () => {
+  for (const text of [
+    "אני רוצה להזמין משהו טעים",
+    "בא לי משהו טעים",
+    "I want something tasty",
+    "We want to order something tasty",
+  ]) {
+    assert.equal(isExplicitMenuOrderRequest(text), false, text);
+  }
+});

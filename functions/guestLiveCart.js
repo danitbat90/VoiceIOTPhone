@@ -1,0 +1,230 @@
+import { randomBytes } from "node:crypto";
+import { FieldValue } from "firebase-admin/firestore";
+import {
+  parseLiveVoiceAddOrderArgs,
+  parseLiveVoiceRemoveOrderArgs,
+  parseLiveVoiceSubmitOrderArgs,
+  parseLiveVoiceUpdateQuantityArgs,
+} from "./agent/liveVoiceOrder.js";
+import { TableSessionError } from "./tableSession.js";
+
+function fail(code, message) {
+  throw new TableSessionError(code, message);
+}
+
+function cartRefFor(db, scope) {
+  return db.collection("draftCarts").doc(`${scope.sessionId}_${scope.authUid}`);
+}
+
+function cartSignature(line) {
+  const modifiers = Array.isArray(line?.modifierOptionIds)
+    ? line.modifierOptionIds.map((id) => String(id ?? "").trim()).filter(Boolean).sort()
+    : [];
+  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}`;
+}
+
+export function mergeGuestCartLine(lines, incoming) {
+  const next = Array.isArray(lines) ? lines.map((line) => ({ ...line })) : [];
+  const signature = cartSignature(incoming);
+  const existing = next.find((line) => cartSignature(line) === signature);
+  if (!existing) {
+    next.push(incoming);
+    return next;
+  }
+  const quantity = Number(existing.quantity) + Number(incoming.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    fail("failed-precondition", "quantity must be an integer from 1 to 20.");
+  }
+  existing.quantity = quantity;
+  return next;
+}
+
+function storedLines(snap) {
+  return snap.exists && Array.isArray(snap.data()?.lines) ? snap.data().lines : [];
+}
+
+async function writeGuestCart(db, scope, mutate) {
+  const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
+  const participantRef = sessionRef.collection("participants").doc(scope.authUid);
+  const cartRef = cartRefFor(db, scope);
+  return db.runTransaction(async (tx) => {
+    const [sessionSnap, participantSnap, cartSnap] = await Promise.all([
+      tx.get(sessionRef),
+      tx.get(participantRef),
+      tx.get(cartRef),
+    ]);
+    if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") {
+      fail("failed-precondition", "This table session is not open.");
+    }
+    if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+    const session = sessionSnap.data();
+    const lines = await mutate(tx, storedLines(cartSnap));
+    tx.set(cartRef, {
+      restaurantId: session.restaurantId,
+      branchId: session.branchId,
+      tableSessionId: scope.sessionId,
+      tableId: session.tableId,
+      authUid: scope.authUid,
+      lines,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return lines;
+  });
+}
+
+async function describeLines(db, lines) {
+  const itemIds = [...new Set(lines.map((line) => String(line.menuItemId ?? "")).filter(Boolean))];
+  const snaps = await Promise.all(itemIds.map((id) => db.collection("menuItems").doc(id).get()));
+  const items = new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
+  const described = lines.map((line) => {
+    const item = items.get(String(line.menuItemId ?? ""));
+    const unitPrice = Number(item?.price ?? 0) || 0;
+    const quantity = Number(line.quantity ?? 0);
+    return {
+      lineId: String(line.lineId ?? ""),
+      menuItemId: String(line.menuItemId ?? ""),
+      name: String(item?.name ?? line.menuItemId ?? ""),
+      quantity,
+      modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
+      unitPrice,
+      lineTotal: unitPrice * quantity,
+    };
+  });
+  return {
+    sentToKitchen: false,
+    itemCount: described.reduce((sum, line) => sum + line.quantity, 0),
+    subtotal: described.reduce((sum, line) => sum + line.lineTotal, 0),
+    lines: described,
+  };
+}
+
+function cartInstruction(kind) {
+  if (kind === "empty") {
+    return "The unsent cart is empty. Nothing has been sent to the kitchen. Ask what the guest would like.";
+  }
+  if (kind === "added" || kind === "changed") {
+    return "The change is only in the unsent cart. It has NOT been sent to the kitchen. Tell the guest what changed, mention that they can still change the order, and ask if they want anything else. When they say they are finished, call get_order_draft, read every line back, and wait for an explicit yes before submit_order.";
+  }
+  return "Read every unsent line and its quantity back to the guest. Ask if they want to change anything. Call submit_order only after they explicitly confirm this review. Do not say the kitchen has the order.";
+}
+
+function cartResult(cart, kind, extra = {}) {
+  return {
+    ok: true,
+    trust: "CANONICAL",
+    sentToKitchen: false,
+    cart,
+    instruction: cartInstruction(kind),
+    ...extra,
+  };
+}
+
+function missingCartLine(lineId) {
+  return {
+    ok: false,
+    sentToKitchen: false,
+    lineId,
+    instruction: "That line is not in the unsent cart. If it was already sent to the kitchen, a person on the floor has to change it. Do not claim it was removed.",
+  };
+}
+
+export async function readGuestCartLines(db, scope) {
+  const snap = await cartRefFor(db, scope).get();
+  return storedLines(snap).map((line) => ({
+    lineId: String(line.lineId ?? ""),
+    menuItemId: String(line.menuItemId ?? ""),
+    quantity: Number(line.quantity ?? 0),
+    modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
+    notes: String(line.notes ?? ""),
+  }));
+}
+
+export async function readGuestLiveCart(db, scope) {
+  const snap = await cartRefFor(db, scope).get();
+  const cart = await describeLines(db, storedLines(snap));
+  return cartResult(cart, cart.lines.length ? "review" : "empty");
+}
+
+export async function addGuestLiveCartItem(db, scope, rawArgs, validateLine) {
+  const parsed = parseLiveVoiceAddOrderArgs(rawArgs);
+  const incoming = {
+    lineId: randomBytes(8).toString("hex"),
+    menuItemId: parsed.menuItemId,
+    quantity: parsed.quantity,
+    modifierOptionIds: parsed.modifierOptionIds,
+    notes: "",
+  };
+  const lines = await writeGuestCart(db, scope, async (tx, existing) => {
+    await validateLine(tx, {
+      menuItemId: parsed.menuItemId,
+      quantity: parsed.quantity,
+      modifierOptionIds: parsed.modifierOptionIds,
+      specialInstructions: "",
+    });
+    return mergeGuestCartLine(existing, incoming);
+  });
+  const cart = await describeLines(db, lines);
+  const saved = cart.lines.find((line) => cartSignature(line) === cartSignature(incoming)) ?? null;
+  return cartResult(cart, "added", {
+    added: saved ? {
+      lineId: saved.lineId,
+      menuItemId: saved.menuItemId,
+      name: saved.name,
+      quantity: saved.quantity,
+    } : null,
+  });
+}
+
+export async function removeGuestLiveCartItem(db, scope, rawArgs) {
+  const parsed = parseLiveVoiceRemoveOrderArgs(rawArgs);
+  let found = false;
+  const lines = await writeGuestCart(db, scope, async (_tx, existing) => {
+    found = existing.some((line) => String(line.lineId) === parsed.lineId);
+    if (!found) return existing;
+    return existing.filter((line) => String(line.lineId) !== parsed.lineId);
+  });
+  if (!found) return missingCartLine(parsed.lineId);
+  return cartResult(await describeLines(db, lines), "changed", { removedLineId: parsed.lineId });
+}
+
+export async function updateGuestLiveCartQuantity(db, scope, rawArgs) {
+  const parsed = parseLiveVoiceUpdateQuantityArgs(rawArgs);
+  let found = false;
+  const lines = await writeGuestCart(db, scope, async (_tx, existing) => existing.map((line) => {
+    if (String(line.lineId) !== parsed.lineId) return line;
+    found = true;
+    return { ...line, quantity: parsed.quantity };
+  }));
+  if (!found) return missingCartLine(parsed.lineId);
+  return cartResult(await describeLines(db, lines), "changed", {
+    lineId: parsed.lineId,
+    quantity: parsed.quantity,
+  });
+}
+
+export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder) {
+  parseLiveVoiceSubmitOrderArgs(rawArgs);
+  const snap = await cartRefFor(db, scope).get();
+  const lines = storedLines(snap);
+  if (!lines.length) {
+    return {
+      ok: false,
+      sentToKitchen: false,
+      instruction: "The cart is empty, so nothing was sent to the kitchen. Ask what the guest would like to order.",
+    };
+  }
+  const described = await describeLines(db, lines);
+  const submitted = await submitOrder(db, auth, {
+    sessionId: scope.sessionId,
+    idempotencyKey: `live${randomBytes(12).toString("hex")}`,
+  });
+  return {
+    ok: true,
+    trust: "CANONICAL",
+    sentToKitchen: true,
+    orderId: submitted.orderId,
+    grossTotalMinor: submitted.grossTotalMinor,
+    cart: described,
+    instruction: "The cart was sent to the kitchen. Tell the guest the order is in, and read only the lines in this tool result. Do not add dishes that are not listed.",
+  };
+}

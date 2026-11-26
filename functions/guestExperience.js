@@ -1,0 +1,871 @@
+import { randomBytes } from "node:crypto";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonicalOrder.js";
+import { mapAiConfig } from "./agent/context.js";
+import { buildLiveVoiceRequiredModifierResult } from "./agent/liveVoiceOrder.js";
+import { createAgentToolRuntime } from "./agent/tools.js";
+import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
+import {
+  guestMenuAssistantDownReply,
+  guestMenuOrderingDeferredReply,
+  guestMenuSessionClosedReply,
+  guestMenuUnverifiedReply,
+} from "./agent/guestMenuMode.js";
+import { localizedFailClosedResult } from "./agent/safety.js";
+import { AgentProviderNotConfiguredError, runConfiguredAgentProvider } from "./providers/registry.js";
+import {
+  addGuestLiveCartItem,
+  readGuestCartLines,
+  readGuestLiveCart,
+  removeGuestLiveCartItem,
+  submitGuestLiveCart,
+  updateGuestLiveCartQuantity,
+} from "./guestLiveCart.js";
+import { submitGuestOrder } from "./phoneOrdering.js";
+import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
+
+const GUEST_LANGUAGES = new Set(["he", "en", "ru"]);
+const MUTATING_ACTIONS = new Set(["ADD_ITEM", "REMOVE_ITEM", "UPDATE_QUANTITY", "SET_GUEST_NOTES", "CONFIRM_ORDER", "REQUEST_ORDER_CONFIRMATION"]);
+
+function fail(code, message) {
+  throw new TableSessionError(code, message);
+}
+
+function normalizeSessionId(value) {
+  if (typeof value !== "string") fail("invalid-argument", "sessionId is required.");
+  const id = value.trim();
+  if (!id || id.length > 200 || id.includes("/") || id === "." || id === "..") {
+    fail("invalid-argument", "sessionId is required.");
+  }
+  return id;
+}
+
+function normalizeQuestion(value) {
+  if (typeof value !== "string") fail("invalid-argument", "A question is required.");
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text || text.length > 1000) fail("invalid-argument", "A question is required.");
+  return text;
+}
+
+function languageCode(value) {
+  return String(value ?? "").trim().toLowerCase().slice(0, 2);
+}
+
+function guestLanguage(requested, restaurant) {
+  const preferred = languageCode(requested);
+  if (GUEST_LANGUAGES.has(preferred)) return preferred;
+  const fallback = languageCode(restaurant?.defaultLanguage);
+  return GUEST_LANGUAGES.has(fallback) ? fallback : "he";
+}
+
+function displayText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function publicImageUrl(value) {
+  const url = displayText(value);
+  if (!/^https:\/\//i.test(url)) return "";
+  return url.slice(0, 2000);
+}
+
+function publicPrice(value) {
+  const price = Number(value);
+  return Number.isFinite(price) && price >= 0 ? price : null;
+}
+
+async function readRows(db, collectionName, restaurantId) {
+  try {
+    const snap = await db.collection(collectionName).where("restaurantId", "==", restaurantId).get();
+    return snap.docs.map((row) => ({ id: row.id, ...row.data() }));
+  } catch (error) {
+    if (error instanceof TableSessionError) throw error;
+    throw new TableSessionError("failed-precondition", "The menu could not be loaded.");
+  }
+}
+
+/**
+ * The authenticated participant and the OPEN session decide restaurant, branch, and table.
+ * Payload restaurant, branch, table, and token fields are ignored.
+ */
+export async function resolveGuestTableScope(db, auth, data) {
+  const authUid = assertAnonymousGuest(auth);
+  const sessionId = normalizeSessionId(data?.sessionId);
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const [sessionSnap, participantSnap] = await Promise.all([
+    sessionRef.get(),
+    sessionRef.collection("participants").doc(authUid).get(),
+  ]);
+  if (!sessionSnap.exists || !participantSnap.exists) fail("permission-denied", "This table session is not available to this guest.");
+  const session = sessionSnap.data();
+  const participant = participantSnap.data();
+  if (session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+  if (participant.authUid !== authUid) fail("permission-denied", "This table session is not available to this guest.");
+  if (participant.tableSessionId && participant.tableSessionId !== sessionId) {
+    fail("permission-denied", "This table session is not available to this guest.");
+  }
+  const restaurantId = typeof session.restaurantId === "string" ? session.restaurantId : "";
+  const branchId = typeof session.branchId === "string" ? session.branchId : "";
+  const tableId = typeof session.tableId === "string" ? session.tableId : "";
+  if (!restaurantId || !branchId || !tableId) fail("failed-precondition", "The table hierarchy is inconsistent.");
+  if ((participant.restaurantId && participant.restaurantId !== restaurantId)
+    || (participant.branchId && participant.branchId !== branchId)
+    || (participant.tableId && participant.tableId !== tableId)) {
+    fail("failed-precondition", "The table hierarchy is inconsistent.");
+  }
+
+  const [restaurantSnap, branchSnap, tableSnap] = await Promise.all([
+    db.collection("restaurants").doc(restaurantId).get(),
+    db.collection("branches").doc(branchId).get(),
+    db.collection("tables").doc(tableId).get(),
+  ]);
+  if (!restaurantSnap.exists || restaurantSnap.data().active === false) fail("failed-precondition", "This restaurant is not active.");
+  if (!branchSnap.exists) fail("failed-precondition", "The table hierarchy is inconsistent.");
+  const branch = branchSnap.data();
+  const table = tableSnap.exists ? tableSnap.data() : null;
+  if (branch.restaurantId !== restaurantId || !table || table.restaurantId !== restaurantId || table.branchId !== branchId) {
+    fail("failed-precondition", "The table hierarchy is inconsistent.");
+  }
+  if (branch.active === false) fail("failed-precondition", "This branch is not active.");
+  if (branch.orderingEnabled === false) fail("failed-precondition", "This branch is not eligible for guest entry.");
+  if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
+
+  const restaurant = restaurantSnap.data();
+  return {
+    authUid,
+    sessionId,
+    session,
+    restaurant: { id: restaurantSnap.id, ...restaurant },
+    branch: { id: branchSnap.id, ...branch },
+    table: { id: tableSnap.id, ...table },
+  };
+}
+
+function menuAppliesToBranch(menu, branchId) {
+  if (!menu || menu.active === false) return false;
+  const branchIds = Array.isArray(menu.branchIds) ? menu.branchIds.map(String) : [];
+  return branchIds.length === 0 || branchIds.includes(branchId);
+}
+
+/**
+ * Branch menu projection. Availability matches the agent catalog:
+ * active menu assigned to the branch (or every branch when branchIds is empty),
+ * active category, item availability, and branch setting availability.
+ */
+function publicModifierGroups(groups) {
+  return groups.filter((group) => group && group.active !== false).map((group) => {
+    const options = Array.isArray(group.options) ? group.options : [];
+    const required = group.required === true || Number(group.minSelections ?? 0) > 0;
+    const minSelections = Math.max(0, Number(group.minSelections ?? (required ? 1 : 0)) || 0);
+    const maxSelections = Math.max(minSelections, Number(group.maxSelections ?? options.length) || 0);
+    return {
+      id: String(group.id),
+      name: displayText(group.name),
+      required,
+      minSelections,
+      maxSelections,
+      options: options.filter((option) => option && option.available !== false).map((option) => ({
+        id: String(option.id ?? ""),
+        name: displayText(option.name),
+        priceDelta: Number.isFinite(Number(option.priceDelta)) ? Number(option.priceDelta) : 0,
+        available: true,
+      })).filter((option) => option.id && option.name),
+    };
+  }).filter((group) => group.options.length > 0);
+}
+
+export function projectGuestBranchMenu(scope, menus, categories, items, branchSettings, modifierGroups = []) {
+  const branchId = scope.branch.id;
+  const restaurantId = scope.restaurant.id;
+  const menuById = new Map(menus.filter((menu) => menu.restaurantId === restaurantId && menuAppliesToBranch(menu, branchId)).map((menu) => [menu.id, menu]));
+  const categoryById = new Map(categories.filter((category) => {
+    const menu = menuById.get(category.menuId);
+    return category.restaurantId === restaurantId && category.active !== false && menu && category.menuId === menu.id;
+  }).map((category) => [category.id, category]));
+  const settingByItem = new Map(branchSettings
+    .filter((setting) => setting.restaurantId === restaurantId && setting.branchId === branchId)
+    .map((setting) => [setting.menuItemId, setting]));
+
+  const groupsByItem = new Map();
+  for (const group of modifierGroups) {
+    if (group.restaurantId !== restaurantId) continue;
+    const itemId = String(group.menuItemId ?? "");
+    if (!groupsByItem.has(itemId)) groupsByItem.set(itemId, []);
+    groupsByItem.get(itemId).push(group);
+  }
+
+  const projected = [];
+  for (const item of items) {
+    if (item.restaurantId !== restaurantId) continue;
+    const menu = menuById.get(item.menuId);
+    const category = categoryById.get(item.categoryId);
+    if (!menu || !category || category.menuId !== item.menuId) continue;
+    const setting = settingByItem.get(item.id);
+    projected.push({
+      id: String(item.id),
+      categoryId: String(category.id),
+      name: displayText(item.name),
+      description: displayText(item.description),
+      price: publicPrice(item.price),
+      currency: /^[A-Z]{3}$/.test(String(item.currency ?? "")) ? String(item.currency) : (scope.restaurant.currency || "ILS"),
+      imageUrl: publicImageUrl(item.imageUrl),
+      available: item.available !== false && setting?.available !== false,
+      modifierGroups: publicModifierGroups(groupsByItem.get(String(item.id)) ?? []),
+    });
+  }
+  projected.sort((a, b) => a.name.localeCompare(b.name));
+  const parentIdOf = (category) => {
+    const parentId = String(category?.parentCategoryId ?? "").trim();
+    return parentId || null;
+  };
+  const usedCategories = new Set(projected.map((item) => item.categoryId));
+  const included = new Set(usedCategories);
+  for (const categoryId of usedCategories) {
+    const seen = new Set();
+    let parentId = parentIdOf(categoryById.get(categoryId));
+    while (parentId && categoryById.has(parentId) && !seen.has(parentId)) {
+      seen.add(parentId);
+      included.add(parentId);
+      parentId = parentIdOf(categoryById.get(parentId));
+    }
+  }
+  const projectedCategories = [...categoryById.values()]
+    .filter((category) => included.has(category.id))
+    .map((category) => ({
+      id: String(category.id),
+      name: displayText(category.name),
+      sortOrder: Number.isFinite(Number(category.sortOrder)) ? Number(category.sortOrder) : 0,
+      parentCategoryId: parentIdOf(category),
+    }))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+
+  return {
+    restaurantName: displayText(scope.restaurant.name),
+    branchName: displayText(scope.branch.name) || null,
+    tableLabel: displayText(scope.session.tableLabel) || displayText(scope.table.label),
+    currency: /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS",
+    empty: projected.length === 0,
+    categories: projectedCategories,
+    items: projected,
+  };
+}
+
+function threadMessages(snap) {
+  const rows = snap.exists && Array.isArray(snap.data()?.messages) ? snap.data().messages : [];
+  return rows.filter((row) => row && (row.role === "GUEST" || row.role === "ASSISTANT") && typeof row.text === "string")
+    .slice(-20)
+    .map((row) => ({
+      role: row.role,
+      text: String(row.text).slice(0, 1000),
+      menuInformationUnavailable: row.menuInformationUnavailable === true,
+      orderingUnavailable: row.orderingUnavailable === true,
+      assistantUnavailable: row.assistantUnavailable === true,
+    }));
+}
+
+function publicAnswer(reply, flags = {}) {
+  return {
+    reply,
+    groundingStatus: flags.groundingStatus ?? "GROUNDED",
+    menuInformationUnavailable: flags.menuInformationUnavailable === true,
+    orderingUnavailable: flags.orderingUnavailable === true,
+    assistantUnavailable: flags.assistantUnavailable === true,
+    sessionClosed: flags.sessionClosed === true,
+  };
+}
+
+/** Drop order mutations. Unverified menu facts stay fail-closed. */
+export function presentGuestMenuAnswer(result, language) {
+  if (result?.assistantUnavailable === true) {
+    return publicAnswer(guestMenuAssistantDownReply(language), {
+      groundingStatus: "NEEDS_HUMAN",
+      assistantUnavailable: true,
+    });
+  }
+  const actions = Array.isArray(result?.actions) ? result.actions : [];
+  const mutating = actions.some((action) => action && MUTATING_ACTIONS.has(action.type));
+  if (mutating || result?._safetyIntervention === "SERVER_RESOLVED_DIRECT_ADD" || result?._safetyIntervention === "SERVER_OPEN_ORDER_PROMPT") {
+    return publicAnswer(guestMenuOrderingDeferredReply(language), { orderingUnavailable: true });
+  }
+  if (result?._safetyIntervention === "GUEST_MENU_ORDERING_DEFERRED") {
+    return publicAnswer(String(result.reply || guestMenuOrderingDeferredReply(language)), { orderingUnavailable: true });
+  }
+  const groundingStatus = ["GROUNDED", "NEEDS_CLARIFICATION", "NEEDS_HUMAN"].includes(result?.groundingStatus)
+    ? result.groundingStatus
+    : "NEEDS_HUMAN";
+  const menuInformationUnavailable = groundingStatus === "NEEDS_HUMAN"
+    || result?._safetyIntervention === "FAIL_CLOSED_HUMAN"
+    || actions.some((action) => action?.type === "REQUEST_HUMAN");
+  const reply = String(result?.reply ?? "").trim() || guestMenuUnverifiedReply(language);
+  return publicAnswer(reply, { groundingStatus, menuInformationUnavailable });
+}
+
+export async function loadGuestBranchMenu(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  try {
+    const [menus, categories, items, branchSettings, modifierGroups, threadSnap, order] = await Promise.all([
+      readRows(db, "menus", scope.restaurant.id),
+      readRows(db, "menuCategories", scope.restaurant.id),
+      readRows(db, "menuItems", scope.restaurant.id),
+      readRows(db, "menuItemBranchSettings", scope.restaurant.id),
+      readRows(db, "modifierGroups", scope.restaurant.id),
+      db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get(),
+      readGuestOrder(db, scope),
+    ]);
+    return {
+      ...projectGuestBranchMenu(scope, menus, categories, items, branchSettings, modifierGroups),
+      messages: threadMessages(threadSnap),
+      order,
+    };
+  } catch (error) {
+    if (error instanceof TableSessionError) throw error;
+    throw new TableSessionError("failed-precondition", "The menu could not be loaded.");
+  }
+}
+
+function agentMessage(id, role, text, language, authUid) {
+  return {
+    id,
+    role,
+    source: "GUEST_WEB",
+    visibility: "PUBLIC",
+    channel: "TEXT",
+    content: text,
+    originalText: text,
+    originalLanguage: language,
+    detectedLanguage: language,
+    responseLanguage: language,
+    clientMessageId: id,
+    actorId: role === "GUEST" ? authUid : null,
+    createdAt: null,
+  };
+}
+
+function buildGuestMenuContext(scope, history, question, messageId, language, aiConfig) {
+  const recentMessages = [
+    ...history.map((message, index) => agentMessage(`prior-${index}`, message.role, message.text, language, scope.authUid)),
+    agentMessage(messageId, "GUEST", question, language, scope.authUid),
+  ].slice(-20);
+  return {
+    guestMenuAssistant: true,
+    restaurant: {
+      id: scope.restaurant.id,
+      name: displayText(scope.restaurant.name),
+      conceptDescription: displayText(scope.restaurant.conceptDescription),
+      cuisineTypes: Array.isArray(scope.restaurant.cuisineTypes) ? scope.restaurant.cuisineTypes.map(String) : [],
+      serviceStyle: displayText(scope.restaurant.serviceStyle),
+      priceLevel: Number(scope.restaurant.priceLevel ?? 2) || 2,
+      targetAudience: displayText(scope.restaurant.targetAudience),
+      atmosphereTags: Array.isArray(scope.restaurant.atmosphereTags) ? scope.restaurant.atmosphereTags.map(String) : [],
+      defaultLanguage: displayText(scope.restaurant.defaultLanguage) || language,
+      supportedLanguages: Array.isArray(scope.restaurant.supportedLanguages) ? scope.restaurant.supportedLanguages.map(String) : [language],
+      currency: /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS",
+      active: scope.restaurant.active !== false,
+      orderingEnabled: scope.restaurant.orderingEnabled !== false,
+      operatingMode: String(scope.restaurant.operatingMode ?? "PILOT"),
+      voiceEnabled: scope.restaurant.voiceEnabled === true,
+    },
+    branch: {
+      id: scope.branch.id,
+      name: displayText(scope.branch.name),
+      active: scope.branch.active !== false,
+      timezone: displayText(scope.branch.timezone) || "Asia/Jerusalem",
+      kitchenStatus: String(scope.branch.kitchenStatus ?? "OPEN"),
+      estimatedWaitMinutes: Math.max(0, Number(scope.branch.estimatedWaitMinutes ?? 0) || 0),
+      orderingEnabled: scope.branch.orderingEnabled !== false,
+      weeklyHours: scope.branch.weeklyHours && typeof scope.branch.weeklyHours === "object" ? scope.branch.weeklyHours : {},
+    },
+    table: { id: scope.table.id, label: displayText(scope.table.label), active: scope.table.active !== false },
+    session: {
+      id: `guest-menu:${scope.sessionId}:${scope.authUid}`,
+      restaurantId: scope.restaurant.id,
+      branchId: scope.branch.id,
+      tableId: scope.table.id,
+      deviceId: null,
+      deviceAuthUid: null,
+      channel: "TEXT",
+      status: "ACTIVE",
+      language,
+      languageMode: "AUTO",
+      currentGuestLanguage: language,
+      lastDetectedLanguage: null,
+      staffLanguage: language,
+      summary: {
+        guestCount: null,
+        preferences: [],
+        allergies: [],
+        dietaryRequirements: [],
+        budgetPerGuest: null,
+        specialRequests: [],
+        summaryText: "",
+        requiresHumanReview: false,
+      },
+      conversationFocus: null,
+      orderDraftId: null,
+      agentStatus: "IDLE",
+      controlMode: "AI_ACTIVE",
+      controlRevision: 0,
+      messageCount: recentMessages.length,
+    },
+    recentMessages,
+    internalNotes: [],
+    orderDraft: null,
+    aiConfig,
+    turn: {
+      triggerType: "GUEST_MESSAGE",
+      triggerId: messageId,
+      anchorMessageId: messageId,
+      controlRevision: 0,
+    },
+  };
+}
+
+async function rememberTurn(db, scope, question, answer) {
+  const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
+  const threadRef = sessionRef.collection("guestMenuThreads").doc(scope.authUid);
+  return db.runTransaction(async (tx) => {
+    const sessionSnap = await tx.get(sessionRef);
+    const threadSnap = await tx.get(threadRef);
+    const session = sessionSnap.exists ? sessionSnap.data() : null;
+    if (!session
+      || session.status !== "OPEN"
+      || session.restaurantId !== scope.restaurant.id
+      || session.branchId !== scope.branch.id) {
+      return false;
+    }
+    const messages = [
+      ...threadMessages(threadSnap),
+      { role: "GUEST", text: question, menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false },
+      {
+        role: "ASSISTANT",
+        text: answer.reply,
+        menuInformationUnavailable: answer.menuInformationUnavailable,
+        orderingUnavailable: answer.orderingUnavailable,
+        assistantUnavailable: answer.assistantUnavailable,
+      },
+    ].slice(-20);
+    tx.set(threadRef, {
+      restaurantId: scope.restaurant.id,
+      branchId: scope.branch.id,
+      tableSessionId: scope.sessionId,
+      authUid: scope.authUid,
+      messages,
+      updatedAt: Timestamp.now(),
+    });
+    return true;
+  });
+}
+
+export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const question = normalizeQuestion(data?.message);
+  const language = guestLanguage(data?.language, scope.restaurant);
+  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
+  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
+  const history = threadMessages(threadSnap);
+  const messageId = randomBytes(8).toString("hex");
+  const context = buildGuestMenuContext(scope, history, question, messageId, language, aiConfig);
+  let result;
+  if (!aiConfig.enabled) {
+    result = { assistantUnavailable: true };
+  } else {
+    const runAgent = deps.runAgent ?? runConfiguredAgentProvider;
+    try {
+      result = await runAgent(context, { db });
+    } catch (error) {
+      if (error instanceof TableSessionError) throw error;
+      result = error instanceof AgentProviderNotConfiguredError
+        ? { assistantUnavailable: true }
+        : localizedFailClosedResult(context, { human: true, reason: "guest-menu" });
+    }
+  }
+  const answer = presentGuestMenuAnswer(result, language);
+  let saved = false;
+  try {
+    saved = await rememberTurn(db, scope, question, answer);
+  } catch (error) {
+    if (error instanceof TableSessionError) throw error;
+    return answer;
+  }
+  if (!saved) {
+    return publicAnswer(guestMenuSessionClosedReply(language), {
+      groundingStatus: "NEEDS_HUMAN",
+      sessionClosed: true,
+    });
+  }
+  return answer;
+}
+
+const MUTATION_ID = /^[A-Za-z0-9_-]{16,80}$/;
+const GUEST_LIVE_READ_TOOLS = new Set([
+  "search_menu",
+  "search_menu_with_details",
+  "get_menu_item",
+  "get_restaurant_profile",
+  "get_restaurant_operations",
+  "get_order_draft",
+  "search_knowledge",
+]);
+
+function emptyGuestOrder(currency = "ILS") {
+  return { orderId: null, status: "DRAFT", currency, items: [], subtotal: 0 };
+}
+
+function publicGuestOrder(order, currency) {
+  if (!order) return emptyGuestOrder(currency);
+  const items = Array.isArray(order.items) ? order.items.map((line) => ({
+    lineId: String(line.lineId ?? ""),
+    menuItemId: String(line.menuItemId ?? ""),
+    name: displayText(line.name),
+    quantity: Number(line.quantity ?? 0),
+    unitPrice: Number(line.unitPrice ?? 0),
+    lineTotal: Number(line.lineTotal ?? 0),
+    modifiers: Array.isArray(line.modifiers) ? line.modifiers.map((modifier) => ({
+      groupId: String(modifier.groupId ?? ""),
+      groupName: displayText(modifier.groupName),
+      optionId: String(modifier.optionId ?? ""),
+      optionName: displayText(modifier.optionName),
+      priceDelta: Number(modifier.priceDelta ?? 0),
+    })) : [],
+    participantAuthUid: String(line.participantAuthUid ?? ""),
+  })) : [];
+  return {
+    orderId: order.id ? String(order.id) : null,
+    status: String(order.status ?? "DRAFT"),
+    currency: /^[A-Z]{3}$/.test(String(order.currency ?? "")) ? String(order.currency) : currency,
+    items,
+    subtotal: Number(order.subtotal ?? 0),
+  };
+}
+
+function orderBelongsToSession(order, scope) {
+  return Boolean(order)
+    && order.restaurantId === scope.restaurant.id
+    && order.branchId === scope.branch.id
+    && order.tableId === scope.table.id
+    && order.tableSessionId === scope.sessionId;
+}
+
+export async function readGuestOrder(db, scope) {
+  const draftId = typeof scope.session.guestOrderDraftId === "string" ? scope.session.guestOrderDraftId : "";
+  const currency = /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS";
+  if (!draftId) return emptyGuestOrder(currency);
+  const snap = await db.collection("orderDrafts").doc(draftId).get();
+  if (!snap.exists || !orderBelongsToSession(snap.data(), scope)) return emptyGuestOrder(currency);
+  return publicGuestOrder({ id: snap.id, ...snap.data() }, currency);
+}
+
+export async function loadGuestTableOrder(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const [order, unsentCart] = await Promise.all([
+    readGuestOrder(db, scope),
+    readGuestCartLines(db, scope),
+  ]);
+  return { ...order, unsentCart };
+}
+
+function lineSignature(line) {
+  const modifiers = Array.isArray(line.modifiers) ? line.modifiers.map((modifier) => String(modifier.optionId ?? "")).sort() : [];
+  return [
+    String(line.menuItemId ?? ""),
+    String(line.participantAuthUid ?? ""),
+    modifiers.join(","),
+    String(line.specialInstructions ?? ""),
+  ].join("|");
+}
+
+function requireOwnLine(items, lineId, authUid) {
+  const line = items.find((item) => String(item.lineId) === lineId);
+  if (!line) fail("not-found", "That order line is not on this table.");
+  if (String(line.participantAuthUid ?? "") !== authUid) {
+    fail("permission-denied", "This guest can change only the lines they added.");
+  }
+  return line;
+}
+
+async function commitGuestOrder(db, scope, clientMutationId, mutate) {
+  if (!MUTATION_ID.test(clientMutationId)) fail("invalid-argument", "clientMutationId is required.");
+  if (scope.restaurant.orderingEnabled === false || scope.branch.orderingEnabled === false) {
+    fail("failed-precondition", "Ordering is not currently available.");
+  }
+  if (["PAUSED", "CLOSED"].includes(String(scope.branch.kitchenStatus ?? "OPEN"))) {
+    fail("failed-precondition", "Ordering is not currently available.");
+  }
+  const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
+  const mutationRef = sessionRef.collection("guestOrderMutations").doc(clientMutationId);
+  const currency = /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS";
+
+  return db.runTransaction(async (tx) => {
+    const [sessionSnap, mutationSnap] = await Promise.all([tx.get(sessionRef), tx.get(mutationRef)]);
+    const session = sessionSnap.exists ? sessionSnap.data() : null;
+    if (!session || session.status !== "OPEN" || session.restaurantId !== scope.restaurant.id || session.branchId !== scope.branch.id || session.tableId !== scope.table.id) {
+      fail("failed-precondition", "This table session is not open.");
+    }
+    const draftId = typeof session.guestOrderDraftId === "string" ? session.guestOrderDraftId : "";
+    let orderRef = draftId ? db.collection("orderDrafts").doc(draftId) : db.collection("orderDrafts").doc();
+    const orderSnap = draftId ? await tx.get(orderRef) : null;
+    if (mutationSnap.exists) {
+      const prior = mutationSnap.data();
+      if (prior.authUid !== scope.authUid || prior.tableSessionId !== scope.sessionId) {
+        fail("permission-denied", "This order update does not belong to this guest.");
+      }
+      if (!orderSnap?.exists || !orderBelongsToSession(orderSnap.data(), scope)) return emptyGuestOrder(currency);
+      return publicGuestOrder({ id: orderSnap.id, ...orderSnap.data() }, currency);
+    }
+    const linked = orderSnap?.exists ? orderSnap.data() : null;
+    const linkedHere = Boolean(linked && orderBelongsToSession(linked, scope));
+    if (draftId && !linkedHere) {
+      fail("failed-precondition", "This order can no longer be changed.");
+    }
+    // A served, submitted, or otherwise closed ticket stays as history. The
+    // table is still open, so the next item starts a new draft.
+    const closedTicket = linkedHere && linked.status !== "DRAFT";
+    if (closedTicket) orderRef = db.collection("orderDrafts").doc();
+    const current = closedTicket ? null : linked;
+    const items = Array.isArray(current?.items) ? current.items.map((line) => ({ ...line })) : [];
+    const nextItems = await mutate(tx, items);
+    if (nextItems.length > 40) fail("failed-precondition", "This order has too many lines.");
+    const subtotal = canonicalOrderSubtotal(nextItems);
+    const now = FieldValue.serverTimestamp();
+    if (!current) {
+      tx.set(orderRef, {
+        restaurantId: scope.restaurant.id,
+        branchId: scope.branch.id,
+        tableId: scope.table.id,
+        tableSessionId: scope.sessionId,
+        tableLabel: displayText(scope.table.label),
+        conversationSessionId: null,
+        status: "DRAFT",
+        currency,
+        items: nextItems,
+        subtotal,
+        guestNotes: "",
+        guestConfirmed: false,
+        source: "GUEST_WEB",
+        createdAt: now,
+        updatedAt: now,
+      });
+      tx.set(sessionRef, { guestOrderDraftId: orderRef.id, updatedAt: now }, { merge: true });
+    } else {
+      tx.update(orderRef, { items: nextItems, subtotal, updatedAt: now });
+    }
+    tx.set(mutationRef, {
+      restaurantId: scope.restaurant.id,
+      branchId: scope.branch.id,
+      tableSessionId: scope.sessionId,
+      authUid: scope.authUid,
+      orderId: orderRef.id,
+      createdAt: now,
+    });
+    return publicGuestOrder({
+      id: orderRef.id,
+      status: "DRAFT",
+      currency,
+      items: nextItems,
+      subtotal,
+    }, currency);
+  });
+}
+
+async function canonicalGuestLine(tx, db, scope, rawLine) {
+  const menuItemId = String(rawLine?.menuItemId ?? "").trim();
+  if (!menuItemId) fail("invalid-argument", "menuItemId is required.");
+  const itemSnap = await tx.get(db.collection("menuItems").doc(menuItemId));
+  if (!itemSnap.exists || itemSnap.data().restaurantId !== scope.restaurant.id) {
+    fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
+  }
+  const item = { id: itemSnap.id, ...itemSnap.data() };
+  const [menuSnap, categorySnap, settingSnap, modifierSnap] = await Promise.all([
+    tx.get(db.collection("menus").doc(String(item.menuId ?? ""))),
+    tx.get(db.collection("menuCategories").doc(String(item.categoryId ?? ""))),
+    tx.get(db.collection("menuItemBranchSettings").doc(`${scope.branch.id}_${menuItemId}`)),
+    tx.get(db.collection("modifierGroups").where("menuItemId", "==", menuItemId)),
+  ]);
+  const menu = menuSnap.exists ? menuSnap.data() : null;
+  const category = categorySnap.exists ? categorySnap.data() : null;
+  const menuBranches = Array.isArray(menu?.branchIds) ? menu.branchIds.map(String) : [];
+  if (!menu || !category || menu.restaurantId !== scope.restaurant.id || category.restaurantId !== scope.restaurant.id
+    || category.menuId !== item.menuId || menu.active === false || category.active === false || item.available === false
+    || settingSnap.data()?.available === false || (menuBranches.length && !menuBranches.includes(scope.branch.id))) {
+    fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
+  }
+  const groups = modifierSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+    .filter((group) => group.restaurantId === scope.restaurant.id && group.menuItemId === menuItemId);
+  try {
+    const line = canonicalizeOrderLine(rawLine, item, groups);
+    return { line: { ...line, participantAuthUid: scope.authUid }, groups, item };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Order line is invalid.";
+    if (message.startsWith("Invalid modifier selection") || message.startsWith("Unavailable or invalid modifier") || message.startsWith("A selected modifier")) {
+      const modifierError = new TableSessionError("failed-precondition", message);
+      modifierError.modifierResult = buildLiveVoiceRequiredModifierResult({
+        menuItemId,
+        itemName: item.name,
+        groups,
+        errorMessage: message,
+      });
+      throw modifierError;
+    }
+    fail("failed-precondition", message);
+  }
+}
+
+export async function addGuestOrderLine(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const clientMutationId = String(data?.clientMutationId ?? "").trim();
+  const quantity = Number.isInteger(Number(data?.quantity)) ? Number(data.quantity) : 1;
+  const modifierOptionIds = Array.isArray(data?.modifierOptionIds) ? data.modifierOptionIds.map(String) : [];
+  try {
+    return await commitGuestOrder(db, scope, clientMutationId, async (tx, items) => {
+      const { line } = await canonicalGuestLine(tx, db, scope, {
+        menuItemId: data?.menuItemId,
+        quantity,
+        modifierOptionIds,
+        specialInstructions: "",
+      });
+      const existing = items.find((item) => lineSignature(item) === lineSignature(line));
+      if (!existing) return [...items, line];
+      const combined = existing.quantity + line.quantity;
+      const { line: merged } = await canonicalGuestLine(tx, db, scope, {
+        lineId: existing.lineId,
+        menuItemId: line.menuItemId,
+        quantity: combined,
+        modifierOptionIds,
+        specialInstructions: "",
+      });
+      return items.map((item) => (item.lineId === existing.lineId ? { ...merged, participantAuthUid: scope.authUid } : item));
+    });
+  } catch (error) {
+    if (error?.modifierResult) return error.modifierResult;
+    throw error;
+  }
+}
+
+export async function removeGuestOrderLine(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const lineId = String(data?.lineId ?? "").trim();
+  if (!lineId) fail("invalid-argument", "lineId is required.");
+  return commitGuestOrder(db, scope, String(data?.clientMutationId ?? ""), async (_tx, items) => {
+    requireOwnLine(items, lineId, scope.authUid);
+    return items.filter((item) => String(item.lineId) !== lineId);
+  });
+}
+
+export async function updateGuestOrderQuantity(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const lineId = String(data?.lineId ?? "").trim();
+  const quantity = Number(data?.quantity);
+  if (!lineId) fail("invalid-argument", "lineId is required.");
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) fail("invalid-argument", "Order quantity must be an integer from 1 to 20.");
+  return commitGuestOrder(db, scope, String(data?.clientMutationId ?? ""), async (tx, items) => {
+    const current = requireOwnLine(items, lineId, scope.authUid);
+    const { line } = await canonicalGuestLine(tx, db, scope, {
+      lineId,
+      menuItemId: current.menuItemId,
+      quantity,
+      modifierOptionIds: Array.isArray(current.modifiers) ? current.modifiers.map((modifier) => modifier.optionId) : [],
+      specialInstructions: current.specialInstructions ?? "",
+    });
+    return items.map((item) => (item.lineId === lineId ? { ...line, participantAuthUid: scope.authUid } : item));
+  });
+}
+
+function liveToolArgs(name, rawArgs) {
+  if (name === "search_menu" || name === "search_menu_with_details") {
+    const query = String(rawArgs.query ?? "").trim().slice(0, 500);
+    if (!query) fail("invalid-argument", "A menu search query is required.");
+    const requested = Number(rawArgs.maxResults);
+    const defaultMax = name === "search_menu_with_details" ? 3 : 5;
+    return {
+      query,
+      categoryId: null,
+      dietaryTags: [],
+      excludeAllergens: [],
+      spiceLevels: [],
+      maxPrice: null,
+      quickOnly: false,
+      maxResults: Number.isInteger(requested) ? Math.max(1, Math.min(5, requested)) : defaultMax,
+    };
+  }
+  if (name === "get_menu_item") {
+    const menuItemId = String(rawArgs.menuItemId ?? "").trim().slice(0, 200);
+    if (!menuItemId) fail("invalid-argument", "menuItemId is required.");
+    return { menuItemId };
+  }
+  if (name === "search_knowledge") {
+    const query = String(rawArgs.query ?? "").trim().slice(0, 500);
+    if (!query) fail("invalid-argument", "A knowledge search query is required.");
+    const requested = Number(rawArgs.maxResults);
+    return { query, kind: null, language: null, maxResults: Number.isInteger(requested) ? Math.max(1, Math.min(5, requested)) : 5 };
+  }
+  return {};
+}
+
+export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  if (scope.restaurant.voiceEnabled !== true) fail("failed-precondition", "Voice is disabled for this restaurant.");
+  const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+  if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
+  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
+  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  const language = guestLanguage(data?.language, scope.restaurant);
+  const createSecret = deps.createSecret ?? createGeminiRealtimeClientSecret;
+  return createSecret(apiKey, {
+    ...aiConfig,
+    defaultLanguage: displayText(scope.restaurant.defaultLanguage) || language,
+    startLanguage: language,
+    orderFlow: "cart",
+  });
+}
+
+export async function executeGuestLiveVoiceTool(db, auth, data) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  if (scope.restaurant.voiceEnabled !== true) fail("failed-precondition", "Voice is disabled for this restaurant.");
+  const name = String(data?.name ?? "").trim();
+  const rawArgs = data?.args;
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");
+  if (name === "get_order_draft") return readGuestLiveCart(db, scope);
+  if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "submit_order") {
+    try {
+      if (name === "add_order_item") {
+        return await addGuestLiveCartItem(db, scope, rawArgs, (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine));
+      }
+      if (name === "remove_order_item") return await removeGuestLiveCartItem(db, scope, rawArgs);
+      if (name === "update_order_item_quantity") return await updateGuestLiveCartQuantity(db, scope, rawArgs);
+      return await submitGuestLiveCart(db, scope, auth, rawArgs, submitGuestOrder);
+    } catch (error) {
+      if (error?.modifierResult) return error.modifierResult;
+      if (error instanceof TableSessionError && ["permission-denied", "unauthenticated"].includes(error.code)) throw error;
+      const message = error instanceof Error ? error.message : "The cart was not changed.";
+      return { ok: false, sentToKitchen: false, instruction: `${message} Do not say this was sent to the kitchen.` };
+    }
+  }
+  if (!GUEST_LIVE_READ_TOOLS.has(name)) fail("permission-denied", "This Live voice tool is not allowed.");
+  const order = await readGuestOrder(db, scope);
+  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
+  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  const language = guestLanguage(data?.language, scope.restaurant);
+  const context = buildGuestMenuContext(scope, [], "menu", "guest-live-tool", language, aiConfig);
+  context.recentMessages = [];
+  context.session.channel = "VOICE";
+  context.session.orderDraftId = order.orderId;
+  context.orderDraft = order.orderId ? {
+    id: order.orderId,
+    restaurantId: scope.restaurant.id,
+    branchId: scope.branch.id,
+    tableId: scope.table.id,
+    tableLabel: order.tableLabel || displayText(scope.table.label),
+    conversationSessionId: null,
+    status: order.status,
+    currency: order.currency,
+    items: order.items,
+    subtotal: order.subtotal,
+    guestNotes: "",
+    guestConfirmed: false,
+  } : null;
+  const runtime = createAgentToolRuntime(db, context, { apiKey: String(process.env.OPENAI_API_KEY ?? "").trim() });
+  const result = await runtime.execute(name, liveToolArgs(name, rawArgs));
+  const serialized = JSON.stringify(result);
+  if (serialized.length > 45000) fail("failed-precondition", "The retrieved information is too large. Please ask a narrower question.");
+  return result;
+}

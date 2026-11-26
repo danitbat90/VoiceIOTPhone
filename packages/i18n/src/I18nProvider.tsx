@@ -1,0 +1,58 @@
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  applyDocumentLocale,
+  DEFAULT_LOCALE,
+  readStoredLocale,
+  writeStoredLocale,
+  type Locale,
+} from "./locales";
+import { MESSAGES, type Messages } from "./messages";
+
+interface I18nValue {
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+  t: Messages;
+  dir: "rtl" | "ltr";
+}
+
+const I18nContext = createContext<I18nValue | null>(null);
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    if (typeof window === "undefined") return DEFAULT_LOCALE;
+    return readStoredLocale();
+  });
+
+  useEffect(() => {
+    applyDocumentLocale(locale);
+    writeStoredLocale(locale);
+  }, [locale]);
+
+  const value = useMemo<I18nValue>(() => {
+    const t = MESSAGES[locale];
+    return {
+      locale,
+      setLocale: setLocaleState,
+      t,
+      dir: locale === "he" ? "rtl" : "ltr",
+    };
+  }, [locale]);
+
+  return createElement(I18nContext.Provider, { value }, children);
+}
+
+export function useI18n(): I18nValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) {
+    throw new Error("useI18n must be used within I18nProvider");
+  }
+  return ctx;
+}
