@@ -9,7 +9,7 @@ import {
   setPreparationStationStatus,
   submitGuestOrder,
 } from "./phoneOrdering.js";
-import { generateTableEntryToken, performGuestJoin, TableSessionError } from "./tableSession.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
@@ -102,6 +102,7 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
     restaurantId,
     branchId,
   });
+  await performOpenTableSession(db, managerUid, { tableId });
 
   const joined = await performGuestJoin(db, guest, { publicToken: token });
   const sessionId = joined.session.id;

@@ -181,8 +181,8 @@ function joinResult(sessionId, session, participant, sessionCreated, participant
 }
 
 /**
- * Create or join the single OPEN visit for the table named by `publicToken`.
- * The table document is the lock. Pointer repair and session creation commit with it.
+ * Join the single OPEN visit for the table named by `publicToken`.
+ * A guest never creates a session and never writes `tables.activeTableSessionId`.
  * Client restaurant, branch, table, session, and participant ids are not parameters.
  */
 export async function joinOrCreateTableSessionForGuest(db, input) {
@@ -236,45 +236,20 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
     const now = Timestamp.now();
     let sessionRef = existingSessionRef;
     let session = existing;
-    let sessionCreated = false;
-    let repairPointer = false;
     if (!openMatch) {
       const found = await tx.get(openSessionsForTable(db, tableId));
       if (found.size > 1) failMultipleOpenSessions(tableId);
-      if (found.size === 1) {
-        const candidate = found.docs[0].data();
-        if (!isOpenVisitForTable(candidate, tableId, restaurantId, branchId)) {
-          fail("failed-precondition", "The table's open session does not match this table.");
-        }
-        sessionRef = found.docs[0].ref;
-        session = candidate;
-        repairPointer = true;
-      } else {
-        sessionRef = db.collection("tableSessions").doc();
-        sessionCreated = true;
-        repairPointer = true;
-        session = {
-          restaurantId,
-          branchId,
-          tableId,
-          tableLabel: typeof table.label === "string" ? table.label : "",
-          status: "OPEN",
-          openedAt: now,
-          closedAt: null,
-          closureType: null,
-          exceptionalReason: null,
-          closedByUid: null,
-          outstandingAtCloseMinor: null,
-          ...emptyLedger(currencyOf(restaurantSnap.data())),
-        };
+      if (found.size !== 1) fail("failed-precondition", "Please ask staff to open the table.");
+      const candidate = found.docs[0].data();
+      if (!isOpenVisitForTable(candidate, tableId, restaurantId, branchId)) {
+        fail("failed-precondition", "The table's open session does not match this table.");
       }
+      sessionRef = found.docs[0].ref;
+      session = candidate;
     }
 
     const participantRef = sessionRef.collection("participants").doc(authUid);
     const participantSnap = await tx.get(participantRef);
-    if (sessionCreated) tx.set(sessionRef, session);
-    if (repairPointer) tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
-
     let participant = participantSnap.exists ? participantSnap.data() : null;
     let participantCreated = false;
     if (!participantSnap.exists) {
@@ -291,7 +266,7 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
       tx.set(participantRef, participant);
     }
 
-    return joinResult(sessionRef.id, session, participant, sessionCreated, participantCreated, {
+    return joinResult(sessionRef.id, session, participant, false, participantCreated, {
       restaurantName: restaurantSnap.data()?.name,
       branchName: branch.name,
     });
@@ -305,6 +280,102 @@ export async function performGuestJoin(db, auth, data) {
     authUid,
     publicToken: data?.publicToken,
   });
+}
+
+function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now) {
+  return {
+    restaurantId,
+    branchId,
+    tableId,
+    tableLabel: typeof table.label === "string" ? table.label : "",
+    status: "OPEN",
+    openedAt: now,
+    closedAt: null,
+    closureType: null,
+    exceptionalReason: null,
+    closedByUid: null,
+    outstandingAtCloseMinor: null,
+    ...emptyLedger(currencyOf(restaurant)),
+  };
+}
+
+/**
+ * Authorized staff opens one visit for a table. The table document is the lock.
+ * Payload restaurant, branch, owner, and role values are ignored.
+ */
+export async function performOpenTableSession(db, staffUid, data) {
+  if (typeof staffUid !== "string" || staffUid.length === 0 || staffUid.includes("/")) {
+    fail("unauthenticated", "Staff authentication is required.");
+  }
+  const tableId = normalizeDocId(data?.tableId, "tableId");
+  const tableRef = db.collection("tables").doc(tableId);
+  const userRef = db.collection("users").doc(staffUid);
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
+    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
+    if (!tableSnap.exists) fail("not-found", "Table does not exist.");
+    const table = tableSnap.data();
+    if (!staffMayManageTable(userSnap.data(), table)) fail("permission-denied", "Caller cannot open this table.");
+    if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
+    const restaurantId = typeof table.restaurantId === "string" ? table.restaurantId : "";
+    const branchId = typeof table.branchId === "string" ? table.branchId : "";
+    if (!restaurantId || !branchId || restaurantId.includes("/") || branchId.includes("/")) {
+      fail("failed-precondition", "The table hierarchy is inconsistent.");
+    }
+    const [restaurantSnap, branchSnap] = await Promise.all([
+      tx.get(db.collection("restaurants").doc(restaurantId)),
+      tx.get(db.collection("branches").doc(branchId)),
+    ]);
+    if (!restaurantSnap.exists || restaurantSnap.data().active === false) fail("failed-precondition", "This restaurant is not active.");
+    if (!branchSnap.exists) fail("failed-precondition", "The table hierarchy is inconsistent.");
+    const branch = branchSnap.data();
+    if (branch.restaurantId !== restaurantId) fail("failed-precondition", "The table hierarchy is inconsistent.");
+    if (branch.active === false) fail("failed-precondition", "This branch is not active.");
+
+    const found = await tx.get(openSessionsForTable(db, tableId));
+    if (found.size > 1) failMultipleOpenSessions(tableId);
+    const now = Timestamp.now();
+    if (found.size === 1) {
+      const sessionRef = found.docs[0].ref;
+      const session = found.docs[0].data();
+      if (!isOpenVisitForTable(session, tableId, restaurantId, branchId)) {
+        fail("failed-precondition", "The table's open session does not match this table.");
+      }
+      if (table.activeTableSessionId !== sessionRef.id) {
+        tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
+      }
+      return {
+        sessionId: sessionRef.id,
+        sessionCreated: false,
+        session: {
+          id: sessionRef.id,
+          restaurantId: session.restaurantId,
+          branchId: session.branchId,
+          tableId: session.tableId,
+          tableLabel: session.tableLabel ?? "",
+          status: session.status,
+        },
+      };
+    }
+
+    const sessionRef = db.collection("tableSessions").doc();
+    const session = openSessionBody(table, tableId, restaurantId, branchId, restaurantSnap.data(), now);
+    tx.set(sessionRef, session);
+    tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
+    return {
+      sessionId: sessionRef.id,
+      sessionCreated: true,
+      session: {
+        id: sessionRef.id,
+        restaurantId,
+        branchId,
+        tableId,
+        tableLabel: session.tableLabel,
+        status: "OPEN",
+      },
+    };
+  }, { maxAttempts: JOIN_ATTEMPTS });
 }
 
 /**

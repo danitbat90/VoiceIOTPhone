@@ -43,7 +43,7 @@ import {
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { callerCanOperate, canonicalizeOrderLine, canonicalOrderSubtotal } from "./agent/canonicalOrder.js";
 import { createDeviceBrowserHandoffHandlers } from "./deviceBrowserHandoff.js";
-import { performGuestJoin, performIssueTableEntryToken } from "./tableSession.js";
+import { performGuestJoin, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
 import {
   getGuestTableBill as readGuestTableBill,
   listPreparationStations as readPreparationStations,
@@ -1510,7 +1510,7 @@ export const createDeviceBrowserHandoff = onCall(
   },
 );
 
-/** Anonymous guest: resolve a table-entry token and create or join the one OPEN visit. */
+/** Anonymous guest: join the OPEN visit for a valid table token. Staff must open the table first. */
 export const joinOrCreateTableSession = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
@@ -1721,6 +1721,24 @@ export const executeGuestLiveVoiceTool = onCall(
   async (request) => {
     try {
       return await runGuestLiveVoiceTool(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Platform admin, restaurant owner, or shift manager: open one table visit. */
+export const openTableSession = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      const result = await performOpenTableSession(db, request.auth?.uid, request.data ?? {});
+      logger.info("openTableSession", {
+        sessionId: result.sessionId,
+        tableId: result.session.tableId,
+        sessionCreated: result.sessionCreated,
+      });
+      return result;
     } catch (error) {
       mapTableSessionError(error);
     }

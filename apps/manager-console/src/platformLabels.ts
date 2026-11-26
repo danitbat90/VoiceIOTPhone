@@ -73,6 +73,11 @@ const en = {
   entryPaused: "This link is disabled. Guests cannot join until it is enabled.",
   entryClosed: "This link is revoked. Create a new guest link to replace it.",
   entryEmpty: "No tables at this branch yet.",
+  openTable: "Open table for guests",
+  tableOpened: "This table is open. Guests can join.",
+  tableAlreadyOpen: "This table is already open.",
+  tableOpenDenied: "You cannot open this table.",
+  tableOpenFailed: "The table could not be opened.",
 };
 
 const he: typeof en = {
@@ -148,6 +153,11 @@ const he: typeof en = {
   entryPaused: "הקישור מושבת. אורחים לא יכולים להצטרף עד שיופעל.",
   entryClosed: "הקישור בוטל. יש ליצור קישור חדש כדי להחליף אותו.",
   entryEmpty: "אין עדיין שולחנות בסניף הזה.",
+  openTable: "פתיחת השולחן לאורחים",
+  tableOpened: "השולחן פתוח. אורחים יכולים להצטרף.",
+  tableAlreadyOpen: "השולחן כבר פתוח.",
+  tableOpenDenied: "אין הרשאה לפתוח את השולחן הזה.",
+  tableOpenFailed: "לא ניתן לפתוח את השולחן.",
 };
 
 const ru: PlatformLabels = {
@@ -180,6 +190,11 @@ const ru: PlatformLabels = {
   entryPaused: "Ссылка отключена. Гости не смогут присоединиться, пока её не включат.",
   entryClosed: "Ссылка отозвана. Создайте новую ссылку, чтобы заменить её.",
   entryEmpty: "В этом филиале ещё нет столов.",
+  openTable: "Открыть стол для гостей",
+  tableOpened: "Стол открыт. Гости могут присоединиться.",
+  tableAlreadyOpen: "Стол уже открыт.",
+  tableOpenDenied: "Нельзя открыть этот стол.",
+  tableOpenFailed: "Не удалось открыть стол.",
 };
 
 export type PlatformLabels = typeof en;

@@ -2,6 +2,7 @@ import {
   copyGuestEntryUrl,
   guestTableEntryUrl,
   issueTableEntryToken,
+  openTableSession,
   mayManageTableEntry,
   tableEntryControls,
   tableEntryPresence,
@@ -18,10 +19,17 @@ import type { PlatformLabels } from "./platformLabels";
 export interface TableEntryServices {
   origin: string;
   issue: (input: { tableId: string; action: TableEntryTokenAction }) => Promise<TableEntryTokenResult>;
+  openTable: (input: { tableId: string }) => Promise<{ sessionId: string; sessionCreated: boolean }>;
   copyText: (value: string) => Promise<void>;
   createQrSvg: (url: string) => Promise<string>;
   confirm: (message: string) => boolean;
   print: () => void;
+}
+
+function openFailureText(error: unknown, labels: PlatformLabels): string {
+  const code = typeof error === "object" && error && "code" in error && typeof error.code === "string" ? error.code : "";
+  if (code.endsWith("permission-denied") || code.endsWith("unauthenticated")) return labels.tableOpenDenied;
+  return labels.tableOpenFailed;
 }
 
 function failureText(error: unknown, labels: PlatformLabels): string {
@@ -55,6 +63,7 @@ export function TableEntryCard({
   const origin = services?.origin ?? window.location.origin;
   const createQrSvg = services?.createQrSvg ?? entryQrSvg;
   const issue = services?.issue ?? ((input: { tableId: string; action: TableEntryTokenAction }) => issueTableEntryToken(getFirebaseFunctions(), input));
+  const openTable = services?.openTable ?? ((input: { tableId: string }) => openTableSession(getFirebaseFunctions(), input));
   const copyText = services?.copyText ?? (async (value: string) => {
     if (!navigator.clipboard?.writeText) throw new Error("copy-unavailable");
     await navigator.clipboard.writeText(value);
@@ -104,6 +113,23 @@ export function TableEntryCard({
       : presence === "REVOKED"
         ? labels.entryRevoked
         : labels.entryNone;
+
+  async function openVisit() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await openTable({ tableId: table.id });
+      setNotice(result.sessionCreated ? labels.tableOpened : labels.tableAlreadyOpen);
+    } catch (caught) {
+      setError(openFailureText(caught, labels));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
 
   async function run(action: TableEntryTokenAction) {
     if (busyRef.current) return;
@@ -170,6 +196,9 @@ export function TableEntryCard({
       {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
       {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
       <div className="device-actions table-entry-actions">
+        <button type="button" className="primary-action" disabled={busy} onClick={() => void openVisit()}>
+          {labels.openTable}
+        </button>
         {controls.canIssue ? (
           <button type="button" className="primary-action" disabled={busy} onClick={() => void run("issue")}>
             {busy ? labels.entryWorking : labels.entryIssue}

@@ -176,6 +176,31 @@ describe("TableEntryCard", () => {
     expect(host.querySelector(".table-entry-qr")).toBeNull();
   });
 
+  it("opens a table once while the request is in flight and hides the action from a waiter", async () => {
+    const pending = deferred<{ sessionId: string; sessionCreated: boolean }>();
+    const openTable = vi.fn(() => pending.promise);
+    await renderCard(table(), profile({
+      role: "SHIFT_MANAGER",
+      restaurantIds: [],
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+    }), { openTable, issue: vi.fn(), createQrSvg: vi.fn(), copyText: vi.fn() });
+    await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(openTable).toHaveBeenCalledTimes(1);
+    expect(openTable).toHaveBeenCalledWith({ tableId: "table-4" });
+    await act(async () => { pending.resolve({ sessionId: "session-1", sessionCreated: true }); });
+    expect(host.textContent).toContain("This table is open. Guests can join.");
+
+    openTable.mockResolvedValueOnce({ sessionId: "session-1", sessionCreated: false });
+    await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(host.textContent).toContain("This table is already open.");
+
+    await renderCard(table(), profile({ role: "WAITER", restaurantId: "restaurant-a", branchId: "branch-a" }), { openTable });
+    expect(host.textContent).toBe("");
+    expect(openTable).toHaveBeenCalledTimes(2);
+  });
+
   it("uses Russian labels for the same actions", () => {
     expect(platformLabels("ru").entryIssue).toBe("Создать ссылку для гостей");
     expect(platformLabels("he").entryLinks).toBe("קישורי כניסה לאורחים");

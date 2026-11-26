@@ -43,6 +43,7 @@ export interface Messages {
     disabledToken: string;
     orderingDisabled: string;
     tableUnavailable: string;
+    tableNotOpen: string;
     network: string;
     authFailed: string;
     menuFailed: string;
@@ -147,6 +148,7 @@ const en: Messages = {
     disabledToken: "This table link is turned off.",
     orderingDisabled: "This restaurant is not seating guests from the table link right now.",
     tableUnavailable: "This table is not available right now.",
+    tableNotOpen: "Please ask staff to open the table.",
     network: "We could not reach the restaurant. Check your connection and try again.",
     authFailed: "We could not connect this browser. Try again.",
     menuFailed: "We could not load the menu.",
@@ -251,6 +253,7 @@ const he: Messages = {
     disabledToken: "הקישור לשולחן כבוי כרגע.",
     orderingDisabled: "המסעדה לא מקבלת אורחים מהקישור לשולחן כרגע.",
     tableUnavailable: "השולחן לא זמין כרגע.",
+    tableNotOpen: "בקשו מהצוות לפתוח את השולחן.",
     network: "לא הצלחנו להגיע למסעדה. בדקו את החיבור ונסו שוב.",
     authFailed: "לא הצלחנו לחבר את הדפדפן. נסו שוב.",
     menuFailed: "לא הצלחנו לטעון את התפריט.",
@@ -355,6 +358,7 @@ const ru: Messages = {
     disabledToken: "Ссылка на стол сейчас отключена.",
     orderingDisabled: "Ресторан сейчас не принимает гостей по ссылке на стол.",
     tableUnavailable: "Этот стол сейчас недоступен.",
+    tableNotOpen: "Попросите персонал открыть стол.",
     network: "Не удалось связаться с рестораном. Проверьте соединение и попробуйте снова.",
     authFailed: "Не удалось подключить этот браузер. Попробуйте снова.",
     menuFailed: "Не удалось загрузить меню.",

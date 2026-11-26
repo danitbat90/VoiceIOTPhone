@@ -7,7 +7,7 @@ import { _resetMenuCatalogCacheForTests } from "./agent/menuCatalogCache.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, localizedFailClosedResult } from "./agent/safety.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
 import { completeOpenOrderPromptReady, providerInstructions } from "./agent/provider.js";
-import { generateTableEntryToken, performGuestJoin } from "./tableSession.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession } from "./tableSession.js";
 import {
   addGuestOrderLine,
   askGuestMenuAssistant,
@@ -62,6 +62,15 @@ async function seedPlace(db, place) {
     publicTokenState: "ACTIVE",
     activeTableSessionId: null,
   });
+  const opener = `seat-${place.tableId}`;
+  await db.collection("users").doc(opener).set({
+    active: true,
+    role: "SHIFT_MANAGER",
+    restaurantIds: [],
+    restaurantId: place.restaurantId,
+    branchId: place.branchId,
+  });
+  await performOpenTableSession(db, opener, { tableId: place.tableId });
 }
 
 async function seedItem(db, item) {
@@ -327,8 +336,10 @@ emulatorTest("loads only the joined branch menu and ignores a client branch id",
   assert.equal(JSON.stringify(menu).includes(token), false);
   assert.equal(JSON.stringify(menu).includes(otherBranchId), false);
   const after = await db.collection("tableSessions").where("tableId", "==", tableId).get();
-  assert.equal(before.size, 0);
+  assert.equal(before.size, 1);
   assert.equal(after.size, 1);
+  assert.equal(after.docs[0].id, before.docs[0].id);
+  assert.equal(joined.sessionCreated, false);
 
   const reloaded = await loadGuestBranchMenu(db, anonymous("guest-menu"), { sessionId: joined.session.id });
   assert.equal(reloaded.items.length, menu.items.length);

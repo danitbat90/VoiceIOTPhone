@@ -14,7 +14,7 @@ import {
   recordStaffPayment,
 } from "./phoneFloor.js";
 import { saveGuestDraftCart, submitGuestOrder } from "./phoneOrdering.js";
-import { generateTableEntryToken, performGuestJoin, TableSessionError } from "./tableSession.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
@@ -66,6 +66,7 @@ async function place(db, { price = 100, serviceCharge = { enabled: false, rateBp
   await db.collection("users").doc(kitchenUid).set({ active: true, role: "KITCHEN_EMPLOYEE", restaurantId, branchId });
   await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
   await db.collection("users").doc(ownerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId] });
+  await performOpenTableSession(db, managerUid, { tableId });
   const joined = await performGuestJoin(db, guest, { publicToken: token });
   return { restaurantId, branchId, tableId, stationId, itemId, guest, waiterUid, kitchenUid, managerUid, ownerUid, sessionId: joined.session.id };
 }

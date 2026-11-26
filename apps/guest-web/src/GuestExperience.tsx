@@ -35,6 +35,7 @@ function noticeText(notice: GuestNotice, t: ReturnType<typeof useI18n>["t"]): st
     case "disabled-token": return t.guest.disabledToken;
     case "ordering-disabled": return t.guest.orderingDisabled;
     case "table-unavailable": return t.guest.tableUnavailable;
+    case "table-not-open": return t.guest.tableNotOpen;
     case "network": return t.guest.network;
     case "auth": return t.guest.authFailed;
     case "menu-failed": return t.guest.menuFailed;

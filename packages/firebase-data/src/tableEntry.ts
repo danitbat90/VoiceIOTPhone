@@ -129,6 +129,26 @@ export async function issueTableEntryToken(
   return normalizeTableEntryTokenResult(result.data, payload.tableId);
 }
 
+export interface OpenTableSessionResult {
+  sessionId: string;
+  sessionCreated: boolean;
+}
+
+export async function openTableSession(
+  functionsClient: Functions,
+  input: { tableId: string },
+): Promise<OpenTableSessionResult> {
+  const tableId = input.tableId.trim();
+  const callable = httpsCallable<{ tableId: string }, { sessionId?: unknown; sessionCreated?: unknown }>(
+    functionsClient,
+    "openTableSession",
+  );
+  const result = await callable({ tableId });
+  const sessionId = typeof result.data?.sessionId === "string" ? result.data.sessionId : "";
+  if (!sessionId) throw new Error("open-table-failed");
+  return { sessionId, sessionCreated: result.data?.sessionCreated === true };
+}
+
 export async function copyGuestEntryUrl(
   url: string,
   writeText: (value: string) => Promise<void>,

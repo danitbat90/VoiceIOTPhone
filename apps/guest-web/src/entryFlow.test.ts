@@ -57,6 +57,7 @@ describe("guest entry flow", () => {
     expect(classifyGuestError({ code: "functions/failed-precondition", message: "Table entry token is revoked." }, "join")).toBe("revoked-token");
     expect(classifyGuestError({ code: "functions/failed-precondition", message: "Table entry token is disabled." }, "join")).toBe("disabled-token");
     expect(classifyGuestError({ code: "functions/failed-precondition", message: "This branch is not eligible for guest entry." }, "join")).toBe("ordering-disabled");
+    expect(classifyGuestError({ code: "functions/failed-precondition", message: "Please ask staff to open the table." }, "join")).toBe("table-not-open");
     expect(classifyGuestError({ code: "functions/unauthenticated", message: "Guest authentication is required." }, "join")).toBe("auth");
     expect(classifyGuestError({ code: "auth/network-request-failed", message: "network down" }, "join")).toBe("network");
     expect(classifyGuestError(new TypeError("Failed to fetch"), "join")).toBe("network");

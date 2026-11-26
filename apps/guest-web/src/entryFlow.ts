@@ -6,6 +6,7 @@ export type GuestNotice =
   | "disabled-token"
   | "ordering-disabled"
   | "table-unavailable"
+  | "table-not-open"
   | "network"
   | "auth"
   | "menu-failed"
@@ -242,6 +243,7 @@ export function classifyGuestError(error: unknown, stage: "join" | "menu" | "ass
   if (message.includes("disabled") && message.toLowerCase().includes("token")) return "disabled-token";
   if (message.includes("not eligible")) return "ordering-disabled";
   if (message.includes("could not be loaded")) return "menu-failed";
+  if (message.toLowerCase().includes("ask staff to open")) return "table-not-open";
   if (message.includes("not open")) return "session-closed";
   if (message.includes("menu assistant is unavailable")) return "assistant-unavailable";
   if (stage === "join") {
