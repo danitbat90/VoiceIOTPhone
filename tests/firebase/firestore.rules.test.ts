@@ -8,7 +8,7 @@ import {
   appendFinalVoiceGuestMessage,
   voiceMessageIdempotencyKey,
 } from "@voice-iot-waiter/firebase-data";
-import { collection, deleteDoc, doc, getDoc, getDocs, increment, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1601,5 +1601,33 @@ describe("phone waiter phase 1 access", () => {
       restaurantId: "restaurant-a", branchId: "branch-a", guestName: "X", partySize: 1, status: "WAITING",
     }));
     await assertFails(getDoc(doc(owner, "waitlistEntries/wait-a")));
+  });
+
+  test("floor plan coordinates stay in range and staff other than the owner cannot write them", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const other = environment.authenticatedContext("owner-b").firestore();
+    await assertSucceeds(updateDoc(doc(owner, "tables/table-a"), { area: "INSIDE", posX: 0, posY: 100 }));
+    await assertSucceeds(updateDoc(doc(owner, "tables/table-a"), { area: "PATIO", posX: 12.5, posY: 40 }));
+    await assertSucceeds(updateDoc(doc(owner, "tables/table-a"), { active: false }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: 140, posY: 10 }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: -1, posY: 10 }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { area: "ROOF" }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: deleteField() }));
+    await assertFails(updateDoc(doc(manager, "tables/table-a"), { area: "INSIDE", posX: 10, posY: 10 }));
+    await assertFails(updateDoc(doc(other, "tables/table-a"), { area: "PATIO", posX: 10, posY: 10 }));
+    await assertFails(setDoc(doc(owner, "tables/table-bad-layout"), {
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      label: "11",
+      active: true,
+      posX: 140,
+      posY: 10,
+    }));
+    const saved = await assertSucceeds(getDoc(doc(owner, "tables/table-a")));
+    expect(saved.data()?.area).toBe("PATIO");
+    expect(saved.data()?.posX).toBe(12.5);
+    expect(saved.data()?.posY).toBe(40);
+    expect(saved.data()?.active).toBe(false);
   });
 });

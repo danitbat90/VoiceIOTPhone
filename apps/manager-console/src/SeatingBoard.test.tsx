@@ -256,4 +256,149 @@ describe("SeatingBoard", () => {
     await act(async () => { close?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(host.textContent).toContain("A shift manager or platform admin has to close it with a reason.");
   });
+
+  function buttonWithin(root: ParentNode, text: string): HTMLButtonElement | undefined {
+    return [...root.querySelectorAll("button")].find((node) => node.textContent === text);
+  }
+
+  function tableButton(root: ParentNode, label: string): HTMLButtonElement | undefined {
+    return [...root.querySelectorAll(".seating-table")].find((node) => node.querySelector("strong")?.textContent === label) as HTMLButtonElement | undefined;
+  }
+
+  it("shows floor-plan editing only to a platform admin or restaurant owner", async () => {
+    await render(profile("HOSTESS"), board());
+    expect(host.querySelector(".seating-edit-floor")).toBeNull();
+    await render(profile("WAITER"), board());
+    expect(host.querySelector(".seating-edit-floor")).toBeNull();
+    await render(profile("SHIFT_MANAGER"), board());
+    expect(host.querySelector(".seating-edit-floor")).toBeNull();
+    expect(host.textContent).not.toContain("Edit floor plan");
+    await render(profile("PLATFORM_ADMIN"), board());
+    expect(buttonWithin(host, "Edit floor plan")).toBeTruthy();
+    await render(profile("RESTAURANT_OWNER"), board(), {}, "he");
+    expect(host.querySelector(".seating-board")?.getAttribute("dir")).toBe("rtl");
+    expect(buttonWithin(host, "עריכת מפת ההושבה")).toBeTruthy();
+    await render(profile("RESTAURANT_OWNER"), board(), {}, "ar");
+    expect(host.querySelector(".seating-board")?.getAttribute("dir")).toBe("rtl");
+    expect(buttonWithin(host, "تعديل مخطط الصالة")).toBeTruthy();
+  });
+
+  it("keeps view mode from moving tables", async () => {
+    const saveLayout = vi.fn(async () => ({ updated: 1 }));
+    await render(profile("RESTAURANT_OWNER"), board({
+      tables: [{ ...board().tables[0], area: "INSIDE", posX: 10, posY: 20 }],
+    }), { saveLayout });
+    const table = host.querySelector(".seating-table") as HTMLElement;
+    expect(table.style.left).toBe("10%");
+    expect(host.querySelector(".seating-map.is-editing")).toBeNull();
+    await act(async () => {
+      table.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 10, button: 0 }));
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 60, button: 0 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 120, clientY: 60, button: 0 }));
+    });
+    expect((host.querySelector(".seating-table") as HTMLElement).style.left).toBe("10%");
+    expect(saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("assigns, moves, and saves a floor plan only when asked, and cancel restores it", async () => {
+    const rect = { x: 0, y: 0, left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100, toJSON() { return {}; } } as DOMRect;
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect);
+    const confirm = vi.fn(() => false);
+    let snapshot = board({
+      tables: [
+        { ...board().tables[0], id: "table-4", label: "4", area: null, posX: null, posY: null },
+        { ...board().tables[0], id: "table-8", label: "8", area: "INSIDE", posX: 10, posY: 20 },
+      ],
+    });
+    const load = vi.fn(async () => snapshot);
+    const saveLayout = vi.fn(async (input: { branchId: string; tables: Array<{ tableId: string; area: "INSIDE" | "PATIO" | null; posX: number | null; posY: number | null }> }) => {
+      snapshot = {
+        ...snapshot,
+        tables: snapshot.tables.map((table) => {
+          const change = input.tables.find((row) => row.tableId === table.id);
+          return change ? { ...table, area: change.area, posX: change.posX, posY: change.posY } : table;
+        }),
+      };
+      return { updated: input.tables.length };
+    });
+    try {
+      await render(profile("RESTAURANT_OWNER"), snapshot, { load, saveLayout, confirm });
+      expect(host.textContent).toContain("No area yet");
+      expect(host.textContent).not.toContain("Edit floor plan changes");
+      await act(async () => { buttonWithin(host, "Edit floor plan")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(host.querySelector(".seating-board")?.classList.contains("is-editing")).toBe(true);
+      expect(host.textContent).toContain("Nothing is saved until you choose Save changes.");
+      expect(tableButton(host, "8")).toBeTruthy();
+      expect((buttonWithin(host, "Save changes") as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => { buttonWithin(host.querySelector(".seating-areas") as HTMLElement, "No area yet")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(tableButton(host, "4")).toBeTruthy();
+      expect(tableButton(host, "8")).toBeUndefined();
+
+      await act(async () => { tableButton(host, "4")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      const assign = host.querySelector(".seating-assign") as HTMLElement;
+      await act(async () => { buttonWithin(assign, "Inside")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(host.textContent).toContain("Unsaved changes");
+      expect(host.textContent).toContain("Not on the map yet");
+      expect(saveLayout).not.toHaveBeenCalled();
+      await act(async () => { buttonWithin(host, "Save changes")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(saveLayout).toHaveBeenCalledWith({
+        branchId: "branch-a",
+        tables: [{ tableId: "table-4", area: "INSIDE", posX: null, posY: null }],
+      });
+      expect(Object.keys(saveLayout.mock.calls[0][0].tables[0]).sort()).toEqual(["area", "posX", "posY", "tableId"]);
+      expect(host.textContent).toContain("Floor plan saved.");
+      expect(host.querySelector(".seating-edit-banner")).toBeNull();
+
+      await act(async () => { buttonWithin(host, "Edit floor plan")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { tableButton(host, "4")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host.querySelector(".seating-assign") as HTMLElement, "Patio")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(host.querySelector(".seating-areas [aria-selected='true']")?.textContent).toBe("Patio");
+      expect(saveLayout).toHaveBeenCalledTimes(1);
+      const leave = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(leave);
+      expect(leave.defaultPrevented).toBe(true);
+      await act(async () => { buttonWithin(host, "Cancel")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(confirm).toHaveBeenCalledWith("Discard unsaved floor plan changes?");
+      expect(host.querySelector(".seating-edit-banner")).not.toBeNull();
+      expect(host.textContent).toContain("Unsaved changes");
+      confirm.mockReturnValue(true);
+      await act(async () => { buttonWithin(host, "Cancel")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(host.querySelector(".seating-edit-banner")).toBeNull();
+      expect(saveLayout).toHaveBeenCalledTimes(1);
+      await act(async () => { buttonWithin(host.querySelector(".seating-areas") as HTMLElement, "Inside")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(tableButton(host, "4")?.style.left).toBe("");
+
+      await act(async () => { buttonWithin(host, "Edit floor plan")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host.querySelector(".seating-areas") as HTMLElement, "Inside")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      const moving = tableButton(host, "8") as HTMLElement;
+      expect(moving.style.left).toBe("10%");
+      await act(async () => {
+        moving.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0, button: 0 }));
+        window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 100, clientY: 50, button: 0 }));
+        window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 100, clientY: 50, button: 0 }));
+      });
+      expect(saveLayout).toHaveBeenCalledTimes(1);
+      const dragged = tableButton(host, "8") as HTMLElement;
+      expect(dragged.style.left).toBe("50%");
+      expect(dragged.style.top).toBe("50%");
+      await act(async () => { buttonWithin(host.querySelector(".seating-assign") as HTMLElement, "Patio")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host, "Save changes")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(saveLayout).toHaveBeenLastCalledWith({
+        branchId: "branch-a",
+        tables: [{ tableId: "table-8", area: "PATIO", posX: 50, posY: 50 }],
+      });
+
+      saveLayout.mockRejectedValueOnce(Object.assign(new Error("bad position"), { code: "functions/invalid-argument" }));
+      await act(async () => { buttonWithin(host, "Edit floor plan")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host.querySelector(".seating-areas") as HTMLElement, "Patio")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { tableButton(host, "8")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host.querySelector(".seating-assign") as HTMLElement, "Inside")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      await act(async () => { buttonWithin(host, "Save changes")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(host.textContent).toContain("Those positions are not on the floor plan. Nothing was saved.");
+      expect(host.querySelector(".seating-edit-banner")).not.toBeNull();
+      expect(host.textContent).toContain("Unsaved changes");
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

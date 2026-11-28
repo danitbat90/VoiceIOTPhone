@@ -6,8 +6,18 @@ import { ControlDashboard } from "./ControlDashboard";
 import { KitchenBoard } from "./KitchenBoard";
 import { getDb, getFirebaseAuth, initFirebase, sendResetEmail } from "./firebase";
 import { ManagerQueue } from "./ManagerQueue";
+import { NavigationGuardProvider, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { routeForProfile } from "./profileRouting";
+
+function GuardedSignOut({ label }: { label: string }) {
+  const requestNavigation = useRequestNavigation();
+  return (
+    <button className="signout" type="button" onClick={() => requestNavigation(() => { void signOut(getFirebaseAuth()); })}>
+      {label}
+    </button>
+  );
+}
 
 export function App() {
   const { t, locale } = useI18n();
@@ -131,13 +141,15 @@ export function App() {
   const kitchenScope = profileRoute.kind === "KITCHEN" || profileRoute.kind === "SHIFT_QUEUE" ? profileRoute : null;
   if (kitchenScope && (profileRoute.kind === "KITCHEN" || window.location.pathname.includes("/kds"))) {
     return (
-      <div className="app">
-        <header className="platform-topbar">
-          <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
-          <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><button className="signout" type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button></div>
-        </header>
-        <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
-      </div>
+      <NavigationGuardProvider>
+        <div className="app">
+          <header className="platform-topbar">
+            <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
+            <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
+          </header>
+          <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
+        </div>
+      </NavigationGuardProvider>
     );
   }
   if (profileRoute.kind === "INVALID") {
@@ -151,27 +163,29 @@ export function App() {
   }
   const isManager = profileRoute.kind === "SHIFT_QUEUE";
   return (
-    <div className={isManager ? "app" : "platform-app"}>
-      <header className="platform-topbar">
-        <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName} · {profile.role.replaceAll("_", " ")}</p></div>
-        <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><button className="signout" type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button></div>
-      </header>
-      {profileRoute.kind === "SHIFT_QUEUE" ? (
-        <ManagerQueue profile={profile} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} />
-      ) : liveQueue ? (
-        <ManagerQueue
-          profile={profile}
-          restaurantId={liveQueue.restaurantId}
-          branchId={liveQueue.branchId}
-          initialTab={liveQueue.tab}
-          onBack={() => setLiveQueue(null)}
-        />
-      ) : (
-        <ControlDashboard
-          profile={profile}
-          onOpenBranch={setLiveQueue}
-        />
-      )}
-    </div>
+    <NavigationGuardProvider>
+      <div className={isManager ? "app" : "platform-app"}>
+        <header className="platform-topbar">
+          <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName} · {profile.role.replaceAll("_", " ")}</p></div>
+          <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
+        </header>
+        {profileRoute.kind === "SHIFT_QUEUE" ? (
+          <ManagerQueue profile={profile} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} />
+        ) : liveQueue ? (
+          <ManagerQueue
+            profile={profile}
+            restaurantId={liveQueue.restaurantId}
+            branchId={liveQueue.branchId}
+            initialTab={liveQueue.tab}
+            onBack={() => setLiveQueue(null)}
+          />
+        ) : (
+          <ControlDashboard
+            profile={profile}
+            onOpenBranch={setLiveQueue}
+          />
+        )}
+      </div>
+    </NavigationGuardProvider>
   );
 }

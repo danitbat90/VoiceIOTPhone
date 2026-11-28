@@ -72,6 +72,16 @@ export function maySeatParty(
   return false;
 }
 
+/** Floor-plan edits are limited to platform admins and the restaurant's owner. */
+export function mayEditFloorPlan(
+  profile: SeatProfile,
+  scope: { restaurantId: string },
+): boolean {
+  if (profile.active !== true) return false;
+  if (profile.role === "PLATFORM_ADMIN") return true;
+  return profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(scope.restaurantId);
+}
+
 /** The waitlist is a hostess tool. Platform admins keep global scope. */
 export function mayManageWaitlist(
   profile: SeatProfile,
@@ -188,6 +198,21 @@ async function call<Input, Output>(functionsClient: Functions, name: string, inp
   const fn = httpsCallable<Input, Output>(functionsClient, name);
   const result = await fn(input);
   return result.data;
+}
+
+export interface FloorPlanTableUpdate {
+  tableId: string;
+  area: TableArea | null;
+  posX: number | null;
+  posY: number | null;
+}
+
+export async function saveFloorPlan(
+  functionsClient: Functions,
+  input: { branchId: string; tables: FloorPlanTableUpdate[] },
+): Promise<{ updated: number }> {
+  const data = await call<typeof input, { updated?: unknown }>(functionsClient, "saveFloorPlan", input);
+  return { updated: typeof data.updated === "number" ? data.updated : input.tables.length };
 }
 
 export async function getSeatingBoard(

@@ -49,6 +49,7 @@ import {
   performClearTable,
   performGetSeatingBoard,
   performRemoveWaitlistEntry,
+  performSaveFloorPlan,
   performSeatWaitlistParty,
   performUpdateGuestLimit,
 } from "./seating.js";
@@ -1770,6 +1771,18 @@ export const clearTable = onCall(
   async (request) => {
     try {
       return await performClearTable(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Owner or platform admin: save area and normalized floor coordinates for one branch. */
+export const saveFloorPlan = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performSaveFloorPlan(db, request.auth?.uid, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

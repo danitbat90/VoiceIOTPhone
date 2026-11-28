@@ -3,12 +3,15 @@ import {
   clearTable,
   getSeatingBoard,
   guestLimitChangeAllowed,
+  mayEditFloorPlan,
   mayManageTableEntry,
   maySeatParty,
   openTableSession,
   removeWaitlistEntry,
+  saveFloorPlan,
   seatWaitlistParty,
   updateTableGuestLimit,
+  type FloorPlanTableUpdate,
   type SeatingBoardSnapshot,
   type SeatingTableView,
   type SeatingVisualStatus,
@@ -17,7 +20,9 @@ import {
   type WaitlistEntryView,
 } from "@voice-iot-waiter/firebase-data";
 import type { Locale } from "@voice-iot-waiter/i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { changedFloorPlacements, draftsFromTables, positionFromPointer, type FloorDraft } from "./floorPlan";
+import { useUnsavedNavigationGuard } from "./navigationGuard";
 import { TableEntryCard } from "./TableEntryCard";
 import { getFirebaseFunctions } from "./firebase";
 import type { PlatformLabels } from "./platformLabels";
@@ -40,6 +45,7 @@ export interface SeatingServices {
     guestLimit?: number | null;
     outcome?: "SEATED" | "TABLE_ALREADY_OPEN";
   }>;
+  saveLayout: (input: { branchId: string; tables: FloorPlanTableUpdate[] }) => Promise<unknown>;
   confirm: (message: string) => boolean;
 }
 
@@ -57,6 +63,7 @@ function defaultServices(): SeatingServices {
     addWaitlist: (input) => addWaitlistEntry(functions(), input),
     removeWaitlist: (input) => removeWaitlistEntry(functions(), input),
     seatWaitlist: (input) => seatWaitlistParty(functions(), input),
+    saveLayout: (input) => saveFloorPlan(functions(), input),
     confirm: (message) => window.confirm(message),
   };
 }
@@ -130,7 +137,12 @@ export function SeatingBoard({
   const seatingLock = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, FloorDraft>>({});
+  const [layoutSelection, setLayoutSelection] = useState<string | null>(null);
   const hasBoard = useRef(false);
+  const mapRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
 
   async function refresh() {
     const next = await api.load({ restaurantId, branchId });
@@ -177,9 +189,22 @@ export function SeatingBoard({
     };
   }, [restaurantId, branchId, locale, profile.role]);
 
+  useEffect(() => () => dragCleanup.current?.(), []);
+
   const tables = board?.tables ?? [];
-  const visible = tables.filter((table) => areaOf(table) === area);
-  const mapped = areaUsesFloorMap(visible);
+  const canEdit = mayEditFloorPlan(profile, { restaurantId });
+  const placementOf = (table: SeatingTableView): FloorDraft => (
+    editing && drafts[table.id] ? drafts[table.id] : { area: table.area, posX: table.posX, posY: table.posY }
+  );
+  const areaTabOf = (table: SeatingTableView): AreaTab => {
+    const next = placementOf(table).area;
+    return next === "INSIDE" || next === "PATIO" ? next : "UNASSIGNED";
+  };
+  const pendingLayout = changedFloorPlacements(tables, editing ? drafts : {});
+  const dirty = pendingLayout.length > 0;
+  const visible = tables.filter((table) => areaTabOf(table) === area);
+  const mapped = areaUsesFloorMap(visible.map((table) => placementOf(table)));
+  const showMap = editing ? area !== "UNASSIGNED" : mapped;
   const selected = tables.find((table) => table.id === selectedId) ?? null;
   const canSeat = maySeatParty(profile, { restaurantId, branchId });
   const showWaitlist = board?.canManageWaitlist === true;
@@ -259,19 +284,217 @@ export function SeatingBoard({
     setAcknowledge(false);
   }
 
-  const areas: AreaTab[] = ["INSIDE", "PATIO", ...(tables.some((table) => areaOf(table) === "UNASSIGNED") ? ["UNASSIGNED" as const] : [])];
+  useEffect(() => {
+    if (!editing || !dirty) return undefined;
+    const onLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [editing, dirty]);
+
+  useEffect(() => {
+    if (!editing || !board) return;
+    setDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      const ids = new Set(board.tables.map((table) => table.id));
+      for (const table of board.tables) {
+        if (!next[table.id]) {
+          next[table.id] = { area: table.area, posX: table.posX, posY: table.posY };
+          changed = true;
+        }
+      }
+      for (const id of Object.keys(next)) {
+        if (!ids.has(id)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [editing, board]);
+
+  function clearLayoutDraft() {
+    dragCleanup.current?.();
+    dragCleanup.current = null;
+    setEditing(false);
+    setDrafts({});
+    setLayoutSelection(null);
+  }
+
+  const clearLayoutRef = useRef(clearLayoutDraft);
+  clearLayoutRef.current = clearLayoutDraft;
+  useUnsavedNavigationGuard({
+    when: editing && dirty,
+    dir,
+    title: copy.leaveTitle,
+    message: copy.leaveMessage,
+    stay: copy.leaveStay,
+    discard: copy.leaveDiscard,
+    onDiscard: () => clearLayoutRef.current(),
+  });
+  const scopeRef = useRef(`${restaurantId}:${branchId}`);
+  useEffect(() => {
+    const scope = `${restaurantId}:${branchId}`;
+    if (scopeRef.current === scope) return;
+    scopeRef.current = scope;
+    clearLayoutRef.current();
+  }, [restaurantId, branchId]);
+
+  function enterEdit() {
+    if (!canEdit || !board) return;
+    setSelectedId(null);
+    setDrafts(draftsFromTables(board.tables));
+    setLayoutSelection(null);
+    setEditing(true);
+  }
+
+  function cancelEdit() {
+    if (dirty && !api.confirm(copy.discardLayout)) return;
+    clearLayoutDraft();
+  }
+
+  async function saveLayoutChanges() {
+    if (!dirty || busy) return;
+    const changes = pendingLayout;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.saveLayout({ branchId, tables: changes });
+      setBoard((current) => current ? {
+        ...current,
+        tables: current.tables.map((table) => {
+          const change = changes.find((row) => row.tableId === table.id);
+          return change ? { ...table, area: change.area, posX: change.posX, posY: change.posY } : table;
+        }),
+      } : current);
+      setEditing(false);
+      setDrafts({});
+      setLayoutSelection(null);
+      setNotice(copy.layoutSaved);
+      try {
+        await refresh();
+      } catch {
+        setRefreshStale(true);
+      }
+    } catch (caught) {
+      setError(errorCode(caught) === "invalid-argument" ? copy.layoutInvalid : messageFor(caught, copy, profile.role));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function assignDraftArea(tableId: string, next: AreaTab) {
+    areaChosen.current = true;
+    setArea(next);
+    setDrafts((prev) => {
+      const current = prev[tableId] ?? { area: null, posX: null, posY: null };
+      if (next === "UNASSIGNED") return { ...prev, [tableId]: { area: null, posX: null, posY: null } };
+      return { ...prev, [tableId]: { area: next, posX: current.posX, posY: current.posY } };
+    });
+  }
+
+  function beginDrag(event: ReactPointerEvent<HTMLButtonElement>, tableId: string) {
+    if (!editing || event.button !== 0) return;
+    event.preventDefault();
+    dragCleanup.current?.();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const pointerId = event.pointerId;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 8) return;
+      const map = mapRef.current;
+      if (!map) return;
+      const point = positionFromPointer(ev.clientX, ev.clientY, map.getBoundingClientRect());
+      if (!point) return;
+      moved = true;
+      setDrafts((prev) => {
+        const current = prev[tableId];
+        if (!current || (current.area !== "INSIDE" && current.area !== "PATIO")) return prev;
+        if (current.posX === point.posX && current.posY === point.posY) return prev;
+        return { ...prev, [tableId]: { ...current, posX: point.posX, posY: point.posY } };
+      });
+    };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      dragCleanup.current = null;
+      setLayoutSelection(tableId);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    dragCleanup.current = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+  }
+
+  const areas: AreaTab[] = ["INSIDE", "PATIO", ...(editing || tables.some((table) => areaOf(table) === "UNASSIGNED") ? ["UNASSIGNED" as const] : [])];
+  const layoutTable = editing ? tables.find((table) => table.id === layoutSelection) ?? null : null;
+  const placed = visible.filter((table) => {
+    const pos = placementOf(table);
+    return pos.posX !== null && pos.posY !== null;
+  });
+  const unplaced = visible.filter((table) => {
+    const pos = placementOf(table);
+    return pos.posX === null || pos.posY === null;
+  });
+
+  function renderTable(table: SeatingTableView, onMap: boolean) {
+    const pos = placementOf(table);
+    const style = onMap && pos.posX !== null && pos.posY !== null
+      ? { left: `${pos.posX}%`, top: `${pos.posY}%` }
+      : undefined;
+    const pressed = editing ? layoutSelection === table.id : selectedId === table.id;
+    return (
+      <button
+        key={table.id}
+        type="button"
+        className={`seating-table is-${table.seatingStatus.toLowerCase()}${pressed ? " is-selected" : ""}${!editing && pendingEntry && table.seatingStatus === "FREE" ? " is-target" : ""}`}
+        style={style}
+        aria-pressed={pressed}
+        onPointerDown={(event) => { if (editing) beginDrag(event, table.id); }}
+        onClick={() => { if (editing) setLayoutSelection(table.id); else chooseTable(table); }}
+      >
+        <strong>{table.label}</strong>
+        <span>{copy.status[table.seatingStatus]}</span>
+        {table.session?.guestLimit ? <small>{table.session.participantCount}/{table.session.guestLimit}</small> : null}
+      </button>
+    );
+  }
 
   return (
-    <section className="seating-board" dir={dir}>
+    <section className={editing ? "seating-board is-editing" : "seating-board"} dir={dir}>
       <header className="seating-head">
         <div>
           <h2>{copy.title}</h2>
           <p>{copy.intro}</p>
         </div>
-        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh().catch(() => setRefreshStale(true))}>
-          {locale === "he" ? "רענון" : locale === "ar" ? "تحديث" : "Refresh"}
-        </button>
+        <div className="seating-edit-actions">
+          {editing ? (
+            <>
+              {dirty ? <span className="seating-unsaved" role="status">{copy.unsaved}</span> : null}
+              <button type="button" className="primary-action seating-save-layout" disabled={busy || !dirty} onClick={() => void saveLayoutChanges()}>{copy.saveLayout}</button>
+              <button type="button" className="secondary-action seating-cancel-edit" disabled={busy} onClick={cancelEdit}>{copy.cancelEdit}</button>
+            </>
+          ) : canEdit ? (
+            <button type="button" className="secondary-action seating-edit-floor" disabled={busy || !loaded} onClick={enterEdit}>{copy.editFloor}</button>
+          ) : null}
+          <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh().catch(() => setRefreshStale(true))}>
+            {locale === "he" ? "רענון" : locale === "ar" ? "تحديث" : "Refresh"}
+          </button>
+        </div>
       </header>
+      {editing ? <p className="seating-edit-banner" role="status">{copy.editingBanner}</p> : null}
       {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
       {refreshStale ? <p className="table-entry-error" role="alert">{copy.refreshStale}</p> : null}
       {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
@@ -298,30 +521,38 @@ export function SeatingBoard({
               <li key={status}><i className={`seating-swatch is-${status.toLowerCase()}`} />{copy.status[status]}</li>
             ))}
           </ul>
-          {!mapped && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
-          {visible.length === 0 ? <div className="empty"><strong>{copy.emptyArea}</strong></div> : (
-            <div className={mapped ? "seating-map" : "seating-grid"}>
-              {visible.map((table) => {
-                const joined = table.session?.participantCount ?? 0;
-                const limit = table.session?.guestLimit;
-                const style = mapped && table.posX !== null && table.posY !== null
-                  ? { left: `${table.posX}%`, top: `${table.posY}%` }
-                  : undefined;
-                return (
-                  <button
-                    key={table.id}
-                    type="button"
-                    className={`seating-table is-${table.seatingStatus.toLowerCase()}${selectedId === table.id ? " is-selected" : ""}${pendingEntry && table.seatingStatus === "FREE" ? " is-target" : ""}`}
-                    style={style}
-                    aria-pressed={selectedId === table.id}
-                    onClick={() => chooseTable(table)}
-                  >
-                    <strong>{table.label}</strong>
-                    <span>{copy.status[table.seatingStatus]}</span>
-                    {limit ? <small>{joined}/{limit}</small> : null}
-                  </button>
-                );
-              })}
+          {editing && layoutTable ? (
+            <div className="seating-assign" role="group" aria-label={copy.assignArea}>
+              <strong>{labels.table} {layoutTable.label}</strong>
+              {(["INSIDE", "PATIO", "UNASSIGNED"] as AreaTab[]).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={areaTabOf(layoutTable) === key ? "tab is-active" : "tab"}
+                  aria-pressed={areaTabOf(layoutTable) === key}
+                  onClick={() => assignDraftArea(layoutTable.id, key)}
+                >
+                  {key === "INSIDE" ? copy.inside : key === "PATIO" ? copy.patio : copy.unassigned}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {!editing && !mapped && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
+          {visible.length === 0 ? <div className="empty"><strong>{copy.emptyArea}</strong></div> : showMap ? (
+            <>
+              <div ref={mapRef} className={editing ? "seating-map is-editing" : "seating-map"}>
+                {placed.map((table) => renderTable(table, true))}
+              </div>
+              {editing && unplaced.length > 0 ? (
+                <div className="seating-unplaced">
+                  <p className="muted-copy">{copy.unplaced}</p>
+                  {unplaced.map((table) => renderTable(table, false))}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div className="seating-grid">
+              {visible.map((table) => renderTable(table, false))}
             </div>
           )}
         </div>

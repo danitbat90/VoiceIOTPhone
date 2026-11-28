@@ -419,3 +419,123 @@ export async function performGetSeatingBoard(db, staffUid, data) {
     waitlist,
   };
 }
+
+const FLOOR_TABLE_KEYS = new Set(["tableId", "area", "posX", "posY"]);
+
+function parseArea(entry) {
+  if (!Object.prototype.hasOwnProperty.call(entry, "area")) fail("invalid-argument", "area is required.");
+  const value = entry.area;
+  if (value === null || value === "") return null;
+  if (value === "INSIDE" || value === "PATIO") return value;
+  fail("invalid-argument", "area must be INSIDE, PATIO, or empty.");
+}
+
+function parseCoordinate(entry, label) {
+  if (!Object.prototype.hasOwnProperty.call(entry, label)) fail("invalid-argument", `${label} is required.`);
+  const value = entry[label];
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) {
+    fail("invalid-argument", `${label} must be a number from 0 to 100.`);
+  }
+  return Math.round(value * 10) / 10;
+}
+
+function parsePlacements(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) {
+    fail("invalid-argument", "tables must list the layout changes.");
+  }
+  const seen = new Set();
+  return value.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      fail("invalid-argument", "Each floor plan row must describe one table.");
+    }
+    for (const key of Object.keys(entry)) {
+      if (!FLOOR_TABLE_KEYS.has(key)) {
+        fail("invalid-argument", "Floor plan updates cannot change other table fields.");
+      }
+    }
+    const tableId = normalizeDocId(entry.tableId, "tableId");
+    if (seen.has(tableId)) fail("invalid-argument", "Each table can appear once.");
+    seen.add(tableId);
+    const area = parseArea(entry);
+    const posX = parseCoordinate(entry, "posX");
+    const posY = parseCoordinate(entry, "posY");
+    if ((posX === null) !== (posY === null)) {
+      fail("invalid-argument", "posX and posY must both be set or both be empty.");
+    }
+    if (area === null && posX !== null) {
+      fail("invalid-argument", "An unassigned table cannot keep a floor position.");
+    }
+    return { tableId, area, posX, posY };
+  });
+}
+
+/** Validates a floor-plan payload. Role and restaurant id on the payload are ignored. */
+export function parseFloorPlanRequest(data) {
+  return {
+    branchId: normalizeDocId(data?.branchId, "branchId"),
+    tables: parsePlacements(data?.tables),
+  };
+}
+
+function mayEditFloor(profile, restaurantId) {
+  if (!profile || profile.active !== true) return false;
+  if (profile.role === "PLATFORM_ADMIN") return true;
+  return profile.role === "RESTAURANT_OWNER"
+    && Array.isArray(profile.restaurantIds)
+    && profile.restaurantIds.includes(restaurantId);
+}
+
+export async function performSaveFloorPlan(db, staffUid, data) {
+  if (typeof staffUid !== "string" || staffUid.length === 0 || staffUid.includes("/")) {
+    fail("unauthenticated", "Staff authentication is required.");
+  }
+  const request = parseFloorPlanRequest(data ?? {});
+  const userRef = db.collection("users").doc(staffUid);
+  const branchRef = db.collection("branches").doc(request.branchId);
+  const tableRefs = request.tables.map((row) => db.collection("tables").doc(row.tableId));
+
+  return db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    const branchSnap = await tx.get(branchRef);
+    const tableSnaps = await Promise.all(tableRefs.map((ref) => tx.get(ref)));
+    if (!userSnap.exists || userSnap.data().active !== true) {
+      fail("permission-denied", "An active staff profile is required.");
+    }
+    if (!branchSnap.exists) fail("not-found", "Branch does not exist.");
+    const profile = userSnap.data();
+    const restaurantId = branchSnap.data().restaurantId;
+    if (typeof restaurantId !== "string" || restaurantId.length === 0) {
+      fail("failed-precondition", "The table hierarchy is inconsistent.");
+    }
+    if (!mayEditFloor(profile, restaurantId)) {
+      fail("permission-denied", "Caller cannot edit this floor plan.");
+    }
+    const rows = tableSnaps.map((snap, index) => {
+      if (!snap.exists) fail("not-found", "Table does not exist.");
+      const table = snap.data();
+      if (table.restaurantId !== restaurantId || table.branchId !== request.branchId) {
+        fail("permission-denied", "Caller cannot edit this floor plan.");
+      }
+      return { ref: tableRefs[index], placement: request.tables[index] };
+    });
+    const now = Timestamp.now();
+    for (const row of rows) {
+      tx.update(row.ref, {
+        area: row.placement.area,
+        posX: row.placement.posX,
+        posY: row.placement.posY,
+        updatedAt: now,
+      });
+    }
+    audit(tx, db, {
+      restaurantId,
+      branchId: request.branchId,
+      action: "FLOOR_PLAN_SAVED",
+      actorId: staffUid,
+      actorRole: String(profile.role ?? ""),
+      tableIds: rows.map((row) => row.placement.tableId),
+    });
+    return { updated: rows.length };
+  });
+}

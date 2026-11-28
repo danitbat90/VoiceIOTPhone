@@ -840,6 +840,10 @@ textarea {
   background: color-mix(in srgb, var(--gaia-ink) 55%, transparent);
 }
 
+.modal-backdrop.navigation-guard {
+  z-index: 40;
+}
+
 .modal {
   width: min(100%, 520px);
   max-height: calc(100dvh - 2rem);
@@ -1825,6 +1829,12 @@ textarea {
 .message-translation p { margin: 0; }
 
 .seating-board { display: grid; gap: 0.85rem; }
+.seating-board.is-editing .seating-floor { border-color: var(--color-primary); box-shadow: inset 0 0 0 2px var(--color-primary); }
+.seating-edit-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-end; }
+.seating-edit-banner { margin: 0; padding: 0.7rem 0.85rem; border-radius: 12px; background: var(--gaia-paper-soft, var(--mint)); font-weight: 700; }
+.seating-unsaved { color: var(--color-primary); font-weight: 700; }
+.seating-assign { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+.seating-unplaced { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; min-height: 6.4rem; padding: 0.75rem; border-radius: 18px; border: 1px dashed var(--line); }
 .seating-head, .seating-detail-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
 .seating-head h2, .seating-detail h3, .seating-waitlist h3 { margin: 0; }
 .seating-head p, .seating-detail-head p { margin: 0.2rem 0 0; color: var(--muted); }
@@ -1839,6 +1849,8 @@ textarea {
 .seating-table strong { font-size: 1.15rem; }
 .seating-table span, .seating-table small { font-size: 0.75rem; }
 .seating-map .seating-table { position: absolute; transform: translate(-50%, -50%); }
+.seating-map.is-editing, .seating-map.is-editing .seating-table, .seating-unplaced .seating-table { touch-action: none; user-select: none; }
+.seating-map.is-editing .seating-table, .seating-unplaced .seating-table { cursor: grab; }
 .seating-table.is-free, .seating-swatch.is-free, .seating-status.is-free { background: #e7f2e4; border-color: #5f8f62; }
 .seating-swatch.is-free { background: #5f8f62; }
 .seating-table.is-seated, .seating-status.is-seated { background: #f8f2e7; border-color: #ad8955; }

@@ -21,6 +21,7 @@ import {
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { useEffect, useMemo, useState } from "react";
 import { getDb, provisionAuthUser } from "./firebase";
+import { retainControlledValue, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { RestaurantOperations } from "./RestaurantOperations";
 import { ConversationsPanel } from "./ConversationsPanel";
@@ -47,6 +48,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const { locale, dir } = useI18n();
   const labels = platformLabels(locale);
+  const requestNavigation = useRequestNavigation();
   const [restaurants, setRestaurants] = useState<RestaurantProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [branches, setBranches] = useState<BranchProfile[]>([]);
@@ -207,6 +209,12 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     }
   }
 
+  function go(next: Section) {
+    if (next === section) return;
+    requestNavigation(() => setSection(next));
+  }
+
+  const branchValue = seatingBranchId || branches[0]?.id || "";
   const navigation: Array<{ id: Section; label: string; count?: number }> = [
     { id: "overview", label: labels.restaurants, count: restaurants.length },
     { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : "Restaurant profile" },
@@ -229,7 +237,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
           <select
             id="restaurant-picker"
             value={selectedId}
-            onChange={(event) => setSelectedId(event.target.value)}
+            onChange={(event) => retainControlledValue(event.currentTarget, selectedId, requestNavigation, setSelectedId)}
           >
             {restaurants.map((restaurant) => (
               <option key={restaurant.id} value={restaurant.id}>{restaurant.name}</option>
@@ -242,7 +250,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
               key={item.id}
               type="button"
               className={section === item.id ? "is-active" : ""}
-              onClick={() => setSection(item.id)}
+              onClick={() => go(item.id)}
             >
               <span>{item.label}</span>
               {item.count !== undefined && <span className="nav-count">{item.count}</span>}
@@ -289,7 +297,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
 
             {section === "overview" && (
               <div className="metric-grid">
-                <button type="button" onClick={() => setSection("branches")}>
+                <button type="button" onClick={() => go("branches")}>
                   <span className="metric-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M4 20V9.5L12 4l8 5.5V20" />
@@ -299,7 +307,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                   <strong>{branches.length}</strong>
                   <span>{labels.branches}</span>
                 </button>
-                <button type="button" onClick={() => setSection("tables")}>
+                <button type="button" onClick={() => go("tables")}>
                   <span className="metric-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="3.5" y="7" width="17" height="4" rx="1.2" />
@@ -348,8 +356,8 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                         <p>{branch.address || branch.timezone} · {branch.estimatedWaitMinutes} min wait</p>
                       </div>
                       <div className="device-actions">
-                        <button type="button" onClick={() => onOpenBranch({ restaurantId: branch.restaurantId, branchId: branch.id })}>{labels.openQueue}</button>
-                        <button type="button" onClick={() => onOpenBranch({ restaurantId: branch.restaurantId, branchId: branch.id, tab: "kitchen" })}>{labels.openKitchen}</button>
+                        <button type="button" onClick={() => requestNavigation(() => onOpenBranch({ restaurantId: branch.restaurantId, branchId: branch.id }))}>{labels.openQueue}</button>
+                        <button type="button" onClick={() => requestNavigation(() => onOpenBranch({ restaurantId: branch.restaurantId, branchId: branch.id, tab: "kitchen" }))}>{labels.openKitchen}</button>
                         <button
                           type="button"
                           disabled={busy}
@@ -385,7 +393,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                   <>
                     <label className="field">
                       <span>{labels.branch}</span>
-                      <select value={seatingBranchId || branches[0]?.id || ""} onChange={(event) => setSeatingBranchId(event.target.value)}>
+                      <select value={branchValue} onChange={(event) => retainControlledValue(event.currentTarget, branchValue, requestNavigation, setSeatingBranchId)}>
                         {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                       </select>
                     </label>

@@ -279,17 +279,28 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    function floorPlanShape(data) {
+      return (!data.keys().hasAny(['area']) || data.area == null || data.area == 'INSIDE' || data.area == 'PATIO')
+        && (!data.keys().hasAny(['posX']) || data.posX == null || (data.posX is number && data.posX >= 0 && data.posX <= 100))
+        && (!data.keys().hasAny(['posY']) || data.posY == null || (data.posY is number && data.posY >= 0 && data.posY <= 100))
+        && ((data.keys().hasAny(['posX']) && data.posX != null) == (data.keys().hasAny(['posY']) && data.posY != null));
+    }
+
     match /tables/{tableId} {
       allow get: if canGetByRestaurantBranch(resource.data);
       allow list: if canListByRestaurant(resource.data);
-      // publicToken, publicTokenState, and activeTableSessionId are server-owned.
+      // publicToken, publicTokenState, activeTableSessionId, seatingStatus, and
+      // clearingOutstandingMinor are server-owned. area is INSIDE, PATIO, or empty.
+      // posX and posY are both empty or both percentages from 0 to 100.
       allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
         && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
           == request.resource.data.restaurantId
+        && floorPlanShape(request.resource.data)
         && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId', 'seatingStatus', 'clearingOutstandingMinor']);
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.branchId == resource.data.branchId
+        && floorPlanShape(request.resource.data)
         && request.resource.data.get('publicToken', null) == resource.data.get('publicToken', null)
         && request.resource.data.get('publicTokenState', null) == resource.data.get('publicTokenState', null)
         && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null)

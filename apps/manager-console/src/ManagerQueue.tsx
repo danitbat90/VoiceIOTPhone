@@ -15,6 +15,7 @@ import {
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { useEffect, useState } from "react";
 import { getDb } from "./firebase";
+import { useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { FloorPanel } from "./FloorPanel";
@@ -36,6 +37,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
   const { t, locale, dir } = useI18n();
   const he = locale === "he";
   const labels = platformLabels(locale);
+  const requestNavigation = useRequestNavigation();
   const [flash, setFlash] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab ?? (profile.role === "HOSTESS" ? "entry" : "floor"));
   const [connection, setConnection] = useState<Conn>("reconnecting");
@@ -83,6 +85,16 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
     [restaurantId, branchId],
   );
 
+  function openTab(next: Tab) {
+    if (next === tab) return;
+    requestNavigation(() => setTab(next));
+  }
+
+  function goBack() {
+    if (!onBack) return;
+    requestNavigation(onBack);
+  }
+
   const connectionText =
     connection === "connected"
       ? t.manager.live
@@ -94,7 +106,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
     <div className="queue-view">
       <div className="queue-toolbar">
         {onBack && (
-          <button type="button" onClick={onBack}>
+          <button type="button" onClick={goBack}>
             ← {labels.back}
           </button>
         )}
@@ -109,19 +121,19 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
         </div>
       )}
       <nav className="tabs" aria-label={t.manager.queueViewsAria}>
-        <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => setTab("floor")}>
+        <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>
           {he ? "רצפה" : "Floor"}
         </button>
-        <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => setTab("kitchen")}>
+        <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => openTab("kitchen")}>
           {he ? "מטבח" : "Kitchen"}
         </button>
-        <button type="button" className={tab === "conversations" ? "tab is-active" : "tab"} onClick={() => setTab("conversations")}>
+        <button type="button" className={tab === "conversations" ? "tab is-active" : "tab"} onClick={() => openTab("conversations")}>
           {he ? "שיחות" : "Conversations"}
         </button>
-        <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => setTab("operations")}>
+        <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>
           {he ? "תפעול" : "Operations"}
         </button>
-        <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => setTab("entry")}>
+        <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => openTab("entry")}>
           {labels.tables}
         </button>
       </nav>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guestLimitChangeAllowed, mayManageWaitlist, maySeatParty, normalizeSeatingBoard } from "./seating";
+import { guestLimitChangeAllowed, mayEditFloorPlan, mayManageWaitlist, maySeatParty, normalizeSeatingBoard } from "./seating";
 import type { UserProfile } from "./types";
 
 function profile(overrides: Partial<UserProfile> = {}): UserProfile {
@@ -27,6 +27,16 @@ describe("seating authorization", () => {
     expect(maySeatParty(profile({ branchId: "branch-b" }), table)).toBe(false);
     expect(maySeatParty(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(true);
     expect(maySeatParty(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-b"] }), table)).toBe(false);
+  });
+
+  it("lets only a platform admin or the restaurant owner edit the floor plan", () => {
+    expect(mayEditFloorPlan(profile({ role: "PLATFORM_ADMIN", restaurantId: null, branchId: null }), table)).toBe(true);
+    expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(true);
+    expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-b"] }), table)).toBe(false);
+    expect(mayEditFloorPlan(profile({ role: "SHIFT_MANAGER" }), table)).toBe(false);
+    expect(mayEditFloorPlan(profile({ role: "HOSTESS" }), table)).toBe(false);
+    expect(mayEditFloorPlan(profile({ role: "WAITER" }), table)).toBe(false);
+    expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", active: false, restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(false);
   });
 
   it("keeps the waitlist to the hostess and platform admin", () => {

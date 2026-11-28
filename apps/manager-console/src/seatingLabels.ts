@@ -67,6 +67,20 @@ export interface SeatingLabels {
   alreadySeating: string;
   waitlistKeptOpen: string;
   seatIncomplete: string;
+  editFloor: string;
+  saveLayout: string;
+  cancelEdit: string;
+  unsaved: string;
+  editingBanner: string;
+  discardLayout: string;
+  layoutSaved: string;
+  layoutInvalid: string;
+  assignArea: string;
+  unplaced: string;
+  leaveTitle: string;
+  leaveMessage: string;
+  leaveStay: string;
+  leaveDiscard: string;
 }
 
 const en: SeatingLabels = {
@@ -141,6 +155,20 @@ const en: SeatingLabels = {
   alreadySeating: "This party is already being seated.",
   waitlistKeptOpen: "This table is already open, so the waitlist entry was kept.",
   seatIncomplete: "The table was opened, but the waitlist entry is still here.",
+  editFloor: "Edit floor plan",
+  saveLayout: "Save changes",
+  cancelEdit: "Cancel",
+  unsaved: "Unsaved changes",
+  editingBanner: "Editing the floor plan. Drag tables to place them. Nothing is saved until you choose Save changes.",
+  discardLayout: "Discard unsaved floor plan changes?",
+  layoutSaved: "Floor plan saved.",
+  layoutInvalid: "Those positions are not on the floor plan. Nothing was saved.",
+  assignArea: "Area",
+  unplaced: "Not on the map yet. Drag a table onto the floor plan.",
+  leaveTitle: "Unsaved floor plan",
+  leaveMessage: "You have unsaved floor plan changes. Stay to keep editing, or discard them and continue.",
+  leaveStay: "Stay and keep editing",
+  leaveDiscard: "Discard and continue",
 };
 
 const he: SeatingLabels = {
@@ -216,6 +244,20 @@ const he: SeatingLabels = {
   alreadySeating: "את הקבוצה הזאת כבר מושיבים.",
   waitlistKeptOpen: "השולחן כבר פתוח, ולכן הרשומה נשארה ברשימת ההמתנה.",
   seatIncomplete: "השולחן נפתח, אבל הרשומה עדיין ברשימת ההמתנה.",
+  editFloor: "עריכת מפת ההושבה",
+  saveLayout: "שמירת שינויים",
+  cancelEdit: "ביטול",
+  unsaved: "שינויים שלא נשמרו",
+  editingBanner: "עריכת מפת ההושבה. גררו שולחנות למיקום. שום דבר לא נשמר עד שבוחרים שמירת שינויים.",
+  discardLayout: "לבטל שינויים שלא נשמרו במפת ההושבה?",
+  layoutSaved: "מפת ההושבה נשמרה.",
+  layoutInvalid: "המיקומים האלה לא על מפת ההושבה. שום דבר לא נשמר.",
+  assignArea: "אזור",
+  unplaced: "עדיין לא על המפה. גררו שולחן אל התרשים.",
+  leaveTitle: "מפת הושבה שלא נשמרה",
+  leaveMessage: "יש שינויים שלא נשמרו במפת ההושבה. אפשר להישאר ולערוך, או לבטל אותם ולהמשיך.",
+  leaveStay: "להישאר ולהמשיך לערוך",
+  leaveDiscard: "לבטל ולהמשיך",
 };
 
 const ar: SeatingLabels = {
@@ -291,6 +333,20 @@ const ar: SeatingLabels = {
   alreadySeating: "يجري إجلاس هذه المجموعة بالفعل.",
   waitlistKeptOpen: "الطاولة مفتوحة بالفعل، لذلك بقيت المجموعة في قائمة الانتظار.",
   seatIncomplete: "فُتحت الطاولة، لكن المجموعة ما زالت في قائمة الانتظار.",
+  editFloor: "تعديل مخطط الصالة",
+  saveLayout: "حفظ التغييرات",
+  cancelEdit: "إلغاء",
+  unsaved: "تغييرات غير محفوظة",
+  editingBanner: "تعديل مخطط الصالة. اسحبوا الطاولات لوضعها. لا يُحفظ شيء حتى تختاروا حفظ التغييرات.",
+  discardLayout: "هل تريدون تجاهل تغييرات المخطط غير المحفوظة؟",
+  layoutSaved: "تم حفظ مخطط الصالة.",
+  layoutInvalid: "هذه المواضع ليست على المخطط. لم يُحفظ شيء.",
+  assignArea: "المنطقة",
+  unplaced: "ليست على المخطط بعد. اسحبوا الطاولة إلى المخطط.",
+  leaveTitle: "مخطط غير محفوظ",
+  leaveMessage: "توجد تغييرات غير محفوظة في المخطط. يمكنكم البقاء ومتابعة التعديل، أو تجاهلها والمتابعة.",
+  leaveStay: "البقاء ومتابعة التعديل",
+  leaveDiscard: "تجاهل التغييرات والمتابعة",
 };
 
 export function seatingLabels(locale: Locale): SeatingLabels {
