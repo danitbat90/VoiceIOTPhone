@@ -19,7 +19,7 @@ import { getDb } from "./firebase";
 interface Props {
   restaurant: RestaurantProfile;
   branches: BranchProfile[];
-  locale: "he" | "en" | "ru";
+  locale: "he" | "en" | "ru" | "ar";
   actorId?: string;
 }
 

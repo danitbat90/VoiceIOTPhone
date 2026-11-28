@@ -21,7 +21,7 @@ function branchRoute(
 export function routeForProfile(
   profile: Pick<UserProfile, "role" | "restaurantId" | "branchId">,
 ): ProfileRoute {
-  if (profile.role === "SHIFT_MANAGER" || profile.role === "WAITER") {
+  if (profile.role === "SHIFT_MANAGER" || profile.role === "HOSTESS" || profile.role === "WAITER") {
     return branchRoute(profile, "SHIFT_QUEUE");
   }
   if (profile.role === "KITCHEN_EMPLOYEE") {

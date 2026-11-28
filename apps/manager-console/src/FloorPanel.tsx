@@ -229,8 +229,8 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
           </section>
 
           <section className="floor-section floor-close">
-            <h4>{he ? "סגירת שולחן" : "Close table"}</h4>
-            <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeTableSession")({ sessionId: selected, mode: "NORMAL" }))}>{he ? "סגירת שולחן" : "Close table"}</button>
+            <h4>{he ? "סגירת ביקור" : "Close table session"}</h4>
+            <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeTableSession")({ sessionId: selected, mode: "NORMAL" }))}>{he ? "סגירת ביקור השולחן" : "Close table session"}</button>
             {role === "SHIFT_MANAGER" || role === "PLATFORM_ADMIN" ? (
               <form className="floor-pay" onSubmit={(event) => {
                 event.preventDefault();

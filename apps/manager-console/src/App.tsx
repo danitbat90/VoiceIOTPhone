@@ -136,7 +136,7 @@ export function App() {
           <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
           <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><button className="signout" type="button" onClick={() => void signOut(getFirebaseAuth())}>{labels.logout}</button></div>
         </header>
-        <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER"} />
+        <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
       </div>
     );
   }

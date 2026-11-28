@@ -420,4 +420,53 @@ const ru: Messages = {
   },
 };
 
-export const MESSAGES: Record<Locale, Messages> = { he, en, ru };
+const ar: Messages = {
+  ...en,
+  language: "اللغة",
+  theme: "المظهر",
+  themeLight: "فاتح",
+  themeDark: "داكن",
+  common: {
+    ...en.common,
+    table: "طاولة",
+    tableWithLabel: (label) => `طاولة ${label}`,
+    working: "جارٍ العمل…",
+  },
+  manager: {
+    ...en.manager,
+    connecting: "جارٍ الاتصال…",
+    welcome: "مرحباً بعودتك",
+    welcomeSub: "افتح قائمة الصالة لرؤية طلبات الطاولات فور وصولها.",
+    email: "البريد المهني",
+    password: "كلمة المرور",
+    startShift: "بدء الوردية",
+    signingIn: "جارٍ الدخول…",
+    inactiveManager: "هذا الحساب ليس مديراً نشطاً للوردية.",
+    profileFailed: "تعذر تحميل الملف.",
+    signInFailed: "تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.",
+    greeting: (name) => `مرحباً ${name}`,
+    live: "مباشر",
+    reconnecting: "إعادة الاتصال…",
+    offline: "غير متصل",
+    queueViewsAria: "عروض القائمة",
+    actionFailed: "لم ينجح ذلك. حاول مرة أخرى.",
+  },
+  guest: {
+    ...en.guest,
+    loadingJoin: "جارٍ الانضمام إلى الطاولة…",
+    invalidToken: "رابط هذه الطاولة غير صالح.",
+    revokedToken: "رابط هذه الطاولة لم يعد نشطاً.",
+    disabledToken: "رابط هذه الطاولة متوقف.",
+    orderingDisabled: "هذا المطعم لا يستقبل الضيوف من رابط الطاولة الآن.",
+    tableUnavailable: "هذه الطاولة غير متاحة الآن.",
+    tableNotOpen: "يرجى طلب فتح الطاولة من الفريق.",
+    connected: "أنت متصل بهذه الطاولة",
+    menuTitle: "القائمة",
+    retry: "حاول مرة أخرى",
+    closeChat: "إغلاق",
+    sessionClosed: "انتهت جلسة هذه الطاولة، لذلك لم تُحفظ الرسالة.",
+    voicePhone: (url) => `لا يمكن لهذا الهاتف فتح 127.0.0.1. افتح ${url} واقبل تحذير الشهادة.`,
+  },
+};
+
+export const MESSAGES: Record<Locale, Messages> = { he, en, ru, ar };

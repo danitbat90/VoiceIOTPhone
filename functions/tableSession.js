@@ -3,7 +3,7 @@ import { Timestamp } from "firebase-admin/firestore";
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const ENTRY_ACTIONS = new Set(["issue", "disable", "enable", "revoke"]);
-const JOIN_ATTEMPTS = 25;
+export const JOIN_ATTEMPTS = 25;
 
 export class TableSessionError extends Error {
   constructor(code, message) {
@@ -101,6 +101,26 @@ function staffMayManageTable(profile, table) {
   return profile.role === "SHIFT_MANAGER"
     && profile.restaurantId === table.restaurantId
     && profile.branchId === table.branchId;
+}
+
+/** Seating is separate from QR administration. Kitchen staff cannot seat. */
+export function staffMaySeat(profile, table) {
+  if (!profile || profile.active !== true) return false;
+  if (profile.role === "PLATFORM_ADMIN") return true;
+  if (profile.role === "RESTAURANT_OWNER") {
+    return Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
+  }
+  return (profile.role === "SHIFT_MANAGER" || profile.role === "HOSTESS" || profile.role === "WAITER")
+    && profile.restaurantId === table.restaurantId
+    && profile.branchId === table.branchId;
+}
+
+export function parseGuestLimit(value) {
+  const limit = typeof value === "string" && value.trim() !== "" ? Number(value) : Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 40) {
+    fail("invalid-argument", "guestLimit must be a whole number from 1 to 40.");
+  }
+  return limit;
 }
 
 function assertTokenState(table) {
@@ -253,6 +273,13 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
     let participant = participantSnap.exists ? participantSnap.data() : null;
     let participantCreated = false;
     if (!participantSnap.exists) {
+      const limit = Number(session.guestLimit);
+      if (Number.isInteger(limit) && limit >= 1) {
+        const members = await tx.get(sessionRef.collection("participants"));
+        if (members.size >= limit) {
+          fail("resource-exhausted", "This table has reached its guest limit.");
+        }
+      }
       participantCreated = true;
       participant = {
         restaurantId,
@@ -282,7 +309,7 @@ export async function performGuestJoin(db, auth, data) {
   });
 }
 
-function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now) {
+function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now, guestLimit) {
   return {
     restaurantId,
     branchId,
@@ -295,6 +322,8 @@ function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now
     exceptionalReason: null,
     closedByUid: null,
     outstandingAtCloseMinor: null,
+    guestLimit,
+    seatedGuestCount: guestLimit,
     ...emptyLedger(currencyOf(restaurant)),
   };
 }
@@ -302,21 +331,23 @@ function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now
 /**
  * Authorized staff opens one visit for a table. The table document is the lock.
  * Payload restaurant, branch, owner, and role values are ignored.
+ * Callers that already hold a transaction pass it in so the session write can
+ * commit together with their own writes. All reads in this function happen
+ * before its writes.
  */
-export async function performOpenTableSession(db, staffUid, data) {
+export async function openTableSessionWithinTransaction(tx, db, staffUid, data) {
   if (typeof staffUid !== "string" || staffUid.length === 0 || staffUid.includes("/")) {
     fail("unauthenticated", "Staff authentication is required.");
   }
   const tableId = normalizeDocId(data?.tableId, "tableId");
   const tableRef = db.collection("tables").doc(tableId);
   const userRef = db.collection("users").doc(staffUid);
-
-  return db.runTransaction(async (tx) => {
-    const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
+  const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
     if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
-    if (!staffMayManageTable(userSnap.data(), table)) fail("permission-denied", "Caller cannot open this table.");
+    const profile = userSnap.data();
+    if (!staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot open this table.");
     if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
     const restaurantId = typeof table.restaurantId === "string" ? table.restaurantId : "";
     const branchId = typeof table.branchId === "string" ? table.branchId : "";
@@ -343,11 +374,16 @@ export async function performOpenTableSession(db, staffUid, data) {
         fail("failed-precondition", "The table's open session does not match this table.");
       }
       if (table.activeTableSessionId !== sessionRef.id) {
-        tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
+        const repair = { activeTableSessionId: sessionRef.id, updatedAt: now };
+        // An open visit together with NEEDS_CLEARING is inconsistent. Repair the
+        // pointer only. The clearing marker and amount stay until clearTable.
+        if (table.seatingStatus !== "NEEDS_CLEARING") repair.seatingStatus = "SEATED";
+        tx.update(tableRef, repair);
       }
       return {
         sessionId: sessionRef.id,
         sessionCreated: false,
+        guestLimit: Number.isInteger(Number(session.guestLimit)) ? Number(session.guestLimit) : null,
         session: {
           id: sessionRef.id,
           restaurantId: session.restaurantId,
@@ -359,13 +395,33 @@ export async function performOpenTableSession(db, staffUid, data) {
       };
     }
 
+    if (table.seatingStatus === "NEEDS_CLEARING") {
+      fail("failed-precondition", "Clear this table before seating the next party.");
+    }
+    const guestLimit = parseGuestLimit(data?.guestLimit);
     const sessionRef = db.collection("tableSessions").doc();
-    const session = openSessionBody(table, tableId, restaurantId, branchId, restaurantSnap.data(), now);
+    const session = openSessionBody(table, tableId, restaurantId, branchId, restaurantSnap.data(), now, guestLimit);
     tx.set(sessionRef, session);
-    tx.update(tableRef, { activeTableSessionId: sessionRef.id, updatedAt: now });
+    tx.update(tableRef, {
+      activeTableSessionId: sessionRef.id,
+      seatingStatus: "SEATED",
+      updatedAt: now,
+    });
+    tx.set(db.collection("auditLogs").doc(), {
+      restaurantId,
+      branchId,
+      tableId,
+      tableLabel: session.tableLabel,
+      action: "TABLE_SESSION_OPENED",
+      actorId: staffUid,
+      actorRole: String(profile.role ?? ""),
+      guestLimit,
+      at: now,
+    });
     return {
       sessionId: sessionRef.id,
       sessionCreated: true,
+      guestLimit,
       session: {
         id: sessionRef.id,
         restaurantId,
@@ -375,7 +431,13 @@ export async function performOpenTableSession(db, staffUid, data) {
         status: "OPEN",
       },
     };
-  }, { maxAttempts: JOIN_ATTEMPTS });
+}
+
+export async function performOpenTableSession(db, staffUid, data) {
+  return db.runTransaction(
+    (tx) => openTableSessionWithinTransaction(tx, db, staffUid, data),
+    { maxAttempts: JOIN_ATTEMPTS },
+  );
 }
 
 /**

@@ -70,7 +70,7 @@ async function seedPlace(db, place) {
     restaurantId: place.restaurantId,
     branchId: place.branchId,
   });
-  await performOpenTableSession(db, opener, { tableId: place.tableId });
+  await performOpenTableSession(db, opener, { tableId: place.tableId, guestLimit: 8 });
 }
 
 async function seedItem(db, item) {

@@ -1823,3 +1823,48 @@ textarea {
 .message-translation { border-inline-start: 3px solid currentColor; padding-inline-start: 0.7rem; opacity: 0.88; }
 .message-translation strong { display: block; font-size: 0.72rem; margin-bottom: 0.2rem; }
 .message-translation p { margin: 0; }
+
+.seating-board { display: grid; gap: 0.85rem; }
+.seating-head, .seating-detail-head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+.seating-head h2, .seating-detail h3, .seating-waitlist h3 { margin: 0; }
+.seating-head p, .seating-detail-head p { margin: 0.2rem 0 0; color: var(--muted); }
+.seating-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); gap: 1rem; align-items: start; }
+.seating-floor, .seating-waitlist { display: grid; gap: 0.75rem; align-content: start; padding: 0.9rem; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.seating-areas { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.seating-legend { display: flex; flex-wrap: wrap; gap: 0.75rem; list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: 0.85rem; }
+.seating-swatch { width: 0.75rem; height: 0.75rem; border-radius: 99px; display: inline-block; margin-inline-end: 0.35rem; }
+.seating-map { position: relative; min-height: 28rem; border-radius: 18px; background: radial-gradient(circle at 20% 20%, var(--gaia-paper-soft, var(--surface)), var(--gaia-wash, var(--mint))); }
+.seating-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr)); gap: 0.75rem; }
+.seating-table { display: grid; place-items: center; align-content: center; gap: 0.1rem; min-width: 6.4rem; min-height: 6.4rem; border-radius: 999px; border: 2px solid transparent; background: var(--surface); color: var(--ink); padding: 0.45rem; text-align: center; cursor: pointer; }
+.seating-table strong { font-size: 1.15rem; }
+.seating-table span, .seating-table small { font-size: 0.75rem; }
+.seating-map .seating-table { position: absolute; transform: translate(-50%, -50%); }
+.seating-table.is-free, .seating-swatch.is-free, .seating-status.is-free { background: #e7f2e4; border-color: #5f8f62; }
+.seating-swatch.is-free { background: #5f8f62; }
+.seating-table.is-seated, .seating-status.is-seated { background: #f8f2e7; border-color: #ad8955; }
+.seating-swatch.is-seated { background: #ad8955; }
+.seating-table.is-paying, .seating-status.is-paying { background: #f8ead0; border-color: #b58a49; }
+.seating-swatch.is-paying { background: #b58a49; }
+.seating-table.is-needs_clearing, .seating-status.is-needs_clearing { background: #efe6d8; border-color: #8b7559; }
+.seating-swatch.is-needs_clearing { background: #8b7559; }
+.seating-table.is-needs_attention, .seating-status.is-needs_attention { background: #f8e4dc; border-color: #a15b48; }
+.seating-swatch.is-needs_attention { background: #a15b48; }
+.seating-table.is-selected, .seating-table.is-target { outline: 3px solid var(--color-primary); }
+.seating-status { border: 1px solid transparent; border-radius: 999px; padding: 0.25rem 0.6rem; font-size: 0.8rem; }
+.seating-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.65rem; margin: 0; }
+.seating-facts div { display: grid; gap: 0.15rem; }
+.seating-facts dt { color: var(--muted); font-size: 0.78rem; }
+.seating-facts dd { margin: 0; font-weight: 700; }
+.seating-names { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0; padding: 0; }
+.seating-names li { padding: 0.3rem 0.65rem; border-radius: 999px; background: var(--mint); }
+.seating-inline, .seating-wait-form { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: end; }
+.seating-wait-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.seating-wait-list li { display: grid; gap: 0.25rem; padding: 0.65rem; border: 1px solid var(--line); border-radius: 12px; }
+.seating-wait-list li.is-pending { border-color: var(--color-primary); }
+.seating-detail { width: min(100%, 42rem); max-height: min(92vh, 48rem); overflow: auto; }
+.seating-board button, .seating-detail button, .seating-waitlist button { min-height: 2.75rem; }
+.seating-qr { display: grid; gap: 0.4rem; padding-top: 0.4rem; border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .seating-layout { grid-template-columns: 1fr; }
+  .seating-map { min-height: 22rem; }
+}

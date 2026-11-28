@@ -19,7 +19,7 @@ import type { PlatformLabels } from "./platformLabels";
 export interface TableEntryServices {
   origin: string;
   issue: (input: { tableId: string; action: TableEntryTokenAction }) => Promise<TableEntryTokenResult>;
-  openTable: (input: { tableId: string }) => Promise<{ sessionId: string; sessionCreated: boolean }>;
+  openTable: (input: { tableId: string; guestLimit: number }) => Promise<{ sessionId: string; sessionCreated: boolean }>;
   copyText: (value: string) => Promise<void>;
   createQrSvg: (url: string) => Promise<string>;
   confirm: (message: string) => boolean;
@@ -52,6 +52,7 @@ export function TableEntryCard({
   labels,
   services,
   showHeading = true,
+  includeOpen = true,
 }: {
   table: TableProfile;
   branchName?: string;
@@ -59,11 +60,12 @@ export function TableEntryCard({
   labels: PlatformLabels;
   services?: Partial<TableEntryServices>;
   showHeading?: boolean;
+  includeOpen?: boolean;
 }) {
   const origin = services?.origin ?? window.location.origin;
   const createQrSvg = services?.createQrSvg ?? entryQrSvg;
   const issue = services?.issue ?? ((input: { tableId: string; action: TableEntryTokenAction }) => issueTableEntryToken(getFirebaseFunctions(), input));
-  const openTable = services?.openTable ?? ((input: { tableId: string }) => openTableSession(getFirebaseFunctions(), input));
+  const openTable = services?.openTable ?? ((input: { tableId: string; guestLimit: number }) => openTableSession(getFirebaseFunctions(), input));
   const copyText = services?.copyText ?? (async (value: string) => {
     if (!navigator.clipboard?.writeText) throw new Error("copy-unavailable");
     await navigator.clipboard.writeText(value);
@@ -76,6 +78,7 @@ export function TableEntryCard({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
+  const [guestLimit, setGuestLimit] = useState("");
   const busyRef = useRef(false);
 
   const allowed = mayManageTableEntry(profile, table);
@@ -121,7 +124,14 @@ export function TableEntryCard({
     setError(null);
     setNotice(null);
     try {
-      const result = await openTable({ tableId: table.id });
+      const limit = Number(guestLimit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 40) {
+        setError(labels.guestLimitInvalid);
+        busyRef.current = false;
+        setBusy(false);
+        return;
+      }
+      const result = await openTable({ tableId: table.id, guestLimit: limit });
       setNotice(result.sessionCreated ? labels.tableOpened : labels.tableAlreadyOpen);
     } catch (caught) {
       setError(openFailureText(caught, labels));
@@ -196,9 +206,25 @@ export function TableEntryCard({
       {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
       {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
       <div className="device-actions table-entry-actions">
-        <button type="button" className="primary-action" disabled={busy} onClick={() => void openVisit()}>
-          {labels.openTable}
-        </button>
+        {includeOpen ? (
+          <>
+            <label className="field table-entry-limit">
+              <span>{labels.seatedGuests}</span>
+              <input
+                name="guestLimit"
+                type="number"
+                min={1}
+                max={40}
+                inputMode="numeric"
+                value={guestLimit}
+                onChange={(event) => setGuestLimit(event.target.value)}
+              />
+            </label>
+            <button type="button" className="primary-action" disabled={busy} onClick={() => void openVisit()}>
+              {labels.openTable}
+            </button>
+          </>
+        ) : null}
         {controls.canIssue ? (
           <button type="button" className="primary-action" disabled={busy} onClick={() => void run("issue")}>
             {busy ? labels.entryWorking : labels.entryIssue}

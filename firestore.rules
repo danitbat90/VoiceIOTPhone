@@ -132,7 +132,16 @@ service cloud.firestore {
     }
 
     function validRole(role) {
-      return role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'SHIFT_MANAGER'];
+      return role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'SHIFT_MANAGER', 'HOSTESS'];
+    }
+
+    function isHostess(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && activeUser()
+        && profile().role == 'HOSTESS'
+        && profile().get('restaurantId', null) == restaurantId
+        && profile().get('branchId', null) == branchId;
     }
 
     function validOrderTransition(fromStatus, toStatus) {
@@ -185,14 +194,14 @@ service cloud.firestore {
       allow get: if activeUser()
         && profile().role == 'RESTAURANT_OWNER'
         && resource != null
-        && resource.data.role == 'SHIFT_MANAGER'
+        && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
         && resource.data.get('restaurantId', null) is string
         && resource.data.restaurantId in profile().get('restaurantIds', []);
 
       allow list: if isAdmin()
         || (activeUser()
           && profile().role == 'RESTAURANT_OWNER'
-          && resource.data.role == 'SHIFT_MANAGER'
+          && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
           && resource.data.get('restaurantId', null) is string
           && resource.data.restaurantId in profile().get('restaurantIds', []));
 
@@ -200,14 +209,14 @@ service cloud.firestore {
           && validRole(request.resource.data.role))
         || (activeUser()
           && profile().role == 'RESTAURANT_OWNER'
-          && request.resource.data.role == 'SHIFT_MANAGER'
+          && request.resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
           && request.resource.data.restaurantId in profile().restaurantIds
           && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
             == request.resource.data.restaurantId);
 
       allow update: if isAdmin()
         || (ownsRestaurant(resource.data.restaurantId)
-          && resource.data.role == 'SHIFT_MANAGER'
+          && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
           && request.resource.data.role == resource.data.role
           && request.resource.data.restaurantId == resource.data.restaurantId
           && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
@@ -262,6 +271,14 @@ service cloud.firestore {
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 
+    match /waitlistEntries/{entryId} {
+      allow get, list: if isAdmin()
+        || (resource.data.get('restaurantId', null) is string
+          && resource.data.get('branchId', null) is string
+          && isHostess(resource.data.restaurantId, resource.data.branchId));
+      allow create, update, delete: if false;
+    }
+
     match /tables/{tableId} {
       allow get: if canGetByRestaurantBranch(resource.data);
       allow list: if canListByRestaurant(resource.data);
@@ -269,13 +286,15 @@ service cloud.firestore {
       allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
         && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
           == request.resource.data.restaurantId
-        && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId']);
+        && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId', 'seatingStatus', 'clearingOutstandingMinor']);
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.branchId == resource.data.branchId
         && request.resource.data.get('publicToken', null) == resource.data.get('publicToken', null)
         && request.resource.data.get('publicTokenState', null) == resource.data.get('publicTokenState', null)
-        && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null);
+        && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null)
+        && request.resource.data.get('seatingStatus', null) == resource.data.get('seatingStatus', null)
+        && request.resource.data.get('clearingOutstandingMinor', null) == resource.data.get('clearingOutstandingMinor', null);
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 

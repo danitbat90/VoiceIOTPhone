@@ -121,6 +121,12 @@ function mapBranch(id: string, data: Record<string, unknown>): BranchProfile {
   };
 }
 
+function mapPosition(value: unknown): number | null {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0 || number > 100) return null;
+  return number;
+}
+
 function mapTable(id: string, data: Record<string, unknown>): TableProfile {
   return {
     id,
@@ -128,6 +134,9 @@ function mapTable(id: string, data: Record<string, unknown>): TableProfile {
     branchId: String(data.branchId ?? ""),
     label: String(data.label ?? ""),
     active: data.active !== false,
+    area: data.area === "INSIDE" || data.area === "PATIO" ? data.area : null,
+    posX: mapPosition(data.posX),
+    posY: mapPosition(data.posY),
     ...mapTableEntryFields(data),
   };
 }
@@ -524,10 +533,13 @@ export async function setBranchActive(db: Firestore, branchId: string, active: b
 
 export async function createTable(
   db: Firestore,
-  input: { restaurantId: string; branchId: string; label: string },
+  input: { restaurantId: string; branchId: string; label: string; area?: "INSIDE" | "PATIO" | null },
 ): Promise<string> {
   const ref = await addDoc(collection(db, "tables"), {
-    ...input,
+    restaurantId: input.restaurantId,
+    branchId: input.branchId,
+    label: input.label,
+    ...(input.area === "INSIDE" || input.area === "PATIO" ? { area: input.area } : {}),
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),

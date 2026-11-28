@@ -25,7 +25,7 @@ import { platformLabels } from "./platformLabels";
 import { RestaurantOperations } from "./RestaurantOperations";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
-import { TableEntryCard } from "./TableEntryCard";
+import { SeatingBoard } from "./SeatingBoard";
 
 type Section = "overview" | "profile" | "menu" | "conversations" | "knowledge" | "branches" | "tables" | "team";
 type FormKind = "restaurant" | "branch" | "table" | "user" | null;
@@ -45,12 +45,13 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export function ControlDashboard({ profile, onOpenBranch }: Props) {
-  const { locale } = useI18n();
+  const { locale, dir } = useI18n();
   const labels = platformLabels(locale);
   const [restaurants, setRestaurants] = useState<RestaurantProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [branches, setBranches] = useState<BranchProfile[]>([]);
   const [tables, setTables] = useState<TableProfile[]>([]);
+  const [seatingBranchId, setSeatingBranchId] = useState("");
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [section, setSection] = useState<Section>("overview");
   const [form, setForm] = useState<FormKind>(null);
@@ -157,10 +158,12 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     await submit(async () => {
+      const area = String(data.get("area") ?? "");
       await createTable(getDb(), {
         restaurantId: selectedId,
         branchId: String(data.get("branchId") ?? ""),
         label: String(data.get("label") ?? "").trim(),
+        area: area === "INSIDE" || area === "PATIO" ? area : null,
       });
     });
   }
@@ -182,14 +185,15 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       return;
     }
     try {
-      const branchId = role === "SHIFT_MANAGER" ? String(data.get("branchId") ?? "") : null;
+      const branchScoped = role === "SHIFT_MANAGER" || role === "HOSTESS";
+      const branchId = branchScoped ? String(data.get("branchId") ?? "") : null;
       await createUserProfile(getDb(), {
         uid: provisioned.uid,
         role,
         displayName: String(data.get("displayName") ?? "").trim(),
         email,
         restaurantIds: role === "RESTAURANT_OWNER" ? [selectedId] : [],
-        restaurantId: role === "SHIFT_MANAGER" ? selectedId : null,
+        restaurantId: branchScoped ? selectedId : null,
         branchId,
       });
       await provisioned.complete();
@@ -377,38 +381,29 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
 
             {section === "tables" && (
               <ResourceSection title={labels.tables} action={labels.addTable} onAction={() => begin("table")} disabled={branches.length === 0}>
-                {branches.length === 0 && <p className="muted-copy">{labels.noBranches}</p>}
-                {tables.map((table) => (
-                  <article className="resource-card table-entry-card" key={table.id}>
-                    <div className="table-entry-heading">
-                      <div>
-                        <h3>{labels.table} {table.label}</h3>
-                        <p>{branchMap.get(table.branchId)?.name ?? ""}</p>
-                      </div>
-                      <div className="device-actions">
-                        <span className={table.active ? "status-chip online" : "status-chip disabled"}>{table.active ? "Active" : labels.disabled}</span>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void submit(
-                            () => setTableActive(getDb(), table.id, !table.active),
-                            locale === "he"
-                              ? (table.active ? "השולחן הושבת." : "השולחן הופעל.")
-                              : (table.active ? "Table disabled." : "Table enabled."),
-                          )}
-                        >
-                          {table.active ? labels.disable : labels.enable}
-                        </button>
-                      </div>
-                    </div>
-                    <TableEntryCard
-                      table={table}
+                {branches.length === 0 ? <p className="muted-copy">{labels.noBranches}</p> : (
+                  <>
+                    <label className="field">
+                      <span>{labels.branch}</span>
+                      <select value={seatingBranchId || branches[0]?.id || ""} onChange={(event) => setSeatingBranchId(event.target.value)}>
+                        {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                      </select>
+                    </label>
+                    <SeatingBoard
+                      restaurantId={selectedId}
+                      branchId={seatingBranchId || branches[0]?.id || ""}
                       profile={profile}
+                      locale={locale}
+                      dir={dir}
                       labels={labels}
-                      showHeading={false}
+                      tokenTables={tables.filter((table) => table.branchId === (seatingBranchId || branches[0]?.id))}
+                      onSetActive={(tableId, active) => void submit(
+                        () => setTableActive(getDb(), tableId, active),
+                        locale === "he" ? (active ? "השולחן הופעל." : "השולחן הושבת.") : (active ? "Table enabled." : "Table disabled."),
+                      )}
                     />
-                  </article>
-                ))}
+                  </>
+                )}
               </ResourceSection>
             )}
 
@@ -457,7 +452,7 @@ const WEEK_DAYS: Array<{ key: keyof WeeklyOperatingHours; he: string; en: string
 
 function BranchOperationsForm({ branch, locale, busy, onSave }: {
   branch: BranchProfile;
-  locale: "he" | "en" | "ru";
+  locale: "he" | "en" | "ru" | "ar";
   busy: boolean;
   onSave: (patch: {
     orderingEnabled: boolean;
@@ -524,5 +519,41 @@ function FormActions({ labels, busy, onCancel }: BasicFormProps) { return <div c
 
 function RestaurantForm({ labels, busy, onSubmit, onCancel }: BasicFormProps & { onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <form onSubmit={onSubmit}><h2>{labels.addRestaurant}</h2><Field label={labels.restaurantName}><input name="name" required /></Field><Field label={labels.contactEmail}><input name="contactEmail" type="email" /></Field><Field label={labels.phone}><input name="phone" /></Field><Field label={labels.timezone}><input name="timezone" defaultValue="Asia/Jerusalem" required /></Field><FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
 function BranchForm({ labels, busy, timezone, onSubmit, onCancel }: BasicFormProps & { timezone: string; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <form onSubmit={onSubmit}><h2>{labels.addBranch}</h2><Field label={labels.branchName}><input name="name" required /></Field><Field label={labels.address}><input name="address" /></Field><Field label={labels.timezone}><input name="timezone" defaultValue={timezone} required /></Field><FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
-function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProps & { branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <form onSubmit={onSubmit}><h2>{labels.addTable}</h2><Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field><Field label={labels.tableLabel}><input name="label" required /></Field><FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
-function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: BasicFormProps & { profile: UserProfile; branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { const [role, setRole] = useState<UserRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER"); return <form onSubmit={onSubmit}><h2>{labels.addUser}</h2>{profile.role === "PLATFORM_ADMIN" && <Field label={labels.role}><select name="role" value={role} onChange={(event) => setRole(event.target.value as UserRole)}><option value="RESTAURANT_OWNER">{labels.owner}</option><option value="SHIFT_MANAGER">{labels.manager}</option></select></Field>}{profile.role !== "PLATFORM_ADMIN" && <input type="hidden" name="role" value="SHIFT_MANAGER" />}<Field label={labels.displayName}><input name="displayName" required /></Field><Field label={labels.email}><input name="email" type="email" required /></Field><Field label={labels.temporaryPassword}><input name="password" type="password" minLength={12} required /></Field>{role === "SHIFT_MANAGER" && <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field>}<FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
+function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProps & { branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  return (
+    <form onSubmit={onSubmit}>
+      <h2>{labels.addTable}</h2>
+      <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field>
+      <Field label={labels.tableLabel}><input name="label" required /></Field>
+      <Field label={labels.areaInside}>
+        <select name="area" defaultValue="">
+          <option value="">{labels.areaUnspecified}</option>
+          <option value="INSIDE">{labels.areaInside}</option>
+          <option value="PATIO">{labels.areaPatio}</option>
+        </select>
+      </Field>
+      <FormActions labels={labels} busy={busy} onCancel={onCancel} />
+    </form>
+  );
+}
+function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: BasicFormProps & { profile: UserProfile; branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const [role, setRole] = useState<UserRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER");
+  const needsBranch = role === "SHIFT_MANAGER" || role === "HOSTESS";
+  return (
+    <form onSubmit={onSubmit}>
+      <h2>{labels.addUser}</h2>
+      <Field label={labels.role}>
+        <select name="role" value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
+          {profile.role === "PLATFORM_ADMIN" ? <option value="RESTAURANT_OWNER">{labels.owner}</option> : null}
+          <option value="SHIFT_MANAGER">{labels.manager}</option>
+          <option value="HOSTESS">{labels.hostess}</option>
+        </select>
+      </Field>
+      <Field label={labels.displayName}><input name="displayName" required /></Field>
+      <Field label={labels.email}><input name="email" type="email" required /></Field>
+      <Field label={labels.temporaryPassword}><input name="password" type="password" minLength={12} required /></Field>
+      {needsBranch ? <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field> : null}
+      <FormActions labels={labels} busy={busy} onCancel={onCancel} />
+    </form>
+  );
+}

@@ -12,3 +12,4 @@ export * from "./transcriptPrivacy";
 export * from "./aiKnowledge";
 export * from "./phoneWaiter";
 export * from "./tableEntry";
+export * from "./seating";

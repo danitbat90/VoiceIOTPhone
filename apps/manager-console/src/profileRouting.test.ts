@@ -34,6 +34,11 @@ describe("profile routing", () => {
       restaurantId: "restaurant-1",
       branchId: "branch-1",
     });
+    expect(routeForProfile(profile("HOSTESS", "restaurant-1", "branch-1"))).toEqual({
+      kind: "SHIFT_QUEUE",
+      restaurantId: "restaurant-1",
+      branchId: "branch-1",
+    });
     expect(routeForProfile(profile("KITCHEN_EMPLOYEE", "restaurant-1", "branch-1"))).toEqual({
       kind: "KITCHEN",
       restaurantId: "restaurant-1",

@@ -45,6 +45,11 @@ function isFloor(profile, restaurantId, branchId) {
     || ((profile.role === "SHIFT_MANAGER" || profile.role === "WAITER") && sameBranch(profile, restaurantId, branchId));
 }
 
+function isSeatingStaff(profile, restaurantId, branchId) {
+  return isFloor(profile, restaurantId, branchId)
+    || (profile.role === "HOSTESS" && sameBranch(profile, restaurantId, branchId));
+}
+
 function isCook(profile, restaurantId, branchId) {
   return isPlatformAdmin(profile)
     || isOwner(profile, restaurantId)
@@ -875,7 +880,7 @@ export async function closeTableSession(db, uid, data) {
         fail("permission-denied", "Caller cannot close a table with a balance.");
       }
       if (reason.length < 3 || reason.length > 200) fail("invalid-argument", "Exceptional closure requires a reason.");
-    } else if (!isFloor(profile, visit.session.restaurantId, visit.session.branchId)) {
+    } else if (!isSeatingStaff(profile, visit.session.restaurantId, visit.session.branchId)) {
       fail("permission-denied", "Caller cannot close this table.");
     }
     const outstandingMinor = Number(visit.session.outstandingMinor ?? 0);
@@ -883,8 +888,11 @@ export async function closeTableSession(db, uid, data) {
       const ordersOpen = visit.orders.some((order) => order.status !== "SERVED" && order.status !== "CANCELLED");
       const tasksOpen = visit.tasks.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY");
       const reserved = visit.accounts.some((account) => account.status === "RESERVED");
-      if (ordersOpen || tasksOpen || reserved || outstandingMinor !== 0) {
-        fail("failed-precondition", "The table can close when every dish is served or cancelled, nothing is reserved, and the bill is paid.");
+      if (outstandingMinor !== 0) {
+        fail("failed-precondition", "An outstanding balance prevents closing this table session.");
+      }
+      if (ordersOpen || tasksOpen || reserved) {
+        fail("failed-precondition", "Open orders prevent closing this table session.");
       }
     }
     const tableRef = db.collection("tables").doc(String(visit.session.tableId ?? ""));
@@ -898,8 +906,14 @@ export async function closeTableSession(db, uid, data) {
       closedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    if (tableSnap.exists && tableSnap.data().activeTableSessionId === sessionId) {
-      tx.update(tableRef, { activeTableSessionId: null, updatedAt: FieldValue.serverTimestamp() });
+    if (tableSnap.exists) {
+      const patch = {
+        seatingStatus: "NEEDS_CLEARING",
+        clearingOutstandingMinor: outstandingMinor,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (tableSnap.data().activeTableSessionId === sessionId) patch.activeTableSessionId = null;
+      tx.update(tableRef, patch);
     }
     audit(tx, db, {
       restaurantId: visit.session.restaurantId,

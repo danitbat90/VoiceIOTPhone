@@ -10,6 +10,7 @@ import {
 import {
   applyDocumentLocale,
   DEFAULT_LOCALE,
+  LOCALE_META,
   readStoredLocale,
   writeStoredLocale,
   type Locale,
@@ -42,7 +43,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       locale,
       setLocale: setLocaleState,
       t,
-      dir: locale === "he" ? "rtl" : "ltr",
+      dir: LOCALE_META[locale].dir,
     };
   }, [locale]);
 

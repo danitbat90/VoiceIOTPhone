@@ -139,7 +139,7 @@ export function branchAllowsNewOrders(kitchenStatus: KitchenStatus, requiredStat
 }
 
 export function shiftManagerMayAssignRole(targetRole: UserRole): boolean {
-  return targetRole === "SHIFT_MANAGER" || targetRole === "WAITER" || targetRole === "KITCHEN_EMPLOYEE";
+  return targetRole === "SHIFT_MANAGER" || targetRole === "HOSTESS" || targetRole === "WAITER" || targetRole === "KITCHEN_EMPLOYEE";
 }
 
 export function actorMayAssignRole(actor: StaffActorScope, targetRole: UserRole, target: BranchScope): boolean {
@@ -155,7 +155,7 @@ export function actorMayAssignRole(actor: StaffActorScope, targetRole: UserRole,
 
 function mayOperateOnAccount(actor: AccountActorScope, target: BranchScope): boolean {
   if (actor.role === "PLATFORM_ADMIN") return hasScopeId(target.restaurantId) && hasScopeId(target.branchId);
-  if (actor.role === "KITCHEN_EMPLOYEE" || actor.role === "GUEST") return false;
+  if (actor.role === "KITCHEN_EMPLOYEE" || actor.role === "HOSTESS" || actor.role === "GUEST") return false;
   if (actor.role === "RESTAURANT_OWNER") return ownsTargetRestaurant(actor.restaurantIds, target);
   if (actor.role === "WAITER" || actor.role === "SHIFT_MANAGER") return assignedBranchMatches(actor, target);
   return false;

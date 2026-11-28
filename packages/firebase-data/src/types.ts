@@ -1,4 +1,4 @@
-export type UserRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER" | "WAITER" | "KITCHEN_EMPLOYEE";
+export type UserRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER" | "HOSTESS" | "WAITER" | "KITCHEN_EMPLOYEE";
 
 export interface UserProfile {
   uid: string;
@@ -505,12 +505,19 @@ export interface BranchProfile {
 
 export type TableEntryTokenState = "ACTIVE" | "DISABLED" | "REVOKED";
 
+export type TableArea = "INSIDE" | "PATIO";
+
 export interface TableProfile {
   id: string;
   restaurantId: string;
   branchId: string;
   label: string;
   active: boolean;
+  /** Seating area when staff have configured one. Missing layout is not inferred. */
+  area: TableArea | null;
+  /** Percentage across the area map, 0–100, only when staff saved a position. */
+  posX: number | null;
+  posY: number | null;
   /** Present only when staff can already read the table. Never written by the client. */
   publicToken: string | null;
   publicTokenState: TableEntryTokenState | null;

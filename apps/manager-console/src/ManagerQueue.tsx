@@ -19,7 +19,7 @@ import { platformLabels } from "./platformLabels";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { FloorPanel } from "./FloorPanel";
 import { KitchenBoard } from "./KitchenBoard";
-import { TableEntryCard } from "./TableEntryCard";
+import { SeatingBoard } from "./SeatingBoard";
 
 type Tab = "floor" | "kitchen" | "conversations" | "operations" | "entry";
 type Conn = "connected" | "reconnecting" | "disconnected";
@@ -33,11 +33,11 @@ interface Props {
 }
 
 export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBack }: Props) {
-  const { t, locale } = useI18n();
+  const { t, locale, dir } = useI18n();
   const he = locale === "he";
   const labels = platformLabels(locale);
   const [flash, setFlash] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>(initialTab ?? "floor");
+  const [tab, setTab] = useState<Tab>(initialTab ?? (profile.role === "HOSTESS" ? "entry" : "floor"));
   const [connection, setConnection] = useState<Conn>("reconnecting");
   const [tables, setTables] = useState<TableProfile[]>([]);
   const [branch, setBranch] = useState<BranchProfile | null>(null);
@@ -122,27 +122,23 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           {he ? "תפעול" : "Operations"}
         </button>
         <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => setTab("entry")}>
-          {labels.entryLinks}
+          {labels.tables}
         </button>
       </nav>
       {tab === "floor" ? (
         <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} />
       ) : tab === "kitchen" ? (
-        <KitchenBoard restaurantId={restaurantId} branchId={branchId} he={he} canCook={profile.role !== "WAITER"} />
+        <KitchenBoard restaurantId={restaurantId} branchId={branchId} he={he} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
       ) : tab === "entry" ? (
-        <div className="resource-list">
-          {tables.length === 0 ? (
-            <div className="empty"><strong>{labels.entryEmpty}</strong></div>
-          ) : tables.map((table) => (
-            <TableEntryCard
-              key={table.id}
-              table={table}
-              branchName={branch?.name ?? ""}
-              profile={profile}
-              labels={labels}
-            />
-          ))}
-        </div>
+        <SeatingBoard
+          restaurantId={restaurantId}
+          branchId={branchId}
+          profile={profile}
+          locale={locale}
+          dir={dir}
+          labels={labels}
+          tokenTables={tables}
+        />
       ) : tab === "conversations" ? (
         <ConversationsPanel
           restaurantId={restaurantId}

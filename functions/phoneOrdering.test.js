@@ -102,7 +102,7 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
     restaurantId,
     branchId,
   });
-  await performOpenTableSession(db, managerUid, { tableId });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
 
   const joined = await performGuestJoin(db, guest, { publicToken: token });
   const sessionId = joined.session.id;

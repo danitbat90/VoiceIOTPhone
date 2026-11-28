@@ -176,6 +176,7 @@ describe("phone waiter ledger contracts", () => {
     const manager = staffActor("SHIFT_MANAGER", "restaurant-a", "branch-a");
     expect(actorMayAssignRole(manager, "SHIFT_MANAGER", branchA)).toBe(true);
     expect(actorMayAssignRole(manager, "WAITER", branchA)).toBe(true);
+    expect(actorMayAssignRole(manager, "HOSTESS", branchA)).toBe(true);
     expect(actorMayAssignRole(manager, "KITCHEN_EMPLOYEE", branchA)).toBe(true);
     expect(actorMayAssignRole(manager, "RESTAURANT_OWNER", branchA)).toBe(false);
     expect(actorMayAssignRole(manager, "PLATFORM_ADMIN", branchA)).toBe(false);

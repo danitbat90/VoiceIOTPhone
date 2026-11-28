@@ -85,6 +85,7 @@ async function seat(db, row, uid = `opener-${row.tableId}`) {
     restaurantId: "client-restaurant",
     branchId: "client-branch",
     role: "WAITER",
+    guestLimit: 24,
   });
 }
 
@@ -362,7 +363,7 @@ emulatorTest("a closed session stays closed until staff opens the next visit", a
   assert.equal((await openSessions(db, row.tableId)).length, 0);
   assert.deepEqual((await db.collection("tables").doc(row.tableId).get()).data(), tableBefore);
 
-  const next = await performOpenTableSession(db, `opener-${row.tableId}`, { tableId: row.tableId });
+  const next = await performOpenTableSession(db, `opener-${row.tableId}`, { tableId: row.tableId, guestLimit: 4 });
   assert.equal(next.sessionCreated, true);
   assert.notEqual(next.sessionId, first.session.id);
   assert.equal((await db.collection("tableSessions").doc(first.session.id).get()).data().status, "CLOSED");
@@ -617,13 +618,28 @@ emulatorTest("only an authorized active staff profile can open a table", async (
   await assertRejects(performOpenTableSession(db, "", { tableId: row.tableId }), "unauthenticated");
   await assertRejects(performOpenTableSession(db, "missing-anon", { tableId: row.tableId, role: "PLATFORM_ADMIN" }), "permission-denied");
   await assertRejects(performOpenTableSession(db, "open-inactive", { tableId: row.tableId }), "permission-denied");
-  await assertRejects(performOpenTableSession(db, "open-waiter", { tableId: row.tableId, role: "SHIFT_MANAGER" }), "permission-denied");
-  await assertRejects(performOpenTableSession(db, "open-kitchen", { tableId: row.tableId }), "permission-denied");
+  await assertRejects(performOpenTableSession(db, "open-kitchen", { tableId: row.tableId, guestLimit: 2 }), "permission-denied");
+  await assertRejects(performOpenTableSession(db, "open-waiter", { tableId: elsewhere.tableId, guestLimit: 2 }), "permission-denied");
+  await assertRejects(performOpenTableSession(db, "open-manager", { tableId: row.tableId }), "invalid-argument");
   await assertRejects(performOpenTableSession(db, "open-owner-other", { tableId: row.tableId, restaurantId }), "permission-denied");
   await assertRejects(performOpenTableSession(db, "open-manager-other", { tableId: row.tableId, branchId }), "permission-denied");
   assert.equal((await openSessions(db, row.tableId)).length, 0);
 
-  const byManager = await performOpenTableSession(db, "open-manager", { tableId: row.tableId, restaurantId: "forged", role: "WAITER" });
+  const waiterRow = place({ restaurantId, branchId, label: "11" });
+  await seedPlace(db, waiterRow);
+  await staffUser(db, "open-hostess", { role: "HOSTESS", restaurantId, branchId });
+  await staffUser(db, "open-hostess-other", { role: "HOSTESS", restaurantId, branchId: otherBranchId });
+  const byWaiter = await performOpenTableSession(db, "open-waiter", { tableId: waiterRow.tableId, guestLimit: 3, role: "SHIFT_MANAGER" });
+  assert.equal(byWaiter.sessionCreated, true);
+  assert.equal((await db.collection("tableSessions").doc(byWaiter.sessionId).get()).data().guestLimit, 3);
+  const hostessRow = place({ restaurantId, branchId, label: "12" });
+  await seedPlace(db, hostessRow);
+  const byHostess = await performOpenTableSession(db, "open-hostess", { tableId: hostessRow.tableId, guestLimit: 5 });
+  assert.equal(byHostess.sessionCreated, true);
+  assert.equal((await db.collection("tableSessions").doc(byHostess.sessionId).get()).data().guestLimit, 5);
+  await assertRejects(performOpenTableSession(db, "open-hostess-other", { tableId: hostessRow.tableId, guestLimit: 2 }), "permission-denied");
+
+  const byManager = await performOpenTableSession(db, "open-manager", { tableId: row.tableId, restaurantId: "forged", role: "WAITER", guestLimit: 4 });
   assert.equal(byManager.sessionCreated, true);
   assert.equal(byManager.session.restaurantId, restaurantId);
   assert.equal(byManager.session.branchId, branchId);
@@ -638,7 +654,7 @@ emulatorTest("only an authorized active staff profile can open a table", async (
   await assertRejects(performOpenTableSession(db, "open-owner", { tableId: elsewhere.tableId }), "permission-denied");
   assert.equal((await openSessions(db, elsewhere.tableId)).length, 0);
 
-  const byAdmin = await performOpenTableSession(db, "open-admin", { tableId: elsewhere.tableId, restaurantId, branchId });
+  const byAdmin = await performOpenTableSession(db, "open-admin", { tableId: elsewhere.tableId, restaurantId, branchId, guestLimit: 4 });
   assert.equal(byAdmin.sessionCreated, true);
   assert.equal(byAdmin.session.restaurantId, otherRestaurantId);
   assert.equal(byAdmin.session.branchId, otherBranchId);
@@ -653,7 +669,7 @@ emulatorTest("staff open is idempotent, repairs only the pointer, and refuses a 
   await staffUser(db, opener, { role: "RESTAURANT_OWNER", restaurantIds: [row.restaurantId] });
   const tableBefore = (await db.collection("tables").doc(row.tableId).get()).data();
 
-  const first = await performOpenTableSession(db, opener, { tableId: row.tableId });
+  const first = await performOpenTableSession(db, opener, { tableId: row.tableId, guestLimit: 4 });
   assert.equal(first.sessionCreated, true);
   const created = await db.collection("tableSessions").doc(first.sessionId).get();
   assert.equal(created.data().status, "OPEN");
@@ -688,7 +704,7 @@ emulatorTest("staff open is idempotent, repairs only the pointer, and refuses a 
   const closed = await putSession(db, row, { status: "CLOSED", marker: "history-stays" });
   const closedBefore = (await closed.get()).data();
   await db.collection("tableSessions").doc(first.sessionId).update({ status: "CLOSED", historyMarker: "staff-closed" });
-  const next = await performOpenTableSession(db, opener, { tableId: row.tableId });
+  const next = await performOpenTableSession(db, opener, { tableId: row.tableId, guestLimit: 4 });
   assert.equal(next.sessionCreated, true);
   assert.notEqual(next.sessionId, first.sessionId);
   assert.equal((await db.collection("tableSessions").doc(first.sessionId).get()).data().status, "CLOSED");
@@ -720,7 +736,7 @@ emulatorTest("two concurrent first opens leave one open session", async () => {
   await seedPlace(db, row);
   const opener = `race-${row.tableId}`;
   await staffUser(db, opener, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
-  const results = await Promise.all(Array.from({ length: 8 }, () => performOpenTableSession(db, opener, { tableId: row.tableId })));
+  const results = await Promise.all(Array.from({ length: 8 }, () => performOpenTableSession(db, opener, { tableId: row.tableId, guestLimit: 4 })));
   assert.equal(new Set(results.map((result) => result.sessionId)).size, 1);
   assert.equal(results.filter((result) => result.sessionCreated).length, 1);
   assert.equal((await openSessions(db, row.tableId)).length, 1);
@@ -812,7 +828,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
     tableId,
     tableLabel: "4",
   }, issued.publicToken);
-  const opened = await performOpenTableSession(db, "owner-a", { tableId, restaurantId: "client-restaurant", role: "WAITER" });
+  const opened = await performOpenTableSession(db, "owner-a", { tableId, restaurantId: "client-restaurant", role: "WAITER", guestLimit: 4 });
   const afterOpen = (await db.collection("tables").doc(tableId).get()).data();
   assert.equal(afterOpen.publicToken, issued.publicToken);
   assert.equal(afterOpen.publicTokenState, "ACTIVE");
@@ -825,7 +841,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
 
   await performIssueTableEntryToken(db, "manager-a", { tableId, action: "disable" });
   const disabledLogs = await auditsFor(db, tableId);
-  assert.equal(disabledLogs.length, 2);
+  assert.equal(disabledLogs.length, 3);
   assertAudit(disabledLogs.find((row) => row.action === "TABLE_ENTRY_TOKEN_DISABLED"), {
     action: "TABLE_ENTRY_TOKEN_DISABLED",
     actorId: "manager-a",
@@ -871,7 +887,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   }, rotated.publicToken);
 
   const otherIssued = await performIssueTableEntryToken(db, "owner-a", { tableId: otherTableId });
-  const otherOpened = await performOpenTableSession(db, "admin-a", { tableId: otherTableId });
+  const otherOpened = await performOpenTableSession(db, "admin-a", { tableId: otherTableId, guestLimit: 4 });
   assert.equal((await db.collection("tables").doc(otherTableId).get()).data().publicToken, otherIssued.publicToken);
   const otherJoin = await performGuestJoin(db, anonymous("guest-other-table"), { publicToken: otherIssued.publicToken });
   assert.equal(otherJoin.session.id, otherOpened.sessionId);
@@ -881,9 +897,10 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   const adminRotated = await performIssueTableEntryToken(db, "admin-a", { tableId: otherTableId, action: "issue" });
   assert.notEqual(adminRotated.publicToken, otherIssued.publicToken);
   const adminLogs = (await auditsFor(db, otherTableId)).filter((row) => row.actorRole === "PLATFORM_ADMIN");
-  assert.equal(adminLogs.length, 1);
-  assert.equal(adminLogs[0].action, "TABLE_ENTRY_TOKEN_REPLACED");
-  assert.equal(adminLogs[0].branchId, otherBranchId);
-  assert.equal(JSON.stringify(adminLogs[0]).includes(adminRotated.publicToken), false);
+  const adminReplaced = adminLogs.filter((row) => row.action === "TABLE_ENTRY_TOKEN_REPLACED");
+  assert.equal(adminReplaced.length, 1);
+  assert.equal(adminReplaced[0].branchId, otherBranchId);
+  assert.equal(JSON.stringify(adminReplaced[0]).includes(adminRotated.publicToken), false);
+  assert.equal(adminLogs.some((row) => row.action === "TABLE_SESSION_OPENED"), true);
   await assertRejects(performGuestJoin(db, anonymous("guest-other-old"), { publicToken: otherIssued.publicToken }), "not-found");
 });

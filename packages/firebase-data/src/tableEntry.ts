@@ -132,21 +132,28 @@ export async function issueTableEntryToken(
 export interface OpenTableSessionResult {
   sessionId: string;
   sessionCreated: boolean;
+  guestLimit: number | null;
 }
 
 export async function openTableSession(
   functionsClient: Functions,
-  input: { tableId: string },
+  input: { tableId: string; guestLimit: number },
 ): Promise<OpenTableSessionResult> {
   const tableId = input.tableId.trim();
-  const callable = httpsCallable<{ tableId: string }, { sessionId?: unknown; sessionCreated?: unknown }>(
+  const guestLimit = input.guestLimit;
+  const callable = httpsCallable<{ tableId: string; guestLimit: number }, { sessionId?: unknown; sessionCreated?: unknown; guestLimit?: unknown }>(
     functionsClient,
     "openTableSession",
   );
-  const result = await callable({ tableId });
+  const result = await callable({ tableId, guestLimit });
   const sessionId = typeof result.data?.sessionId === "string" ? result.data.sessionId : "";
   if (!sessionId) throw new Error("open-table-failed");
-  return { sessionId, sessionCreated: result.data?.sessionCreated === true };
+  const returnedLimit = result.data?.guestLimit;
+  return {
+    sessionId,
+    sessionCreated: result.data?.sessionCreated === true,
+    guestLimit: typeof returnedLimit === "number" && Number.isInteger(returnedLimit) ? returnedLimit : null,
+  };
 }
 
 export async function copyGuestEntryUrl(

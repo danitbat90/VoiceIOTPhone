@@ -17,6 +17,9 @@ function table(overrides: Partial<TableProfile> = {}): TableProfile {
     branchId: "branch-a",
     label: "4",
     active: true,
+    area: null,
+    posX: null,
+    posY: null,
     publicToken: null,
     publicTokenState: null,
     ...overrides,
@@ -186,9 +189,17 @@ describe("TableEntryCard", () => {
       branchId: "branch-a",
     }), { openTable, issue: vi.fn(), createQrSvg: vi.fn(), copyText: vi.fn() });
     await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(openTable).not.toHaveBeenCalled();
+    const limit = host.querySelector('input[name="guestLimit"]') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(limit, "4");
+      limit.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(openTable).toHaveBeenCalledTimes(1);
-    expect(openTable).toHaveBeenCalledWith({ tableId: "table-4" });
+    expect(openTable).toHaveBeenCalledWith({ tableId: "table-4", guestLimit: 4 });
     await act(async () => { pending.resolve({ sessionId: "session-1", sessionCreated: true }); });
     expect(host.textContent).toContain("This table is open. Guests can join.");
 

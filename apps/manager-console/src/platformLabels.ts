@@ -78,6 +78,12 @@ const en = {
   tableAlreadyOpen: "This table is already open.",
   tableOpenDenied: "You cannot open this table.",
   tableOpenFailed: "The table could not be opened.",
+  seatedGuests: "Seated guests",
+  guestLimitInvalid: "Enter the number of seated guests, from 1 to 40.",
+  hostess: "Hostess",
+  areaInside: "Inside",
+  areaPatio: "Patio",
+  areaUnspecified: "No area yet",
 };
 
 const he: typeof en = {
@@ -158,6 +164,12 @@ const he: typeof en = {
   tableAlreadyOpen: "השולחן כבר פתוח.",
   tableOpenDenied: "אין הרשאה לפתוח את השולחן הזה.",
   tableOpenFailed: "לא ניתן לפתוח את השולחן.",
+  seatedGuests: "סועדים שיישבו",
+  guestLimitInvalid: "יש להזין את מספר הסועדים, בין 1 ל-40.",
+  hostess: "מארחת",
+  areaInside: "פנים",
+  areaPatio: "מרפסת",
+  areaUnspecified: "עדיין ללא אזור",
 };
 
 const ru: PlatformLabels = {
@@ -195,6 +207,58 @@ const ru: PlatformLabels = {
   tableAlreadyOpen: "Стол уже открыт.",
   tableOpenDenied: "Нельзя открыть этот стол.",
   tableOpenFailed: "Не удалось открыть стол.",
+  seatedGuests: "Сколько гостей село",
+  guestLimitInvalid: "Введите число гостей от 1 до 40.",
+  hostess: "Хостес",
+  areaInside: "Зал",
+  areaPatio: "Терраса",
+  areaUnspecified: "Зона ещё не задана",
+};
+
+const ar: PlatformLabels = {
+  ...en,
+  tables: "الطاولات",
+  table: "طاولة",
+  branch: "الفرع",
+  hostess: "مضيفة",
+  areaInside: "الداخل",
+  areaPatio: "التراس",
+  areaUnspecified: "بدون منطقة بعد",
+  seatedGuests: "عدد الجالسين",
+  guestLimitInvalid: "أدخل عدد الجالسين من 1 إلى 40.",
+  openTable: "فتح الطاولة للضيوف",
+  tableOpened: "الطاولة مفتوحة. يمكن للضيوف الانضمام.",
+  tableAlreadyOpen: "هذه الطاولة مفتوحة بالفعل.",
+  tableOpenDenied: "لا يمكنك فتح هذه الطاولة.",
+  tableOpenFailed: "تعذر فتح الطاولة.",
+  entryLinks: "روابط دخول الضيوف",
+  entryNone: "لا يوجد رابط للضيوف بعد",
+  entryActive: "نشط",
+  entryDisabled: "متوقف",
+  entryRevoked: "ملغى",
+  entryIssue: "إنشاء رابط للضيوف",
+  entryReplace: "استبدال رابط الضيوف",
+  entryDisableLink: "إيقاف الرابط",
+  entryEnableLink: "تفعيل الرابط",
+  entryRevoke: "إلغاء الرابط",
+  entryCopy: "نسخ الرابط",
+  entryCopied: "تم نسخ الرابط.",
+  entryPrint: "طباعة QR",
+  entryWorking: "جارٍ التنفيذ…",
+  entryIssued: "رابط الضيوف نشط.",
+  entryReplaced: "تم استبدال رابط الضيوف. الرابط السابق لم يعد يعمل.",
+  entryDisabledDone: "تم إيقاف رابط الضيوف.",
+  entryEnabledDone: "تم تفعيل رابط الضيوف.",
+  entryRevokedDone: "تم إلغاء رابط الضيوف.",
+  entryDenied: "لا يمكنك إدارة رابط هذه الطاولة.",
+  entryFailed: "تعذر تحديث رابط الضيوف.",
+  entryCopyFailed: "تعذر نسخ الرابط.",
+  entryRevokeConfirm: "إلغاء رابط الضيوف؟ لن يتمكن الضيوف من استخدامه، ولا يمكن إعادة تفعيله.",
+  entryReplaceConfirm: "استبدال رابط الضيوف؟ سيتوقف رمز QR والعنوان الحاليان عن العمل.",
+  entryQrLabel: "رمز QR لهذه الطاولة",
+  entryPaused: "هذا الرابط متوقف. لا يمكن للضيوف الانضمام حتى يتم تفعيله.",
+  entryClosed: "هذا الرابط ملغى. أنشئ رابطاً جديداً لاستبداله.",
+  entryEmpty: "لا توجد طاولات في هذا الفرع بعد.",
 };
 
 export type PlatformLabels = typeof en;
@@ -202,5 +266,6 @@ export type PlatformLabels = typeof en;
 export function platformLabels(locale: Locale): PlatformLabels {
   if (locale === "he") return he;
   if (locale === "ru") return ru;
+  if (locale === "ar") return ar;
   return en;
 }

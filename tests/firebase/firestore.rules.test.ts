@@ -1572,5 +1572,34 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { publicToken: "abcdefghijklmnopqrstuvwxyz012345" }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { activeTableSessionId: "session-a" }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { publicTokenState: "ACTIVE" }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { seatingStatus: "FREE" }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { clearingOutstandingMinor: 0 }));
+    await assertFails(setDoc(doc(owner, "tables/table-status"), {
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      label: "3",
+      active: true,
+      seatingStatus: "FREE",
+    }));
+  });
+
+  test("hostess can read the waitlist and nobody can write it from the client", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "users/hostess-a"), {
+        role: "HOSTESS", active: true, restaurantIds: [], restaurantId: "restaurant-a", branchId: "branch-a",
+      });
+      await setDoc(doc(db, "waitlistEntries/wait-a"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", guestName: "Noa", partySize: 2, status: "WAITING",
+      });
+    });
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const hostess = environment.authenticatedContext("hostess-a").firestore();
+    await assertSucceeds(getDoc(doc(hostess, "waitlistEntries/wait-a")));
+    await assertFails(deleteDoc(doc(hostess, "waitlistEntries/wait-a")));
+    await assertFails(setDoc(doc(owner, "waitlistEntries/forged"), {
+      restaurantId: "restaurant-a", branchId: "branch-a", guestName: "X", partySize: 1, status: "WAITING",
+    }));
+    await assertFails(getDoc(doc(owner, "waitlistEntries/wait-a")));
   });
 });

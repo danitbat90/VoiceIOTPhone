@@ -28,7 +28,7 @@ type Props = {
   mode: "profile" | "menu";
   restaurant: RestaurantProfile;
   branches: BranchProfile[];
-  locale: "he" | "en" | "ru";
+  locale: "he" | "en" | "ru" | "ar";
 };
 
 const csv = (value: FormDataEntryValue | null) => String(value ?? "")

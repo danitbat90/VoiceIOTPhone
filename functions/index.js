@@ -45,6 +45,14 @@ import { callerCanOperate, canonicalizeOrderLine, canonicalOrderSubtotal } from 
 import { createDeviceBrowserHandoffHandlers } from "./deviceBrowserHandoff.js";
 import { performGuestJoin, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
 import {
+  performAddWaitlistEntry,
+  performClearTable,
+  performGetSeatingBoard,
+  performRemoveWaitlistEntry,
+  performSeatWaitlistParty,
+  performUpdateGuestLimit,
+} from "./seating.js";
+import {
   getGuestTableBill as readGuestTableBill,
   listPreparationStations as readPreparationStations,
   saveGuestDraftCart as writeGuestDraftCart,
@@ -1476,6 +1484,7 @@ function mapCodedError(error, fallback) {
   if (code === "not-found") throw new HttpsError("not-found", message);
   if (code === "permission-denied") throw new HttpsError("permission-denied", message);
   if (code === "failed-precondition") throw new HttpsError("failed-precondition", message);
+  if (code === "resource-exhausted") throw new HttpsError("resource-exhausted", message);
   return null;
 }
 
@@ -1727,7 +1736,7 @@ export const executeGuestLiveVoiceTool = onCall(
   },
 );
 
-/** Platform admin, restaurant owner, or shift manager: open one table visit. */
+/** Authorized seating staff: open one table visit and set its guest limit. */
 export const openTableSession = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
@@ -1739,6 +1748,72 @@ export const openTableSession = onCall(
         sessionCreated: result.sessionCreated,
       });
       return result;
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const updateTableGuestLimit = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performUpdateGuestLimit(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const clearTable = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performClearTable(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const getSeatingBoard = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performGetSeatingBoard(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const addWaitlistEntry = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performAddWaitlistEntry(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const removeWaitlistEntry = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performRemoveWaitlistEntry(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const seatWaitlistParty = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performSeatWaitlistParty(db, request.auth?.uid, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

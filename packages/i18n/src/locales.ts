@@ -1,4 +1,4 @@
-export const LOCALES = ["he", "en", "ru"] as const;
+export const LOCALES = ["he", "en", "ru", "ar"] as const;
 
 export type Locale = (typeof LOCALES)[number];
 
@@ -11,6 +11,7 @@ export const LOCALE_META: Record<
   he: { label: "Hebrew", nativeLabel: "עברית", dir: "rtl", htmlLang: "he" },
   en: { label: "English", nativeLabel: "English", dir: "ltr", htmlLang: "en" },
   ru: { label: "Russian", nativeLabel: "Русский", dir: "ltr", htmlLang: "ru" },
+  ar: { label: "Arabic", nativeLabel: "العربية", dir: "rtl", htmlLang: "ar" },
 };
 
 export const STORAGE_KEY = "voice-iot-locale";
