@@ -27,6 +27,8 @@ export interface RestaurantProfile {
   website: string;
   logoUrl: string;
   primaryColor: string;
+  /** Restaurant-wide palette. Missing values resolve to the original bronze theme. */
+  themeId: string;
   defaultLanguage: string;
   /** Language GAIA Live Voice greets in before any guest language switch. */
   voiceStartLanguage: string;

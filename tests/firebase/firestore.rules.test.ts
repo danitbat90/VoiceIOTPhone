@@ -5,6 +5,7 @@ import {
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
+  RESTAURANT_THEME_IDS,
   appendFinalVoiceGuestMessage,
   voiceMessageIdempotencyKey,
 } from "@voice-iot-waiter/firebase-data";
@@ -1053,6 +1054,34 @@ describe("voice transcript privacy rules", () => {
       paymentProviderId: "tranzila",
       updatedAt: serverTimestamp(),
     }));
+  });
+
+  test("owners save their own restaurant theme and other roles cannot", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const otherOwner = environment.authenticatedContext("owner-b").firestore();
+    for (const themeId of RESTAURANT_THEME_IDS) {
+      await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+        themeId,
+        updatedAt: serverTimestamp(),
+      }));
+    }
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      themeId: "neon",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      themeId: "forest-gold",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "restaurants/restaurant-a"), {
+      themeId: "sage-sand",
+      updatedAt: serverTimestamp(),
+    }));
+    const saved = await getDoc(doc(owner, "restaurants/restaurant-a"));
+    expect(saved.data()?.themeId).toBe(RESTAURANT_THEME_IDS[RESTAURANT_THEME_IDS.length - 1]);
+    const other = await getDoc(doc(otherOwner, "restaurants/restaurant-b"));
+    expect(other.data()?.themeId).toBeUndefined();
   });
 
   test("devices cannot write server-managed privacy fields or restore them", async () => {

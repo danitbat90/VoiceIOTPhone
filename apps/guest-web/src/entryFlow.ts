@@ -19,6 +19,7 @@ export interface GuestJoinResult {
     tableLabel: string;
     restaurantName: string;
     branchName: string | null;
+    themeId?: string;
     status: string;
   };
   menu?: GuestMenuResult;
@@ -157,6 +158,7 @@ export interface GuestMenuResult {
   branchName: string | null;
   tableLabel: string;
   currency: string;
+  themeId?: string;
   empty: boolean;
   categories: GuestMenuCategory[];
   items: GuestMenuItem[];

@@ -22,6 +22,7 @@ import {
   updateGuestLiveCartQuantity,
 } from "./guestLiveCart.js";
 import { submitGuestOrder } from "./phoneOrdering.js";
+import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
 const GUEST_LANGUAGES = new Set(["he", "en", "ru"]);
@@ -243,6 +244,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     branchName: displayText(scope.branch.name) || null,
     tableLabel: displayText(scope.session.tableLabel) || displayText(scope.table.label),
     currency: /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS",
+    themeId: publicRestaurantThemeId(scope.restaurant.themeId),
     empty: projected.length === 0,
     categories: projectedCategories,
     items: projected,

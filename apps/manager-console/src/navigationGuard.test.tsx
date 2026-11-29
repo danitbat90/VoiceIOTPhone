@@ -152,6 +152,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange({ branch: harness.branch(branchId, restaurantId, "Port"), tables: [] });
       return () => undefined;
     },
+    subscribeRestaurantProfile: (_db: unknown, restaurantId: string, onChange: (restaurant: { themeId: string } | null) => void) => {
+      onChange({ themeId: restaurantId === "restaurant-b" ? "forest-gold" : "gaia-bronze" });
+      return () => undefined;
+    },
     subscribeMenuData: (_db: unknown, _restaurantId: string, onChange: (data: { menus: []; categories: []; items: []; modifiers: []; branchSettings: [] }) => void) => {
       onChange({ menus: [], categories: [], items: [], modifiers: [], branchSettings: [] });
       return () => undefined;
@@ -268,9 +272,11 @@ describe("floor plan navigation guard", () => {
   async function renderDashboard(onOpenBranch = vi.fn()) {
     await mount(
       <I18nProvider>
-        <NavigationGuardProvider>
-          <ControlDashboard profile={harness.owner} onOpenBranch={onOpenBranch} />
-        </NavigationGuardProvider>
+        <ThemeProvider>
+          <NavigationGuardProvider>
+            <ControlDashboard profile={harness.owner} onOpenBranch={onOpenBranch} />
+          </NavigationGuardProvider>
+        </ThemeProvider>
       </I18nProvider>,
     );
     return onOpenBranch;
@@ -425,9 +431,11 @@ describe("floor plan navigation guard", () => {
     const onBack = vi.fn();
     await mount(
       <I18nProvider>
-        <NavigationGuardProvider>
-          <ManagerQueue profile={harness.owner} restaurantId="restaurant-a" branchId="branch-a" initialTab="entry" onBack={onBack} />
-        </NavigationGuardProvider>
+        <ThemeProvider>
+          <NavigationGuardProvider>
+            <ManagerQueue profile={harness.owner} restaurantId="restaurant-a" branchId="branch-a" initialTab="entry" onBack={onBack} />
+          </NavigationGuardProvider>
+        </ThemeProvider>
       </I18nProvider>,
     );
     await makeDirty("Edit floor plan", "Patio");

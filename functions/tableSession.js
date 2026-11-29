@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
+import { publicRestaurantThemeId } from "./restaurantTheme.js";
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const ENTRY_ACTIONS = new Set(["issue", "disable", "enable", "revoke"]);
@@ -189,6 +190,7 @@ function joinResult(sessionId, session, participant, sessionCreated, participant
       tableLabel: session.tableLabel ?? "",
       restaurantName: displayNameOrNull(display.restaurantName) ?? "",
       branchName: displayNameOrNull(display.branchName),
+      themeId: publicRestaurantThemeId(display.themeId),
       status: session.status,
       openedAt: timestampIso(session.openedAt),
     },
@@ -296,6 +298,7 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
     return joinResult(sessionRef.id, session, participant, false, participantCreated, {
       restaurantName: restaurantSnap.data()?.name,
       branchName: branch.name,
+      themeId: restaurantSnap.data()?.themeId,
     });
   }, { maxAttempts: JOIN_ATTEMPTS });
 }

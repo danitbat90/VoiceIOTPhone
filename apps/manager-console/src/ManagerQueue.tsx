@@ -21,6 +21,7 @@ import { ConversationsPanel } from "./ConversationsPanel";
 import { FloorPanel } from "./FloorPanel";
 import { KitchenBoard } from "./KitchenBoard";
 import { SeatingBoard } from "./SeatingBoard";
+import { useRestaurantThemeSource } from "./useRestaurantTheme";
 
 type Tab = "floor" | "kitchen" | "conversations" | "operations" | "entry";
 type Conn = "connected" | "reconnecting" | "disconnected";
@@ -35,6 +36,7 @@ interface Props {
 
 export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBack }: Props) {
   const { t, locale, dir } = useI18n();
+  useRestaurantThemeSource(restaurantId);
   const he = locale === "he";
   const labels = platformLabels(locale);
   const requestNavigation = useRequestNavigation();

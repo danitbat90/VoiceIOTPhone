@@ -10,7 +10,7 @@ initFirebase();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <I18nProvider>
-      <ThemeProvider>
+      <ThemeProvider palettes={false}>
         <App />
       </ThemeProvider>
     </I18nProvider>

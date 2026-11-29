@@ -10,6 +10,7 @@ import {
   subscribeRestaurants,
   subscribeRestaurantUsers,
   updateBranchOperations,
+  canEditRestaurantTheme,
   type BranchProfile,
   type KitchenStatus,
   type RestaurantProfile,
@@ -27,8 +28,10 @@ import { RestaurantOperations } from "./RestaurantOperations";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { SeatingBoard } from "./SeatingBoard";
+import { ThemeSettings } from "./ThemeSettings";
+import { useRestaurantThemeId } from "./useRestaurantTheme";
 
-type Section = "overview" | "profile" | "menu" | "conversations" | "knowledge" | "branches" | "tables" | "team";
+type Section = "overview" | "profile" | "menu" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team";
 type FormKind = "restaurant" | "branch" | "table" | "user" | null;
 
 interface Props {
@@ -46,7 +49,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export function ControlDashboard({ profile, onOpenBranch }: Props) {
-  const { locale, dir } = useI18n();
+  const { locale, dir, t } = useI18n();
   const labels = platformLabels(locale);
   const requestNavigation = useRequestNavigation();
   const [restaurants, setRestaurants] = useState<RestaurantProfile[]>([]);
@@ -107,6 +110,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   }, [profile, selectedId]);
 
   const selected = restaurants.find((row) => row.id === selectedId) ?? null;
+  useRestaurantThemeId(selected?.themeId);
   const branchMap = useMemo(() => new Map(branches.map((row) => [row.id, row])), [branches]);
 
   function begin(kind: FormKind) {
@@ -219,6 +223,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     { id: "overview", label: labels.restaurants, count: restaurants.length },
     { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : "Restaurant profile" },
     { id: "menu", label: locale === "he" ? "תפריטים ומנות" : "Menus & dishes" },
+    ...(canEditRestaurantTheme(profile.role) ? [{ id: "theme" as const, label: t.themeSection }] : []),
     { id: "conversations", label: locale === "he" ? "שיחות" : "Conversations" },
     ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "knowledge" as const, label: locale === "he" ? "Knowledge Base / AI" : "Knowledge Base / AI" }]),
     { id: "branches", label: labels.branches, count: branches.length },
@@ -327,6 +332,10 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                 branches={branches}
                 locale={locale}
               />
+            )}
+
+            {section === "theme" && selected && canEditRestaurantTheme(profile.role) && (
+              <ThemeSettings restaurant={selected} role={profile.role} />
             )}
 
             {section === "knowledge" && selected && profile.role !== "SHIFT_MANAGER" && (

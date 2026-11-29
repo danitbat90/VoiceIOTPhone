@@ -2,6 +2,7 @@ import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
+import { useRestaurantThemeSource } from "./useRestaurantTheme";
 
 interface Station { id: string; name: string; status: "ACTIVE" | "PAUSED" }
 interface Task {
@@ -16,6 +17,7 @@ interface Task {
 }
 
 export function KitchenBoard({ restaurantId, branchId, he, canCook }: { restaurantId: string; branchId: string; he: boolean; canCook: boolean }) {
+  useRestaurantThemeSource(restaurantId);
   const [stations, setStations] = useState<Station[]>([]);
   const [stationId, setStationId] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);

@@ -754,4 +754,34 @@ describe("guest experience", () => {
     expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay by card")).toBe(false);
     expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay the remaining bill")).toBe(false);
   });
+
+  it("applies the joined restaurant theme and replaces it for the next restaurant", async () => {
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => ({ ...visit, session: { ...visit.session, themeId: "navy-champagne" } }),
+      loadMenu: async () => ({ ...menu, themeId: "navy-champagne" }),
+      ask: async () => { throw new Error("not used"); },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    for (let attempt = 0; attempt < 6 && !host?.textContent?.includes("Harbor House"); attempt += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(host?.textContent).toContain("Harbor House");
+    expect(document.documentElement.dataset.palette).toBe("navy-champagne");
+    expect(document.documentElement.style.getPropertyValue("--color-primary").toLowerCase()).toBe("#14283f");
+
+    act(() => { root?.unmount(); });
+    host?.remove();
+    const next = {
+      ...services,
+      join: async () => ({ ...visit, session: { ...visit.session, themeId: "sage-sand" } }),
+      loadMenu: async () => ({ ...menu, themeId: "sage-sand" }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={`${"c".repeat(48)}`} services={next} viewportWidth={390} />);
+    for (let attempt = 0; attempt < 6 && document.documentElement.dataset.palette !== "sage-sand"; attempt += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(document.documentElement.dataset.palette).toBe("sage-sand");
+    expect(document.documentElement.dataset.palette).not.toBe("navy-champagne");
+  });
 });

@@ -1,4 +1,5 @@
 import { GeminiLiveVoiceProvider, type RealtimeClientSecret, type VoiceProviderHandlers } from "@voice-iot-waiter/ai-providers";
+import { normalizePaletteId } from "@voice-iot-waiter/i18n";
 import { signInAnonymously } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import {
@@ -24,6 +25,7 @@ interface JoinWire {
     tableLabel?: unknown;
     restaurantName?: unknown;
     branchName?: unknown;
+    themeId?: unknown;
     status?: unknown;
   };
   menu?: GuestMenuResult | null;
@@ -50,6 +52,7 @@ function toJoinResult(data: JoinWire): GuestJoinResult {
       tableLabel: text(session?.tableLabel),
       restaurantName: text(session?.restaurantName),
       branchName: branchName || null,
+      themeId: normalizePaletteId(session?.themeId),
       status,
     },
     ...(menu ? { menu } : {}),
@@ -62,6 +65,7 @@ function toMenuResult(data: GuestMenuResult | null | undefined): GuestMenuResult
     branchName: text(data?.branchName) || null,
     tableLabel: text(data?.tableLabel),
     currency: text(data?.currency) || "ILS",
+    themeId: normalizePaletteId(data?.themeId),
     empty: !Array.isArray(data?.items) || data.items.length === 0,
     categories: Array.isArray(data?.categories) ? data.categories : [],
     items: Array.isArray(data?.items) ? data.items : [],

@@ -20,6 +20,7 @@ import {
   normalizeGuestLanguageCode,
   normalizeSupportedLanguageCodes,
 } from "./languages";
+import { normalizeRestaurantThemeId } from "./restaurantTheme";
 import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { mapTableEntryFields } from "./tableEntry";
 import type {
@@ -81,6 +82,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     website: String(data.website ?? ""),
     logoUrl: String(data.logoUrl ?? ""),
     primaryColor: String(data.primaryColor ?? "#0b7a74"),
+    themeId: normalizeRestaurantThemeId(data.themeId),
     defaultLanguage: normalizeGuestLanguageCode(data.defaultLanguage, "he"),
     voiceStartLanguage: normalizeGuestLanguageCode(
       data.voiceStartLanguage ?? data.defaultLanguage,
@@ -188,6 +190,19 @@ export async function getRestaurantProfile(
   const snap = await getDoc(doc(db, "restaurants", restaurantId));
   if (!snap.exists()) return null;
   return mapRestaurant(snap.id, snap.data() as Record<string, unknown>);
+}
+
+export function subscribeRestaurantProfile(
+  db: Firestore,
+  restaurantId: string,
+  onChange: (restaurant: RestaurantProfile | null) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "restaurants", restaurantId),
+    (snap) => onChange(snap.exists() ? mapRestaurant(snap.id, snap.data() as Record<string, unknown>) : null),
+    (error) => onError?.(error),
+  );
 }
 
 export async function getManagedDevice(db: Firestore, deviceId: string): Promise<ManagedDevice | null> {
@@ -401,6 +416,7 @@ export async function createRestaurant(
     website: "",
     logoUrl: "",
     primaryColor: "#0b7a74",
+    themeId: "gaia-bronze",
     defaultLanguage: "he",
     voiceStartLanguage: "he",
     supportedLanguages: ["he", "en"],
@@ -427,6 +443,9 @@ export async function updateRestaurantProfile(
   }
   if (patch.paymentProviderId !== undefined && patch.paymentProviderId !== "none" && patch.paymentProviderId !== "demo") {
     throw new Error("Choose a payment provider from the list.");
+  }
+  if (patch.themeId !== undefined && normalizeRestaurantThemeId(patch.themeId) !== patch.themeId) {
+    throw new Error("Choose a theme from the list.");
   }
   if (patch.transcriptRetentionDays !== undefined) {
     patch = { ...patch, transcriptRetentionDays: normalizeTranscriptRetentionDays(patch.transcriptRetentionDays) };

@@ -1,10 +1,31 @@
 import type { Locale } from "./locales";
+import type { PaletteId } from "./palettes";
 
 export interface Messages {
   language: string;
   theme: string;
   themeLight: string;
   themeDark: string;
+  themeSection: string;
+  themeIntro: string;
+  themeCurrent: string;
+  themePreviewLabel: string;
+  themeSave: string;
+  themeCancel: string;
+  themeSaved: string;
+  themeSaveFailed: string;
+  themeUnsavedTitle: string;
+  themeUnsavedMessage: string;
+  themeStay: string;
+  themeDiscard: string;
+  themePreviewDish: string;
+  themePreviewNote: string;
+  themePreviewGuest: string;
+  themePreviewAssistant: string;
+  themePreviewAdd: string;
+  themeStatusOpen: string;
+  themeStatusPaid: string;
+  themeNames: Record<PaletteId, string>;
   brand: string;
   common: {
     table: string;
@@ -110,6 +131,44 @@ const en: Messages = {
   theme: "Theme",
   themeLight: "Light",
   themeDark: "Dark",
+  themeSection: "Theme",
+  themeIntro: "Choose the palette guests and staff see for this restaurant. Every branch uses this theme.",
+  themeCurrent: "Saved",
+  themePreviewLabel: "Preview",
+  themeSave: "Save theme",
+  themeCancel: "Cancel",
+  themeSaved: "Theme saved for this restaurant.",
+  themeSaveFailed: "The theme could not be saved.",
+  themeUnsavedTitle: "Discard theme changes?",
+  themeUnsavedMessage: "The preview will return to the saved theme.",
+  themeStay: "Keep editing",
+  themeDiscard: "Discard",
+  themePreviewDish: "Seasonal risotto",
+  themePreviewNote: "Note for the kitchen",
+  themePreviewGuest: "What is vegetarian?",
+  themePreviewAssistant: "The risotto is vegetarian. It is finished with herbs and olive oil.",
+  themePreviewAdd: "Add to order",
+  themeStatusOpen: "Open",
+  themeStatusPaid: "Paid",
+  themeNames: {
+    "gaia-bronze": "GAIA Bronze",
+    "navy-champagne": "Navy & Champagne",
+    "mocha-luxury": "Mocha Luxury",
+    "forest-gold": "Forest & Gold",
+    "burgundy-elegance": "Burgundy Elegance",
+    "black-silver": "Black & Silver",
+    "sage-sand": "Sage & Sand",
+    "midnight-plum": "Midnight Plum",
+    "terracotta-caramel": "Terracotta & Caramel",
+    "petrol-copper": "Petrol & Copper",
+    "midnight-pearl": "Midnight & Pearl",
+    "olive-limestone": "Olive & Limestone",
+    "aubergine-rose": "Aubergine & Rose",
+    "cobalt-porcelain": "Cobalt & Porcelain",
+    "noir-bronze": "Noir & Bronze",
+    "blue-mist": "Blue Mist",
+    "champagne-blush": "Champagne Blush",
+  },
   brand: "Voice IoT Waiter",
   common: {
     table: "Table",
@@ -215,6 +274,44 @@ const he: Messages = {
   theme: "ערכת נושא",
   themeLight: "בהיר",
   themeDark: "כהה",
+  themeSection: "ערכת נושא",
+  themeIntro: "בחרו את הצבעים שהאורחים והצוות רואים במסעדה הזו. כל הסניפים משתמשים בערכת הנושא הזו.",
+  themeCurrent: "שמור",
+  themePreviewLabel: "תצוגה מקדימה",
+  themeSave: "שמירת ערכת נושא",
+  themeCancel: "ביטול",
+  themeSaved: "ערכת הנושא נשמרה למסעדה הזו.",
+  themeSaveFailed: "לא ניתן לשמור את ערכת הנושא.",
+  themeUnsavedTitle: "לבטל את שינוי ערכת הנושא?",
+  themeUnsavedMessage: "התצוגה תחזור לערכת הנושא השמורה.",
+  themeStay: "להמשיך לערוך",
+  themeDiscard: "ביטול השינויים",
+  themePreviewDish: "ריזוטו עונתי",
+  themePreviewNote: "הערה למטבח",
+  themePreviewGuest: "מה צמחוני?",
+  themePreviewAssistant: "הריזוטו צמחוני. הוא מוגש עם עשבי תיבול ושמן זית.",
+  themePreviewAdd: "הוספה להזמנה",
+  themeStatusOpen: "פתוח",
+  themeStatusPaid: "שולם",
+  themeNames: {
+    "gaia-bronze": "גאיה ברונזה",
+    "navy-champagne": "נייבי ושמפניה",
+    "mocha-luxury": "מוקה יוקרתית",
+    "forest-gold": "יער וזהב",
+    "burgundy-elegance": "בורגונדי אלגנטי",
+    "black-silver": "שחור וכסף",
+    "sage-sand": "מרווה וחול",
+    "midnight-plum": "שזיף חצות",
+    "terracotta-caramel": "טרקוטה וקרמל",
+    "petrol-copper": "פטרול ונחושת",
+    "midnight-pearl": "חצות ופנינה",
+    "olive-limestone": "זית ואבן גיר",
+    "aubergine-rose": "חציל וורד",
+    "cobalt-porcelain": "קובלט ופורצלן",
+    "noir-bronze": "נואר וברונזה",
+    "blue-mist": "ערפל כחול",
+    "champagne-blush": "סומק שמפניה",
+  },
   brand: "Voice IoT Waiter",
   common: {
     table: "שולחן",
@@ -320,6 +417,44 @@ const ru: Messages = {
   theme: "Тема",
   themeLight: "Светлая",
   themeDark: "Тёмная",
+  themeSection: "Тема",
+  themeIntro: "Выберите палитру, которую гости и сотрудники видят в этом ресторане. Все филиалы используют эту тему.",
+  themeCurrent: "Сохранено",
+  themePreviewLabel: "Предпросмотр",
+  themeSave: "Сохранить тему",
+  themeCancel: "Отмена",
+  themeSaved: "Тема сохранена для этого ресторана.",
+  themeSaveFailed: "Не удалось сохранить тему.",
+  themeUnsavedTitle: "Отменить изменения темы?",
+  themeUnsavedMessage: "Предпросмотр вернётся к сохранённой теме.",
+  themeStay: "Продолжить",
+  themeDiscard: "Отменить",
+  themePreviewDish: "Сезонное ризотто",
+  themePreviewNote: "Заметка для кухни",
+  themePreviewGuest: "Что здесь вегетарианское?",
+  themePreviewAssistant: "Ризотто вегетарианское. Оно подаётся с травами и оливковым маслом.",
+  themePreviewAdd: "Добавить в заказ",
+  themeStatusOpen: "Открыто",
+  themeStatusPaid: "Оплачено",
+  themeNames: {
+    "gaia-bronze": "GAIA бронза",
+    "navy-champagne": "Тёмно-синий и шампань",
+    "mocha-luxury": "Мокко люкс",
+    "forest-gold": "Лес и золото",
+    "burgundy-elegance": "Бургундская элегантность",
+    "black-silver": "Чёрный и серебро",
+    "sage-sand": "Шалфей и песок",
+    "midnight-plum": "Полночная слива",
+    "terracotta-caramel": "Терракота и карамель",
+    "petrol-copper": "Петрол и медь",
+    "midnight-pearl": "Полночь и жемчуг",
+    "olive-limestone": "Олива и известняк",
+    "aubergine-rose": "Баклажан и роза",
+    "cobalt-porcelain": "Кобальт и фарфор",
+    "noir-bronze": "Нуар и бронза",
+    "blue-mist": "Голубая дымка",
+    "champagne-blush": "Шампань и румянец",
+  },
   brand: "Voice IoT Waiter",
   common: {
     table: "Стол",

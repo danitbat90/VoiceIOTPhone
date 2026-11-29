@@ -200,9 +200,34 @@ test("guest menu projection keeps canonical prices and required options", () => 
     }],
   );
   assert.equal(menu.items[0].price, 32);
+  assert.equal(menu.themeId, "gaia-bronze");
   assert.equal(menu.items[0].modifierGroups[0].options.length, 1);
   assert.equal(menu.items[0].modifierGroups[0].options[0].id, "medium");
   assert.equal(JSON.stringify(menu).includes("Secret"), false);
+});
+
+test("guest menu projection keeps each restaurant theme and drops an unknown one", () => {
+  const base = {
+    branch: { id: "b1", name: "Port" },
+    table: { id: "t1", label: "4" },
+    session: { tableLabel: "4" },
+  };
+  const navy = projectGuestBranchMenu({
+    ...base,
+    restaurant: { id: "r-navy", name: "Navy", currency: "ILS", themeId: "navy-champagne" },
+  }, [], [], [], []);
+  const mocha = projectGuestBranchMenu({
+    ...base,
+    restaurant: { id: "r-mocha", name: "Mocha", currency: "ILS", themeId: "mocha-luxury" },
+  }, [], [], [], []);
+  const unknown = projectGuestBranchMenu({
+    ...base,
+    restaurant: { id: "r-unknown", name: "Legacy", currency: "ILS", themeId: "neon" },
+  }, [], [], [], []);
+  assert.equal(navy.themeId, "navy-champagne");
+  assert.equal(mocha.themeId, "mocha-luxury");
+  assert.notEqual(navy.themeId, mocha.themeId);
+  assert.equal(unknown.themeId, "gaia-bronze");
 });
 
 test("guest menu keeps an alcohol parent above wine and whisky categories", () => {
@@ -312,6 +337,7 @@ emulatorTest("loads only the joined branch menu and ignores a client branch id",
   assert.equal(again.session.id, joined.session.id);
   assert.equal(again.participantCreated, false);
   assert.equal(joined.session.restaurantName, "Harbor House");
+  assert.equal(joined.session.themeId, "gaia-bronze");
   assert.equal(joined.session.branchName, "Port Branch");
   assert.equal(JSON.stringify(joined).includes(token), false);
 
@@ -325,6 +351,7 @@ emulatorTest("loads only the joined branch menu and ignores a client branch id",
   assert.equal(menu.restaurantName, "Harbor House");
   assert.equal(menu.branchName, "Port Branch");
   assert.equal(menu.tableLabel, "4");
+  assert.equal(menu.themeId, "gaia-bronze");
   assert.deepEqual(menu.items.map((item) => item.name).sort(), ["Hummus", "Old Salad"]);
   assert.equal(menu.items.find((item) => item.name === "Hummus").available, true);
   assert.equal(menu.items.find((item) => item.name === "Hummus").price, 32);

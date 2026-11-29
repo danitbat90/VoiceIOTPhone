@@ -1,5 +1,5 @@
 import { isPrivateLanHostname } from "@voice-iot-waiter/firebase-data/emulatorHost";
-import { LanguageSwitcher, ThemeToggle, useI18n } from "@voice-iot-waiter/i18n";
+import { LanguageSwitcher, ThemeToggle, useI18n, useTheme } from "@voice-iot-waiter/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   classifyGuestError,
@@ -186,6 +186,7 @@ export function GuestExperience({
   viewportWidth?: number;
 }) {
   const { t, dir, locale } = useI18n();
+  const { syncSavedPalette } = useTheme();
   const [flow, setFlow] = useState<Flow>(publicToken ? { step: "auth" } : { step: "blocked", notice: "invalid-token" });
   const [retryToken, setRetryToken] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
@@ -274,6 +275,16 @@ export function GuestExperience({
       cancelled = true;
     };
   }, [publicToken, retryToken, services]);
+
+  const restaurantThemeId = flow.step === "ready"
+    ? (flow.menu.themeId ?? flow.visit.session.themeId ?? null)
+    : flow.step === "menu" || flow.step === "menu-error"
+      ? (flow.visit.session.themeId ?? null)
+      : null;
+  const restaurantThemeReady = flow.step === "ready" || flow.step === "menu" || flow.step === "menu-error";
+  useEffect(() => {
+    syncSavedPalette(restaurantThemeReady ? restaurantThemeId : null);
+  }, [restaurantThemeId, restaurantThemeReady, syncSavedPalette]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
