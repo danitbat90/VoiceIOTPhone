@@ -2,6 +2,7 @@ export type { Locale } from "./locales";
 export {
   DEFAULT_LOCALE,
   LOCALES,
+  STAFF_LOCALES,
   LOCALE_META,
   STORAGE_KEY,
   applyDocumentLocale,

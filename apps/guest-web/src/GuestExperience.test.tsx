@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatMenuPrice, type GuestJoinResult, type GuestMenuResult, type GuestServices } from "./entryFlow";
 import { GuestExperience } from "./GuestExperience";
 
-const token = "b".repeat(48);
 const sessionId = "session-hidden-from-guests";
 
 function deferred<T>() {
@@ -85,49 +84,6 @@ describe("guest experience", () => {
     return node;
   }
 
-  it("shows auth, join, and menu loading, then the branch menu without internal ids", async () => {
-    const auth = deferred<void>();
-    const joined = deferred<GuestJoinResult>();
-    const loaded = deferred<GuestMenuResult>();
-    const services = {
-      ensureAnonymous: () => auth.promise,
-      join: async (value: string) => {
-        expect(value).toBe(token);
-        return joined.promise;
-      },
-      loadMenu: async (value: string) => {
-        expect(value).toBe(sessionId);
-        return loaded.promise;
-      },
-      ask: async () => {
-        throw new Error("not used");
-      },
-    } satisfies GuestServices;
-
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    expect(host?.textContent).toContain("Connecting you");
-    await act(async () => { auth.resolve(); });
-    expect(host?.textContent).toContain("Joining your table");
-    await act(async () => { joined.resolve(visit); });
-    expect(host?.textContent).toContain("Loading the menu");
-    await act(async () => { loaded.resolve(menu); });
-
-    expect(host?.textContent).toContain("Harbor House");
-    expect(host?.textContent).toContain("Port Branch");
-    expect(host?.textContent).toContain("TABLE 12");
-    expect(host?.textContent).toContain("You are connected to this table");
-    expect(host?.textContent).toContain("Hummus");
-    expect(host?.textContent).toContain("Chickpeas");
-    expect(host?.textContent).toContain("Unavailable");
-    expect(host?.textContent).not.toContain(token);
-    expect(host?.textContent).not.toContain(sessionId);
-    expect(host?.textContent).not.toContain("item-hidden");
-    expect(host?.textContent).not.toContain("cat-hidden");
-    expect(shell().getAttribute("data-compact")).toBe("true");
-    expect(shell().getAttribute("dir")).toBe("ltr");
-    expect(host?.querySelector("img")?.getAttribute("alt")).toBe("Hummus");
-  });
-
   it("shows the menu included with the table join without a second load", async () => {
     let menuLoads = 0;
     const services = {
@@ -140,65 +96,11 @@ describe("guest experience", () => {
       ask: async () => { throw new Error("not used"); },
     } satisfies GuestServices;
 
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={390} />);
 
     expect(menuLoads).toBe(0);
     expect(host?.textContent).toContain("Hummus");
     expect(host?.textContent).not.toContain("Loading the menu");
-  });
-
-  it("rejects an invalid token before any join or menu call", async () => {
-    let calls = 0;
-    const services = {
-      ensureAnonymous: async () => { calls += 1; return "created" as const; },
-      join: async () => { calls += 1; return visit; },
-      loadMenu: async () => { calls += 1; return menu; },
-      ask: async () => { calls += 1; throw new Error("no"); },
-    } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={null} services={services} viewportWidth={390} />);
-    expect(host?.textContent).toContain("This table link is not valid.");
-    expect(calls).toBe(0);
-    expect(host?.querySelector(".guest-error button")).toBeNull();
-  });
-
-  it("blocks the restaurant screen when entry fails and keeps a repeated join on the same token", async () => {
-    const notices = [
-      [{ code: "functions/failed-precondition", message: "Table entry token is revoked." }, "no longer active"],
-      [{ code: "functions/failed-precondition", message: "Table entry token is disabled." }, "turned off"],
-      [{ code: "functions/failed-precondition", message: "This branch is not eligible for guest entry." }, "not seating"],
-      [{ code: "auth/network-request-failed", message: "network down" }, "could not reach"],
-      [{ code: "functions/unauthenticated", message: "Guest authentication is required." }, "could not connect"],
-    ] as const;
-    for (const [error, snippet] of notices) {
-      const services = {
-        ensureAnonymous: async () => "existing" as const,
-        join: async () => { throw error; },
-        loadMenu: async () => { throw new Error("menu should not load"); },
-        ask: async () => { throw new Error("assistant should not run"); },
-      } satisfies GuestServices;
-      await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={1280} />);
-      expect(host?.textContent?.toLowerCase()).toContain(snippet);
-      expect(host?.textContent).not.toContain("Hummus");
-      expect(shell().getAttribute("data-compact")).toBe("false");
-      act(() => { root?.unmount(); });
-      host?.remove();
-    }
-
-    const tokens: string[] = [];
-    const sessions: string[] = [];
-    const services = {
-      ensureAnonymous: async () => "existing" as const,
-      join: async (value: string) => { tokens.push(value); return visit; },
-      loadMenu: async (value: string) => { sessions.push(value); return { ...menu, empty: true, items: [], categories: [] }; },
-      ask: async () => { throw new Error("no"); },
-    } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    act(() => { root?.unmount(); });
-    host?.remove();
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    expect(tokens).toEqual([token, token]);
-    expect(sessions).toEqual([sessionId, sessionId]);
-    expect(host?.textContent).toContain("no dishes");
   });
 
   it("shows a menu failure with the table still identified and recovers on retry", async () => {
@@ -213,7 +115,7 @@ describe("guest experience", () => {
       },
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     expect(host?.textContent).toContain("Harbor House");
     expect(host?.textContent).toContain("could not load the menu");
     expect(host?.textContent).not.toContain("Hummus");
@@ -230,7 +132,7 @@ describe("guest experience", () => {
       loadMenu: async () => menu,
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     expect(shell().getAttribute("dir")).toBe("rtl");
     expect(document.documentElement.dir).toBe("rtl");
     expect(host?.textContent).toContain("אתם מחוברים לשולחן");
@@ -264,7 +166,7 @@ describe("guest experience", () => {
         throw Object.assign(new Error("gateway down"), { code: "functions/internal" });
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const open = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
     await act(async () => { open?.click(); });
     const input = host?.querySelector("textarea");
@@ -342,7 +244,7 @@ describe("guest experience", () => {
         };
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const addButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
     await act(async () => { addButton()?.click(); });
     const select = host?.querySelector("select");
@@ -389,7 +291,7 @@ describe("guest experience", () => {
         };
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const dish = host?.querySelector<HTMLButtonElement>(".guest-item-main");
     await act(async () => { dish?.click(); });
     expect(host?.textContent).toContain("1 × Hummus");
@@ -418,7 +320,7 @@ describe("guest experience", () => {
         throw new Error("should wait for an option");
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const dish = host?.querySelector<HTMLButtonElement>(".guest-item-main");
     await act(async () => { dish?.click(); });
     expect(added).toBe(0);
@@ -449,7 +351,7 @@ describe("guest experience", () => {
       loadMenu: async () => grouped,
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const chips = () => [...(host?.querySelectorAll<HTMLButtonElement>(".guest-chip") ?? [])];
     expect(chips().map((button) => button.textContent)).toEqual(expect.arrayContaining(["Starters", "Mains", "Service requests"]));
     expect(chips().some((button) => button.textContent === "All")).toBe(false);
@@ -525,7 +427,7 @@ describe("guest experience", () => {
         orders: [],
       }),
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
     await act(async () => { add?.click(); });
     expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
@@ -576,7 +478,7 @@ describe("guest experience", () => {
         voiceHandlers = handlers;
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
     await act(async () => { chat?.click(); });
     const voice = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Voice mode live");
@@ -621,7 +523,7 @@ describe("guest experience", () => {
         unsentCart: [{ lineId: "line-hummus", menuItemId: "item-hidden", quantity: 1, modifierOptionIds: [], notes: "" }],
       }),
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     expect(host?.textContent).toContain("Not sent yet");
@@ -658,7 +560,7 @@ describe("guest experience", () => {
         reserved.push(...selections);
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("3 items");
     expect(host?.querySelector(".guest-cartbar")?.textContent).not.toContain("Your order is empty");
@@ -715,7 +617,7 @@ describe("guest experience", () => {
         payments.push(payment);
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -772,7 +674,7 @@ describe("guest experience", () => {
         }],
       }),
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -789,7 +691,7 @@ describe("guest experience", () => {
       loadMenu: async () => ({ ...menu, themeId: "navy-champagne" }),
       ask: async () => { throw new Error("not used"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     for (let attempt = 0; attempt < 6 && !host?.textContent?.includes("Harbor House"); attempt += 1) {
       await act(async () => { await Promise.resolve(); });
     }
@@ -804,7 +706,7 @@ describe("guest experience", () => {
       join: async () => ({ ...visit, session: { ...visit.session, themeId: "sage-sand" } }),
       loadMenu: async () => ({ ...menu, themeId: "sage-sand" }),
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={`${"c".repeat(48)}`} services={next} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await next.join()} services={next} viewportWidth={390} />);
     for (let attempt = 0; attempt < 6 && document.documentElement.dataset.palette !== "sage-sand"; attempt += 1) {
       await act(async () => { await Promise.resolve(); });
     }
@@ -853,7 +755,7 @@ describe("guest experience", () => {
       loadMenu: async () => filtered,
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const search = host?.querySelector<HTMLInputElement>("#guest-menu-search");
     const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
@@ -901,7 +803,7 @@ describe("guest experience", () => {
         saved.push(lines);
       },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     expect(host?.textContent).not.toContain("Secret bite");
     const out = host?.querySelector('.guest-item[data-stock="out"]');
     expect(out?.textContent).toContain("Shakshuka");
@@ -931,7 +833,7 @@ describe("guest experience", () => {
       loadMenu: async () => menu,
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
-    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     expect(shell().getAttribute("dir")).toBe("rtl");
     expect(document.documentElement.dir).toBe("rtl");
     expect(host?.querySelector("#guest-menu-search")?.getAttribute("placeholder")).toBe("חיפוש מנות");

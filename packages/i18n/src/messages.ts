@@ -813,4 +813,4 @@ const ar: Messages = {
   },
 };
 
-export const MESSAGES: Record<Locale, Messages> = { he, en, ru, ar };
+export const MESSAGES: Record<Locale, Messages> = { he, en, ru, ar, es: en, fr: en };

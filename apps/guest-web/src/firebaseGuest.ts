@@ -9,6 +9,8 @@ import {
   menuPayload,
   type GuestAnswer,
   type GuestJoinResult,
+  type GuestTablePreview,
+  type GuestEntryServices,
   type GuestMenuResult,
   type GuestCartLine,
   type GuestOrder,
@@ -116,12 +118,25 @@ function liveOrderChanged(name: string, data: unknown): boolean {
   return (data as { ok?: unknown }).ok !== false;
 }
 
-export function createGuestServices(): GuestServices {
+export function createGuestServices(): GuestServices & GuestEntryServices {
+  let preparedPlayback: AudioContext | null = null;
   return {
+    preparePlayback: () => {
+      try {
+        preparedPlayback ??= new AudioContext({ sampleRate: 24000 });
+        primeGeminiPlaybackContext(preparedPlayback);
+      } catch {
+        // Joining works even when audio playback is unavailable.
+      }
+    },
     ensureAnonymous: () => ensureAnonymousGuest(getFirebaseAuth(), () => signInAnonymously(getFirebaseAuth())),
-    join: async (publicToken: string) => {
+    preview: async (publicToken) => {
+      const callable = httpsCallable<{ publicToken: string }, GuestTablePreview>(getFirebaseFunctions(), "getGuestTablePreview");
+      return (await callable({ publicToken })).data;
+    },
+    join: async (publicToken: string, displayName?: string) => {
       const callable = httpsCallable<ReturnType<typeof joinPayload>, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
-      const result = await callable(joinPayload(publicToken));
+      const result = await callable(joinPayload(publicToken, displayName));
       return toJoinResult(result.data);
     },
     loadMenu: async (sessionId: string) => {
@@ -184,9 +199,10 @@ export function createGuestServices(): GuestServices {
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         })
         : Promise.reject(new Error("Microphone is unavailable."));
-      let playback: AudioContext | null = null;
+      let playback = preparedPlayback;
+      preparedPlayback = null;
       try {
-        playback = new AudioContext({ sampleRate: 24000 });
+        playback ??= new AudioContext({ sampleRate: 24000 });
         primeGeminiPlaybackContext(playback);
       } catch {
         playback = null;

@@ -1,8 +1,8 @@
 import { createElement } from "react";
-import { LOCALES, LOCALE_META, type Locale } from "./locales";
+import { STAFF_LOCALES, LOCALE_META, type Locale } from "./locales";
 import { useI18n } from "./I18nProvider";
 
-export function LanguageSwitcher({ className = "" }: { className?: string }) {
+export function LanguageSwitcher({ className = "", locales = STAFF_LOCALES }: { className?: string; locales?: readonly Locale[] }) {
   const { locale, setLocale, t } = useI18n();
 
   return createElement(
@@ -12,7 +12,7 @@ export function LanguageSwitcher({ className = "" }: { className?: string }) {
       role: "group",
       "aria-label": t.language,
     },
-    LOCALES.map((code) =>
+    locales.map((code) =>
       createElement(
         "button",
         {

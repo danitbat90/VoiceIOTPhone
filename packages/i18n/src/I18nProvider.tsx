@@ -26,10 +26,13 @@ interface I18nValue {
 
 const I18nContext = createContext<I18nValue | null>(null);
 
-export function I18nProvider({ children }: { children: ReactNode }) {
+export function I18nProvider({ children, fallbackLocale = DEFAULT_LOCALE }: {
+  children: ReactNode;
+  fallbackLocale?: Locale;
+}) {
   const [locale, setLocaleState] = useState<Locale>(() => {
-    if (typeof window === "undefined") return DEFAULT_LOCALE;
-    return readStoredLocale();
+    if (typeof window === "undefined") return fallbackLocale;
+    return readStoredLocale(fallbackLocale);
   });
 
   useEffect(() => {

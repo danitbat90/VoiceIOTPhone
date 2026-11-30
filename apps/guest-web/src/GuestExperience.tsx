@@ -1,5 +1,5 @@
 import { isPrivateLanHostname } from "@voice-iot-waiter/firebase-data/emulatorHost";
-import { LanguageSwitcher, ThemeToggle, useI18n, useTheme } from "@voice-iot-waiter/i18n";
+import { LanguageSwitcher, LOCALES, ThemeToggle, useI18n, useTheme } from "@voice-iot-waiter/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   classifyGuestError,
@@ -17,6 +17,7 @@ import {
   type GuestServices,
   type GuestVoiceVisual,
 } from "./entryFlow";
+import { noticeText } from "./guestNotice";
 import { GuestOrb } from "./GuestOrb";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
@@ -36,28 +37,9 @@ import {
 } from "./guestMenuBrowse";
 
 type Flow =
-  | { step: "auth" | "join" }
   | { step: "menu"; visit: GuestJoinResult }
   | { step: "ready"; visit: GuestJoinResult; menu: GuestMenuResult }
-  | { step: "blocked"; notice: GuestNotice }
   | { step: "menu-error"; visit: GuestJoinResult; notice: GuestNotice };
-
-function noticeText(notice: GuestNotice, t: ReturnType<typeof useI18n>["t"]): string {
-  switch (notice) {
-    case "invalid-token": return t.guest.invalidToken;
-    case "revoked-token": return t.guest.revokedToken;
-    case "disabled-token": return t.guest.disabledToken;
-    case "ordering-disabled": return t.guest.orderingDisabled;
-    case "table-unavailable": return t.guest.tableUnavailable;
-    case "table-not-open": return t.guest.tableNotOpen;
-    case "network": return t.guest.network;
-    case "auth": return t.guest.authFailed;
-    case "menu-failed": return t.guest.menuFailed;
-    case "assistant-unavailable": return t.guest.assistantUnavailable;
-    case "session-closed": return t.guest.sessionClosed;
-    default: return t.guest.tableUnavailable;
-  }
-}
 
 function LeafMark({ className = "" }: { className?: string }) {
   return (
@@ -89,7 +71,7 @@ function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuR
           </div>
         </div>
         <div className="guest-toolbar">
-          <LanguageSwitcher />
+          <LanguageSwitcher locales={LOCALES} />
           <ThemeToggle />
         </div>
       </div>
@@ -131,21 +113,24 @@ function canSplitLine(line: BillLine): boolean {
 }
 
 export function GuestExperience({
-  publicToken,
+  joinedVisit,
+  openChatOnEntry = false,
   services,
   viewportWidth = typeof window === "undefined" ? 390 : window.innerWidth,
 }: {
-  publicToken: string | null;
+  joinedVisit: GuestJoinResult;
+  openChatOnEntry?: boolean;
   services: GuestServices;
   viewportWidth?: number;
 }) {
   const { t, dir, locale } = useI18n();
   const { syncSavedPalette } = useTheme();
-  const [flow, setFlow] = useState<Flow>(publicToken ? { step: "auth" } : { step: "blocked", notice: "invalid-token" });
-  const [retryToken, setRetryToken] = useState(0);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [flow, setFlow] = useState<Flow>(() => joinedVisit.menu
+    ? { step: "ready", visit: joinedVisit, menu: joinedVisit.menu }
+    : { step: "menu", visit: joinedVisit });
+  const [chatOpen, setChatOpen] = useState(openChatOnEntry);
   const [draft, setDraft] = useState("");
-  const [messages, setMessages] = useState<GuestChatMessage[]>([]);
+  const [messages, setMessages] = useState<GuestChatMessage[]>(joinedVisit.menu?.messages ?? []);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatNotice, setChatNotice] = useState<GuestNotice | null>(null);
   const [mode, setMode] = useState<"text" | "voice">("text");
@@ -194,46 +179,17 @@ export function GuestExperience({
   const splitPayableMinor = Math.min(splitTotalMinor, sharedPayableMinor);
 
   useEffect(() => {
-    if (!publicToken) {
-      setFlow({ step: "blocked", notice: "invalid-token" });
-      return;
-    }
+    if (joinedVisit.menu) return;
     let cancelled = false;
-    (async () => {
-      setFlow({ step: "auth" });
-      setChatNotice(null);
-      let stage: "join" | "menu" = "join";
-      let visit: GuestJoinResult | null = null;
-      try {
-        await services.ensureAnonymous();
-        if (cancelled) return;
-        setFlow({ step: "join" });
-        visit = await services.join(publicToken);
-        if (cancelled) return;
-        if (visit.menu) {
-          setMessages(visit.menu.messages);
-          setFlow({ step: "ready", visit, menu: visit.menu });
-          return;
-        }
-        stage = "menu";
-        setFlow({ step: "menu", visit });
-        const menu = await services.loadMenu(visit.session.id);
-        if (cancelled) return;
-        setMessages(menu.messages);
-        setFlow({ step: "ready", visit, menu });
-      } catch (error) {
-        if (cancelled) return;
-        if (stage === "menu" && visit) {
-          setFlow({ step: "menu-error", visit, notice: classifyGuestError(error, "menu") });
-          return;
-        }
-        setFlow({ step: "blocked", notice: classifyGuestError(error, "join") });
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [publicToken, retryToken, services]);
+    services.loadMenu(joinedVisit.session.id).then((menu) => {
+      if (cancelled) return;
+      setMessages(menu.messages);
+      setFlow({ step: "ready", visit: joinedVisit, menu });
+    }).catch((error: unknown) => {
+      if (!cancelled) setFlow({ step: "menu-error", visit: joinedVisit, notice: classifyGuestError(error, "menu") });
+    });
+    return () => { cancelled = true; };
+  }, [joinedVisit, services]);
 
   const restaurantThemeId = flow.step === "ready"
     ? (flow.menu.themeId ?? flow.visit.session.themeId ?? null)
@@ -554,7 +510,7 @@ export function GuestExperience({
       setSubmitting(false);
     }
   }
-  const screen = flow.step === "ready" ? "ready" : flow.step === "menu-error" ? "menu-error" : flow.step === "blocked" ? "error" : "loading";
+  const screen = flow.step === "ready" ? "ready" : flow.step === "menu-error" ? "menu-error" : "loading";
   const itemCount = guestOrderCount(cart, order, bill);
   const canOrder = Boolean(visit && (services.addOrderLine || services.saveDraftCart));
   const draftCount = cartItemCount(cart);
@@ -594,25 +550,12 @@ export function GuestExperience({
     <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
       {visit ? <VisitHeader visit={visit} menu={menu} /> : (
         <div className="guest-toolbar">
-          <LanguageSwitcher />
+          <LanguageSwitcher locales={LOCALES} />
           <ThemeToggle />
         </div>
       )}
 
-      {flow.step === "auth" || flow.step === "join" || flow.step === "menu" ? (
-        <p className="guest-status" role="status">
-          {flow.step === "auth" ? t.guest.loadingAuth : flow.step === "join" ? t.guest.loadingJoin : t.guest.loadingMenu}
-        </p>
-      ) : null}
-
-      {flow.step === "blocked" ? (
-        <section className="guest-card guest-error" role="alert">
-          <p>{noticeText(flow.notice, t)}</p>
-          {flow.notice !== "invalid-token" ? (
-            <button type="button" onClick={() => setRetryToken((value) => value + 1)}>{t.guest.retry}</button>
-          ) : null}
-        </section>
-      ) : null}
+      {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}
 
       {flow.step === "menu-error" ? (
         <section className="guest-card guest-error" role="alert">

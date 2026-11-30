@@ -23,6 +23,7 @@ describe("guest entry flow", () => {
 
   it("sends only the public token, then only the server session id", () => {
     expect(joinPayload(token)).toEqual({ publicToken: token });
+    expect(joinPayload(token, "Dana")).toEqual({ publicToken: token, displayName: "Dana" });
     expect(Object.keys(menuPayload("session-1"))).toEqual(["sessionId"]);
     expect(assistantPayload("session-1", "Is hummus vegan?", "he")).toEqual({
       sessionId: "session-1",

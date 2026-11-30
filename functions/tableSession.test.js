@@ -9,6 +9,7 @@ import {
   guestTableEntryPath,
   normalizePublicToken,
   performGuestJoin,
+  performGuestTablePreview,
   performIssueTableEntryToken,
   performOpenTableSession,
   tableEntryAuditAction,
@@ -153,6 +154,46 @@ test("unauthenticated and non-anonymous callers are rejected before a session wr
 function emulatorTest(name, fn) {
   test(name, { skip: EMULATOR ? false : "FIRESTORE_EMULATOR_HOST is not set" }, fn);
 }
+
+test("guest preview requires anonymous auth and a well-formed QR token", async () => {
+  await assertRejects(performGuestTablePreview(null, null, {}), "unauthenticated");
+  await assertRejects(performGuestTablePreview(null, anonymous("phone"), { publicToken: "bad" }), "invalid-argument");
+  await assertRejects(performGuestJoin(null, anonymous("phone"), {
+    publicToken: generateTableEntryToken(), displayName: "   ",
+  }), "invalid-argument");
+});
+
+emulatorTest("preview is read-only and two named phones join the same session", async () => {
+  const db = emulatorDb();
+  const row = place();
+  await seedPlace(db, row);
+  const input = { publicToken: row.publicToken };
+  const first = anonymous("phone-one");
+  const second = anonymous("phone-two");
+  const closed = await performGuestTablePreview(db, first, input);
+  assert.equal(closed.status, "CLOSED");
+  assert.deepEqual(closed.joinedGuests, []);
+  const { sessionId } = await seat(db, row);
+  const preview = await performGuestTablePreview(db, first, input);
+  assert.deepEqual(preview.joinedGuests, []);
+  const participants = db.collection("tableSessions").doc(sessionId).collection("participants");
+  assert.equal((await participants.get()).size, 0);
+  const joined = await Promise.all([
+    performGuestJoin(db, first, { ...input, displayName: "  Dana  " }),
+    performGuestJoin(db, second, { ...input, displayName: "Noam" }),
+  ]);
+  assert.deepEqual(joined.map((result) => result.session.id), [sessionId, sessionId]);
+  assert.deepEqual(joined.map((result) => result.participant.displayName), ["Dana", "Noam"]);
+  const returning = await performGuestTablePreview(db, first, input);
+  assert.equal(returning.ownDisplayName, "Dana");
+  assert.deepEqual([...returning.joinedGuests].sort(), ["Dana", "Noam"]);
+  assert.equal(JSON.stringify(returning).includes("phone-two"), false);
+  assert.equal(JSON.stringify(returning).includes(sessionId), false);
+  const again = await performGuestJoin(db, first, { ...input, displayName: "Changed" });
+  assert.equal(again.participantCreated, false);
+  assert.equal(again.participant.displayName, "Dana");
+  assert.equal((await participants.get()).size, 2);
+});
 
 emulatorTest("rejects an unauthenticated join without creating a session", async () => {
   const db = emulatorDb();

@@ -35,7 +35,7 @@ import {
 } from "./agent/transcriptPrivacy.js";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { callerCanOperate, canonicalizeOrderLine, canonicalOrderSubtotal } from "./agent/canonicalOrder.js";
-import { performGuestJoin, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
+import { performGuestJoin, performGuestTablePreview, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
 import {
   performAddWaitlistEntry,
   performClearTable,
@@ -1120,6 +1120,17 @@ function mapTableSessionError(error) {
   }
   throw new HttpsError("internal", "Table entry failed.");
 }
+
+export const getGuestTablePreview = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await performGuestTablePreview(db, request.auth, request.data);
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
 
 /** Anonymous guest: join the OPEN visit for a valid table token. Staff must open the table first. */
 export const joinOrCreateTableSession = onCall(

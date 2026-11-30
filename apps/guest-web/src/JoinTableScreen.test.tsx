@@ -1,0 +1,128 @@
+import { I18nProvider, ThemeProvider } from "@voice-iot-waiter/i18n";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { GuestEntryServices, GuestJoinResult } from "./entryFlow";
+import { JoinTableScreen } from "./JoinTableScreen";
+
+const token = "b".repeat(43);
+const table = {
+  restaurantName: "Harbor House", branchName: "Port Branch", tableLabel: "12",
+  status: "OPEN" as const, joinedGuests: ["Dana", "Noam"], ownDisplayName: null, logoUrl: null,
+};
+const visit: GuestJoinResult = { session: { ...table, id: "session", status: "OPEN" } };
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  localStorage.setItem("voice-iot-locale", "en");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+async function render(publicToken: string | null, overrides: Partial<GuestEntryServices> = {}) {
+  const services = {
+    ensureAnonymous: vi.fn(async () => undefined),
+    preview: vi.fn(async () => table),
+    join: vi.fn(async () => visit),
+    ...overrides,
+  };
+  const onJoined = vi.fn();
+  await act(async () => {
+    root.render(
+      <I18nProvider>
+        <ThemeProvider>
+          <JoinTableScreen publicToken={publicToken} services={services} onJoined={onJoined} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+  });
+  return { services, onJoined };
+}
+
+it("previews the table and only joins after a name is entered and submitted", async () => {
+  const { services, onJoined } = await render(token);
+  expect(services.preview).toHaveBeenCalledWith(token);
+  expect(host.textContent).toContain("Harbor House");
+  expect(host.textContent).toContain("Dana");
+  expect(host.textContent).toContain("Noam");
+  expect(host.querySelectorAll(".guest-join-languages button")).toHaveLength(6);
+  expect(services.join).not.toHaveBeenCalled();
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+  const input = host.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "  Dana  ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+  expect(services.join).toHaveBeenCalledWith(token, "Dana");
+  expect(onJoined).toHaveBeenCalledWith(visit);
+});
+
+it("prefills only the returning guest's own name", async () => {
+  const { services } = await render(token, { preview: async () => ({ ...table, ownDisplayName: "Dana" }) });
+  expect(host.querySelector("input")?.value).toBe("Dana");
+  expect(services.join).not.toHaveBeenCalled();
+});
+
+it("localizes the complete join form in Spanish and French", async () => {
+  await render(token);
+  const select = async (language: string) => {
+    const button = [...host.querySelectorAll("button")].find((item) => item.textContent === language)!;
+    await act(async () => { button.click(); });
+  };
+  await select("Español");
+  expect(host.textContent).toContain("Ya en la mesa");
+  expect(host.textContent).toContain("Unirme a la mesa");
+  await select("Français");
+  expect(host.textContent).toContain("Déjà à table");
+  expect(host.textContent).toContain("Rejoindre la table");
+});
+
+it("keeps the table identity visible when staff has not opened it", async () => {
+  const { services } = await render(token, { preview: async () => ({
+    ...table, status: "CLOSED", joinedGuests: [],
+  }) });
+  expect(host.textContent).toContain("Harbor House");
+  expect(host.textContent).toContain("Table 12");
+  expect(host.textContent).toContain("The table is not open yet");
+  expect(host.querySelector("form")).toBeNull();
+  expect(services.join).not.toHaveBeenCalled();
+});
+
+it("rejects a malformed link before any Firebase calls", async () => {
+  const { services } = await render(null);
+  expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/not valid/i);
+  expect(services.ensureAnonymous).not.toHaveBeenCalled();
+  expect(services.preview).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["not-found", "Table entry token is not valid.", /not valid/i],
+  ["failed-precondition", "Table entry token is revoked.", /no longer active/i],
+  ["failed-precondition", "Table entry token is disabled.", /turned off/i],
+  ["failed-precondition", "Please ask staff to open the table.", /not open/i],
+])("shows a QR error and blocks joining for %s (%s)", async (code, message, expected) => {
+  const { services } = await render(token, {
+    preview: async () => { throw Object.assign(new Error(message), { code: `functions/${code}` }); },
+  });
+  expect(host.querySelector('[role="alert"]')?.textContent).toMatch(expected);
+  expect(host.querySelector("form")).toBeNull();
+  expect(services.join).not.toHaveBeenCalled();
+});
+
+it("retries a temporary preview failure without joining", async () => {
+  const preview = vi.fn(async () => table);
+  preview.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { code: "functions/unavailable" }));
+  const { services } = await render(token, { preview });
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () => { host.querySelector<HTMLButtonElement>(".guest-join-card button")!.click(); });
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("form")).not.toBeNull();
+  expect(services.join).not.toHaveBeenCalled();
+});

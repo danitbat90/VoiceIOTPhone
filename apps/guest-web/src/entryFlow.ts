@@ -13,6 +13,24 @@ export type GuestNotice =
   | "assistant-unavailable"
   | "session-closed";
 
+export interface GuestTablePreview {
+  tableLabel: string;
+  restaurantName: string;
+  logoUrl: string | null;
+  branchName: string | null;
+  themeId?: string;
+  status: "OPEN" | "CLOSED";
+  joinedGuests: string[];
+  ownDisplayName: string | null;
+}
+
+export interface GuestEntryServices {
+  ensureAnonymous: () => Promise<unknown>;
+  preview: (publicToken: string) => Promise<GuestTablePreview>;
+  join: (publicToken: string, displayName: string) => Promise<GuestJoinResult>;
+  preparePlayback?: () => void;
+}
+
 export interface GuestJoinResult {
   session: {
     id: string;
@@ -199,8 +217,8 @@ export function publicTokenFromPath(pathname: string): string | null {
   return TOKEN_PATTERN.test(token) ? token : null;
 }
 
-export function joinPayload(publicToken: string): { publicToken: string } {
-  return { publicToken };
+export function joinPayload(publicToken: string, displayName?: string) {
+  return { publicToken, ...(displayName === undefined ? {} : { displayName }) };
 }
 
 export function menuPayload(sessionId: string): { sessionId: string } {
@@ -289,7 +307,7 @@ export function guestShellCompact(viewportWidth: number): boolean {
 
 export interface GuestServices {
   ensureAnonymous: () => Promise<unknown>;
-  join: (publicToken: string) => Promise<GuestJoinResult>;
+  join: (publicToken: string, displayName?: string) => Promise<GuestJoinResult>;
   loadMenu: (sessionId: string) => Promise<GuestMenuResult>;
   ask: (sessionId: string, message: string, language: string) => Promise<GuestAnswer>;
   addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
