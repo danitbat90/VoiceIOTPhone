@@ -4,9 +4,9 @@ Date: 17 August 2026
 
 This release adds the real conversation surfaces and the trusted server boundary required before connecting an AI model.
 
-## Device Simulator — AI Waiter
+## Guest conversation — AI Waiter
 
-The virtual device now has two modes:
+The browser virtual-device simulator described in early drafts was removed. Guest conversations run in Guest Web. The original virtual device had two modes:
 
 1. **AI Waiter** — the guest-facing text conversation UI.
 2. **Service Request** — the existing structured service-request simulator.

@@ -15,7 +15,7 @@ if [[ "$(node --version)" != v22.* ]]; then
   exit 1
 fi
 
-# Git Bash/MSYS rewrites leading-/ args into Windows paths (e.g. /device/ → C:/…/device/).
+# Git Bash/MSYS rewrites leading-/ args into Windows paths.
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
 

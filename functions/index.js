@@ -4,24 +4,17 @@ import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { loadAgentTurnContext, loadLiveVoiceToolContext } from "./agent/context.js";
-import { createAgentToolRuntime, warmMenuCatalogForContext } from "./agent/tools.js";
-import {
-  applyLiveVoiceOrderTool,
-  parseLiveVoiceAddOrderArgs,
-  parseLiveVoiceRemoveOrderArgs,
-  parseLiveVoiceUpdateQuantityArgs,
-} from "./agent/liveVoiceOrder.js";
+import { loadAgentTurnContext } from "./agent/context.js";
+import { createAgentToolRuntime } from "./agent/tools.js";
 import { applyAgentTurnResult } from "./agent/result.js";
 import { localizedFailClosedResult, localizedStayActiveResult, localizedTransientFailureResult, isRecoverableApplyError } from "./agent/safety.js";
 import { resolveConversationalFallback } from "./agent/evidenceRecovery.js";
 import { syncRestaurantKnowledgeVectorStore } from "./agent/knowledgeSync.js";
 import { currentConversationMode, isAgentRunCurrent } from "./agent/turnOwnership.js";
 import { AgentProviderNotConfiguredError, isAgentProviderConfigured, runConfiguredAgentProvider } from "./providers/registry.js";
-import { createOpenAIRealtimeClientSecret } from "./providers/realtime/openai.js";
-import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
 import { detectLanguageFromScript, sameBaseLanguage, translateText } from "./providers/translation/index.js";
 import { handleMenuCatalogDocumentChange } from "./agent/menuCatalogCache.js";
+import { shouldEnforceAppCheck } from "./appCheck.js";
 import { createTurnLatencyTracker } from "./agent/latency.js";
 import {
   GUEST_RUN_LEASE_MS,
@@ -42,7 +35,6 @@ import {
 } from "./agent/transcriptPrivacy.js";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { callerCanOperate, canonicalizeOrderLine, canonicalOrderSubtotal } from "./agent/canonicalOrder.js";
-import { createDeviceBrowserHandoffHandlers } from "./deviceBrowserHandoff.js";
 import { performGuestJoin, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
 import {
   performAddWaitlistEntry,
@@ -85,18 +77,14 @@ import {
   listKitchenStations as readKitchenStations,
   recordStaffPayment as writeStaffPayment,
 } from "./phoneFloor.js";
-import { getAuth } from "firebase-admin/auth";
 
 initializeApp();
 const db = getFirestore();
-const adminAuth = getAuth();
-const deviceBrowserHandoff = createDeviceBrowserHandoffHandlers({ db, auth: adminAuth });
 const openAiApiKey = defineSecret("OPENAI_API_KEY");
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
-// Production is fail-closed. The local Functions emulator cannot mint App Check
-// attestations and is the only environment where enforcement is disabled by default.
-const enforceAppCheck = process.env.FUNCTIONS_EMULATOR !== "true"
-  && process.env.ENFORCE_APP_CHECK !== "false";
+// Production and any hosted Cloud Run service always enforce App Check.
+// Only the local Functions emulator, which cannot mint attestations, skips it.
+const enforceAppCheck = shouldEnforceAppCheck();
 function leaseExpiry(nowMs = Date.now()) {
   return Timestamp.fromMillis(nowMs + GUEST_RUN_LEASE_MS);
 }
@@ -842,8 +830,7 @@ async function executeGuestAgentTurn(sessionId, messageId, message) {
     });
   }
 
-  // The claim transaction already reads the authoritative session. Reuse the device id
-  // returned from that transaction instead of issuing another serial Firestore read.
+  // The claim transaction already loaded the session. Check identity before another read.
   if (!claimedGuestIdentityMatches(message, run)) {
     await markAgentFailure(sessionId, run, new Error("Guest message identity does not match its conversation session."));
     await persistRejectedTurnLatency(sessionId, run.runId, latencyTracker);
@@ -862,47 +849,6 @@ async function executeGuestAgentTurn(sessionId, messageId, message) {
   });
   return { status, runId: run.runId };
 }
-
-async function assertDeviceCallerOwnsSession(uid, sessionId) {
-  const sessionSnap = await db.collection("conversationSessions").doc(sessionId).get();
-  if (!sessionSnap.exists) throw new HttpsError("not-found", "Conversation does not exist.");
-  const session = sessionSnap.data();
-  if (session.status !== "ACTIVE") throw new HttpsError("failed-precondition", "Conversation is not active.");
-  if (!session.deviceId) throw new HttpsError("permission-denied", "Conversation has no paired device.");
-  const deviceSnap = await db.collection("devices").doc(String(session.deviceId)).get();
-  const device = deviceSnap.exists ? deviceSnap.data() : null;
-  if (!device || device.authUid !== uid) throw new HttpsError("permission-denied", "This device does not own the conversation.");
-  if (device.enabled === false) throw new HttpsError("failed-precondition", "This device is disabled.");
-  return { session, device };
-}
-
-// Device callable is the guest critical path. The Firestore trigger remains a fallback
-// for clients that only write the message. Claim skips PROCESSING/terminal runs so the
-// two paths cannot start two provider loops for the same guest message.
-// App Check is off for paired table devices: Raspberry Pi / Gaia cannot use reCAPTCHA,
-// and per-device debug tokens do not scale. Trust is paired Firebase Auth + ownership checks.
-export const processGuestAgentTurn = onCall(
-  {
-    region: "europe-west1",
-    secrets: [openAiApiKey, geminiApiKey],
-    enforceAppCheck: false,
-    timeoutSeconds: 120,
-  },
-  async (request) => {
-    if (!request.auth?.uid) throw new HttpsError("unauthenticated", "A paired device identity is required.");
-    const sessionId = String(request.data?.sessionId ?? "").trim();
-    const messageId = String(request.data?.messageId ?? "").trim();
-    if (!sessionId || !messageId) throw new HttpsError("invalid-argument", "sessionId and messageId are required.");
-    await assertDeviceCallerOwnsSession(request.auth.uid, sessionId);
-    const messageSnap = await db.collection("conversationSessions").doc(sessionId).collection("messages").doc(messageId).get();
-    if (!messageSnap.exists) throw new HttpsError("not-found", "Guest message does not exist.");
-    const message = messageSnap.data();
-    if (message.role !== "GUEST" || message.source !== "DEVICE" || (message.visibility ?? "PUBLIC") !== "PUBLIC") {
-      throw new HttpsError("failed-precondition", "Only public device guest messages can start an agent turn.");
-    }
-    return executeGuestAgentTurn(sessionId, messageId, message);
-  },
-);
 
 export const mutateCanonicalOrderDraft = onCall(
   { region: "europe-west1", enforceAppCheck },
@@ -1055,332 +1001,6 @@ export const onStaffOrAssistantConversationMessage = onDocumentCreated(
   },
 );
 
-// Gemini Live tools are mostly read-only grounding. Order mutations re-validate
-// device ownership + explicit guest confirmation on the server.
-const REALTIME_VOICE_ORDER_TOOLS = new Set([
-  "add_order_item",
-  "remove_order_item",
-  "update_order_item_quantity",
-]);
-const REALTIME_VOICE_TOOLS = new Set([
-  "search_menu_with_details",
-  "search_menu",
-  "get_menu_item",
-  "get_restaurant_profile",
-  "get_restaurant_operations",
-  "get_order_draft",
-  "search_knowledge",
-  ...REALTIME_VOICE_ORDER_TOOLS,
-]);
-const REALTIME_VOICE_READ_TOOLS = new Set([
-  "search_menu_with_details",
-  "search_menu",
-  "get_menu_item",
-  "get_restaurant_profile",
-  "get_restaurant_operations",
-  "get_order_draft",
-  "search_knowledge",
-]);
-const REALTIME_VOICE_MENU_TOOLS = new Set([
-  "search_menu_with_details",
-  "search_menu",
-  "get_menu_item",
-]);
-
-async function warmNativeLiveVoiceGrounding(sessionId) {
-  try {
-    const context = await loadLiveVoiceToolContext(db, sessionId);
-    const meta = await warmMenuCatalogForContext(db, context, {
-      apiKey: String(process.env.OPENAI_API_KEY ?? "").trim(),
-    });
-    logger.info("voice_latency_menu_cache", {
-      sessionId,
-      restaurantId: context.restaurant?.id ?? null,
-      branchId: context.branch?.id ?? null,
-      status: meta?.status ?? "UNKNOWN",
-      ageMs: meta?.ageMs ?? null,
-      loadMs: meta?.loadMs ?? null,
-      source: "warm",
-      atMs: Date.now(),
-    });
-  } catch (error) {
-    logger.warn("Live voice menu catalog warm failed.", { sessionId, error });
-  }
-}
-
-export const executeRealtimeVoiceTool = onCall(
-  { region: "europe-west1", secrets: [openAiApiKey, geminiApiKey], enforceAppCheck: false },
-  async (request) => {
-    // Telemetry-only correlation fields from the Live client. Never used for auth.
-    const voiceTurnId = String(request.data?.voiceTurnId ?? "").trim() || null;
-    const callId = String(request.data?.callId ?? "").trim() || null;
-    const voiceTurnIdPrefix = voiceTurnId ? voiceTurnId.slice(0, 8) : null;
-    const callIdPrefix = callId ? callId.slice(0, 12) : null;
-    const handlerEnteredAt = Date.now();
-
-    if (!request.auth?.uid) throw new HttpsError("unauthenticated", "A paired device identity is required.");
-    const sessionId = String(request.data?.sessionId ?? "").trim();
-    const name = String(request.data?.name ?? "").trim();
-    const rawArgs = request.data?.args;
-    if (!sessionId) throw new HttpsError("invalid-argument", "sessionId is required.");
-    if (!REALTIME_VOICE_TOOLS.has(name)) throw new HttpsError("permission-denied", "This Live voice tool is not allowed.");
-    if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
-      throw new HttpsError("invalid-argument", "Tool arguments must be an object.");
-    }
-
-    logger.info("voice_latency_tool_server_enter", {
-      sessionId,
-      voiceTurnIdPrefix,
-      callIdPrefix,
-      tool: name,
-      atMs: handlerEnteredAt,
-    });
-
-    const { session, device } = await assertDeviceCallerOwnsSession(request.auth.uid, sessionId);
-    if (String(device.restaurantId ?? "") !== String(session.restaurantId ?? "")
-      || String(device.branchId ?? "") !== String(session.branchId ?? "")
-      || String(device.tableId ?? "") !== String(session.tableId ?? "")) {
-      throw new HttpsError("permission-denied", "Device assignment no longer matches this conversation.");
-    }
-
-    let args;
-    if (name === "search_menu" || name === "search_menu_with_details") {
-      const query = String(rawArgs.query ?? "").trim().slice(0, 500);
-      if (!query) throw new HttpsError("invalid-argument", "A menu search query is required.");
-      const requested = Number(rawArgs.maxResults);
-      const defaultMax = name === "search_menu_with_details" ? 3 : 5;
-      args = {
-        query,
-        categoryId: null,
-        dietaryTags: [],
-        excludeAllergens: [],
-        spiceLevels: [],
-        maxPrice: null,
-        quickOnly: false,
-        maxResults: Number.isInteger(requested) ? Math.max(1, Math.min(5, requested)) : defaultMax,
-      };
-    } else if (name === "get_menu_item") {
-      const menuItemId = String(rawArgs.menuItemId ?? "").trim().slice(0, 200);
-      if (!menuItemId) throw new HttpsError("invalid-argument", "menuItemId is required.");
-      args = { menuItemId };
-    } else if (name === "search_knowledge") {
-      const query = String(rawArgs.query ?? "").trim().slice(0, 500);
-      if (!query) throw new HttpsError("invalid-argument", "A knowledge search query is required.");
-      const requested = Number(rawArgs.maxResults);
-      args = { query, kind: null, language: null, maxResults: Number.isInteger(requested) ? Math.max(1, Math.min(5, requested)) : 5 };
-    } else if (name === "add_order_item") {
-      try {
-        args = parseLiveVoiceAddOrderArgs(rawArgs);
-      } catch (error) {
-        throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Invalid add_order_item arguments.");
-      }
-    } else if (name === "remove_order_item") {
-      try {
-        args = parseLiveVoiceRemoveOrderArgs(rawArgs);
-      } catch (error) {
-        throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Invalid remove_order_item arguments.");
-      }
-    } else if (name === "update_order_item_quantity") {
-      try {
-        args = parseLiveVoiceUpdateQuantityArgs(rawArgs);
-      } catch (error) {
-        throw new HttpsError("invalid-argument", error instanceof Error ? error.message : "Invalid update_order_item_quantity arguments.");
-      }
-    } else {
-      args = {};
-    }
-
-    const toolStartedAt = Date.now();
-    try {
-      // Live tools never need message/note history; keep the callable lean so
-      // Gemini can resume speaking sooner after end-of-turn. voiceEnabled is
-      // checked on this same slim load (no extra localizationContext round-trip).
-      const context = await loadLiveVoiceToolContext(db, sessionId);
-      if (context.restaurant.voiceEnabled !== true) {
-        throw new HttpsError("failed-precondition", "Voice is disabled for this restaurant.");
-      }
-      let result;
-      let menuCatalogCacheMeta = null;
-      if (REALTIME_VOICE_ORDER_TOOLS.has(name)) {
-        if (context.restaurant.orderingEnabled === false || context.branch.orderingEnabled === false) {
-          throw new HttpsError("failed-precondition", "Ordering is currently unavailable.");
-        }
-        result = await applyLiveVoiceOrderTool(db, context, name, args, { actorId: "GEMINI_LIVE" });
-      } else if (!REALTIME_VOICE_READ_TOOLS.has(name)) {
-        throw new HttpsError("permission-denied", "This Live voice tool is not allowed.");
-      } else {
-        const runtime = createAgentToolRuntime(db, context, { apiKey: String(process.env.OPENAI_API_KEY ?? "").trim() });
-        result = await runtime.execute(name, args);
-        menuCatalogCacheMeta = runtime.menuCatalogCacheMeta?.() ?? null;
-        // Bound callable payloads so an unexpected catalog/knowledge result cannot
-        // flood the Live session. The source of truth remains Firestore/backend.
-        const serialized = JSON.stringify(result);
-        if (serialized.length > 45000) {
-          throw new HttpsError("resource-exhausted", "The retrieved information is too large. Please ask a narrower question.");
-        }
-      }
-
-      const completedAt = Date.now();
-      const durationMs = Math.max(0, completedAt - toolStartedAt);
-      logger.info("voice_latency_tool_execution", {
-        sessionId,
-        voiceTurnIdPrefix,
-        callIdPrefix,
-        tool: name,
-        durationMs,
-        handlerDurationMs: Math.max(0, completedAt - handlerEnteredAt),
-        ok: true,
-        side: "server",
-        atMs: completedAt,
-      });
-      logger.info("voice_latency_tool_server_complete", {
-        sessionId,
-        voiceTurnIdPrefix,
-        callIdPrefix,
-        tool: name,
-        durationMs,
-        ok: true,
-        atMs: completedAt,
-      });
-      if (REALTIME_VOICE_MENU_TOOLS.has(name) && menuCatalogCacheMeta) {
-        logger.info("voice_latency_menu_cache", {
-          sessionId,
-          voiceTurnIdPrefix,
-          callIdPrefix,
-          tool: name,
-          status: menuCatalogCacheMeta.status ?? "UNKNOWN",
-          ageMs: menuCatalogCacheMeta.ageMs ?? null,
-          loadMs: menuCatalogCacheMeta.loadMs ?? null,
-          source: "tool",
-          atMs: Date.now(),
-        });
-      }
-      return result;
-    } catch (error) {
-      if (!(error instanceof HttpsError)) {
-        const failedAt = Date.now();
-        logger.info("voice_latency_tool_execution", {
-          sessionId,
-          voiceTurnIdPrefix,
-          callIdPrefix,
-          tool: name,
-          durationMs: Math.max(0, failedAt - toolStartedAt),
-          handlerDurationMs: Math.max(0, failedAt - handlerEnteredAt),
-          ok: false,
-          side: "server",
-          atMs: failedAt,
-        });
-        logger.info("voice_latency_tool_server_complete", {
-          sessionId,
-          voiceTurnIdPrefix,
-          callIdPrefix,
-          tool: name,
-          durationMs: Math.max(0, failedAt - toolStartedAt),
-          ok: false,
-          atMs: failedAt,
-        });
-      }
-      if (error instanceof HttpsError) throw error;
-      logger.error("Gemini Live grounding tool failed.", {
-        sessionId,
-        tool: name,
-        errorMessage: error instanceof Error ? error.message : String(error),
-        errorStack: error instanceof Error ? error.stack : undefined,
-      });
-      if (REALTIME_VOICE_ORDER_TOOLS.has(name)) {
-        throw new HttpsError("failed-precondition", error instanceof Error ? error.message : "Unable to update the order.");
-      }
-      throw new HttpsError("internal", "Unable to retrieve verified restaurant information.");
-    }
-  },
-);
-
-export const createRealtimeClientSecret = onCall(
-  { region: "europe-west1", secrets: [openAiApiKey, geminiApiKey], enforceAppCheck: false },
-  async (request) => {
-    if (!request.auth?.uid) throw new HttpsError("unauthenticated", "A paired device identity is required.");
-    const sessionId = String(request.data?.sessionId ?? "").trim();
-    if (!sessionId) throw new HttpsError("invalid-argument", "sessionId is required.");
-    const { session, restaurant, config } = await localizationContext(sessionId);
-    if (session.status !== "ACTIVE") throw new HttpsError("failed-precondition", "Conversation is not active.");
-    if (!session.deviceId) throw new HttpsError("permission-denied", "Conversation has no paired device.");
-    const [deviceSnap, branchSnap, tableSnap] = await Promise.all([
-      db.collection("devices").doc(String(session.deviceId)).get(),
-      db.collection("branches").doc(String(session.branchId ?? "")).get(),
-      db.collection("tables").doc(String(session.tableId ?? "")).get(),
-    ]);
-    const device = deviceSnap.exists ? deviceSnap.data() : null;
-    const branch = branchSnap.exists ? branchSnap.data() : null;
-    const table = tableSnap.exists ? tableSnap.data() : null;
-    if (!device || device.authUid !== request.auth.uid) throw new HttpsError("permission-denied", "This device does not own the conversation.");
-    if (device.enabled === false) throw new HttpsError("failed-precondition", "This device is disabled.");
-    if (String(device.restaurantId ?? "") !== String(session.restaurantId ?? "")
-      || String(device.branchId ?? "") !== String(session.branchId ?? "")
-      || String(device.tableId ?? "") !== String(session.tableId ?? "")) {
-      throw new HttpsError("permission-denied", "Device assignment no longer matches this conversation.");
-    }
-    if (restaurant.active === false) throw new HttpsError("failed-precondition", "Restaurant is inactive.");
-    if (!branch || branch.active === false || String(branch.restaurantId ?? "") !== String(session.restaurantId ?? "")) {
-      throw new HttpsError("failed-precondition", "Conversation branch is inactive or invalid.");
-    }
-    if (!table || table.active === false || String(table.branchId ?? "") !== String(session.branchId ?? "")
-      || String(table.restaurantId ?? "") !== String(session.restaurantId ?? "")) {
-      throw new HttpsError("failed-precondition", "Conversation table is inactive or invalid.");
-    }
-    if (restaurant.voiceEnabled !== true) throw new HttpsError("failed-precondition", "Voice is disabled for this restaurant.");
-
-    // The device simulator's Live Voice mode is explicitly native Gemini Live.
-    // This is independent of the legacy provider settings used by the older
-    // transcription/TTS adapter. Text Mode is unaffected because it never calls
-    // this endpoint. The API key remains server-side and only an ephemeral token
-    // with a locked, read-only tool setup is returned to the device.
-    if (String(request.data?.mode ?? "").toUpperCase() === "NATIVE_LIVE") {
-      const apiKey = String(process.env.GEMINI_API_KEY ?? "").trim();
-      if (!apiKey) throw new HttpsError("failed-precondition", "GEMINI_API_KEY is not configured.");
-      try {
-        // Warm the process-local menu catalog while the browser opens the Live
-        // WebSocket — does not block token return, still uses canonical Firestore data.
-        void warmNativeLiveVoiceGrounding(sessionId);
-        return await createGeminiRealtimeClientSecret(apiKey, {
-          ...config,
-          defaultLanguage: restaurant.voiceStartLanguage ?? restaurant.defaultLanguage,
-          startLanguage: resolveLiveStartLanguage(session, restaurant),
-        });
-      }
-      catch (error) { logger.error("Unable to create native Gemini Live client token.", { sessionId, error }); throw new HttpsError("internal", "Unable to start the native Live voice session."); }
-    }
-
-    const voiceProvider = String(config.voiceProvider ?? "OPENAI").toUpperCase();
-    const transcriptionProvider = String(config.transcriptionProvider ?? voiceProvider).toUpperCase();
-    const ttsProvider = String(config.ttsProvider ?? voiceProvider).toUpperCase();
-    if (voiceProvider === "OPENAI") {
-      if (transcriptionProvider !== "OPENAI" || ttsProvider !== "OPENAI") {
-        throw new HttpsError("failed-precondition", "OpenAI Realtime requires OpenAI transcription and TTS in this pilot adapter.");
-      }
-      const apiKey = String(process.env.OPENAI_API_KEY ?? "").trim();
-      if (!apiKey) throw new HttpsError("failed-precondition", "OPENAI_API_KEY is not configured.");
-      try { return { provider: "OPENAI", ...(await createOpenAIRealtimeClientSecret(apiKey, config)) }; }
-      catch (error) { logger.error("Unable to create OpenAI Realtime client secret.", { sessionId, error }); throw new HttpsError("internal", "Unable to start the voice session."); }
-    }
-    if (voiceProvider === "GEMINI") {
-      if (transcriptionProvider !== "GEMINI" || ttsProvider !== "GEMINI") {
-        throw new HttpsError("failed-precondition", "Gemini Live requires Gemini transcription and TTS in this pilot adapter.");
-      }
-      const apiKey = String(process.env.GEMINI_API_KEY ?? "").trim();
-      if (!apiKey) throw new HttpsError("failed-precondition", "GEMINI_API_KEY is not configured.");
-      try {
-        return await createGeminiRealtimeClientSecret(apiKey, {
-          ...config,
-          defaultLanguage: restaurant.voiceStartLanguage ?? restaurant.defaultLanguage,
-          startLanguage: resolveLiveStartLanguage(session, restaurant),
-        });
-      }
-      catch (error) { logger.error("Unable to create Gemini Live client token.", { sessionId, error }); throw new HttpsError("internal", "Unable to start the voice session."); }
-    }
-    throw new HttpsError("failed-precondition", `Voice provider ${voiceProvider} has no installed adapter.`);
-  },
-);
-
 export const onManagerAgentCommand = onDocumentCreated(
   {
     document: "conversationSessions/{sessionId}/agentCommands/{commandId}",
@@ -1489,12 +1109,6 @@ function mapCodedError(error, fallback) {
   return null;
 }
 
-function mapDevicePairingError(error) {
-  if (mapCodedError(error, "Device pairing failed.")) return;
-  logger.error("Device pairing failed.", { error });
-  throw new HttpsError("internal", error instanceof Error ? error.message : "Device pairing failed.");
-}
-
 function mapTableSessionError(error) {
   if (mapCodedError(error, "Table entry failed.")) return;
   const code = String(error?.code ?? "unknown");
@@ -1506,19 +1120,6 @@ function mapTableSessionError(error) {
   }
   throw new HttpsError("internal", "Table entry failed.");
 }
-
-/** Paired Pi shell: mint a one-time browser launch ticket (no refresh token in URL). */
-export const createDeviceBrowserHandoff = onCall(
-  { region: "europe-west1", enforceAppCheck: false },
-  async (request) => {
-    if (!request.auth?.uid) throw new HttpsError("unauthenticated", "A paired device identity is required.");
-    try {
-      return await deviceBrowserHandoff.createDeviceBrowserHandoff(request.data ?? {}, request.auth.uid);
-    } catch (error) {
-      mapDevicePairingError(error);
-    }
-  },
-);
 
 /** Anonymous guest: join the OPEN visit for a valid table token. Staff must open the table first. */
 export const joinOrCreateTableSession = onCall(
@@ -1967,14 +1568,3 @@ export const closeTableSession = onCall(
   },
 );
 
-/** Hosted /device/ page: redeem handoff ticket → short-lived custom token for the same Auth uid. */
-export const redeemDeviceBrowserHandoff = onCall(
-  { region: "europe-west1", enforceAppCheck: false },
-  async (request) => {
-    try {
-      return await deviceBrowserHandoff.redeemDeviceBrowserHandoff(request.data ?? {});
-    } catch (error) {
-      mapDevicePairingError(error);
-    }
-  },
-);

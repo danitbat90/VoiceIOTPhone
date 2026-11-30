@@ -8,7 +8,6 @@
     "node": ">=22 <23"
   },
   "workspaces": [
-    "apps/device-simulator",
     "apps/guest-web",
     "apps/manager-console",
     "packages/ai-providers",
@@ -19,9 +18,9 @@
   "scripts": {
     "install:all": "npm install && npm install --prefix functions",
     "build:hosting": "bash scripts/build-hosting.sh",
-    "typecheck": "npm run typecheck:shared && npm run typecheck --workspace device-simulator && npm run typecheck --workspace guest-web && npm run typecheck --workspace manager-console",
+    "typecheck": "npm run typecheck:shared && npm run typecheck --workspace guest-web && npm run typecheck --workspace manager-console",
     "typecheck:shared": "tsc --noEmit -p packages/ai-providers/tsconfig.json && tsc --noEmit -p packages/firebase-data/tsconfig.json && tsc --noEmit -p packages/i18n/tsconfig.json",
-    "test:frontend": "npm test --workspace device-simulator -- --run && npm test --workspace guest-web -- --run && npm test --workspace manager-console -- --run",
+    "test:frontend": "npm test --workspace guest-web -- --run && npm test --workspace manager-console -- --run",
     "test:contracts": "npm test --workspace @voice-iot-waiter/firebase-data -- --run && npm test --workspace @voice-iot-waiter/ai-providers -- --run",
     "test:security": "firebase emulators:exec --config firebase.security.json --only firestore --project demo-voice-iot-waiter \"npm test --workspace firebase-security-tests -- --run\"",
     "test:table-sessions": "firebase emulators:exec --config firebase.security.json --only firestore --project demo-voice-iot-waiter \"npm run test:table-sessions --prefix functions\"",
@@ -36,7 +35,6 @@
     "firebase": "firebase",
     "deploy:functions": "bash scripts/deploy-firebase.sh functions",
     "emulators:conversation": "bash scripts/conversation-emulators-dev.sh",
-    "test:conversation-smoke": "node scripts/run-conversation-smoke.mjs",
     "test:functions": "npm test --prefix functions",
     "sync:knowledge": "node scripts/sync-knowledge-vector-store.mjs",
     "logs:latency": "node scripts/print-agent-latency.mjs",

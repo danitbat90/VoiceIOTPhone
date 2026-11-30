@@ -43,7 +43,7 @@ This architecture minimizes model authority; it does not make a language model m
 - Gemini agent adapter installed behind the same Agent Gateway and Safe Tool runtime.
 - Gemini translation uses structured JSON output and fails closed without `GEMINI_API_KEY`.
 - Gemini Live credentials use short-lived, one-use ephemeral tokens constrained to the configured audio model.
-- The Device Simulator selects OpenAI Realtime or Gemini Live from the server-issued provider credential; no long-lived provider key is exposed client-side.
+- The guest client selects OpenAI Realtime or Gemini Live from the server-issued provider credential; no long-lived provider key is exposed client-side.
 - Gemini Live has no restaurant/order business tools and is presentation-only.
 - Manager Console includes a Gemini free-pilot preset using Firestore-only Knowledge retrieval.
 - Backend/provider suite: **35/35 passing** after Gemini integration, including a mocked Gemini `generateContent` agent turn that validates REST function declarations use `parameters` and the final result is structured.

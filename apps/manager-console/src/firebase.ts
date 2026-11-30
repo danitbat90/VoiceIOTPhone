@@ -42,7 +42,7 @@ function emulatorHost(): string {
   });
 }
 
-// Named app so Auth state does not collide with the device simulator on the same origin.
+// Named app so Auth state does not collide with the guest app on the same origin.
 const APP_NAME = "voice-iot-platform";
 
 let app: FirebaseApp | null = null;

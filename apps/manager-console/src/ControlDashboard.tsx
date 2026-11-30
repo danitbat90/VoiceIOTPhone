@@ -191,7 +191,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       return;
     }
     try {
-      const branchScoped = role === "SHIFT_MANAGER" || role === "HOSTESS";
+      const branchScoped = BRANCH_STAFF_ROLES.has(role);
       const branchId = branchScoped ? String(data.get("branchId") ?? "") : null;
       await createUserProfile(getDb(), {
         uid: provisioned.uid,
@@ -553,9 +553,11 @@ function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProp
     </form>
   );
 }
+const BRANCH_STAFF_ROLES = new Set<UserRole>(["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]);
+
 function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: BasicFormProps & { profile: UserProfile; branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
   const [role, setRole] = useState<UserRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER");
-  const needsBranch = role === "SHIFT_MANAGER" || role === "HOSTESS";
+  const needsBranch = BRANCH_STAFF_ROLES.has(role);
   return (
     <form onSubmit={onSubmit}>
       <h2>{labels.addUser}</h2>
@@ -564,6 +566,8 @@ function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: Basic
           {profile.role === "PLATFORM_ADMIN" ? <option value="RESTAURANT_OWNER">{labels.owner}</option> : null}
           <option value="SHIFT_MANAGER">{labels.manager}</option>
           <option value="HOSTESS">{labels.hostess}</option>
+          <option value="WAITER">{labels.waiter}</option>
+          <option value="KITCHEN_EMPLOYEE">{labels.kitchenEmployee}</option>
         </select>
       </Field>
       <Field label={labels.displayName}><input name="displayName" required /></Field>

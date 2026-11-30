@@ -12,8 +12,8 @@ Date: 22 July 2026
 - Restaurant Owner dashboard restricted to assigned restaurants.
 - Restaurant, branch, table, virtual-device, and user creation.
 - User activation/deactivation.
-- Virtual-device enable/disable, TEST, RESET, heartbeat, simulator launch, and explicit device pairing.
-- Device simulator uses its own anonymous Firebase Auth identity; it no longer inherits an Admin/Owner session.
+- Device enable/disable, TEST, RESET, heartbeat, and explicit device pairing.
+- A paired device uses its own Firebase Auth identity; it does not inherit an Admin/Owner session. The browser virtual-device simulator is not part of the platform.
 - Admin/Owner approval binds a device Auth UID to exactly one `devices/{deviceId}` document before operational access is granted.
 - Branch live queue available to admins, owners, and the assigned shift manager.
 - Multi-restaurant fields added to the active Firestore model.

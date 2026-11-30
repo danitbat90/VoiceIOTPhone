@@ -16,7 +16,7 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 5174,
     strictPort: true,
-    // Locally mirror Hosting: /device/* and /g/* stay on this origin.
+    // Locally mirror Hosting: /g/* stays on this origin.
     // Proxy targets stay on loopback. Phones reach them through this server,
     // so the browser origin — and generated QR URLs — remain the LAN address.
     proxy: {

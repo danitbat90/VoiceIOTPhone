@@ -1,4 +1,4 @@
-/* GAIA gold design language — aligned with the Device Simulator tabletop theme */
+/* GAIA gold design language */
 html[data-theme="light"],
 html:not([data-theme]) {
   --gaia-ink: #594633;

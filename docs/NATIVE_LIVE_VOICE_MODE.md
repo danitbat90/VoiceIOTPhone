@@ -1,6 +1,6 @@
 # Native Live Voice Mode
 
-The Device Simulator now exposes separate **Text mode** and **Live voice** experiences. Text mode remains on the existing Agent Gateway path. Live voice explicitly requests a native Gemini Live session and does not route Gemini input transcripts through the text Agent Gateway to generate a second answer.
+Guest Web exposes separate **Text mode** and **Live voice** experiences. Text mode remains on the existing Agent Gateway path. Live voice explicitly requests a native Gemini Live session and does not route Gemini input transcripts through the text Agent Gateway to generate a second answer.
 
 ## User experience
 
@@ -11,11 +11,11 @@ The Device Simulator now exposes separate **Text mode** and **Live voice** exper
 
 ## Grounding and security
 
-- The browser requests `createRealtimeClientSecret` with `mode: NATIVE_LIVE`.
-- The callable authenticates the paired device and active conversation, checks that restaurant voice is enabled, and returns a short-lived Gemini Live token with a server-locked setup.
+- The browser requests `createGuestLiveVoiceSecret`.
+- The callable authenticates the table participant, checks that restaurant voice is enabled, and returns a short-lived Gemini Live token with a server-locked setup.
 - Gemini Live can call grounding tools: `search_menu_with_details`, `search_menu`, `get_menu_item`, `get_restaurant_profile`, `get_restaurant_operations`, `get_order_draft`, and `search_knowledge`.
 - It may also call `add_order_item`, `remove_order_item`, and `update_order_item_quantity` after explicit guest confirmation. The server requires `guestConfirmed=true`, a confirming `guestUtterance`, and canonical IDs (`menuItemId` / `lineId` / modifier option IDs), then applies the same canonical order resolver used by Text Mode.
-- `executeRealtimeVoiceTool` revalidates device/session ownership and rejects any tool outside the allowlist.
+- `executeGuestLiveVoiceTool` revalidates the table participant and rejects any tool outside the allowlist.
 - Live tool callables use a slim context loader (no message/note history), may run in parallel on the client, and warm the process-local menu catalog when a native Live session starts. Grounding still comes only from canonical Firestore menu/ops data.
 - The permanent `GEMINI_API_KEY` remains server-side. The existing Text Mode implementation is not changed by this mode selection.
 - Live Voice add writes an INTERNAL guest auth message (so the Text Agent Gateway trigger does not fire) and updates the conversation's `orderDraftId` / draft items for the device cart UI.

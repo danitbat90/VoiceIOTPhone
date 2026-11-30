@@ -83,44 +83,26 @@ service cloud.firestore {
       return canOperate(data.get('restaurantId', ''), data.get('branchId', ''));
     }
 
+    // Paired-device clients are no longer a product surface. These helpers stay
+    // so existing conversation and order rules can keep their staff branches.
     function isDevicePrincipal(deviceData) {
-      return signedIn()
-        && deviceData.get('authUid', null) != null
-        && deviceData.get('authUid', null) == request.auth.uid;
+      return false;
     }
 
     function isEnabledDevicePrincipal(deviceData) {
-      return isDevicePrincipal(deviceData) && deviceData.get('enabled', true) == true;
+      return false;
     }
 
     function isConversationDevice(sessionData) {
-      let deviceId = sessionData.get('deviceId', '');
-      return signedIn()
-        && deviceId is string
-        && deviceId.size() > 0
-        && (
-          exists(/databases/$(database)/documents/devices/$(deviceId))
-            ? isConversationDeviceData(
-                sessionData,
-                get(/databases/$(database)/documents/devices/$(deviceId)).data
-              )
-            : false
-        );
+      return false;
     }
 
     function isConversationDeviceData(sessionData, deviceData) {
-      return isEnabledDevicePrincipal(deviceData)
-        && deviceData.get('restaurantId', null) == sessionData.get('restaurantId', null)
-        && deviceData.get('branchId', null) == sessionData.get('branchId', null)
-        && deviceData.get('tableId', null) == sessionData.get('tableId', null);
+      return false;
     }
 
     function isConversationOrderDevice(orderData) {
-      return orderData.get('conversationSessionId', null) is string
-        && exists(/databases/$(database)/documents/conversationSessions/$(orderData.conversationSessionId))
-        && isConversationDevice(
-          get(/databases/$(database)/documents/conversationSessions/$(orderData.conversationSessionId)).data
-        );
+      return false;
     }
 
     function validAgentStatus(status) {
@@ -132,7 +114,38 @@ service cloud.firestore {
     }
 
     function validRole(role) {
-      return role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'SHIFT_MANAGER', 'HOSTESS'];
+      return role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER', 'SHIFT_MANAGER', 'HOSTESS', 'WAITER', 'KITCHEN_EMPLOYEE'];
+    }
+
+    // Branch staff never receive restaurantIds. Owner and admin privileges stay
+    // on PLATFORM_ADMIN, RESTAURANT_OWNER, and the separate canOperate checks.
+    function isBranchStaffRole(role) {
+      return role in ['SHIFT_MANAGER', 'HOSTESS', 'WAITER', 'KITCHEN_EMPLOYEE'];
+    }
+
+    function branchStaffCreate(data) {
+      return isBranchStaffRole(data.role)
+        && data.keys().hasOnly([
+          'role', 'displayName', 'email', 'active', 'restaurantIds', 'restaurantId', 'branchId', 'createdAt', 'updatedAt'
+        ])
+        && data.displayName is string
+        && data.displayName.size() > 0
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() > 3
+        && data.email.size() <= 200
+        && data.active == true
+        && data.restaurantIds is list
+        && data.restaurantIds.size() == 0
+        && data.restaurantId is string
+        && data.restaurantId.size() > 0
+        && data.branchId is string
+        && data.branchId.size() > 0
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/branches/$(data.branchId))
+        && get(/databases/$(database)/documents/branches/$(data.branchId)).data.restaurantId
+          == data.restaurantId;
     }
 
     function isHostess(restaurantId, branchId) {
@@ -213,31 +226,34 @@ service cloud.firestore {
       allow get: if activeUser()
         && profile().role == 'RESTAURANT_OWNER'
         && resource != null
-        && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
+        && isBranchStaffRole(resource.data.role)
         && resource.data.get('restaurantId', null) is string
         && resource.data.restaurantId in profile().get('restaurantIds', []);
 
       allow list: if isAdmin()
         || (activeUser()
           && profile().role == 'RESTAURANT_OWNER'
-          && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
+          && isBranchStaffRole(resource.data.role)
           && resource.data.get('restaurantId', null) is string
           && resource.data.restaurantId in profile().get('restaurantIds', []));
 
       allow create: if (isAdmin()
+          && request.resource.data.role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER']
           && validRole(request.resource.data.role))
+        || (isAdmin() && branchStaffCreate(request.resource.data))
         || (activeUser()
           && profile().role == 'RESTAURANT_OWNER'
-          && request.resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
-          && request.resource.data.restaurantId in profile().restaurantIds
-          && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
-            == request.resource.data.restaurantId);
+          && branchStaffCreate(request.resource.data)
+          && request.resource.data.restaurantId in profile().get('restaurantIds', []));
 
       allow update: if isAdmin()
         || (ownsRestaurant(resource.data.restaurantId)
-          && resource.data.role in ['SHIFT_MANAGER', 'HOSTESS']
+          && isBranchStaffRole(resource.data.role)
           && request.resource.data.role == resource.data.role
           && request.resource.data.restaurantId == resource.data.restaurantId
+          && request.resource.data.restaurantIds == resource.data.restaurantIds
+          && request.resource.data.branchId is string
+          && exists(/databases/$(database)/documents/branches/$(request.resource.data.branchId))
           && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
             == resource.data.restaurantId);
 
@@ -329,99 +345,10 @@ service cloud.firestore {
     }
 
     match /devices/{deviceId} {
-      // Guard staff checks with hasProfile(): device Auth UIDs have no users/{uid}
-      // doc. The emulator evaluates every OR branch and throws "evaluation error"
-      // if staff helpers touch a missing profile without exists().
-      allow get: if isDevicePrincipal(resource.data)
-        || (hasProfile() && canGetByRestaurantBranch(resource.data));
-      allow list: if isDevicePrincipal(resource.data)
-        || (hasProfile() && canListByRestaurant(resource.data));
-
-      // Managed devices are no longer created from the console.
-      allow create: if false;
-
-      // A paired device may only refresh its heartbeat. Staff cannot edit the record.
-      allow update: if isEnabledDevicePrincipal(resource.data)
-        && request.resource.data.status == 'ONLINE'
-        && request.resource.data.lastSeenAt == request.time
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['status', 'lastSeenAt']);
-
-      allow delete: if false;
+      allow read, write: if false;
 
       match /enrollments/{uid} {
-        // Never get(parent).data unconditionally — list rules evaluate even when the
-        // parent device is missing and throw "Null value error" / evaluation error.
-        function parentDeviceExists() {
-          return exists(/databases/$(database)/documents/devices/$(deviceId));
-        }
-
-        function parentDevice() {
-          return parentDeviceExists()
-            ? get(/databases/$(database)/documents/devices/$(deviceId)).data
-            : {
-              'restaurantId': '',
-              'branchId': '',
-              'enabled': false,
-              'authUid': null,
-            };
-        }
-
-        function canManageParent() {
-          return parentDeviceExists()
-            && (isAdmin() || ownsRestaurant(parentDevice().get('restaurantId', '')));
-        }
-
-        allow get: if signedIn() && (
-          request.auth.uid == uid
-          || (hasProfile()
-            && parentDeviceExists()
-            && canOperate(
-              parentDevice().get('restaurantId', ''),
-              parentDevice().get('branchId', ''),
-            ))
-        );
-
-        // List must not get()/exists(parent). Emulator list evaluation throws
-        // "Null value" / evaluation error on parent lookups when the device is
-        // missing or the collection is empty mid-subscribe. Staff may list; UI only
-        // opens paths for devices/{id} it already read under tenant rules.
-        allow list: if hasProfile()
-          && activeUser()
-          && (profile().role == 'PLATFORM_ADMIN'
-            || profile().role == 'RESTAURANT_OWNER'
-            || profile().role == 'SHIFT_MANAGER');
-
-        allow create: if signedIn()
-          && request.auth.uid == uid
-          && parentDeviceExists()
-          && request.resource.data.keys().hasOnly([
-            'uid', 'status', 'requestedAt', 'approvedAt', 'approvedBy'
-          ])
-          && request.resource.data.uid == uid
-          && request.resource.data.status == 'PENDING'
-          && request.resource.data.approvedAt == null
-          && request.resource.data.approvedBy == null
-          && parentDevice().get('enabled', true) == true
-          && parentDevice().get('authUid', null) == null;
-
-        allow update: if canManageParent()
-          && request.resource.data.uid == resource.data.uid
-          && request.resource.data.uid == uid
-          && resource.data.status == 'PENDING'
-          && request.resource.data.status in ['APPROVED', 'REJECTED']
-          && request.resource.data.approvedBy == request.auth.uid
-          && request.resource.data.approvedAt is timestamp
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['status', 'approvedAt', 'approvedBy'])
-          && (request.resource.data.status != 'APPROVED'
-            || getAfter(/databases/$(database)/documents/devices/$(deviceId)).data.authUid == uid);
-
-        allow delete: if canManageParent()
-          || (signedIn()
-            && request.auth.uid == uid
-            && parentDeviceExists()
-            && parentDevice().get('authUid', null) != uid);
+        allow read, write: if false;
       }
     }
 

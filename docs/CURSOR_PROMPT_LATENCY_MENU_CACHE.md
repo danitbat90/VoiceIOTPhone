@@ -196,7 +196,7 @@ Terminal B, once:
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run seed:firestore
 ```
 
-Then run Manager Console and Device Simulator using the current `.env` emulator flag.
+Then run Manager Console and Guest Web using the current `.env` emulator flag.
 
 Test several guest turns:
 

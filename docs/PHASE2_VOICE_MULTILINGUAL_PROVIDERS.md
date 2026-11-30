@@ -96,13 +96,13 @@ With `AUTO`, a new guest message may change `currentGuestLanguage` without reset
 
 ## OpenAI Realtime adapter
 
-`OpenAIRealtimeVoiceProvider` in `packages/ai-providers` uses a short-lived client secret obtained from the authenticated Firebase callable `createRealtimeClientSecret`.
+`OpenAIRealtimeVoiceProvider` in `packages/ai-providers` uses a short-lived client secret. Guest phones obtain it from `createGuestLiveVoiceSecret`.
 
 The callable checks:
 
 1. Firebase Authentication is present.
 2. The conversation is active.
-3. The session belongs to a paired, enabled device whose `authUid` matches the caller and whose restaurant/branch/table assignment still matches the conversation.
+3. The caller is a participant in the open table session.
 4. The restaurant, branch, and table are still active and tenant-consistent.
 5. Voice is enabled for the restaurant.
 6. The selected realtime/transcription/TTS adapters are installed.
@@ -143,9 +143,9 @@ The first adapter enables:
 
 The existing Human Handoff / Resume controls continue to operate on the same conversation stream regardless of language or text/voice input.
 
-## Device Simulator
+## Guest Web
 
-The AI Waiter screen has two modes. Text mode keeps the typed composer and the Agent Gateway. Live voice asks for a native Gemini Live session and does not send Gemini transcripts back through that gateway. OpenAI Realtime, when selected outside Live voice, still speaks server-approved replies. Public manager replies use `guestTranslation` when staff and guest languages differ. See `NATIVE_LIVE_VOICE_MODE.md`.
+The guest phone screen has two modes. Text mode keeps the typed composer and the Agent Gateway. Live voice asks for a native Gemini Live session and does not send Gemini transcripts back through that gateway. OpenAI Realtime, when selected outside Live voice, still speaks server-approved replies. Public manager replies use `guestTranslation` when staff and guest languages differ. See `NATIVE_LIVE_VOICE_MODE.md`.
 
 Microphone access requires a secure browser context (HTTPS or localhost).
 
@@ -194,6 +194,6 @@ See `PHASE2_GEMINI_FREE_TIER.md` for the free-pilot setup.
 
 ## Native Gemini Live grounding implementation
 
-Gemini Live now runs a native audio-in/audio-out conversation rather than sending each completed guest transcript through the text Agent Gateway for the spoken reply. Its server-locked Live setup exposes read-only grounding tools (`search_menu`, `get_menu_item`, restaurant profile/operations, current order read, and advisory knowledge search). Tool execution is routed through the `executeRealtimeVoiceTool` callable, which re-checks the authenticated paired device, active session, Gemini voice configuration, and a strict read-only allowlist before using the existing canonical Agent tool runtime. The permanent Gemini API key remains server-side; the browser receives only the existing ephemeral Live token.
+Gemini Live now runs a native audio-in/audio-out conversation rather than sending each completed guest transcript through the text Agent Gateway for the spoken reply. Its server-locked Live setup exposes read-only grounding tools (`search_menu`, `get_menu_item`, restaurant profile/operations, current order read, and advisory knowledge search). Tool execution is routed through `executeGuestLiveVoiceTool`, which re-checks the table participant and a strict allowlist before using the canonical Agent tool runtime. The permanent Gemini API key remains server-side; the browser receives only the existing ephemeral Live token.
 
 Order mutations are intentionally not exposed as Gemini Live tools in this change. They must continue through the existing Agent Gateway/order validation flow; the Live model is instructed not to claim that it changed an order.

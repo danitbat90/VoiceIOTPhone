@@ -127,7 +127,7 @@ In another terminal, once:
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 npm run seed:firestore
 ```
 
-Then Manager Console and Device Simulator.
+Then Manager Console and Guest Web.
 
 ### Recommended latency tests
 

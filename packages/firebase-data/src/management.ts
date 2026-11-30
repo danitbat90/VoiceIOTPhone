@@ -1,5 +1,4 @@
 import {
-  Timestamp,
   addDoc,
   arrayUnion,
   collection,
@@ -9,7 +8,6 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -25,10 +23,7 @@ import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { mapTableEntryFields } from "./tableEntry";
 import type {
   BranchProfile,
-  DeviceCommand,
-  DeviceEnrollment,
   KitchenStatus,
-  ManagedDevice,
   RestaurantProfile,
   TableProfile,
   UserProfile,
@@ -39,12 +34,6 @@ import type {
 const EMPTY_WEEKLY_HOURS: WeeklyOperatingHours = {
   sun: [], mon: [], tue: [], wed: [], thu: [], fri: [], sat: [],
 };
-
-function isoOrNull(value: unknown): string | null {
-  if (value instanceof Timestamp) return value.toDate().toISOString();
-  if (typeof value === "string") return value;
-  return null;
-}
 
 function mapUser(uid: string, data: Record<string, unknown>): UserProfile {
   return {
@@ -143,41 +132,6 @@ function mapTable(id: string, data: Record<string, unknown>): TableProfile {
   };
 }
 
-export function mapManagedDevice(id: string, data: Record<string, unknown>): ManagedDevice {
-  const type = data.type === "PHYSICAL" ? "PHYSICAL" : "VIRTUAL";
-  return {
-    id,
-    publicId: String(data.publicId ?? id),
-    name: String(data.name ?? ""),
-    type,
-    restaurantId: String(data.restaurantId ?? ""),
-    branchId: String(data.branchId ?? ""),
-    tableId: String(data.tableId ?? ""),
-    tableLabel: String(data.tableLabel ?? ""),
-    status: data.enabled === false ? "DISABLED" : data.status === "ONLINE" ? "ONLINE" : "OFFLINE",
-    enabled: data.enabled !== false,
-    language: String(data.language ?? "he"),
-    volume: Number(data.volume ?? 70),
-    configVersion: Number(data.configVersion ?? 1),
-    lastCommand: (data.lastCommand as DeviceCommand) ?? "NONE",
-    lastCommandAt: isoOrNull(data.lastCommandAt),
-    lastSeenAt: isoOrNull(data.lastSeenAt),
-    authUid: data.authUid ? String(data.authUid) : null,
-    paired: typeof data.authUid === "string" && data.authUid.length > 0,
-  };
-}
-
-function mapDeviceEnrollment(deviceId: string, uid: string, data: Record<string, unknown>): DeviceEnrollment {
-  return {
-    uid,
-    deviceId,
-    status: (data.status as DeviceEnrollment["status"]) ?? "PENDING",
-    requestedAt: isoOrNull(data.requestedAt),
-    approvedAt: isoOrNull(data.approvedAt),
-    approvedBy: data.approvedBy ? String(data.approvedBy) : null,
-  };
-}
-
 export async function getUserProfile(db: Firestore, uid: string): Promise<UserProfile | null> {
   const snap = await getDoc(doc(db, "users", uid));
   return snap.exists() ? mapUser(uid, snap.data()) : null;
@@ -201,61 +155,6 @@ export function subscribeRestaurantProfile(
   return onSnapshot(
     doc(db, "restaurants", restaurantId),
     (snap) => onChange(snap.exists() ? mapRestaurant(snap.id, snap.data() as Record<string, unknown>) : null),
-    (error) => onError?.(error),
-  );
-}
-
-export async function getManagedDevice(db: Firestore, deviceId: string): Promise<ManagedDevice | null> {
-  const snap = await getDoc(doc(db, "devices", deviceId));
-  return snap.exists() ? mapManagedDevice(snap.id, snap.data()) : null;
-}
-
-export async function getDeviceEnrollment(
-  db: Firestore,
-  deviceId: string,
-  uid: string,
-): Promise<DeviceEnrollment | null> {
-  const snap = await getDoc(doc(db, "devices", deviceId, "enrollments", uid));
-  return snap.exists() ? mapDeviceEnrollment(deviceId, uid, snap.data()) : null;
-}
-
-export function subscribeDeviceEnrollment(
-  db: Firestore,
-  deviceId: string,
-  uid: string,
-  onChange: (enrollment: DeviceEnrollment | null) => void,
-  onError?: (error: Error) => void,
-): Unsubscribe {
-  return onSnapshot(
-    doc(db, "devices", deviceId, "enrollments", uid),
-    (snap) => onChange(snap.exists() ? mapDeviceEnrollment(deviceId, uid, snap.data()) : null),
-    (error) => onError?.(error),
-  );
-}
-
-export async function requestDeviceEnrollment(
-  db: Firestore,
-  deviceId: string,
-  uid: string,
-): Promise<void> {
-  await setDoc(doc(db, "devices", deviceId, "enrollments", uid), {
-    uid,
-    status: "PENDING",
-    requestedAt: serverTimestamp(),
-    approvedAt: null,
-    approvedBy: null,
-  });
-}
-
-export function subscribeManagedDevice(
-  db: Firestore,
-  deviceId: string,
-  onChange: (device: ManagedDevice | null) => void,
-  onError?: (error: Error) => void,
-): Unsubscribe {
-  return onSnapshot(
-    doc(db, "devices", deviceId),
-    (snap) => onChange(snap.exists() ? mapManagedDevice(snap.id, snap.data()) : null),
     (error) => onError?.(error),
   );
 }
@@ -376,7 +275,11 @@ export function subscribeRestaurantUsers(
   };
   const unsubs = [
     onSnapshot(
-      query(collection(db, "users"), where("restaurantId", "==", restaurantId)),
+      query(
+        collection(db, "users"),
+        where("restaurantId", "==", restaurantId),
+        where("role", "in", ["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]),
+      ),
       (snap) => {
         managers = snap.docs.map((row) => mapUser(row.id, row.data()));
         emit();
@@ -570,13 +473,6 @@ export async function setTableActive(db: Firestore, tableId: string, active: boo
   await updateDoc(doc(db, "tables", tableId), {
     active,
     updatedAt: serverTimestamp(),
-  });
-}
-
-export async function markDeviceSeen(db: Firestore, deviceId: string): Promise<void> {
-  await updateDoc(doc(db, "devices", deviceId), {
-    status: "ONLINE",
-    lastSeenAt: serverTimestamp(),
   });
 }
 

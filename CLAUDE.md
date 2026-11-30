@@ -6,7 +6,6 @@ The active product is Firebase-only:
 
 - `apps/manager-console` — unified login, Platform Admin, Restaurant Owner, and Shift Manager UI.
 - `apps/guest-web` — guest phone UI at `/g/:publicToken` for anonymous table join, branch menu, and the menu assistant.
-- `apps/device-simulator` — managed virtual device opened from the control platform.
 - `packages/firebase-data` — Firestore contracts, transactions, subscriptions, and management operations.
 - `firestore.rules` — source of truth for tenant isolation and write authorization.
 - Firebase Authentication, Firestore, and Hosting; deploying 2nd-generation

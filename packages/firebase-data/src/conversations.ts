@@ -13,7 +13,6 @@ import {
   type Firestore,
   type Unsubscribe,
 } from "firebase/firestore";
-import { httpsCallable, type Functions } from "firebase/functions";
 import type {
   AgentRunDebug,
   ConversationAgentStatus,
@@ -309,25 +308,6 @@ export function subscribeConversationSessions(
   );
 }
 
-export function subscribeDeviceConversationSessions(
-  db: Firestore,
-  device: { id: string; restaurantId: string; branchId: string; tableId: string },
-  onChange: (rows: ConversationSession[]) => void,
-  onError?: (error: Error) => void,
-): Unsubscribe {
-  return onSnapshot(
-    query(
-      collection(db, "conversationSessions"),
-      where("restaurantId", "==", device.restaurantId),
-      where("branchId", "==", device.branchId),
-      where("tableId", "==", device.tableId),
-      where("deviceId", "==", device.id),
-    ),
-    (snap) => onChange(sortSessions(snap.docs.map((row) => mapConversationSession(row.id, row.data({ serverTimestamps: "estimate" }))))),
-    (error) => onError?.(error),
-  );
-}
-
 export function subscribeConversationMessages(
   db: Firestore,
   sessionId: string,
@@ -607,30 +587,6 @@ export async function appendFinalVoiceGuestMessage(
     });
   }
   return result;
-}
-
-export type GuestAgentTurnResult = {
-  status: "COMPLETED" | "SKIPPED" | "REJECTED";
-  runId: string | null;
-};
-
-/**
- * Ask the Agent Gateway to process a guest message on the same request,
- * instead of waiting for the Firestore create trigger.
- */
-export async function requestGuestAgentTurn(
-  functionsClient: Functions,
-  input: { sessionId: string; messageId: string },
-): Promise<GuestAgentTurnResult> {
-  const callable = httpsCallable<{ sessionId: string; messageId: string }, GuestAgentTurnResult>(
-    functionsClient,
-    "processGuestAgentTurn",
-  );
-  const result = await callable({
-    sessionId: String(input.sessionId ?? "").trim(),
-    messageId: String(input.messageId ?? "").trim(),
-  });
-  return result.data;
 }
 
 export async function takeOverConversation(

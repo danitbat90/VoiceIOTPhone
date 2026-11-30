@@ -1,31 +1,31 @@
 # Voice IoT Waiter
 
-Firebase-only restaurant platform: staff manage restaurants and live service from a **Manager Console**, while tabletop **GAIA** devices handle guest text and live-voice conversations with a grounded AI waiter.
+Firebase-only restaurant platform: guests use the **Guest Web** experience on their own phones, while restaurant staff manage service from the **Manager Console**. Cloud Functions provide trusted ordering, payment-state, and AI services.
 
 ## Product surface
 
 | Surface | Role |
 |---|---|
-| **Manager Console** | Platform Admin, Restaurant Owner, and Shift Manager — restaurants, branches, menus, devices, live queue, conversations, and AI knowledge |
-| **Device Simulator** | Guest-facing GAIA tabletop UI (text + live voice), opened as a managed virtual device from the control platform |
-| **Cloud Functions** | Trusted Agent Gateway — guest messages, voice turns, grounded menu/order tools, no client-side AI writes |
+| **Guest Web** | Phone-first QR/NFC guest experience: menu, Gaia assistant, ordering, table view, service requests, and shared bill |
+| **Manager Console** | Platform Admin, Restaurant Owner, Shift Manager, and staff workflows — restaurants, branches, menus, seating, live operations, conversations, and AI knowledge |
+| **Cloud Functions** | Trusted backend for guest sessions, messages, voice turns, grounded menu/order tools, and payment workflows |
 
-Conversation **close / table reset for the next guests** is a platform action (Manager Console → Conversations → Close conversation). Guests do not get a reset control on the device.
+Guests join a table from the restaurant QR/NFC link. Staff open table sessions; scanning a QR code does not open a table by itself.
 
-Shared visual language: warm **GAIA gold / paper** theme across the Manager Console and device presentation.
+Shared visual language: warm **GAIA gold / paper** theme across Guest Web and the Manager Console.
 
 ## Repository layout
 
 ```
-apps/manager-console/     Staff control platform (Vite + React)
-apps/device-simulator/    GAIA tabletop device UI (Vite + React)
-packages/firebase-data/   Firestore contracts, subscriptions, management ops
-packages/ai-providers/    Shared AI/voice provider types and adapters
-packages/i18n/            Locale + theme helpers
-functions/                Agent Gateway (2nd-gen Cloud Functions)
-firestore.rules           Tenant isolation and write authorization
-docs/                     Phase notes, ADRs, and pilot hardening guides
-scripts/                  Local start, seed, deploy helpers
+apps/guest-web/          Phone-first guest experience (Vite + React)
+apps/manager-console/    Staff control platform (Vite + React)
+packages/firebase-data/  Firestore contracts, subscriptions, management ops
+packages/ai-providers/   Shared AI/voice provider types and adapters
+packages/i18n/           Locale + theme helpers
+functions/               Trusted backend (2nd-gen Cloud Functions)
+firestore.rules          Tenant isolation and write authorization
+docs/                    Product specs, architecture notes, and hardening guides
+scripts/                 Local start, seed, deploy helpers
 ```
 
 ## Prerequisites
@@ -73,7 +73,6 @@ When ready:
 | App | URL |
 |---|---|
 | Manager Console | http://localhost:5174/ |
-| Device Simulator | http://localhost:5174/device/ |
 | Emulator UI | http://127.0.0.1:4000/ |
 
 Logs: `.run/logs/`.

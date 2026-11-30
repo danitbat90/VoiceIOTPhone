@@ -6,10 +6,8 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   RESTAURANT_THEME_IDS,
-  appendFinalVoiceGuestMessage,
-  voiceMessageIdempotencyKey,
 } from "@voice-iot-waiter/firebase-data";
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, increment, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,42 +21,6 @@ const sessionLanguageDefaults = {
   lastDetectedLanguage: null,
   staffLanguage: "he",
 };
-
-function messageLocalization(content: string, originalLanguage: string | null = null) {
-  return {
-    originalText: content,
-    originalLanguage,
-    detectedLanguage: null,
-    responseLanguage: null,
-    staffTranslation: null,
-    guestTranslation: null,
-    translationStatus: "PENDING",
-    translationError: null,
-    voice: null,
-  };
-}
-
-async function approveDeviceForTest(deviceUid: string) {
-  await environment.withSecurityRulesDisabled(async (context) => {
-    const db = context.firestore();
-    const batch = writeBatch(db);
-    batch.update(doc(db, "devices/device-a"), { authUid: deviceUid, status: "OFFLINE" });
-    batch.update(doc(db, `devices/device-a/enrollments/${deviceUid}`), {
-      status: "APPROVED",
-      approvedAt: serverTimestamp(),
-      approvedBy: "owner-a",
-    });
-    await batch.commit();
-  });
-}
-
-function messageTenantFields(deviceAuthUid: string) {
-  return {
-    restaurantId: "restaurant-a",
-    branchId: "branch-a",
-    deviceAuthUid,
-  };
-}
 
 beforeAll(async () => {
   environment = await initializeTestEnvironment({
@@ -603,423 +565,6 @@ describe("multi-restaurant isolation", () => {
   });
 
 
-  test("a paired device can create only its own guest conversation stream", async () => {
-    const deviceUid = "conversation-device-a";
-    const deviceDb = environment.authenticatedContext(deviceUid).firestore();
-    const managerDb = environment.authenticatedContext("manager-a").firestore();
-
-    await assertSucceeds(setDoc(doc(deviceDb, `devices/device-a/enrollments/${deviceUid}`), {
-      uid: deviceUid, status: "PENDING", requestedAt: serverTimestamp(), approvedAt: null, approvedBy: null,
-    }));
-    await approveDeviceForTest(deviceUid);
-
-    await assertSucceeds(setDoc(doc(deviceDb, "conversationSessions/device-session-en"), {
-      restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
-      deviceAuthUid: deviceUid,
-      channel: "TEXT", status: "ACTIVE", language: "en",
-      languageMode: "AUTO", currentGuestLanguage: "en", lastDetectedLanguage: null, staffLanguage: "he",
-      transcript: "",
-      summary: { guestCount: null, preferences: [], allergies: [], dietaryRequirements: [], budgetPerGuest: null, specialRequests: [], summaryText: "", requiresHumanReview: false },
-      orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
-      messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-
-    const sessionId = "device-session-a";
-    await assertSucceeds(setDoc(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
-      deviceAuthUid: deviceUid,
-      channel: "TEXT", status: "ACTIVE", language: "he", ...sessionLanguageDefaults, transcript: "",
-      summary: { guestCount: null, preferences: [], allergies: [], dietaryRequirements: [], budgetPerGuest: null, specialRequests: [], summaryText: "", requiresHumanReview: false },
-      orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
-      messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-
-    await assertSucceeds(getDocs(query(
-      collection(deviceDb, "conversationSessions"),
-      where("restaurantId", "==", "restaurant-a"),
-      where("branchId", "==", "branch-a"),
-      where("tableId", "==", "table-a"),
-      where("deviceId", "==", "device-a"),
-    )));
-    await assertSucceeds(getDoc(doc(managerDb, `conversationSessions/${sessionId}`)));
-
-    await assertSucceeds(getDocs(query(
-      collection(deviceDb, `conversationSessions/${sessionId}/messages`),
-      where("deviceAuthUid", "==", deviceUid),
-    )));
-
-    const guestMessage = writeBatch(deviceDb);
-    guestMessage.set(doc(deviceDb, `conversationSessions/${sessionId}/messages/msg-1`), {
-      sessionId, role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "TEXT", content: "I want a burger",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("I want a burger"),
-      clientMessageId: "msg-1", actorId: "device-a", createdAt: serverTimestamp(),
-    });
-    guestMessage.update(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      agentStatus: "WAITING", lastMessageAt: serverTimestamp(), lastMessagePreview: "I want a burger",
-      lastMessageRole: "GUEST", lastMessageId: "msg-1", lastGuestMessageId: "msg-1", messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(guestMessage.commit());
-
-    await assertFails(setDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/orphan-guest`), {
-      sessionId, role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "TEXT", content: "orphan message",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("orphan message"),
-      clientMessageId: "orphan-guest", actorId: "device-a", createdAt: serverTimestamp(),
-    }));
-
-    await assertFails(setDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/forged-translation`), {
-      sessionId, role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "TEXT", content: "bonjour",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("bonjour", "fr"),
-      staffTranslation: { text: "forged", language: "he", provider: "OPENAI" },
-      clientMessageId: "forged-translation", actorId: "device-a", createdAt: serverTimestamp(),
-    }));
-
-    await assertFails(updateDoc(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      agentStatus: "WAITING", lastMessageAt: serverTimestamp(), lastMessagePreview: "replayed message",
-      lastMessageRole: "GUEST", lastMessageId: "msg-1", messageCount: increment(1), updatedAt: serverTimestamp(),
-    }));
-
-    await assertFails(setDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/fake-ai`), {
-      sessionId, role: "ASSISTANT", source: "AI", visibility: "PUBLIC", channel: "TEXT", content: "hallucinated response",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("hallucinated response"),
-      clientMessageId: "fake-ai", actorId: "device-a", createdAt: serverTimestamp(),
-    }));
-
-    await assertFails(setDoc(doc(managerDb, `conversationSessions/${sessionId}/messages/orphan-staff`), {
-      sessionId, role: "STAFF", source: "MANAGER", visibility: "PUBLIC", channel: "TEXT", content: "orphan staff reply",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("orphan staff reply"),
-      clientMessageId: "orphan-staff", actorId: "manager-a", createdAt: serverTimestamp(),
-    }));
-
-    const staffReply = writeBatch(managerDb);
-    staffReply.set(doc(managerDb, `conversationSessions/${sessionId}/messages/staff-1`), {
-      sessionId, role: "STAFF", source: "MANAGER", visibility: "PUBLIC", channel: "TEXT", content: "A team member is here to help.",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("A team member is here to help."),
-      clientMessageId: "staff-1", actorId: "manager-a", createdAt: serverTimestamp(),
-    });
-    staffReply.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "HUMAN_ACTIVE", controlRevision: increment(1), humanOwnerId: "manager-a", takenOverAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: null, agentStatus: "NEEDS_HUMAN", lastMessageAt: serverTimestamp(), lastMessagePreview: "A team member is here to help.",
-      lastMessageRole: "STAFF", lastMessageId: "staff-1", messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(staffReply.commit());
-    await assertSucceeds(getDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/staff-1`)));
-
-    const noteBatch = writeBatch(managerDb);
-    noteBatch.set(doc(managerDb, `conversationSessions/${sessionId}/internalNotes/note-1`), {
-      sessionId, content: "Avoid cashew dishes for this guest.", actorId: "manager-a", createdAt: serverTimestamp(),
-    });
-    noteBatch.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "HUMAN_ACTIVE", controlRevision: increment(1), humanOwnerId: "manager-a", takenOverAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: null, agentStatus: "NEEDS_HUMAN", updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(noteBatch.commit());
-    await assertFails(getDoc(doc(deviceDb, `conversationSessions/${sessionId}/internalNotes/note-1`)));
-    await assertFails(setDoc(doc(deviceDb, `conversationSessions/${sessionId}/agentCommands/device-resume`), {
-      sessionId, type: "RESUME_AI", actorId: deviceUid, reason: "DEVICE_RESUME", anchorMessageId: "staff-1",
-      controlRevision: 3, status: "REQUESTED", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-
-    await assertSucceeds(getDocs(query(
-      collection(deviceDb, `conversationSessions/${sessionId}/messages`),
-      where("deviceAuthUid", "==", deviceUid),
-    )));
-    await assertSucceeds(getDocs(query(
-      collection(managerDb, `conversationSessions/${sessionId}/messages`),
-      where("restaurantId", "==", "restaurant-a"),
-      where("branchId", "==", "branch-a"),
-    )));
-    // Missing parent session must fail closed without emulator evaluation errors.
-    await assertSucceeds(getDocs(query(
-      collection(deviceDb, "conversationSessions/missing-session-xyz/messages"),
-      where("deviceAuthUid", "==", deviceUid),
-    )));
-
-    // Continue with AI works even when the latest public message came from staff.
-    const resumeAfterStaff = writeBatch(managerDb);
-    resumeAfterStaff.set(doc(managerDb, `conversationSessions/${sessionId}/agentCommands/resume-after-staff`), {
-      sessionId, type: "RESUME_AI", actorId: "manager-a", reason: "MANAGER_RESUME", anchorMessageId: "staff-1",
-      controlRevision: 3, status: "REQUESTED", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    });
-    resumeAfterStaff.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "AI_ACTIVE", controlRevision: increment(1), humanOwnerId: null, resumedAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: "resume-after-staff", agentStatus: "WAITING", updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(resumeAfterStaff.commit());
-
-    // A fresh takeover invalidates the current run before a new internal instruction is saved.
-    await assertSucceeds(updateDoc(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "HUMAN_ACTIVE", controlRevision: increment(1), humanOwnerId: "manager-a", takenOverAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: null, agentStatus: "NEEDS_HUMAN", updatedAt: serverTimestamp(),
-    }));
-
-    // Save & continue with AI: internal note stays hidden, while a fresh anchored command is created.
-    const instructionResume = writeBatch(managerDb);
-    instructionResume.set(doc(managerDb, `conversationSessions/${sessionId}/internalNotes/note-2`), {
-      sessionId, content: "Continue from my answer and avoid cashew dishes.", actorId: "manager-a", createdAt: serverTimestamp(),
-    });
-    instructionResume.set(doc(managerDb, `conversationSessions/${sessionId}/agentCommands/instruction-resume`), {
-      sessionId, type: "RESUME_AI", actorId: "manager-a", reason: "INSTRUCTION_AND_RESUME", anchorMessageId: "staff-1",
-      controlRevision: 5, status: "REQUESTED", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    });
-    instructionResume.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "AI_ACTIVE", controlRevision: increment(1), humanOwnerId: null, resumedAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: "instruction-resume", agentStatus: "WAITING", updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(instructionResume.commit());
-    await assertFails(getDoc(doc(deviceDb, `conversationSessions/${sessionId}/internalNotes/note-2`)));
-
-    // Send & return to AI publishes the staff reply and hands control back without
-    // starting an agent turn on the staff text itself.
-    const staffAndReturn = writeBatch(managerDb);
-    staffAndReturn.set(doc(managerDb, `conversationSessions/${sessionId}/messages/staff-2`), {
-      sessionId, role: "STAFF", source: "MANAGER", visibility: "PUBLIC", channel: "TEXT", content: "I checked with the kitchen; we can make it without cashew.",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("I checked with the kitchen; we can make it without cashew."),
-      clientMessageId: "staff-2", actorId: "manager-a", createdAt: serverTimestamp(),
-    });
-    staffAndReturn.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "AI_ACTIVE", controlRevision: increment(1), humanOwnerId: null, resumedAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: null, agentStatus: "IDLE",
-      lastMessageAt: serverTimestamp(), lastMessagePreview: "I checked with the kitchen; we can make it without cashew.",
-      lastMessageRole: "STAFF", lastMessageId: "staff-2", messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(staffAndReturn.commit());
-    await assertSucceeds(getDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/staff-2`)));
-
-    // Continue with AI may anchor on the last guest ask even after a newer staff reply.
-    const resumeFromGuest = writeBatch(managerDb);
-    resumeFromGuest.set(doc(managerDb, `conversationSessions/${sessionId}/agentCommands/resume-from-guest`), {
-      sessionId, type: "RESUME_AI", actorId: "manager-a", reason: "MANAGER_RESUME", anchorMessageId: "msg-1",
-      controlRevision: 7, status: "REQUESTED", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    });
-    resumeFromGuest.update(doc(managerDb, `conversationSessions/${sessionId}`), {
-      controlMode: "AI_ACTIVE", controlRevision: increment(1), humanOwnerId: null, resumedAt: serverTimestamp(),
-      lastControlActorId: "manager-a", activeAgentRunId: "resume-from-guest", agentStatus: "WAITING",
-      lastGuestMessageId: "msg-1", updatedAt: serverTimestamp(),
-    });
-    await assertSucceeds(resumeFromGuest.commit());
-
-    // End chat → new session for the same table must still list messages.
-    await assertSucceeds(updateDoc(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      status: "CLOSED",
-      activeAgentRunId: null,
-      closedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }));
-    const nextSessionId = "device-session-after-close";
-    await assertSucceeds(setDoc(doc(deviceDb, `conversationSessions/${nextSessionId}`), {
-      restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
-      deviceAuthUid: deviceUid,
-      channel: "TEXT", status: "ACTIVE", language: "he", ...sessionLanguageDefaults, transcript: "",
-      summary: { guestCount: null, preferences: [], allergies: [], dietaryRequirements: [], budgetPerGuest: null, specialRequests: [], summaryText: "", requiresHumanReview: false },
-      orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
-      messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertSucceeds(getDocs(query(
-      collection(deviceDb, `conversationSessions/${nextSessionId}/messages`),
-      where("deviceAuthUid", "==", deviceUid),
-    )));
-  });
-
-  test("a device gets isolated access only after owner-approved enrollment", async () => {
-    const deviceUid = "device-user-a";
-    const deviceDb = environment.authenticatedContext(deviceUid).firestore();
-    const ownerDb = environment.authenticatedContext("owner-a").firestore();
-
-    await assertFails(getDoc(doc(deviceDb, "devices/device-a")));
-    await assertSucceeds(setDoc(doc(deviceDb, `devices/device-a/enrollments/${deviceUid}`), {
-      uid: deviceUid,
-      status: "PENDING",
-      requestedAt: serverTimestamp(),
-      approvedAt: null,
-      approvedBy: null,
-    }));
-    await assertFails(setDoc(doc(deviceDb, "devices/device-a/enrollments/someone-else"), {
-      uid: "someone-else",
-      status: "PENDING",
-      requestedAt: serverTimestamp(),
-      approvedAt: null,
-      approvedBy: null,
-    }));
-
-    const denied = writeBatch(ownerDb);
-    denied.update(doc(ownerDb, "devices/device-a"), { authUid: deviceUid, status: "OFFLINE" });
-    denied.update(doc(ownerDb, `devices/device-a/enrollments/${deviceUid}`), {
-      status: "APPROVED",
-      approvedAt: serverTimestamp(),
-      approvedBy: "owner-a",
-    });
-    await assertFails(denied.commit());
-    await approveDeviceForTest(deviceUid);
-
-    await assertSucceeds(getDoc(doc(deviceDb, "devices/device-a")));
-    await assertFails(getDoc(doc(deviceDb, "devices/device-b")));
-    await assertSucceeds(updateDoc(doc(deviceDb, "devices/device-a"), {
-      status: "ONLINE",
-      lastSeenAt: serverTimestamp(),
-    }));
-    await assertFails(updateDoc(doc(deviceDb, "devices/device-a"), { language: "en" }));
-
-  });
-});
-
-describe("voice turn idempotency", () => {
-  const deviceUid = "voice-device-a";
-  const sessionId = "voice-session-a";
-
-  async function pairDeviceAndOpenSession() {
-    const deviceDb = environment.authenticatedContext(deviceUid).firestore();
-    await assertSucceeds(setDoc(doc(deviceDb, `devices/device-a/enrollments/${deviceUid}`), {
-      uid: deviceUid, status: "PENDING", requestedAt: serverTimestamp(), approvedAt: null, approvedBy: null,
-    }));
-    await approveDeviceForTest(deviceUid);
-    await assertSucceeds(setDoc(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
-      deviceAuthUid: deviceUid,
-      channel: "VOICE", status: "ACTIVE", language: "he", ...sessionLanguageDefaults, transcript: "",
-      summary: { guestCount: null, preferences: [], allergies: [], dietaryRequirements: [], budgetPerGuest: null, specialRequests: [], summaryText: "", requiresHumanReview: false },
-      orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
-      messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    return deviceDb;
-  }
-
-  test("rules reject partial voice transcripts and missing voiceTurnId", async () => {
-    const deviceDb = await pairDeviceAndOpenSession();
-    const partial = writeBatch(deviceDb);
-    partial.set(doc(deviceDb, `conversationSessions/${sessionId}/messages/partial-1`), {
-      sessionId, role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "VOICE", content: "תוסיף",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("תוסיף"),
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "A", transcriptFinal: false },
-      clientMessageId: "partial-1", actorId: "device-a", createdAt: serverTimestamp(),
-    });
-    partial.update(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      agentStatus: "WAITING", lastMessageAt: serverTimestamp(), lastMessagePreview: "תוסיף",
-      lastMessageRole: "GUEST", lastMessageId: "partial-1", lastGuestMessageId: "partial-1", messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertFails(partial.commit());
-
-    const missingTurn = writeBatch(deviceDb);
-    missingTurn.set(doc(deviceDb, `conversationSessions/${sessionId}/messages/no-turn`), {
-      sessionId, role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "VOICE", content: "תוסיף שני סלמון",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("תוסיף שני סלמון"),
-      voice: { provider: "GEMINI", providerItemId: null, transcriptFinal: true },
-      clientMessageId: "no-turn", actorId: "device-a", createdAt: serverTimestamp(),
-    });
-    missingTurn.update(doc(deviceDb, `conversationSessions/${sessionId}`), {
-      agentStatus: "WAITING", lastMessageAt: serverTimestamp(), lastMessagePreview: "תוסיף שני סלמון",
-      lastMessageRole: "GUEST", lastMessageId: "no-turn", lastGuestMessageId: "no-turn", messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertFails(missingTurn.commit());
-  });
-
-  test("TEST 1 / 2 / 3 / 4 — sequential, concurrent, and reconnect duplicates create one guest message", async () => {
-    const deviceDb = await pairDeviceAndOpenSession();
-    const input = {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף שני סלמון",
-      voice: { provider: "GEMINI" as const, providerItemId: null, voiceTurnId: "A", transcriptFinal: true },
-    };
-    const first = await appendFinalVoiceGuestMessage(deviceDb, input);
-    const reconnect = await appendFinalVoiceGuestMessage(deviceDb, input);
-    const [left, right] = await Promise.all([
-      appendFinalVoiceGuestMessage(deviceDb, input),
-      appendFinalVoiceGuestMessage(deviceDb, input),
-    ]);
-    expect(first.created).toBe(true);
-    expect(reconnect.created).toBe(false);
-    expect(left.messageId).toBe(first.messageId);
-    expect(right.messageId).toBe(first.messageId);
-    const messages = await getDocs(query(
-      collection(deviceDb, `conversationSessions/${sessionId}/messages`),
-      where("deviceAuthUid", "==", deviceUid),
-    ));
-    expect(messages.size).toBe(1);
-    expect(messages.docs[0]?.id).toBe(await voiceMessageIdempotencyKey({
-      sessionId, provider: "GEMINI", voiceTurnId: "A",
-    }));
-  });
-
-  test("TEST 5 / 10 / 12 — distinct turns and sessions do not collapse", async () => {
-    const deviceDb = await pairDeviceAndOpenSession();
-    const first = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף עוד אחד",
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "A", transcriptFinal: true },
-    });
-    const second = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף עוד אחד",
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "B", transcriptFinal: true },
-    });
-    expect(first.created).toBe(true);
-    expect(second.created).toBe(true);
-    expect(first.messageId).not.toBe(second.messageId);
-
-    const otherSessionId = "voice-session-b";
-    await assertSucceeds(setDoc(doc(deviceDb, `conversationSessions/${otherSessionId}`), {
-      restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
-      deviceAuthUid: deviceUid,
-      channel: "VOICE", status: "ACTIVE", language: "he", ...sessionLanguageDefaults, transcript: "",
-      summary: { guestCount: null, preferences: [], allergies: [], dietaryRequirements: [], budgetPerGuest: null, specialRequests: [], summaryText: "", requiresHumanReview: false },
-      orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
-      messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    const otherSession = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId: otherSessionId,
-      deviceId: "device-a",
-      content: "תוסיף עוד אחד",
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "A", transcriptFinal: true },
-    });
-    expect(otherSession.created).toBe(true);
-    expect(otherSession.messageId).not.toBe(first.messageId);
-
-    const messages = await getDocs(query(
-      collection(deviceDb, `conversationSessions/${sessionId}/messages`),
-      where("deviceAuthUid", "==", deviceUid),
-    ));
-    expect(messages.size).toBe(2);
-  });
-
-  test("TEST 6 / 13 — same providerItemId with different text stays one message, and providers do not collide", async () => {
-    const deviceDb = await pairDeviceAndOpenSession();
-    const first = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף שני סלמון",
-      voice: { provider: "OPENAI", providerItemId: "123", voiceTurnId: "123", transcriptFinal: true },
-    });
-    const duplicateText = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף 2 סלמון",
-      voice: { provider: "OPENAI", providerItemId: "123", voiceTurnId: "123", transcriptFinal: true },
-    });
-    const gemini = await appendFinalVoiceGuestMessage(deviceDb, {
-      sessionId,
-      deviceId: "device-a",
-      content: "תוסיף שני סלמון",
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "123", transcriptFinal: true },
-    });
-    expect(first.created).toBe(true);
-    expect(duplicateText.created).toBe(false);
-    expect(duplicateText.messageId).toBe(first.messageId);
-    expect(gemini.created).toBe(true);
-    expect(gemini.messageId).not.toBe(first.messageId);
-    const snap = await getDoc(doc(deviceDb, `conversationSessions/${sessionId}/messages/${first.messageId}`));
-    expect(snap.data()?.content).toBe("תוסיף שני סלמון");
-  });
 });
 
 describe("voice transcript privacy rules", () => {
@@ -1084,14 +629,13 @@ describe("voice transcript privacy rules", () => {
     expect(other.data()?.themeId).toBeUndefined();
   });
 
-  test("devices cannot write server-managed privacy fields or restore them", async () => {
+  test("a device identity cannot enroll or open a device conversation", async () => {
     const deviceUid = "privacy-device-a";
     const deviceDb = environment.authenticatedContext(deviceUid).firestore();
-    await assertSucceeds(setDoc(doc(deviceDb, `devices/device-a/enrollments/${deviceUid}`), {
+    await assertFails(setDoc(doc(deviceDb, `devices/device-a/enrollments/${deviceUid}`), {
       uid: deviceUid, status: "PENDING", requestedAt: serverTimestamp(), approvedAt: null, approvedBy: null,
     }));
-    await approveDeviceForTest(deviceUid);
-    await assertSucceeds(setDoc(doc(deviceDb, "conversationSessions/privacy-session"), {
+    await assertFails(setDoc(doc(deviceDb, "conversationSessions/privacy-session"), {
       restaurantId: "restaurant-a", branchId: "branch-a", tableId: "table-a", deviceId: "device-a",
       deviceAuthUid: deviceUid,
       channel: "VOICE", status: "ACTIVE", language: "he", ...sessionLanguageDefaults, transcript: "",
@@ -1099,25 +643,6 @@ describe("voice transcript privacy rules", () => {
       orderDraftId: null, agentStatus: "IDLE", controlMode: "AI_ACTIVE", controlRevision: 0, humanOwnerId: null, takenOverAt: null, resumedAt: null, lastControlActorId: null, activeAgentRunId: null, lastMessageAt: null, lastMessagePreview: "", lastMessageRole: null, lastMessageId: null, lastGuestMessageId: null,
       messageCount: 0, closedAt: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     }));
-
-    const forged = writeBatch(deviceDb);
-    forged.set(doc(deviceDb, "conversationSessions/privacy-session/messages/privacy-forged"), {
-      sessionId: "privacy-session", role: "GUEST", source: "DEVICE", visibility: "PUBLIC", channel: "VOICE",
-      content: "תוסיף שני סלמון",
-      ...messageTenantFields(deviceUid),
-      ...messageLocalization("תוסיף שני סלמון"),
-      voice: { provider: "GEMINI", providerItemId: null, voiceTurnId: "privacy-a", transcriptFinal: true },
-      clientMessageId: "privacy-forged", actorId: "device-a", createdAt: serverTimestamp(),
-      expiresAt: new Date("2099-01-01T00:00:00.000Z"),
-      transcriptStored: true,
-      storeTranscriptsApplied: true,
-    });
-    forged.update(doc(deviceDb, "conversationSessions/privacy-session"), {
-      agentStatus: "WAITING", lastMessageAt: serverTimestamp(), lastMessagePreview: "תוסיף שני סלמון",
-      lastMessageRole: "GUEST", lastMessageId: "privacy-forged", lastGuestMessageId: "privacy-forged",
-      messageCount: increment(1), updatedAt: serverTimestamp(),
-    });
-    await assertFails(forged.commit());
   });
 
   test("clients cannot read or write physical pairing claims", async () => {
@@ -1165,39 +690,19 @@ describe("voice transcript privacy rules", () => {
     await assertFails(deleteDoc(doc(manager, "devices/device-a")));
   });
 
-  test("staff can list enrollments for a device without evaluation errors", async () => {
+  test("staff cannot read or list managed devices", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();
     const outsider = environment.authenticatedContext("owner-b").firestore();
 
-    await assertSucceeds(getDocs(collection(owner, "devices/device-a/enrollments")));
-    await assertSucceeds(getDocs(collection(manager, "devices/device-a/enrollments")));
-
-    await assertFails(setDoc(doc(owner, "devices/virtual-fresh"), {
-      publicId: "virtual-fresh",
-      name: "",
-      restaurantId: "restaurant-a",
-      branchId: "branch-a",
-      tableId: "table-a",
-      tableLabel: "7",
-      type: "VIRTUAL",
-      enabled: true,
-      status: "OFFLINE",
-      authUid: null,
-    }));
-
-    // Device list queries still have to include the restaurant scope.
-    await assertSucceeds(getDocs(query(
+    await assertFails(getDocs(collection(owner, "devices/device-a/enrollments")));
+    await assertFails(getDocs(collection(manager, "devices/device-a/enrollments")));
+    await assertFails(getDocs(query(
       collection(owner, "devices"),
       where("restaurantId", "==", "restaurant-a"),
       where("tableId", "==", "table-a"),
     )));
-    await assertFails(getDocs(query(collection(owner, "devices"), where("tableId", "==", "table-a"))));
-
-    // Missing parent: empty list must not throw Null value / evaluation errors.
-    await assertSucceeds(getDocs(collection(owner, "devices/missing-device/enrollments")));
-
-    // Cross-tenant device documents remain denied even if enrollment list is role-gated.
+    await assertFails(getDoc(doc(owner, "devices/device-a")));
     await assertFails(getDoc(doc(outsider, "devices/device-a")));
   });
 
@@ -1658,5 +1163,80 @@ describe("phone waiter phase 1 access", () => {
     expect(saved.data()?.posX).toBe(12.5);
     expect(saved.data()?.posY).toBe(40);
     expect(saved.data()?.active).toBe(false);
+  });
+});
+
+function branchStaffProfile(role: string, restaurantId: string, branchId: string) {
+  return {
+    role,
+    displayName: "New staff",
+    email: "staff@example.com",
+    active: true,
+    restaurantIds: [] as string[],
+    restaurantId,
+    branchId,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+describe("branch staff provisioning", () => {
+  test("an owner can create a waiter and a kitchen employee on their own branch", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    await assertSucceeds(setDoc(doc(owner, "users/waiter-new"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
+    await assertSucceeds(setDoc(doc(owner, "users/kitchen-new"), branchStaffProfile("KITCHEN_EMPLOYEE", "restaurant-a", "branch-a")));
+    const listed = await assertSucceeds(getDocs(query(
+      collection(owner, "users"),
+      where("restaurantId", "==", "restaurant-a"),
+      where("role", "in", ["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]),
+    )));
+    const roles = listed.docs.map((row) => row.data().role).sort();
+    expect(roles).toEqual(["KITCHEN_EMPLOYEE", "SHIFT_MANAGER", "WAITER"]);
+    await assertSucceeds(updateDoc(doc(owner, "users/waiter-new"), { active: false, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner, "users/waiter-new"), { role: "SHIFT_MANAGER", updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner, "users/waiter-new"), { role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], updatedAt: serverTimestamp() }));
+  });
+
+  test("a platform admin can create branch staff only when the branch belongs to the restaurant", async () => {
+    const admin = environment.authenticatedContext("admin").firestore();
+    await assertSucceeds(setDoc(doc(admin, "users/waiter-admin"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(admin, "users/waiter-mismatch"), branchStaffProfile("WAITER", "restaurant-a", "branch-b")));
+  });
+
+  test("owners, managers, waiters, and anonymous users cannot provision another restaurant or a privileged role", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const otherOwner = environment.authenticatedContext("owner-b").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const anonymous = environment.unauthenticatedContext().firestore();
+
+    await assertFails(setDoc(doc(owner, "users/waiter-other"), branchStaffProfile("WAITER", "restaurant-b", "branch-b")));
+    await assertFails(setDoc(doc(owner, "users/waiter-wrong-branch"), branchStaffProfile("WAITER", "restaurant-a", "branch-b")));
+    await assertFails(setDoc(doc(owner, "users/waiter-privileged"), {
+      ...branchStaffProfile("WAITER", "restaurant-a", "branch-a"),
+      restaurantIds: ["restaurant-b"],
+    }));
+    await assertFails(setDoc(doc(owner, "users/promoted-owner"), {
+      ...branchStaffProfile("RESTAURANT_OWNER", "restaurant-a", "branch-a"),
+      restaurantIds: ["restaurant-a"],
+    }));
+    await assertFails(setDoc(doc(owner, "users/promoted-admin"), branchStaffProfile("PLATFORM_ADMIN", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(manager, "users/waiter-by-manager"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(anonymous, "users/waiter-anon"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
+
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "users/waiter-a"), {
+        role: "WAITER", active: true, restaurantIds: [], restaurantId: "restaurant-a", branchId: "branch-a",
+      });
+      await setDoc(doc(context.firestore(), "users/kitchen-b"), {
+        role: "KITCHEN_EMPLOYEE", active: true, restaurantIds: [], restaurantId: "restaurant-b", branchId: "branch-b",
+      });
+    });
+    const waiter = environment.authenticatedContext("waiter-a").firestore();
+    await assertFails(setDoc(doc(waiter, "users/kitchen-by-waiter"), branchStaffProfile("KITCHEN_EMPLOYEE", "restaurant-a", "branch-a")));
+    await assertFails(updateDoc(doc(waiter, "users/waiter-a"), { role: "SHIFT_MANAGER" }));
+    await assertFails(updateDoc(doc(waiter, "users/waiter-a"), { restaurantId: "restaurant-b", branchId: "branch-b" }));
+    await assertFails(getDoc(doc(owner, "users/kitchen-b")));
+    await assertSucceeds(getDoc(doc(otherOwner, "users/kitchen-b")));
+    await assertFails(updateDoc(doc(owner, "users/kitchen-b"), { active: false, updatedAt: serverTimestamp() }));
   });
 });

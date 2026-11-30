@@ -15,7 +15,6 @@ Set-Location $Root
 # Ports this stack binds. Hub/logging/websocket ports are included so a
 # previous emulator process cannot keep the next start from binding.
 $AppPorts = @(
-  5173, # device simulator
   5174, # manager console
   5175, # guest web
   4000, # emulator UI

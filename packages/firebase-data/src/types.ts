@@ -245,7 +245,7 @@ export interface ConversationSession {
   branchId: string;
   tableId: string;
   deviceId: string | null;
-  /** Auth UID that owns this device session; must match the simulator's signed-in UID. */
+  /** Auth UID that owns this device session; must match the signed-in device UID. */
   deviceAuthUid: string | null;
   channel: ConversationChannel;
   status: ConversationStatus;
@@ -523,41 +523,6 @@ export interface TableProfile {
   /** Present only when staff can already read the table. Never written by the client. */
   publicToken: string | null;
   publicTokenState: TableEntryTokenState | null;
-}
-
-export type ManagedDeviceStatus = "ONLINE" | "OFFLINE" | "DISABLED";
-export type ManagedDeviceType = "VIRTUAL" | "PHYSICAL";
-export type DeviceCommand = "NONE" | "RESET" | "TEST";
-export interface ManagedDevice {
-  id: string;
-  publicId: string;
-  name: string;
-  type: ManagedDeviceType;
-  restaurantId: string;
-  branchId: string;
-  tableId: string;
-  tableLabel: string;
-  status: ManagedDeviceStatus;
-  enabled: boolean;
-  language: string;
-  volume: number;
-  configVersion: number;
-  lastCommand: DeviceCommand;
-  lastCommandAt: string | null;
-  lastSeenAt: string | null;
-  authUid: string | null;
-  paired: boolean;
-}
-
-export type DeviceEnrollmentStatus = "PENDING" | "APPROVED" | "REJECTED";
-
-export interface DeviceEnrollment {
-  uid: string;
-  deviceId: string;
-  status: DeviceEnrollmentStatus;
-  requestedAt: string | null;
-  approvedAt: string | null;
-  approvedBy: string | null;
 }
 
 export function calculateLineTotal(line: Pick<OrderLineItem, "quantity" | "unitPrice" | "modifiers">): number {

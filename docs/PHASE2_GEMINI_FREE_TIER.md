@@ -34,7 +34,7 @@ npm run deploy:functions
 3. Confirm AI is enabled.
 4. Keep **Knowledge retrieval = Firestore only** during the free test.
 5. In the restaurant profile, enable **Voice** if you want to test Live audio.
-6. Pair a Device Simulator and start a conversation.
+6. Open Guest Web for a table and start a conversation.
 
 The preset saves:
 
