@@ -74,6 +74,25 @@ function publicPrice(value) {
   return Number.isFinite(price) && price >= 0 ? price : null;
 }
 
+function publicTags(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const tags = [];
+  for (const entry of value) {
+    const tag = displayText(entry).toLowerCase();
+    if (!tag || tag.length > 40 || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+    if (tags.length >= 24) break;
+  }
+  return tags;
+}
+
+function publicVerification(value) {
+  const status = String(value ?? "");
+  return status === "PARTIAL" || status === "VERIFIED" ? status : "UNKNOWN";
+}
+
 async function readRows(db, collectionName, restaurantId) {
   try {
     const snap = await db.collection(collectionName).where("restaurantId", "==", restaurantId).get();
@@ -201,6 +220,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     const category = categoryById.get(item.categoryId);
     if (!menu || !category || category.menuId !== item.menuId) continue;
     const setting = settingByItem.get(item.id);
+    // Remaining quantity is not stored on menu items, so the guest payload does not invent an "only N left" count.
     projected.push({
       id: String(item.id),
       categoryId: String(category.id),
@@ -211,6 +231,10 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       imageUrl: publicImageUrl(item.imageUrl),
       available: item.available !== false && setting?.available !== false,
       modifierGroups: publicModifierGroups(groupsByItem.get(String(item.id)) ?? []),
+      dietaryTags: publicTags(item.dietaryTags),
+      allergens: publicTags(item.allergens),
+      mayContain: publicTags(item.mayContain),
+      allergenDataStatus: publicVerification(item.allergenDataStatus),
     });
   }
   projected.sort((a, b) => a.name.localeCompare(b.name));

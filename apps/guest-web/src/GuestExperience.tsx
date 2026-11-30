@@ -9,7 +9,6 @@ import {
   type GuestChatMessage,
   type GuestCartLine,
   type GuestJoinResult,
-  type GuestMenuCategory,
   type GuestMenuItem,
   type GuestTableBill,
   type GuestMenuResult,
@@ -20,6 +19,21 @@ import {
 } from "./entryFlow";
 import { GuestOrb } from "./GuestOrb";
 import { DemoCardForm } from "./DemoCardForm";
+import { GuestDishCard } from "./GuestDishCard";
+import {
+  allergenPickerOptions,
+  cartItemCount,
+  cartTotalAmount,
+  categoryDishCount,
+  childCategories,
+  dishStockState,
+  isServiceCategory,
+  itemCartQuantity,
+  quantityCap,
+  topLevelCategories,
+  topLevelIdFor,
+  visibleMenuItems,
+} from "./guestMenuBrowse";
 
 type Flow =
   | { step: "auth" | "join" }
@@ -45,6 +59,17 @@ function noticeText(notice: GuestNotice, t: ReturnType<typeof useI18n>["t"]): st
   }
 }
 
+function LeafMark({ className = "" }: { className?: string }) {
+  return (
+    <span className={["guest-mark", className].filter(Boolean).join(" ")} aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="22" height="22">
+        <path fill="currentColor" d="M16 3c7 4 11 10 11 16 0 5-3 9-8 10-1-6-4-11-9-15 2-4 4-8 6-11Z" />
+        <path fill="currentColor" d="M15.2 14.2c-3 5-4.2 9-4.2 13.2-4-.6-7-3.4-7-7.6C4 13.2 9 7.2 15.2 14.2Z" />
+      </svg>
+    </span>
+  );
+}
+
 function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuResult | null }) {
   const { t } = useI18n();
   const restaurantName = menu?.restaurantName || visit.session.restaurantName;
@@ -54,11 +79,14 @@ function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuR
     <header className="guest-header">
       <div className="guest-header-row">
         <div className="guest-header-id">
-          <h1>{restaurantName || t.guest.menuTitle}</h1>
-          <p className="guest-header-meta">
-            {branchName ? <span className="guest-branch">{branchName}</span> : null}
-            <span className="guest-table">{tableLabel ? t.common.tableWithLabel(tableLabel) : t.common.table}</span>
-          </p>
+          <LeafMark />
+          <div>
+            <h1>{restaurantName || t.guest.menuTitle}</h1>
+            <p className="guest-header-meta">
+              <span className="guest-table">{tableLabel ? t.common.tableWithLabel(tableLabel) : t.common.table}</span>
+              {branchName ? <span className="guest-branch">{branchName}</span> : null}
+            </p>
+          </div>
         </div>
         <div className="guest-toolbar">
           <LanguageSwitcher />
@@ -70,82 +98,8 @@ function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuR
   );
 }
 
-function FoodImage({ src, alt }: { src: string; alt: string }) {
-  const [failed, setFailed] = useState(false);
-  const photo = src.trim();
-  if (!photo || failed) return <div className="guest-photo-fallback" aria-hidden="true" />;
-  return <img src={photo} alt={alt} onError={() => setFailed(true)} />;
-}
-
-function CategoryPhoto({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  const photo = src.trim();
-  if (!photo || failed) return <i className="guest-category-photo is-fallback" aria-hidden="true" />;
-  return <img className="guest-category-photo" src={photo} alt="" aria-hidden="true" onError={() => setFailed(true)} />;
-}
-
-function categoryPath(categories: GuestMenuCategory[], categoryId: string): string[] {
-  const byId = new Map(categories.map((category) => [category.id, category]));
-  const path: string[] = [];
-  const seen = new Set<string>();
-  let current = byId.get(categoryId);
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id);
-    path.unshift(current.id);
-    const parentId = current.parentCategoryId?.trim() ?? "";
-    current = parentId ? byId.get(parentId) : undefined;
-  }
-  return path;
-}
-
-function descendantDishCount(menu: GuestMenuResult, categoryId: string, seen = new Set<string>()): number {
-  if (seen.has(categoryId)) return 0;
-  seen.add(categoryId);
-  const direct = menu.items.filter((item) => item.categoryId === categoryId).length;
-  return menu.categories.reduce((sum, category) => (
-    category.parentCategoryId === categoryId ? sum + descendantDishCount(menu, category.id, seen) : sum
-  ), direct);
-}
-
-function spotlightItems(menu: GuestMenuResult): GuestMenuItem[] {
-  const categories = [...menu.categories].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name));
-  const ids = new Set(categories.map((category) => category.id));
-  const topLevel = categories.filter((category) => {
-    const parentId = category.parentCategoryId?.trim() ?? "";
-    return !parentId || !ids.has(parentId);
-  });
-  const byCategory = new Map<string, GuestMenuItem[]>();
-  for (const item of menu.items) {
-    const list = byCategory.get(item.categoryId) ?? [];
-    list.push(item);
-    byCategory.set(item.categoryId, list);
-  }
-  const rank = (items: GuestMenuItem[]) => [...items].sort((left, right) => {
-    const available = Number(right.available) - Number(left.available);
-    if (available) return available;
-    return Number(Boolean(right.imageUrl.trim())) - Number(Boolean(left.imageUrl.trim()));
-  });
-  const picked: GuestMenuItem[] = [];
-  const seen = new Set<string>();
-  for (const category of topLevel) {
-    const choice = rank(byCategory.get(category.id) ?? [])[0];
-    if (!choice || seen.has(choice.id)) continue;
-    picked.push(choice);
-    seen.add(choice.id);
-  }
-  if (picked.length < 4) {
-    for (const item of rank(menu.items)) {
-      if (seen.has(item.id)) continue;
-      picked.push(item);
-      seen.add(item.id);
-      if (picked.length >= 6) break;
-    }
-  }
-  return picked.slice(0, 8);
-}
-
-function revealCategories() {
-  const target = document.getElementById("guest-categories");
+function revealMenu() {
+  const target = document.getElementById("guest-menu");
   if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
 }
 
@@ -212,7 +166,12 @@ export function GuestExperience({
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, { quantity: number; options: Record<string, string> }>>({});
-  const [categoryStack, setCategoryStack] = useState<string[]>([]);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [menuQuery, setMenuQuery] = useState("");
+  const [vegOnly, setVegOnly] = useState(false);
+  const [hiddenAllergens, setHiddenAllergens] = useState<string[]>([]);
+  const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
   const [optionPromptId, setOptionPromptId] = useState<string | null>(null);
   const voiceTurnRef = useRef(0);
   const compact = guestShellCompact(viewportWidth);
@@ -419,42 +378,57 @@ export function GuestExperience({
   }
 
   async function addItem(visit: GuestJoinResult, item: GuestMenuItem) {
-    if ((!services.addOrderLine && !services.saveDraftCart) || addingId || !item.available) return;
+    const stock = dishStockState(item);
+    if ((!services.addOrderLine && !services.saveDraftCart) || addingId || (stock !== "available" && stock !== "limited")) return;
     const choice = choices[item.id] ?? { quantity: 1, options: {} };
     const missingOption = (item.modifierGroups ?? []).some((group) => (
       (group.required || group.minSelections > 0) && !choice.options[group.id]
     ));
     if (missingOption) {
+      setMenuQuery("");
+      setSelectedCategoryId(item.categoryId);
       setOptionPromptId(item.id);
       setOrderError(t.guest.chooseOptions);
+      revealMenu();
       return;
     }
     const modifierOptionIds = (item.modifierGroups ?? [])
       .map((group) => choice.options[group.id])
       .filter((value): value is string => Boolean(value));
+    const cap = quantityCap(item);
+    const quantity = Math.max(1, Math.min(cap, choice.quantity || 1));
     setAddingId(item.id);
     setOrderError(null);
     try {
       if (services.saveDraftCart) {
-        const line: GuestCartLine = {
-          lineId: crypto.randomUUID(),
-          menuItemId: item.id,
-          quantity: choice.quantity || 1,
-          modifierOptionIds,
-          notes: "",
-        };
-        const next = [...cart, line];
+        const signature = [...modifierOptionIds].sort().join("\0");
+        const existing = cart.find((line) => (
+          line.menuItemId === item.id && [...line.modifierOptionIds].sort().join("\0") === signature
+        ));
+        const currentQty = itemCartQuantity(cart, item.id);
+        if (currentQty >= cap) return;
+        const nextQuantity = Math.min(cap, (existing?.quantity ?? 0) + quantity);
+        const line: GuestCartLine = existing
+          ? { ...existing, quantity: nextQuantity }
+          : {
+            lineId: crypto.randomUUID(),
+            menuItemId: item.id,
+            quantity: nextQuantity,
+            modifierOptionIds,
+            notes: "",
+          };
+        const next = existing
+          ? cart.map((row) => (row.lineId === existing.lineId ? line : row))
+          : [...cart, line];
         await services.saveDraftCart(visit.session.id, next);
         setCart(next);
-        setOrderOpen(true);
-        setChatOpen(false);
         setOptionPromptId(null);
         return;
       }
       if (!services.addOrderLine) return;
       const next = await services.addOrderLine(visit.session.id, {
         menuItemId: item.id,
-        quantity: choice.quantity || 1,
+        quantity,
         modifierOptionIds,
         clientMutationId: crypto.randomUUID(),
       });
@@ -471,6 +445,45 @@ export function GuestExperience({
     } finally {
       setAddingId(null);
     }
+  }
+
+  async function adjustQuantity(visit: GuestJoinResult, item: GuestMenuItem, delta: number) {
+    const stock = dishStockState(item);
+    if (stock !== "available" && stock !== "limited") return;
+    const cap = quantityCap(item);
+    const draftQty = itemCartQuantity(cart, item.id);
+    if (services.saveDraftCart && draftQty > 0) {
+      if (addingId) return;
+      const related = cart.filter((line) => line.menuItemId === item.id);
+      const target = related[related.length - 1];
+      if (!target) return;
+      let next: GuestCartLine[];
+      if (delta > 0) {
+        if (draftQty >= cap) return;
+        next = cart.map((line) => (line.lineId === target.lineId ? { ...line, quantity: target.quantity + 1 } : line));
+      } else if (target.quantity <= 1) {
+        next = cart.filter((line) => line.lineId !== target.lineId);
+      } else {
+        next = cart.map((line) => (line.lineId === target.lineId ? { ...line, quantity: target.quantity - 1 } : line));
+      }
+      setAddingId(item.id);
+      setOrderError(null);
+      try {
+        await services.saveDraftCart(visit.session.id, next);
+        setCart(next);
+      } catch (error) {
+        setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+      } finally {
+        setAddingId(null);
+      }
+      return;
+    }
+    const current = choices[item.id]?.quantity ?? 1;
+    const nextQty = Math.max(1, Math.min(cap || 20, current + delta));
+    setChoices((currentChoices) => ({
+      ...currentChoices,
+      [item.id]: { quantity: nextQty, options: currentChoices[item.id]?.options ?? {} },
+    }));
   }
 
   async function sendQuestion(visit: GuestJoinResult) {
@@ -508,11 +521,20 @@ export function GuestExperience({
   const visitId = flow.step === "ready" || flow.step === "menu" ? flow.visit.session.id : null;
 
   useEffect(() => {
-    if (!visitId || !services.loadBill) return;
+    if (!visitId || (!services.loadBill && !services.loadOrder)) return;
     let cancelled = false;
-    void services.loadBill(visitId).then((next) => {
-      if (!cancelled) setBill(next);
-    }).catch(() => undefined);
+    if (services.loadBill) {
+      void services.loadBill(visitId).then((next) => {
+        if (!cancelled) setBill(next);
+      }).catch(() => undefined);
+    }
+    if (services.loadOrder) {
+      void services.loadOrder(visitId).then((next) => {
+        if (cancelled) return;
+        if (next.orderId) setOrderOverride(next);
+        if (Array.isArray(next.unsentCart)) setCart(next.unsentCart);
+      }).catch(() => undefined);
+    }
     return () => {
       cancelled = true;
     };
@@ -533,127 +555,43 @@ export function GuestExperience({
     }
   }
   const screen = flow.step === "ready" ? "ready" : flow.step === "menu-error" ? "menu-error" : flow.step === "blocked" ? "error" : "loading";
-  const spotlight = menu && !menu.empty ? spotlightItems(menu) : [];
-  const browsing = categoryStack.length > 0;
   const itemCount = guestOrderCount(cart, order, bill);
   const canOrder = Boolean(visit && (services.addOrderLine || services.saveDraftCart));
-
-  function renderGuestCategory(category: GuestMenuCategory) {
-    if (!menu) return null;
-    const childCategories = menu.categories
-      .filter((row) => row.parentCategoryId === category.id)
-      .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name));
-    const categoryItems = menu.items.filter((item) => item.categoryId === category.id);
-    if (!descendantDishCount(menu, category.id)) return null;
-    const path = categoryPath(menu.categories, category.id);
-    const open = path.every((id, index) => categoryStack[index] === id);
-    const drilled = open && categoryStack.length > path.length;
-    const panelId = `guest-category-${category.id.replace(/[^A-Za-z0-9_-]/g, "")}`;
-    const categoryPhoto = menu.items.find((item) => (
-      categoryPath(menu.categories, item.categoryId).includes(category.id) && item.imageUrl.trim()
-    ))?.imageUrl ?? "";
-    return (
-      <div key={category.id} className={["guest-category", open ? "is-open" : "", drilled ? "is-drilled" : ""].filter(Boolean).join(" ")}>
-        <h3>
-          <button
-            type="button"
-            className="guest-category-toggle"
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={() => {
-              const exact = open && categoryStack.length === path.length;
-              setCategoryStack(exact ? path.slice(0, -1) : path);
-              if (!exact) revealCategories();
-            }}
-          >
-            <span>{category.name}</span>
-            <span className="guest-category-meta">
-              <span>{descendantDishCount(menu, category.id)}</span>
-              <span className="guest-category-chevron" aria-hidden="true" />
-            </span>
-            <CategoryPhoto src={categoryPhoto} />
-          </button>
-        </h3>
-        <ul id={panelId} className={childCategories.length ? "guest-subcategory-grid" : undefined} hidden={!open}>
-          {childCategories.map((child) => (
-            <li key={child.id} className="guest-subcategory">{renderGuestCategory(child)}</li>
-          ))}
-          {categoryItems.map((item) => {
-            const price = formatMenuPrice(item.price, item.currency || menu.currency, locale);
-            return (
-              <li key={item.id} className={item.available ? "guest-item" : "guest-item is-unavailable"}>
-                <FoodImage src={item.imageUrl} alt={item.name} />
-                <div className="guest-item-body">
-                  <button
-                    type="button"
-                    className={optionPromptId === item.id ? "guest-item-main needs-options" : "guest-item-main"}
-                    disabled={!item.available || addingId === item.id}
-                    onClick={() => { if (visit) void addItem(visit, item); }}
-                  >
-                    <p className="guest-item-name">{item.name}</p>
-                    {item.description ? <p className="guest-item-description">{item.description}</p> : null}
-                    <p className="guest-item-meta">
-                      {price ? <span className="guest-price">{price}</span> : null}
-                      {item.available ? null : <span className="guest-badge">{t.guest.unavailableItem}</span>}
-                    </p>
-                  </button>
-                  {item.available && (services.addOrderLine || services.saveDraftCart) && visit ? (
-                    <div className="guest-item-actions">
-                      <label>
-                        {t.guest.quantity}
-                        <input
-                          type="number"
-                          min={1}
-                          max={20}
-                          value={choices[item.id]?.quantity ?? 1}
-                          onChange={(event) => {
-                            const quantity = Math.max(1, Math.min(20, Number(event.target.value) || 1));
-                            setChoices((current) => ({
-                              ...current,
-                              [item.id]: { quantity, options: current[item.id]?.options ?? {} },
-                            }));
-                          }}
-                        />
-                      </label>
-                      {(item.modifierGroups ?? []).map((group) => (
-                        <label key={group.id}>
-                          {group.name || t.guest.options}
-                          <select
-                            value={choices[item.id]?.options?.[group.id] ?? ""}
-                            onChange={(event) => {
-                              const optionId = event.target.value;
-                              setChoices((current) => ({
-                                ...current,
-                                [item.id]: {
-                                  quantity: current[item.id]?.quantity ?? 1,
-                                  options: { ...current[item.id]?.options, [group.id]: optionId },
-                                },
-                              }));
-                            }}
-                          >
-                            <option value="">{t.guest.options}</option>
-                            {group.options.map((option) => (
-                              <option key={option.id} value={option.id}>{option.name}</option>
-                            ))}
-                          </select>
-                        </label>
-                      ))}
-                      <button type="button" disabled={addingId === item.id} onClick={() => void addItem(visit, item)}>
-                        {addingId === item.id ? t.guest.adding : t.guest.addToOrder}
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    );
-  }
+  const draftCount = cartItemCount(cart);
+  const draftTotal = menu ? cartTotalAmount(cart, menu.items) : null;
+  const orderCount = order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
+  const billCount = bill?.orders.reduce((sum, ticket) => sum + ticket.lines.reduce((inner, line) => inner + (line.quantity || 0), 0), 0) ?? 0;
+  const barCount = draftCount > 0 ? draftCount : orderCount > 0 ? orderCount : billCount;
+  const barTotalLabel = draftCount > 0
+    ? (draftTotal !== null && menu ? formatMenuPrice(draftTotal, menu.currency, locale) : null)
+    : orderCount > 0 && order
+      ? formatMenuPrice(order.subtotal, order.currency, locale)
+      : billCount > 0 && bill
+        ? formatMenuPrice(bill.grossTotalMinor / 100, bill.currency, locale)
+        : null;
+  const categoryChoices = menu
+    ? topLevelCategories(menu.categories).filter((category) => categoryDishCount(menu.items, menu.categories, category.id) > 0)
+    : [];
+  const serviceChoices = menu ? categoryChoices.filter((category) => isServiceCategory(category, menu.categories, menu.items)) : [];
+  const foodChoices = categoryChoices.filter((category) => !serviceChoices.some((service) => service.id === category.id));
+  const selectedCategoryKnown = Boolean(menu?.categories.some((category) => category.id === selectedCategoryId));
+  const resolvedCategoryId = selectedCategoryKnown ? selectedCategoryId : (foodChoices[0]?.id ?? serviceChoices[0]?.id ?? null);
+  const viewingService = serviceChoices.some((category) => category.id === topLevelIdFor(menu?.categories ?? [], resolvedCategoryId));
+  const browseFilters = {
+    query: menuQuery,
+    categoryId: resolvedCategoryId,
+    vegOnly: viewingService ? false : vegOnly,
+    hiddenAllergens,
+  };
+  const listedDishes = menu ? visibleMenuItems(menu, browseFilters) : [];
+  const activeTopId = menu ? topLevelIdFor(menu.categories, resolvedCategoryId) : null;
+  const childChoices = menu && activeTopId
+    ? childCategories(menu.categories, activeTopId).filter((category) => categoryDishCount(menu.items, menu.categories, category.id) > 0)
+    : [];
+  const allergenOptions = menu ? allergenPickerOptions(menu.items) : [];
 
   return (
-    <main className={browsing ? "guest-shell is-browsing" : "guest-shell"} dir={dir} data-guest-screen={screen} data-mode={mode} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
+    <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
       {visit ? <VisitHeader visit={visit} menu={menu} /> : (
         <div className="guest-toolbar">
           <LanguageSwitcher />
@@ -684,82 +622,196 @@ export function GuestExperience({
       ) : null}
 
       {menu && visit ? (
-        <section className="guest-welcome">
-          <p className="guest-welcome-lead">{t.guest.askPlaceholder}</p>
-          <div className="guest-welcome-actions">
-            <button type="button" className="guest-entry" onClick={() => {
-              setCategoryStack([]);
-              revealCategories();
-            }}
-            >
-              {t.guest.browseMenu}
-            </button>
-            <button type="button" className="guest-entry is-accent" aria-expanded={chatOpen} onClick={() => { setOrderOpen(false); setChatOpen((open) => !open); }}>
-              {chatOpen ? t.guest.closeChat : t.guest.talkToWaiter}
-            </button>
-          </div>
-        </section>
-      ) : null}
-      {menu && visit ? (
-        <div className="guest-modes" role="group" aria-label={t.guest.voiceMode}>
-          <button type="button" aria-pressed={mode === "text"} onClick={() => { setMode("text"); void stopVoice(); }}>{t.guest.textMode}</button>
-          <button type="button" aria-pressed={mode === "voice"} onClick={() => { setMode("voice"); void startVoice(visit); }}>{t.guest.voiceMode}</button>
-        </div>
+        <nav className="guest-topnav" aria-label={t.guest.menuTitle}>
+          <button type="button" aria-pressed={chatOpen} onClick={() => {
+            setOrderOpen(false);
+            setTableOpen(false);
+            setChatOpen((open) => !open);
+          }}
+          >
+            {t.guest.navChat}
+          </button>
+          <button type="button" aria-pressed={!chatOpen && !orderOpen && !tableOpen} onClick={() => {
+            setChatOpen(false);
+            setOrderOpen(false);
+            setTableOpen(false);
+            setMode("text");
+            void stopVoice();
+            revealMenu();
+          }}
+          >
+            {t.guest.navMenu}
+          </button>
+          <button type="button" aria-pressed={tableOpen} onClick={() => {
+            setChatOpen(false);
+            setOrderOpen(false);
+            setMode("text");
+            void stopVoice();
+            setTableOpen((open) => !open);
+          }}
+          >
+            {t.guest.navTable}
+          </button>
+          <button type="button" className="guest-order-toggle" aria-pressed={orderOpen} onClick={() => {
+            setChatOpen(false);
+            setTableOpen(false);
+            setMode("text");
+            void stopVoice();
+            if (!orderOpen) void refreshVisit(visit.session.id);
+            setOrderOpen((open) => !open);
+          }}
+          >
+            {t.guest.navBill}
+            {itemCount > 0 ? <span className="guest-tab-count">{itemCount}</span> : null}
+          </button>
+        </nav>
       ) : null}
       {orderError && !orderOpen ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
-      {menu && spotlight.length > 0 ? (
-        <section className="guest-featured" aria-label={t.guest.spotlightTitle}>
-          <h2>{t.guest.spotlightTitle}</h2>
-          <div className="guest-carousel">
-            {spotlight.map((item) => {
-              const price = formatMenuPrice(item.price, item.currency || menu.currency, locale);
-              return (
-                <article key={item.id} className={item.available ? "guest-feature-card" : "guest-feature-card is-unavailable"}>
-                  <FoodImage src={item.imageUrl} alt={item.name} />
-                  <div className="guest-feature-body">
-                    <h3>{item.name}</h3>
-                    {price ? <p className="guest-price">{price}</p> : null}
-                    {item.available && canOrder && visit ? (
-                      <button type="button" disabled={addingId === item.id} onClick={() => {
-                        const choice = choices[item.id] ?? { quantity: 1, options: {} };
-                        const missing = (item.modifierGroups ?? []).some((group) => (
-                          (group.required || group.minSelections > 0) && !choice.options[group.id]
-                        ));
-                        if (missing && menu) setCategoryStack(categoryPath(menu.categories, item.categoryId));
-                        void addItem(visit, item);
-                      }}
-                      >
-                        {addingId === item.id ? t.guest.adding : t.guest.addToOrder}
-                      </button>
-                    ) : null}
-                    {!item.available ? <span className="guest-badge">{t.guest.unavailableItem}</span> : null}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+      {menu && visit && tableOpen ? (
+        <section className="guest-table-panel" aria-label={t.guest.navTable}>
+          <h2>{menu.tableLabel ? t.common.tableWithLabel(menu.tableLabel) : t.common.table}</h2>
+          {menu.branchName ? <p>{menu.branchName}</p> : null}
+          <p className="guest-connected" role="status">{t.guest.connected}</p>
         </section>
       ) : null}
 
-      {menu ? (
-        <section className="guest-menu" aria-label={t.guest.menuTitle}>
-          {menu.empty ? <p className="guest-empty">{t.guest.emptyMenu}</p> : null}
-          {browsing ? (
-            <button type="button" className="guest-back" onClick={() => setCategoryStack((current) => current.slice(0, -1))}>
-              {categoryStack.length > 1
-                ? (menu.categories.find((category) => category.id === categoryStack[categoryStack.length - 2])?.name ?? t.guest.backToMenu)
-                : t.guest.backToMenu}
-            </button>
-          ) : null}
-          <div id="guest-categories" className={browsing ? "guest-category-grid is-browsing" : "guest-category-grid"}>
-          {[...menu.categories]
-            .filter((category) => {
-              const parentId = category.parentCategoryId?.trim() ?? "";
-              return !parentId || !menu.categories.some((row) => row.id === parentId);
-            })
-            .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name))
-            .map((category) => renderGuestCategory(category))}
+      {menu && visit && !tableOpen ? (
+        <section className="guest-menu" id="guest-menu" aria-label={t.guest.menuTitle}>
+          <div className="guest-menu-tools">
+            <div className="guest-search" role="search">
+              <span className="guest-search-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M16 16.5 20 20.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+              </span>
+              <label className="guest-sr" htmlFor="guest-menu-search">{t.guest.searchDishes}</label>
+              <input
+                id="guest-menu-search"
+                type="search"
+                enterKeyHint="search"
+                value={menuQuery}
+                placeholder={t.guest.searchDishes}
+                onChange={(event) => setMenuQuery(event.target.value)}
+              />
+              {menuQuery ? (
+                <button type="button" onClick={() => setMenuQuery("")}>{t.guest.clearSearch}</button>
+              ) : null}
+            </div>
+            <div className="guest-chip-row" role="group" aria-label={t.guest.menuTitle}>
+              {foodChoices.map((category) => (
+                <button
+                  key={category.id}
+                  type="button"
+                  className="guest-chip"
+                  aria-pressed={activeTopId === category.id}
+                  onClick={() => setSelectedCategoryId(category.id)}
+                >
+                  {category.name}
+                </button>
+              ))}
+            </div>
+            {serviceChoices.length > 0 ? (
+              <div className="guest-chip-row is-service-row" role="group" aria-label={t.guest.serviceRequests}>
+                {serviceChoices.map((category) => (
+                  <button
+                    key={category.id}
+                    type="button"
+                    className="guest-chip is-service"
+                    aria-pressed={activeTopId === category.id}
+                    onClick={() => setSelectedCategoryId(category.id)}
+                  >
+                    {serviceChoices.length === 1 ? t.guest.serviceRequests : category.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {childChoices.length > 0 ? (
+              <div className="guest-chip-row is-child" role="group" aria-label={menu.categories.find((category) => category.id === activeTopId)?.name ?? t.guest.menuTitle}>
+                {childChoices.map((category) => (
+                  <button
+                    key={category.id}
+                    type="button"
+                    className="guest-chip"
+                    aria-pressed={selectedCategoryId === category.id}
+                    onClick={() => setSelectedCategoryId(category.id)}
+                  >
+                    {category.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="guest-chip-row guest-filter-row" role="group" aria-label={t.guest.filters}>
+              <button type="button" className="guest-chip is-veg" aria-pressed={vegOnly} onClick={() => setVegOnly((current) => !current)}>
+                <LeafMark className="is-inline" />
+                {t.guest.vegVegan}
+              </button>
+              <button type="button" className="guest-chip is-alert" aria-pressed={hiddenAllergens.length > 0} onClick={() => setAllergenPickerOpen((open) => !open)}>
+                {t.guest.hideAllergens}
+              </button>
+            </div>
+            {allergenPickerOpen ? (
+              <div className="guest-allergen-picker" role="dialog" aria-label={t.guest.allergenPickerTitle}>
+                <p>{t.guest.allergenPickerTitle}</p>
+                <p className="guest-note">{t.guest.allergenPickerNote}</p>
+                {allergenOptions.length === 0 ? <p>{t.guest.allergenPickerEmpty}</p> : (
+                  <ul>
+                    {allergenOptions.map((allergen) => (
+                      <li key={allergen}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={hiddenAllergens.includes(allergen)}
+                            onChange={(event) => {
+                              setHiddenAllergens((current) => (
+                                event.target.checked
+                                  ? [...current, allergen]
+                                  : current.filter((value) => value !== allergen)
+                              ));
+                            }}
+                          />
+                          <span>{t.guest.allergenLabels[allergen as keyof typeof t.guest.allergenLabels] ?? allergen}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <button type="button" onClick={() => setAllergenPickerOpen(false)}>{t.guest.closeChat}</button>
+              </div>
+            ) : null}
           </div>
+          {menu.empty ? <p className="guest-empty">{t.guest.emptyMenu}</p> : null}
+          {!menu.empty && listedDishes.length === 0 ? <p className="guest-empty">{t.guest.noDishesMatch}</p> : null}
+          <ul className="guest-dish-list">
+            {listedDishes.map((item) => (
+              <GuestDishCard
+                key={item.id}
+                item={item}
+                visit={visit}
+                currency={menu.currency}
+                locale={locale}
+                cart={cart}
+                choices={choices}
+                addingId={addingId}
+                optionPromptId={optionPromptId}
+                canOrder={canOrder}
+                usingDraftCart={Boolean(services.saveDraftCart)}
+                t={t}
+                formatPrice={formatMenuPrice}
+                onAdd={(nextVisit, nextItem) => { void addItem(nextVisit, nextItem); }}
+                onAdjust={(nextVisit, nextItem, delta) => { void adjustQuantity(nextVisit, nextItem, delta); }}
+                onOption={(itemId, groupId, optionId) => {
+                  setChoices((current) => ({
+                    ...current,
+                    [itemId]: {
+                      quantity: current[itemId]?.quantity ?? 1,
+                      options: { ...current[itemId]?.options, [groupId]: optionId },
+                    },
+                  }));
+                }}
+              />
+            ))}
+          </ul>
         </section>
       ) : null}
 
@@ -1023,19 +1075,30 @@ export function GuestExperience({
       ) : null}
 
       {menu && visit ? (
-        <nav className="guest-tabbar">
-          <button type="button" className="guest-tab guest-assistant-toggle" aria-expanded={chatOpen} onClick={() => { setOrderOpen(false); setChatOpen((open) => !open); }}>
-            {chatOpen ? t.guest.closeChat : t.guest.waiter}
+        <aside className={barCount > 0 ? "guest-cartbar" : "guest-cartbar is-empty"} aria-live="polite">
+          <p className="guest-cartbar-summary">
+            <span className="guest-cartbar-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18">
+                <path fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" d="M6 7h12l-1 12H7L6 7Z" />
+                <path fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" d="M9 7V5.5A3 3 0 0 1 12 2.5 3 3 0 0 1 15 5.5V7" />
+              </svg>
+            </span>
+            {barCount > 0
+              ? t.guest.cartSummary(barCount, barTotalLabel ?? "–")
+              : t.guest.cartEmptyBar}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setChatOpen(false);
+              setTableOpen(false);
+              if (!orderOpen) void refreshVisit(visit.session.id);
+              setOrderOpen(true);
+            }}
+          >
+            {t.guest.reviewOrder}
           </button>
-          <button type="button" className="guest-tab guest-order-toggle" aria-expanded={orderOpen} onClick={() => {
-            setChatOpen(false);
-            if (!orderOpen) void refreshVisit(visit.session.id);
-            setOrderOpen((open) => !open);
-          }}>
-            {t.guest.yourOrder}
-            {itemCount > 0 ? <span className="guest-tab-count">{itemCount}</span> : null}
-          </button>
-        </nav>
+        </aside>
       ) : null}
     </main>
   );

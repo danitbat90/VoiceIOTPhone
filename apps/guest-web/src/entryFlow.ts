@@ -51,6 +51,13 @@ export interface GuestMenuItem {
   imageUrl: string;
   available: boolean;
   modifierGroups?: GuestMenuModifierGroup[];
+  dietaryTags?: string[];
+  allergens?: string[];
+  mayContain?: string[];
+  allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
+  /** Set only when a payload includes a real remaining count. Absent means no limited-stock figure. */
+  remainingQuantity?: number | null;
+  hidden?: boolean;
 }
 
 export interface GuestOrderLine {

@@ -1,0 +1,218 @@
+import type { GuestCartLine, GuestMenuCategory, GuestMenuItem } from "./entryFlow";
+
+export type DishStockState = "hidden" | "out" | "limited" | "available";
+
+export interface MenuBrowseFilters {
+  query: string;
+  categoryId: string | null;
+  vegOnly: boolean;
+  hiddenAllergens: string[];
+}
+
+const DIETARY_TAGS = ["vegan", "vegetarian", "gluten-free", "dairy", "fish", "pescatarian"] as const;
+
+function normalizeTag(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function allergenOverlaps(candidate: string, allergen: string): boolean {
+  return candidate === allergen || candidate.includes(allergen) || allergen.includes(candidate);
+}
+
+export function quantityCap(item: GuestMenuItem): number {
+  const remaining = item.remainingQuantity;
+  if (typeof remaining === "number" && Number.isFinite(remaining)) {
+    return Math.max(0, Math.min(20, Math.floor(remaining)));
+  }
+  return 20;
+}
+
+/** Limited stock is shown only when the payload includes a real remaining count. */
+export function dishStockState(item: GuestMenuItem): DishStockState {
+  if (item.hidden) return "hidden";
+  const remaining = item.remainingQuantity;
+  const hasRemaining = typeof remaining === "number" && Number.isFinite(remaining);
+  if (hasRemaining && (remaining ?? 0) <= 0) return "out";
+  if (!item.available) return "out";
+  if (hasRemaining && (remaining ?? 0) > 0) return "limited";
+  return "available";
+}
+
+export function categoryScopeIds(categories: GuestMenuCategory[], categoryId: string | null): Set<string> | null {
+  if (!categoryId) return null;
+  const ids = new Set<string>();
+  const walk = (id: string) => {
+    if (ids.has(id)) return;
+    ids.add(id);
+    for (const category of categories) {
+      if ((category.parentCategoryId ?? "").trim() === id) walk(category.id);
+    }
+  };
+  walk(categoryId);
+  return ids;
+}
+
+const SERVICE_CATEGORY_NAME = /בקשות?\s*שירות|service\s*requests?/i;
+
+export function isServiceRequestItem(item: GuestMenuItem): boolean {
+  return (item.dietaryTags ?? []).some((tag) => normalizeTag(tag) === "service-request");
+}
+
+/** A service category is named as one, or holds items tagged service-request. */
+export function isServiceCategory(
+  category: GuestMenuCategory,
+  categories: GuestMenuCategory[],
+  items: GuestMenuItem[],
+): boolean {
+  if (SERVICE_CATEGORY_NAME.test(category.name)) return true;
+  const scope = categoryScopeIds(categories, category.id);
+  if (!scope) return false;
+  return items.some((item) => !item.hidden && scope.has(item.categoryId) && isServiceRequestItem(item));
+}
+
+export function topLevelCategories(categories: GuestMenuCategory[]): GuestMenuCategory[] {
+  const ids = new Set(categories.map((category) => category.id));
+  return [...categories]
+    .filter((category) => {
+      const parentId = (category.parentCategoryId ?? "").trim();
+      return !parentId || !ids.has(parentId);
+    })
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name));
+}
+
+export function childCategories(categories: GuestMenuCategory[], parentId: string): GuestMenuCategory[] {
+  return categories
+    .filter((category) => (category.parentCategoryId ?? "").trim() === parentId)
+    .sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name));
+}
+
+export function topLevelIdFor(categories: GuestMenuCategory[], categoryId: string | null): string | null {
+  if (!categoryId) return null;
+  return topLevelCategories(categories).find((category) => categoryScopeIds(categories, category.id)?.has(categoryId))?.id ?? null;
+}
+
+export function dishMatchesQuery(item: GuestMenuItem, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return item.name.toLowerCase().includes(needle) || item.description.toLowerCase().includes(needle);
+}
+
+/** Vegetarian / vegan comes only from dietaryTags, never from the dish name. */
+export function isVegOrVegan(item: GuestMenuItem): boolean {
+  const tags = new Set((item.dietaryTags ?? []).map(normalizeTag));
+  return tags.has("vegetarian") || tags.has("vegan");
+}
+
+/**
+ * Hide a dish when listed allergens overlap the guest's session selection.
+ * Dishes with no listed allergens stay visible. A missing or unverified status
+ * is never treated as proof that the dish is safe.
+ */
+export function matchesAllergenFilter(item: GuestMenuItem, hiddenAllergens: string[]): boolean {
+  const selected = hiddenAllergens.map(normalizeTag).filter(Boolean);
+  if (selected.length === 0) return true;
+  const known = [...(item.allergens ?? []), ...(item.mayContain ?? [])].map(normalizeTag).filter(Boolean);
+  const listed = selected.some((allergen) => known.some((candidate) => allergenOverlaps(candidate, allergen)));
+  return !listed;
+}
+
+export function allergenNotice(item: GuestMenuItem): "partial" | "unverified" | null {
+  const status = item.allergenDataStatus ?? "UNKNOWN";
+  if (status === "VERIFIED") return null;
+  if (status === "PARTIAL") return "partial";
+  return "unverified";
+}
+
+export function dietaryTagIds(item: GuestMenuItem): string[] {
+  const tags = new Set((item.dietaryTags ?? []).map(normalizeTag));
+  return DIETARY_TAGS.filter((tag) => tags.has(tag));
+}
+
+/** Allergen pills are shown only for partial or verified lists. */
+export function displayedAllergenTags(item: GuestMenuItem): string[] {
+  const status = item.allergenDataStatus ?? "UNKNOWN";
+  if (status !== "VERIFIED" && status !== "PARTIAL") return [];
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const value of [...(item.allergens ?? []), ...(item.mayContain ?? [])]) {
+    const tag = normalizeTag(value);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+export function allergenPickerOptions(items: GuestMenuItem[]): string[] {
+  const values = new Set<string>();
+  for (const item of items) {
+    if (item.hidden || dishStockState(item) === "hidden") continue;
+    const status = item.allergenDataStatus ?? "UNKNOWN";
+    if (status !== "VERIFIED" && status !== "PARTIAL") continue;
+    for (const value of [...(item.allergens ?? []), ...(item.mayContain ?? [])]) {
+      const tag = normalizeTag(value);
+      if (tag) values.add(tag);
+    }
+  }
+  return [...values].sort((left, right) => left.localeCompare(right));
+}
+
+export function categoryDishCount(items: GuestMenuItem[], categories: GuestMenuCategory[], categoryId: string): number {
+  const scope = categoryScopeIds(categories, categoryId);
+  if (!scope) return 0;
+  return items.filter((item) => !item.hidden && scope.has(item.categoryId)).length;
+}
+
+export function visibleMenuItems(
+  menu: { categories: GuestMenuCategory[]; items: GuestMenuItem[] },
+  filters: MenuBrowseFilters,
+): GuestMenuItem[] {
+  const scope = categoryScopeIds(menu.categories, filters.categoryId);
+  const categoryOrder = new Map(menu.categories.map((category) => [category.id, category.sortOrder]));
+  return menu.items
+    .filter((item) => dishStockState(item) !== "hidden")
+    .filter((item) => !scope || scope.has(item.categoryId))
+    .filter((item) => dishMatchesQuery(item, filters.query))
+    .filter((item) => !filters.vegOnly || isVegOrVegan(item))
+    .filter((item) => matchesAllergenFilter(item, filters.hiddenAllergens))
+    .sort((left, right) => {
+      const order = (categoryOrder.get(left.categoryId) ?? 0) - (categoryOrder.get(right.categoryId) ?? 0);
+      if (order) return order;
+      return left.name.localeCompare(right.name);
+    });
+}
+
+export function itemCartQuantity(cart: GuestCartLine[], itemId: string): number {
+  return cart
+    .filter((line) => line.menuItemId === itemId)
+    .reduce((sum, line) => sum + Math.max(0, line.quantity || 0), 0);
+}
+
+export function cartItemCount(cart: GuestCartLine[]): number {
+  return cart.reduce((sum, line) => sum + Math.max(0, line.quantity || 0), 0);
+}
+
+export function lineUnitPrice(item: GuestMenuItem | undefined, line: GuestCartLine): number | null {
+  if (!item || item.price === null || !Number.isFinite(item.price)) return null;
+  const selected = new Set(line.modifierOptionIds);
+  let extras = 0;
+  for (const group of item.modifierGroups ?? []) {
+    for (const option of group.options) {
+      if (selected.has(option.id) && Number.isFinite(option.priceDelta)) extras += option.priceDelta;
+    }
+  }
+  return item.price + extras;
+}
+
+export function cartTotalAmount(cart: GuestCartLine[], items: GuestMenuItem[]): number | null {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  let total = 0;
+  let priced = false;
+  for (const line of cart) {
+    const unit = lineUnitPrice(byId.get(line.menuItemId), line);
+    if (unit === null) continue;
+    priced = true;
+    total += unit * Math.max(0, line.quantity || 0);
+  }
+  return priced ? total : null;
+}

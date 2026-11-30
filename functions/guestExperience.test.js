@@ -206,6 +206,58 @@ test("guest menu projection keeps canonical prices and required options", () => 
   assert.equal(JSON.stringify(menu).includes("Secret"), false);
 });
 
+test("guest menu projection sends dietary and allergen facts without inventing stock", () => {
+  const scope = {
+    restaurant: { id: "r1", name: "Harbor House", currency: "ILS" },
+    branch: { id: "b1", name: "Port" },
+    table: { id: "t1", label: "12" },
+    session: { tableLabel: "12" },
+  };
+  const menu = projectGuestBranchMenu(
+    scope,
+    [{ id: "menu", restaurantId: "r1", active: true, branchIds: ["b1"] }],
+    [{ id: "starters", restaurantId: "r1", menuId: "menu", name: "Starters", active: true, sortOrder: 1 }],
+    [
+      {
+        id: "hummus",
+        restaurantId: "r1",
+        menuId: "menu",
+        categoryId: "starters",
+        name: "Hummus",
+        description: "Chickpeas",
+        price: 32,
+        currency: "ILS",
+        available: true,
+        dietaryTags: ["Vegan", "vegetarian"],
+        allergens: ["Sesame"],
+        mayContain: ["nuts"],
+        allergenDataStatus: "VERIFIED",
+      },
+      {
+        id: "soup",
+        restaurantId: "r1",
+        menuId: "menu",
+        categoryId: "starters",
+        name: "Soup",
+        price: 20,
+        available: true,
+        allergenDataStatus: "TRUST_ME",
+        allergens: ["milk"],
+      },
+    ],
+    [],
+  );
+  const hummus = menu.items.find((item) => item.id === "hummus");
+  const soup = menu.items.find((item) => item.id === "soup");
+  assert.deepEqual(hummus.dietaryTags, ["vegan", "vegetarian"]);
+  assert.deepEqual(hummus.allergens, ["sesame"]);
+  assert.deepEqual(hummus.mayContain, ["nuts"]);
+  assert.equal(hummus.allergenDataStatus, "VERIFIED");
+  assert.equal(soup.allergenDataStatus, "UNKNOWN");
+  assert.equal(Object.hasOwn(hummus, "remainingQuantity"), false);
+  assert.equal(JSON.stringify(menu).includes("TRUST_ME"), false);
+});
+
 test("guest menu projection keeps each restaurant theme and drops an unknown one", () => {
   const base = {
     branch: { id: "b1", name: "Port" },

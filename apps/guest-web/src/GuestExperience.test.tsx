@@ -2,7 +2,7 @@ import { I18nProvider, ThemeProvider } from "@voice-iot-waiter/i18n";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { GuestJoinResult, GuestMenuResult, GuestServices } from "./entryFlow";
+import { formatMenuPrice, type GuestJoinResult, type GuestMenuResult, type GuestServices } from "./entryFlow";
 import { GuestExperience } from "./GuestExperience";
 
 const token = "b".repeat(48);
@@ -265,7 +265,7 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const open = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Talk to the digital waiter");
+    const open = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
     await act(async () => { open?.click(); });
     const input = host?.querySelector("textarea");
     await act(async () => {
@@ -322,20 +322,20 @@ describe("guest experience", () => {
       addOrderLine: async (id: string, input: { menuItemId: string; quantity: number; modifierOptionIds: string[] }) => {
         expect(id).toBe(sessionId);
         expect(input.menuItemId).toBe("item-hidden");
-        expect(input.quantity).toBe(2);
+        expect(input.quantity).toBe(1);
         expect(input.modifierOptionIds).toEqual(["medium"]);
         return {
           orderId: "order-1",
           status: "DRAFT",
           currency: "ILS",
-          subtotal: 64,
+          subtotal: 32,
           items: [{
             lineId: "line-1",
             menuItemId: "item-hidden",
             name: "Hummus",
             quantity: input.quantity,
             unitPrice: 32,
-            lineTotal: 64,
+            lineTotal: 32,
             modifiers: [],
             participantAuthUid: "guest",
           }],
@@ -343,19 +343,17 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const quantity = host?.querySelector<HTMLInputElement>('input[type="number"]');
+    const addButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
+    await act(async () => { addButton()?.click(); });
     const select = host?.querySelector("select");
     await act(async () => {
-      const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-      setValue?.call(quantity, "2");
-      quantity?.dispatchEvent(new Event("input", { bubbles: true }));
       const setSelect = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
       setSelect?.call(select, "medium");
       select?.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Add to order");
+    const add = addButton();
     await act(async () => { add?.click(); });
-    expect(host?.textContent).toContain("2 × Hummus");
+    expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.textContent).not.toContain("item-hidden");
     expect(shell().getAttribute("data-mode")).toBe("text");
   });
@@ -428,16 +426,21 @@ describe("guest experience", () => {
     expect(host?.textContent).not.toContain("1 × Hummus");
   });
 
-  it("keeps each menu category collapsed until the guest opens it", async () => {
+  it("filters the menu with category chips and keeps child categories", async () => {
     const grouped: GuestMenuResult = {
       ...menu,
       categories: [
         { id: "starters", name: "Starters", sortOrder: 1 },
         { id: "mains", name: "Mains", sortOrder: 2 },
+        { id: "alcohol", name: "Alcohol", sortOrder: 3 },
+        { id: "wine", name: "Wine", sortOrder: 1, parentCategoryId: "alcohol" },
+        { id: "service", name: "בקשת שירות", sortOrder: 9 },
       ],
       items: [
         { ...menu.items[0], id: "item-hummus", categoryId: "starters", name: "Hummus", available: true },
         { ...menu.items[0], id: "item-salmon", categoryId: "mains", name: "Salmon", description: "Herb salmon", available: true },
+        { ...menu.items[0], id: "item-wine", categoryId: "wine", name: "Red wine", description: "Cabernet", available: true },
+        { ...menu.items[0], id: "item-water", categoryId: "service", name: "Glass of water", price: 0, available: true, dietaryTags: ["service-request"] },
       ],
     };
     const services = {
@@ -447,19 +450,35 @@ describe("guest experience", () => {
       ask: async () => { throw new Error("no"); },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const toggles = [...(host?.querySelectorAll<HTMLButtonElement>(".guest-category-toggle") ?? [])];
-    expect(toggles.map((button) => button.querySelector("span")?.textContent)).toEqual(["Starters", "Mains"]);
-    const panels = [...(host?.querySelectorAll(".guest-category ul") ?? [])];
-    expect(panels[0]?.hasAttribute("hidden")).toBe(true);
-    expect(panels[1]?.hasAttribute("hidden")).toBe(true);
-    await act(async () => { toggles[0]?.click(); });
-    expect(toggles[0]?.getAttribute("aria-expanded")).toBe("true");
-    expect(panels[0]?.hasAttribute("hidden")).toBe(false);
-    expect(panels[1]?.hasAttribute("hidden")).toBe(true);
-    expect(panels[0]?.textContent).toContain("Hummus");
-    await act(async () => { toggles[0]?.click(); });
-    expect(toggles[0]?.getAttribute("aria-expanded")).toBe("false");
-    expect(panels[0]?.hasAttribute("hidden")).toBe(true);
+    const chips = () => [...(host?.querySelectorAll<HTMLButtonElement>(".guest-chip") ?? [])];
+    expect(chips().map((button) => button.textContent)).toEqual(expect.arrayContaining(["Starters", "Mains", "Service requests"]));
+    expect(chips().some((button) => button.textContent === "All")).toBe(false);
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Salmon");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Glass of water");
+    const starters = chips().find((button) => button.textContent === "Starters");
+    await act(async () => { starters?.click(); });
+    expect(starters?.getAttribute("aria-pressed")).toBe("true");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Salmon");
+    const mains = chips().find((button) => button.textContent === "Mains");
+    await act(async () => { mains?.click(); });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Salmon");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Hummus");
+    const alcohol = chips().find((button) => button.textContent === "Alcohol");
+    await act(async () => { alcohol?.click(); });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Red wine");
+    expect(chips().some((button) => button.textContent === "Wine")).toBe(true);
+    const wine = chips().find((button) => button.textContent === "Wine");
+    await act(async () => { wine?.click(); });
+    expect(wine?.getAttribute("aria-pressed")).toBe("true");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Red wine");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Salmon");
+    const service = chips().find((button) => button.textContent === "Service requests");
+    await act(async () => { service?.click(); });
+    expect(service?.getAttribute("aria-pressed")).toBe("true");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Glass of water");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Hummus");
   });
 
   it("keeps a dish unsent until confirm, then shows every ticket on the table bill", async () => {
@@ -507,8 +526,11 @@ describe("guest experience", () => {
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Add to order");
+    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
     await act(async () => { add?.click(); });
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
     expect(host?.textContent).toContain("Not sent yet");
     expect(host?.textContent).toContain("1 × Hummus");
     const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
@@ -555,10 +577,12 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
     const voice = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Voice mode live");
     await act(async () => { voice?.click(); });
     expect(voiceHandlers).toBeTruthy();
-    const orderButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    const orderButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton()?.click(); });
     expect(host?.textContent).toContain("No items yet");
     sent = true;
@@ -598,7 +622,7 @@ describe("guest experience", () => {
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     expect(host?.textContent).toContain("Not sent yet");
     expect(host?.textContent).toContain("1 × Hummus");
@@ -635,7 +659,10 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("3 items");
+    expect(host?.querySelector(".guest-cartbar")?.textContent).not.toContain("Your order is empty");
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     const boxes = [...(host?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
     expect(boxes).toHaveLength(2);
@@ -689,7 +716,7 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     await act(async () => { box?.click(); });
@@ -746,7 +773,7 @@ describe("guest experience", () => {
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
-    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Your order"));
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     await act(async () => { box?.click(); });
@@ -783,5 +810,134 @@ describe("guest experience", () => {
     }
     expect(document.documentElement.dataset.palette).toBe("sage-sand");
     expect(document.documentElement.dataset.palette).not.toBe("navy-champagne");
+  });
+
+  it("searches dishes and applies dietary and session-only allergen filters", async () => {
+    const filtered: GuestMenuResult = {
+      ...menu,
+      categories: [{ id: "starters", name: "Starters", sortOrder: 1 }],
+      items: [
+        {
+          ...menu.items[0],
+          id: "item-hummus",
+          name: "Hummus",
+          description: "Chickpeas and tahini",
+          available: true,
+          dietaryTags: ["vegan", "vegetarian"],
+          allergens: ["sesame"],
+          allergenDataStatus: "VERIFIED",
+        },
+        {
+          ...menu.items[0],
+          id: "item-salmon",
+          name: "Salmon",
+          description: "Herb fillet",
+          available: true,
+          dietaryTags: ["fish"],
+          allergenDataStatus: "UNKNOWN",
+        },
+        {
+          ...menu.items[0],
+          id: "item-soup",
+          name: "Tomato soup",
+          description: "Vegetarian soup",
+          available: true,
+          dietaryTags: [],
+          allergenDataStatus: "UNKNOWN",
+        },
+      ],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => filtered,
+      ask: async () => { throw new Error("no"); },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    const search = host?.querySelector<HTMLInputElement>("#guest-menu-search");
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setValue?.call(search, "tahini");
+      search?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Salmon");
+    const clear = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Clear");
+    await act(async () => { clear?.click(); });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Salmon");
+    const veg = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Veg / Vegan");
+    await act(async () => { veg?.click(); });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Tomato soup");
+    await act(async () => { veg?.click(); });
+    const stored = Object.keys(localStorage).sort();
+    const hide = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Hide my allergens");
+    await act(async () => { hide?.click(); });
+    const sesame = [...(host?.querySelectorAll("label") ?? [])].find((label) => label.textContent === "Sesame");
+    await act(async () => { sesame?.querySelector("input")?.click(); });
+    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Hummus");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Allergens not verified — check with staff");
+    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Salmon");
+    expect(Object.keys(localStorage).sort()).toEqual(stored);
+  });
+
+  it("shows availability, quantity changes, the cart total, and review", async () => {
+    const stocked: GuestMenuResult = {
+      ...menu,
+      items: [
+        { ...menu.items[0], id: "item-hummus", name: "Hummus", available: true, price: 32, modifierGroups: [] },
+        { ...menu.items[0], id: "item-out", name: "Shakshuka", available: false, description: "Eggs" },
+        { ...menu.items[0], id: "item-limited", name: "Bread", available: true, remainingQuantity: 2, description: "Warm" },
+        { ...menu.items[0], id: "item-secret", name: "Secret bite", hidden: true, available: true },
+      ],
+    };
+    const saved: Array<Array<{ quantity: number; menuItemId: string }>> = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => stocked,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async (_id: string, lines: Array<{ quantity: number; menuItemId: string }>) => {
+        saved.push(lines);
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    expect(host?.textContent).not.toContain("Secret bite");
+    const out = host?.querySelector('.guest-item[data-stock="out"]');
+    expect(out?.textContent).toContain("Shakshuka");
+    expect(out?.querySelector(".guest-add")).toBeNull();
+    expect(host?.querySelector('.guest-item[data-stock="limited"]')?.textContent).toContain("Only 2 left");
+    const hummusCard = () => [...(host?.querySelectorAll(".guest-item") ?? [])].find((card) => card.textContent?.includes("Hummus"));
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>(".guest-add")?.click(); });
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>('button[aria-label="Increase quantity"]')?.click(); });
+    expect(saved.at(-1)?.[0]).toEqual(expect.objectContaining({ menuItemId: "item-hummus", quantity: 2 }));
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("2 items");
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain(formatMenuPrice(64, "ILS", "en"));
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>('button[aria-label="Decrease quantity"]')?.click(); });
+    expect(saved.at(-1)?.[0]).toEqual(expect.objectContaining({ quantity: 1 }));
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.textContent).toContain("Not sent yet");
+    expect(host?.textContent).toContain("1 × Hummus");
+    expect(host?.querySelector("#guest-order")).toBeTruthy();
+  });
+
+  it("uses a right-to-left menu in Hebrew", async () => {
+    localStorage.setItem("voice-iot-locale", "he");
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience publicToken={token} services={services} viewportWidth={390} />);
+    expect(shell().getAttribute("dir")).toBe("rtl");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(host?.querySelector("#guest-menu-search")?.getAttribute("placeholder")).toBe("חיפוש מנות");
+    expect(host?.textContent).not.toContain("הכל");
+    expect(host?.textContent).toContain("לסיכום");
+    expect(host?.querySelector(".guest-chip-row")).toBeTruthy();
+    expect(host?.querySelector(".guest-dish-list")).toBeTruthy();
   });
 });

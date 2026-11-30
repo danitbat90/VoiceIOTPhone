@@ -123,6 +123,56 @@ export interface Messages {
     spotlightTitle: string;
     backToMenu: string;
     waiter: string;
+    navChat: string;
+    navMenu: string;
+    navTable: string;
+    navBill: string;
+    searchDishes: string;
+    clearSearch: string;
+    serviceRequests: string;
+    vegVegan: string;
+    hideAllergens: string;
+    allergenPickerTitle: string;
+    allergenPickerNote: string;
+    allergenPickerEmpty: string;
+    allergensUnverified: string;
+    allergensPartial: string;
+    add: string;
+    reviewOrder: string;
+    cartEmptyBar: string;
+    cartSummary: (count: number, total: string) => string;
+    onlyLeft: (count: number) => string;
+    noDishesMatch: string;
+    decreaseQuantity: string;
+    increaseQuantity: string;
+    filters: string;
+    allergenLabels: {
+      sesame: string;
+      gluten: string;
+      egg: string;
+      milk: string;
+      fish: string;
+      soy: string;
+      "tree-nuts": string;
+      nuts: string;
+      peanut: string;
+      peanuts: string;
+      shellfish: string;
+      celery: string;
+      mustard: string;
+      lupin: string;
+      molluscs: string;
+      sulphites: string;
+      wheat: string;
+    };
+    dietaryLabels: {
+      vegan: string;
+      vegetarian: string;
+      "gluten-free": string;
+      dairy: string;
+      fish: string;
+      pescatarian: string;
+    };
   };
 }
 
@@ -266,6 +316,56 @@ const en: Messages = {
     spotlightTitle: "On the menu",
     backToMenu: "All categories",
     waiter: "Digital waiter",
+    navChat: "Chat",
+    navMenu: "Menu",
+    navTable: "Table",
+    navBill: "Bill",
+    searchDishes: "Search dishes",
+    clearSearch: "Clear",
+    serviceRequests: "Service requests",
+    vegVegan: "Veg / Vegan",
+    hideAllergens: "Hide my allergens",
+    allergenPickerTitle: "Allergens to hide",
+    allergenPickerNote: "This choice stays on this screen only and is not saved.",
+    allergenPickerEmpty: "This menu has no verified allergen list yet. Dishes stay marked as not verified.",
+    allergensUnverified: "Allergens not verified — check with staff",
+    allergensPartial: "Allergen list may be incomplete — check with staff",
+    add: "Add",
+    reviewOrder: "Review",
+    cartEmptyBar: "Your order is empty",
+    cartSummary: (count, total) => (count === 1 ? `1 item · ${total}` : `${count} items · ${total}`),
+    onlyLeft: (count) => `Only ${count} left`,
+    noDishesMatch: "No dishes match.",
+    decreaseQuantity: "Decrease quantity",
+    increaseQuantity: "Increase quantity",
+    filters: "Filters",
+    allergenLabels: {
+      sesame: "Sesame",
+      gluten: "Gluten",
+      egg: "Egg",
+      milk: "Milk",
+      fish: "Fish",
+      soy: "Soy",
+      "tree-nuts": "Tree nuts",
+      nuts: "Nuts",
+      peanut: "Peanut",
+      peanuts: "Peanuts",
+      shellfish: "Shellfish",
+      celery: "Celery",
+      mustard: "Mustard",
+      lupin: "Lupin",
+      molluscs: "Molluscs",
+      sulphites: "Sulphites",
+      wheat: "Wheat",
+    },
+    dietaryLabels: {
+      vegan: "Vegan",
+      vegetarian: "Vegetarian",
+      "gluten-free": "Gluten-free",
+      dairy: "Dairy",
+      fish: "Fish",
+      pescatarian: "Pescatarian",
+    },
   },
 };
 
@@ -363,7 +463,7 @@ const he: Messages = {
     send: "שליחה",
     thinking: "בודקים בתפריט…",
     assistantError: "לא הצלחנו לקבל תשובה. נסו שוב.",
-    unavailableItem: "לא זמין",
+    unavailableItem: "אזל מהמלאי",
     menuUnknown: "המידע הזה לא נמצא בתפריט, אז אין תשובה משוערת.",
     orderingLater: "כדי להוסיף מנה, השתמשו בכפתור הוספה להזמנה. אפשר עדיין לשאול על המנות.",
     closeChat: "סגירה",
@@ -409,6 +509,56 @@ const he: Messages = {
     spotlightTitle: "מהתפריט",
     backToMenu: "כל הקטגוריות",
     waiter: "מלצר דיגיטלי",
+    navChat: "צ'אט",
+    navMenu: "תפריט",
+    navTable: "שולחן",
+    navBill: "חשבון",
+    searchDishes: "חיפוש מנות",
+    clearSearch: "ניקוי",
+    serviceRequests: "בקשות שירות",
+    vegVegan: "צמחוני / טבעוני",
+    hideAllergens: "הסתרת האלרגנים שלי",
+    allergenPickerTitle: "אלרגנים להסתרה",
+    allergenPickerNote: "הבחירה נשארת במסך הזה בלבד ולא נשמרת.",
+    allergenPickerEmpty: "בתפריט הזה אין עדיין רשימת אלרגנים מאומתת. המנות מסומנות כלא מאומתות.",
+    allergensUnverified: "נתוני אלרגנים לא אומתו — בדקו עם הצוות",
+    allergensPartial: "רשימת האלרגנים עשויה להיות חלקית — בדקו עם הצוות",
+    add: "הוספה",
+    reviewOrder: "לסיכום",
+    cartEmptyBar: "ההזמנה ריקה",
+    cartSummary: (count, total) => (count === 1 ? `פריט אחד · ${total}` : `${count} פריטים · ${total}`),
+    onlyLeft: (count) => `נותרו ${count}`,
+    noDishesMatch: "אין מנות תואמות.",
+    decreaseQuantity: "הפחתת כמות",
+    increaseQuantity: "הגדלת כמות",
+    filters: "סינון",
+    allergenLabels: {
+      sesame: "שומשום",
+      gluten: "גלוטן",
+      egg: "ביצה",
+      milk: "חלב",
+      fish: "דג",
+      soy: "סויה",
+      "tree-nuts": "אגוזי עץ",
+      nuts: "אגוזים",
+      peanut: "בוטן",
+      peanuts: "בוטנים",
+      shellfish: "פירות ים",
+      celery: "סלרי",
+      mustard: "חרדל",
+      lupin: "תורמוס",
+      molluscs: "רכיכות",
+      sulphites: "סולפיטים",
+      wheat: "חיטה",
+    },
+    dietaryLabels: {
+      vegan: "טבעוני",
+      vegetarian: "צמחוני",
+      "gluten-free": "ללא גלוטן",
+      dairy: "חלבי",
+      fish: "דג",
+      pescatarian: "פסקטריאני",
+    },
   },
 };
 
@@ -552,6 +702,65 @@ const ru: Messages = {
     spotlightTitle: "Из меню",
     backToMenu: "Все категории",
     waiter: "Цифровой официант",
+    navChat: "Чат",
+    navMenu: "Меню",
+    navTable: "Стол",
+    navBill: "Счёт",
+    searchDishes: "Поиск блюд",
+    clearSearch: "Очистить",
+    serviceRequests: "Запросы обслуживания",
+    vegVegan: "Вегетарианское / веган",
+    hideAllergens: "Скрыть мои аллергены",
+    allergenPickerTitle: "Аллергены, которые скрыть",
+    allergenPickerNote: "Выбор остаётся только на этом экране и не сохраняется.",
+    allergenPickerEmpty: "В этом меню пока нет проверенного списка аллергенов. Блюда отмечены как непроверенные.",
+    allergensUnverified: "Аллергены не проверены — уточните у персонала",
+    allergensPartial: "Список аллергенов может быть неполным — уточните у персонала",
+    add: "Добавить",
+    reviewOrder: "Просмотр",
+    cartEmptyBar: "Заказ пуст",
+    cartSummary: (count, total) => {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      const noun = mod10 === 1 && mod100 !== 11
+        ? "блюдо"
+        : mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)
+          ? "блюда"
+          : "блюд";
+      return `${count} ${noun} · ${total}`;
+    },
+    onlyLeft: (count) => `Осталось ${count}`,
+    noDishesMatch: "Нет подходящих блюд.",
+    decreaseQuantity: "Уменьшить количество",
+    increaseQuantity: "Увеличить количество",
+    filters: "Фильтры",
+    allergenLabels: {
+      sesame: "Кунжут",
+      gluten: "Глютен",
+      egg: "Яйцо",
+      milk: "Молоко",
+      fish: "Рыба",
+      soy: "Соя",
+      "tree-nuts": "Орехи",
+      nuts: "Орехи",
+      peanut: "Арахис",
+      peanuts: "Арахис",
+      shellfish: "Моллюски",
+      celery: "Сельдерей",
+      mustard: "Горчица",
+      lupin: "Люпин",
+      molluscs: "Моллюски",
+      sulphites: "Сульфиты",
+      wheat: "Пшеница",
+    },
+    dietaryLabels: {
+      vegan: "Веган",
+      vegetarian: "Вегетарианское",
+      "gluten-free": "Без глютена",
+      dairy: "Молочное",
+      fish: "Рыба",
+      pescatarian: "Пескатарианское",
+    },
   },
 };
 
