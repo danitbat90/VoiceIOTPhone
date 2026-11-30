@@ -43,3 +43,76 @@ export function guestMenuAssistantDownReply(language) {
   if (code.startsWith("ru")) return "Помощник по меню сейчас недоступен.";
   return "The menu assistant is unavailable right now.";
 }
+
+function cleanText(value) {
+  const text = String(value ?? "").trim();
+  return text || null;
+}
+
+function formatMenuPrice(price, currency, language) {
+  const amount = Number(price);
+  if (!Number.isFinite(amount)) return "";
+  const code = String(currency ?? "ILS").toUpperCase();
+  if (code === "ILS") return language.startsWith("he") ? `${amount} ₪` : `₪${amount}`;
+  return `${amount} ${code}`;
+}
+
+function namedOrderReply(language, heading, available) {
+  if (!available) {
+    if (language.startsWith("ru")) return `${heading}. Сейчас это блюдо недоступно в филиале.`;
+    if (language.startsWith("en")) return `${heading}. This dish is not available at the branch right now.`;
+    return `${heading}. המנה הזאת לא זמינה כרגע בסניף.`;
+  }
+  if (language.startsWith("ru")) return `${heading}. Чтобы добавить блюдо, используйте кнопку добавления в заказ.`;
+  if (language.startsWith("en")) return `${heading}. To add it, use Add to order on the menu.`;
+  return `${heading}. כדי להוסיף את המנה, השתמשו בכפתור הוספה להזמנה.`;
+}
+
+/**
+ * Guest menu turns cannot add a dish. A named order that already resolved to
+ * canonical menu evidence must say so and point at Add to order, instead of
+ * failing closed as if the dish were missing.
+ */
+export function buildGuestMenuNamedOrderResult(context, prefetch) {
+  const language = languageCode(context?.session?.currentGuestLanguage || context?.session?.language || "he");
+  if (prefetch?.kind === "CONVERSATION_REFERENCE_RESOLVED") {
+    const item = prefetch.menuDetail?.item;
+    const evidenceId = cleanText(prefetch.menuDetail?.evidenceId);
+    const name = cleanText(item?.name ?? prefetch.menuItemName);
+    if (!item || !evidenceId || !name) return null;
+    const priceText = formatMenuPrice(item.price, item.currency, language);
+    const heading = priceText ? `${name} — ${priceText}` : name;
+    return {
+      reply: namedOrderReply(language, heading, item.available !== false),
+      intent: "MENU_QUESTION",
+      requiresClarification: false,
+      requiresHumanReview: false,
+      groundingStatus: "GROUNDED",
+      evidenceIds: [evidenceId],
+      actions: [{ type: "NOOP" }],
+      summaryPatch: {},
+    };
+  }
+  if (prefetch?.kind === "CONVERSATION_REFERENCE_AMBIGUOUS") {
+    const candidates = (Array.isArray(prefetch.candidates) ? prefetch.candidates : [])
+      .filter((candidate) => cleanText(candidate?.name) && cleanText(candidate?.evidenceId));
+    if (candidates.length < 2) return null;
+    const lines = candidates.map((candidate) => `• ${candidate.name}`).join("\n");
+    const reply = language.startsWith("ru")
+      ? `Под это название подходит несколько блюд:\n${lines}\nО каком рассказать? Чтобы добавить блюдо, используйте кнопку добавления в заказ.`
+      : language.startsWith("en")
+        ? `A few dishes match that:\n${lines}\nWhich one do you mean? To add a dish, use Add to order on the menu.`
+        : `יש כמה מנות שמתאימות:\n${lines}\nעל איזו מהן תרצו פרטים? כדי להוסיף מנה, השתמשו בכפתור הוספה להזמנה.`;
+    return {
+      reply,
+      intent: "MENU_QUESTION",
+      requiresClarification: true,
+      requiresHumanReview: false,
+      groundingStatus: "GROUNDED",
+      evidenceIds: candidates.map((candidate) => candidate.evidenceId),
+      actions: [{ type: "NOOP" }],
+      summaryPatch: {},
+    };
+  }
+  return null;
+}

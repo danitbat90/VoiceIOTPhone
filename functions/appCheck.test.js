@@ -31,3 +31,17 @@ test("a hosted runtime keeps App Check even if FUNCTIONS_EMULATOR is also set", 
     ENFORCE_APP_CHECK: "false",
   }), true);
 });
+
+test("the Functions emulator skips App Check when firebase-tools also sets K_SERVICE", () => {
+  assert.equal(shouldEnforceAppCheck({
+    FUNCTIONS_EMULATOR: "true",
+    K_SERVICE: "getSeatingBoard",
+    FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099",
+  }), false);
+  assert.equal(shouldEnforceAppCheck({
+    FUNCTIONS_EMULATOR: "true",
+    K_SERVICE: "getSeatingBoard",
+    FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099",
+  }), false);
+});

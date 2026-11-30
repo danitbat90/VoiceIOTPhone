@@ -308,6 +308,46 @@ export function approvedSpeechMatches(approvedText: string, spokenTranscript: st
   return approved.length > 0 && approved === spoken;
 }
 
+/**
+ * Play server-approved audio when Gemini did not return an output transcript.
+ * A non-empty transcript that is not the approved reply stays blocked.
+ */
+export function shouldPlayApprovedAudio(approvedText: string, spokenTranscript: string): boolean {
+  if (!approvedText.trim()) return false;
+  if (!spokenTranscript.trim()) return true;
+  return approvedSpeechMatches(approvedText, spokenTranscript);
+}
+
+const playbackKeepAlive = new WeakMap<AudioContext, { oscillator: OscillatorNode; gain: GainNode }>();
+
+/**
+ * Start an inaudible tone during the user gesture. Mobile browsers suspend an
+ * idle playback AudioContext after the greeting, so later replies schedule
+ * into a context that no longer reaches the speaker.
+ */
+export function primeGeminiPlaybackContext(context: AudioContext): void {
+  void context.resume();
+  if (playbackKeepAlive.has(context)) return;
+  const gain = context.createGain();
+  gain.gain.value = 0.00001;
+  const oscillator = context.createOscillator();
+  oscillator.frequency.value = 20;
+  oscillator.connect(gain);
+  gain.connect(context.destination);
+  oscillator.start();
+  playbackKeepAlive.set(context, { oscillator, gain });
+}
+
+function releaseGeminiPlaybackContext(context: AudioContext | null): void {
+  if (!context) return;
+  const keepAlive = playbackKeepAlive.get(context);
+  if (!keepAlive) return;
+  try { keepAlive.oscillator.stop(); } catch { /* already stopped */ }
+  keepAlive.oscillator.disconnect();
+  keepAlive.gain.disconnect();
+  playbackKeepAlive.delete(context);
+}
+
 /** Gemini Live native audio conversation with server-executed, read-only grounding tools. */
 export class GeminiLiveVoiceProvider implements VoiceProvider {
   readonly id = "GEMINI" as const;
@@ -494,6 +534,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.micPromise = null;
     void pendingMic?.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => undefined);
     await this.inputContext?.close().catch(() => undefined);
+    releaseGeminiPlaybackContext(this.outputContext);
     await this.outputContext?.close().catch(() => undefined);
     this.inputContext = null;
     this.outputContext = null;
@@ -582,14 +623,12 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       try {
         if (typeof globalThis.AudioContext !== "undefined") {
           playback = new globalThis.AudioContext({ sampleRate: 24000 });
-          void playback.resume();
         }
       } catch {
         playback = null;
       }
-    } else {
-      void playback.resume();
     }
+    if (playback) primeGeminiPlaybackContext(playback);
     return { microphone, playback };
   }
 
@@ -856,13 +895,12 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
         const audio = [...this.approvedAudioChunks];
         this.approvedAudioChunks = [];
         this.outputTranscriptParts = [];
-        if (!approvedSpeechMatches(approved, spoken)) {
+        if (!shouldPlayApprovedAudio(approved, spoken)) {
           this.handlers?.onError?.(new Error("Gemini Live speech was blocked because its output transcript did not match the server-approved reply."));
           this.finishApprovedSpeech();
           return;
         }
-        for (const chunk of audio) this.queuePcmAudio(chunk);
-        this.finishApprovedSpeechAfterPlayback();
+        void this.playApprovedChunks(audio);
       }
     }
   }
@@ -987,13 +1025,24 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     }
   }
 
+  private async playApprovedChunks(chunks: string[]): Promise<void> {
+    const context = this.outputContext;
+    if (context) {
+      primeGeminiPlaybackContext(context);
+      try { await context.resume(); } catch { /* resume can fail once the gesture has ended */ }
+    }
+    if (!this.approvedSpeechActive) return;
+    for (const chunk of chunks) this.queuePcmAudio(chunk);
+    this.finishApprovedSpeechAfterPlayback();
+  }
+
   private queuePcmAudio(encoded: string): void {
     const bytes = base64ToBytes(encoded);
     const sampleCount = Math.floor(bytes.byteLength / 2);
     if (!sampleCount) return;
     const context = this.outputContext ?? new AudioContext({ sampleRate: 24000 });
     this.outputContext = context;
-    void context.resume();
+    primeGeminiPlaybackContext(context);
     const buffer = context.createBuffer(1, sampleCount, 24000);
     const channel = buffer.getChannelData(0);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

@@ -161,6 +161,17 @@ test("guest menu answers drop order mutations and flag unverified menu facts", (
     }, runtime([])),
     (error) => error instanceof AgentGroundingError && error.code === "CANONICAL_EVIDENCE_REQUIRED",
   );
+  const named = presentGuestMenuAnswer({
+    reply: "פולנטה — 62 ₪. כדי להוסיף את המנה, השתמשו בכפתור הוספה להזמנה.",
+    groundingStatus: "GROUNDED",
+    _safetyIntervention: "GUEST_MENU_ORDERING_DEFERRED",
+    actions: [{ type: "NOOP" }],
+  }, "he");
+  assert.equal(named.orderingUnavailable, true);
+  assert.equal(named.menuInformationUnavailable, false);
+  assert.match(named.reply, /פולנטה/);
+  assert.match(named.reply, /62/);
+
   const closed = presentGuestMenuAnswer(localizedFailClosedResult(context, { human: true, reason: "missing dish" }), "en");
   assert.equal(closed.menuInformationUnavailable, true);
   assert.equal(closed.reply.toLowerCase().includes("dragon"), false);

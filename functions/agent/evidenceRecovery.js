@@ -1,5 +1,6 @@
 import { isAdvisoryKnowledgeQuestion, isMenuDiscoveryQuestion, isUndirectedOrderStart, isUndirectedRecommendationRequest, recommendationSearchQuery } from "./menuSearch.js";
 import { buildAmbiguousDishDetailResult, buildResolvedDishDetailResult, buildSocialAcknowledgementResult, isBareGreeting, isSocialAcknowledgement, isSocialCheckIn } from "./conversationReference.js";
+import { buildGuestMenuNamedOrderResult, isGuestMenuAssistant } from "./guestMenuMode.js";
 import {
   buildResolvedOrderCorrectionResult,
   buildResolvedOrderReviewResult,
@@ -302,6 +303,12 @@ export function completePrefetchedCanonicalIfReady(context, prefetch, runtime) {
   }
   if (prefetch.kind === "CONVERSATION_REFERENCE_AMBIGUOUS" && prefetch.detail === true) {
     return wrapEnforced(context, buildAmbiguousDishDetailResult(context, prefetch), runtime, "SERVER_RESOLVED_DISH_DETAIL");
+  }
+  if (isGuestMenuAssistant(context) && (
+    prefetch.kind === "CONVERSATION_REFERENCE_RESOLVED"
+    || prefetch.kind === "CONVERSATION_REFERENCE_AMBIGUOUS"
+  )) {
+    return wrapEnforced(context, buildGuestMenuNamedOrderResult(context, prefetch), runtime, "GUEST_MENU_ORDERING_DEFERRED");
   }
   if (prefetch.kind === "ORDER_DRAFT_PREFETCHED") {
     const drafted = buildResolvedOrderCorrectionResult(context, prefetch)

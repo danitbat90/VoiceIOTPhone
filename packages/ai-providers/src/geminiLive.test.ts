@@ -6,12 +6,14 @@ import {
   geminiLiveAutomaticActivityDetection,
 } from "../../../functions/providers/realtime/geminiLiveVad.js";
 import {
+  approvedSpeechMatches,
   geminiLiveLockedClientSetup,
   geminiLiveOpeningClientContent,
   geminiLiveSetup,
   geminiVoiceTurnStorageKey,
   parseGeminiLiveServerMessage,
   resolveLiveLanguagePolicy,
+  shouldPlayApprovedAudio,
 } from "./geminiLive";
 
 describe("Gemini Live setup", () => {
@@ -138,5 +140,17 @@ describe("Gemini Live setup", () => {
 
   test("voice-turn replay storage is isolated by conversation session", () => {
     expect(geminiVoiceTurnStorageKey("session-a")).not.toBe(geminiVoiceTurnStorageKey("session-b"));
+  });
+
+  test("plays approved audio when Gemini omits the output transcript", () => {
+    expect(shouldPlayApprovedAudio("שלום, מה תרצו?", "")).toBe(true);
+    expect(shouldPlayApprovedAudio("שלום, מה תרצו?", "   ")).toBe(true);
+    expect(approvedSpeechMatches("שלום, מה תרצו?", "")).toBe(false);
+  });
+
+  test("blocks approved audio when the spoken transcript is different", () => {
+    expect(shouldPlayApprovedAudio("יש לנו סלמון", "יש לנו המבורגר")).toBe(false);
+    expect(shouldPlayApprovedAudio("יש לנו סלמון", "יש לנו סלמון")).toBe(true);
+    expect(shouldPlayApprovedAudio("", "יש לנו סלמון")).toBe(false);
   });
 });

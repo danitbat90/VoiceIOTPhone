@@ -351,6 +351,9 @@ export function scoreMenuItemMatch(query, item) {
     if (haystackHasToken(haystack, token)) score += token.length >= 5 ? 4 : 3;
     else if (token.length >= 4) {
       for (const part of haystack.split(/\s+/)) {
+        // A short name fragment must not steal a longer dish token
+        // ("פול" inside "פול מאס" is not "פולנטה").
+        if (part.length < 4) continue;
         if (part.startsWith(token) || token.startsWith(part)) score += 2;
       }
     }

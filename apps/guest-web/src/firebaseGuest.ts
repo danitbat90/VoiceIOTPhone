@@ -1,4 +1,4 @@
-import { GeminiLiveVoiceProvider, type RealtimeClientSecret, type VoiceProviderHandlers } from "@voice-iot-waiter/ai-providers";
+import { GeminiLiveVoiceProvider, primeGeminiPlaybackContext, type RealtimeClientSecret, type VoiceProviderHandlers } from "@voice-iot-waiter/ai-providers";
 import { normalizePaletteId } from "@voice-iot-waiter/i18n";
 import { signInAnonymously } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
@@ -187,7 +187,7 @@ export function createGuestServices(): GuestServices {
       let playback: AudioContext | null = null;
       try {
         playback = new AudioContext({ sampleRate: 24000 });
-        void playback.resume();
+        primeGeminiPlaybackContext(playback);
       } catch {
         playback = null;
       }

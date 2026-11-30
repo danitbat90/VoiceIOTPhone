@@ -8,6 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSocialAcknowledgementResult, isBareGreeting, isSocialCheckIn, prefetchConversationReference } from "./conversationReference.js";
+import { guestMenuUnverifiedReply } from "./guestMenuMode.js";
 import {
   completeOpenOrderPromptIfReady,
   completePrefetchedCanonicalIfReady,
@@ -87,6 +88,7 @@ const MATRIX = [
 
   // Named dish orders — not social / not undirected recommend.
   { text: "אני רוצה סלמון", route: "EXPLICIT_ORDER" },
+  { text: "אני רוצה פולנטה", route: "EXPLICIT_ORDER" },
   { text: "תוסיף את הסלמון", route: "EXPLICIT_ORDER" },
   { text: "I'll have the salmon", route: "EXPLICIT_ORDER" },
   { text: "add the burger", route: "EXPLICIT_ORDER" },
@@ -263,6 +265,107 @@ test("named dish detail follow-up answers from the stored description", async ()
     assert.match(completed.reply, /78/, text);
     assert.equal(completed.requiresHumanReview, false, text);
   }
+});
+
+test("guest menu named order answers from the verified dish instead of failing closed", async () => {
+  const polenta = {
+    id: "polenta",
+    name: "פולנטה",
+    aliases: [],
+    description: "",
+    price: 62,
+    currency: "ILS",
+    available: true,
+    categoryName: "Sides",
+    menuName: "Dinner",
+    ingredients: [],
+    dietaryTags: ["vegetarian"],
+    flavorTags: [],
+    recommendationTags: [],
+  };
+  const wine = {
+    id: "paul-mas",
+    name: "רוזה ז'רדאן דה רוז', פול מאס",
+    aliases: ["Paul Mas"],
+    description: "",
+    price: 198,
+    currency: "ILS",
+    available: true,
+    categoryName: "Wine",
+    menuName: "Drinks",
+    ingredients: [],
+    dietaryTags: [],
+    flavorTags: [],
+    recommendationTags: [],
+  };
+  const catalog = [polenta, wine];
+  const evidenceFor = (item) => ({
+    evidenceId: `menu-detail:${item.id}`,
+    trust: "CANONICAL",
+    source: "FIRESTORE",
+    sourceId: `menuItems/${item.id}`,
+    label: item.name,
+    fieldPaths: ["name", "price", "currency", "description", "modifierGroups"],
+    facts: {
+      name: item.name,
+      prices: [item.price],
+      currency: "ILS",
+      description: "",
+      menuItemId: item.id,
+    },
+  });
+  const runtime = {
+    getCatalog: async () => catalog,
+    execute: async (_name, args) => {
+      const item = catalog.find((row) => row.id === args.menuItemId);
+      if (!item) return { found: false };
+      return {
+        found: true,
+        trust: "CANONICAL",
+        evidenceId: `menu-detail:${item.id}`,
+        item: {
+          menuItemId: item.id,
+          name: item.name,
+          description: item.description,
+          price: item.price,
+          currency: item.currency,
+          available: true,
+          modifierGroups: [],
+        },
+      };
+    },
+    internalEvidence(ids) {
+      return ids.map((id) => catalog.map(evidenceFor).find((entry) => entry.evidenceId === id)).filter(Boolean);
+    },
+    publicEvidence(ids) {
+      return this.internalEvidence(ids);
+    },
+  };
+  const context = {
+    ...guestContext("אני רוצה פולנטה"),
+    guestMenuAssistant: true,
+    recentMessages: [
+      { id: "g0", role: "GUEST", content: "יש לכם פולנטה?" },
+      {
+        id: "a1",
+        role: "ASSISTANT",
+        content: "אלה המנות שמצאתי בתפריט המאומת:\n• רוזה ז'רדאן דה רוז', פול מאס — 198 ₪\n• פולנטה — 62 ₪\nרוצים פרטים על אחת מהן?",
+      },
+      { id: "g1", role: "GUEST", content: "אני רוצה פולנטה" },
+    ],
+  };
+  const prefetch = await prefetchConversationReference(context, runtime);
+  const completed = completePrefetchedCanonicalIfReady(context, prefetch, runtime);
+  assert.equal(completed?._safetyIntervention, "GUEST_MENU_ORDERING_DEFERRED");
+  assert.equal(completed.groundingStatus, "GROUNDED");
+  assert.match(completed.reply, /פולנטה/);
+  assert.match(completed.reply, /62/);
+  assert.equal(completed.reply.includes("פול מאס"), false);
+  assert.equal(completed.reply.includes(guestMenuUnverifiedReply("he")), false);
+  assert.deepEqual(completed.actions, [{ type: "NOOP" }]);
+
+  const staff = completePrefetchedCanonicalIfReady(guestContext("אני רוצה פולנטה"), prefetch, runtime);
+  assert.equal(staff, null);
 });
 
 test("provider-timeout conversational fallback stays local for known phrases", () => {

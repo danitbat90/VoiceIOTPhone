@@ -30,6 +30,14 @@ const salmon = {
   available: true,
 };
 
+test("scoreMenuItemMatch does not treat a short name fragment as the full dish", () => {
+  const polenta = { ...pastaRosa, id: "polenta", name: "פולנטה", description: "", ingredients: [] };
+  const paulMas = { ...pastaRosa, id: "paul-mas", name: "רוזה ז'רדאן דה רוז', פול מאס", description: "", ingredients: [] };
+  assert.ok(scoreMenuItemMatch("יש לכם פולנטה?", polenta) > 0);
+  assert.equal(scoreMenuItemMatch("יש לכם פולנטה?", paulMas), 0);
+  assert.deepEqual(rankMenuItems("יש לכם פולנטה?", [polenta, paulMas]).map((row) => row.item.id), ["polenta"]);
+});
+
 test("scoreMenuItemMatch links plural pasta questions to pasta rosa", () => {
   assert.ok(scoreMenuItemMatch("איזה פסטות יש לכם", pastaRosa) > 0);
   assert.ok(scoreMenuItemMatch("האם יש פסטה רוזה", pastaRosa) > 0);
