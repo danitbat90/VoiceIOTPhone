@@ -438,7 +438,7 @@ export async function submitGuestOrder(db, auth, data) {
       });
     }
     tx.set(sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(cartRef, { lines: [], updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(cartRef, { lines: [], pendingConfirmation: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     tx.set(idemRef, {
       authUid: auth.uid,
       orderId: orderRef.id,

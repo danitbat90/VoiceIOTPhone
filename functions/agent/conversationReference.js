@@ -61,8 +61,15 @@ const IDENTITY_STOP_WORDS = new Set([
 
 function normalizeIdentityToken(value) {
   let token = normalizeMenuText(value).replace(/[^\p{L}\p{N}'’-]+/gu, "");
-  if (token.startsWith("ה") && IDENTITY_EQUIVALENTS.has(token.slice(1))) token = token.slice(1);
-  return IDENTITY_EQUIVALENTS.get(token) ?? token;
+  if (!token) return token;
+  // Prefer the full token first so phrases like "המבורגר" stay intact.
+  if (IDENTITY_EQUIVALENTS.has(token)) return IDENTITY_EQUIVALENTS.get(token);
+  // Hebrew definite article: "הפילה" must match dish tokens like "פילה".
+  if (token.startsWith("ה") && token.length > 2) {
+    const bare = token.slice(1);
+    return IDENTITY_EQUIVALENTS.get(bare) ?? bare;
+  }
+  return token;
 }
 
 function identityTokens(value) {
@@ -226,7 +233,9 @@ function extractNamedDetailTarget(text) {
 
 function extractBareNamedDish(text) {
   const raw = String(text ?? "").trim();
-  const value = normalizeMenuText(raw);
+  let value = normalizeMenuText(raw);
+  // "כן פילה" after a menu listing is a short named follow-up, not a bare yes.
+  value = value.replace(/^(?:כן|yes|yep|sure|ok(?:ay)?)[,.!\s]+/u, "").trim();
   if (!value || value.length > 48 || looksLikeQuestionOrDiscovery(raw)) return null;
   const wordCount = value.split(/\s+/).filter(Boolean).length;
   if (wordCount < 1 || wordCount > 4) return null;
@@ -355,7 +364,11 @@ export function detectConversationReferenceIntent(text) {
   if (detailTarget) return { directAdd: false, namedTarget: detailTarget, detail: true };
 
   const bareTarget = extractBareNamedDish(value);
-  if (bareTarget) return { directAdd: false, namedTarget: bareTarget };
+  if (bareTarget) {
+    // "כן פילה" after a listing is an add confirmation, not a menu-detail ask.
+    const affirmed = /^(?:כן|yes|yep|sure|ok(?:ay)?)[,.!\s]+/u.test(value);
+    return { directAdd: affirmed, namedTarget: bareTarget };
+  }
   return null;
 }
 
@@ -491,6 +504,23 @@ export async function prefetchConversationReference(context, { execute, getCatal
       }
       if (focusMatches.length > 1) {
         return ambiguous(focusMatches);
+      }
+    }
+
+    // Guest menu threads do not persist conversationFocus. Prefer dishes the
+    // previous assistant turn literally listed before searching the whole catalog.
+    if (priorAssistant?.content) {
+      const mentioned = catalogItemsMentionedInText(priorAssistant.content, catalog);
+      if (mentioned.length) {
+        const mentionMatches = namedTargetMatches(intent.namedTarget, mentioned);
+        if (mentionMatches.length === 1) {
+          sourceAssistantMessageId = priorAssistant.id;
+          return resolved(String(mentionMatches[0].id), String(mentionMatches[0].name ?? ""));
+        }
+        if (mentionMatches.length > 1) {
+          sourceAssistantMessageId = priorAssistant.id;
+          return ambiguous(mentionMatches);
+        }
       }
     }
 

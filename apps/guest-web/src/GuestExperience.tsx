@@ -457,6 +457,14 @@ export function GuestExperience({
     }]);
     try {
       const answer: GuestAnswer = await services.ask(visit.session.id, text, locale);
+      if (Array.isArray(answer.unsentCart)) setCart(answer.unsentCart);
+      if (answer.orderSubmitted && services.loadBill) {
+        try {
+          setBill(await services.loadBill(visit.session.id));
+        } catch {
+          // Cart refresh still succeeded; bill can reload from the summary bar.
+        }
+      }
       setMessages((current) => [...current, {
         role: "ASSISTANT",
         text: answer.sessionClosed ? t.guest.sessionClosed : answer.reply,

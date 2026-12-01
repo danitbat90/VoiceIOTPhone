@@ -54,9 +54,18 @@ export function isOrderReviewRequest(text) {
   ].some((needle) => value.includes(needle));
 }
 
+export function isFinishedOrderingRequest(text) {
+  const value = normalizeMenuText(text);
+  if (!value || looksLikeOrderQuestion(text) || isDuplicateQuantityComplaint(value)) return false;
+  return /(?:^|[\s,.!?])(?:סיימתי|סיימנו|זהו|זה הכל|נגמר)(?:\s|$|[.!?])/u.test(value)
+    || /(?:\bi(?:'|’)m done\b|\bi am done\b|\bwe(?:'|’)re done\b|\bwe are done\b|\bthat(?:'|’)s all\b|\bthat is all\b|\bthat(?:'|’)s it\b|\bthat is it\b)/u.test(value)
+    || /(?:^|[\s,.!?])(?:готово|закончил|закончили)(?:\s|$|[.!?])/u.test(value);
+}
+
 export function isKitchenSendRequest(text) {
   const value = normalizeMenuText(text);
   if (!value || looksLikeOrderQuestion(text) || isDuplicateQuantityComplaint(value)) return false;
+  if (isFinishedOrderingRequest(text)) return true;
   return /(?:^|[\s,.!?])(?:שלח|תשלח|תשלחו|לשלוח|הגש|תגיש|תגישי|להגיש)(?:\s|$|[.!?])/u.test(value)
     || /(?:כן\s+הגש|אפשר להגיש|להגיש את ההזמנה|הגש למטבח)/u.test(value)
     || /(?:confirm(?:\s+the)?\s+order|send(?:\s+it)?\s+to\s+(?:the\s+)?kitchen|place the order|submit the order)\b/u.test(value)
@@ -69,6 +78,40 @@ export function isDuplicateQuantityComplaint(text) {
   return /(?:למה יש שניים|יש שניים|הוספת עוד|רק אחד|רק אחת|תוריד אחד|הסר אחד|למה הוספת)/u.test(value)
     || /(?:רק\s+[\p{L}\p{N}\s'-]{1,50}\s+(?:אחד|אחת))/u.test(value)
     || /(?:why (?:are there )?two|only (?:want|wanted|need|needed)?\s*one|you added (?:another|two)|duplicate)/u.test(value);
+}
+
+/** Canonical unsent-cart read-back used by review and kitchen-submit staging. */
+export function formatOrderDraftListing(language, order, { askKitchenConfirm = true } = {}) {
+  const items = asArray(order?.items).filter((line) => Number(line?.quantity ?? 0) > 0);
+  const currency = cleanString(order?.currency) || "ILS";
+  const subtotal = Number(order?.subtotal ?? 0);
+  if (!order || !items.length) {
+    if (language.startsWith("ru")) return "В заказе пока ничего нет. Скажите, что добавить из меню.";
+    if (language.startsWith("en")) return "There is nothing on the order yet. Tell me what you'd like from the menu.";
+    return "עדיין אין פריטים בהזמנה. תרצו לבחור משהו מהתפריט?";
+  }
+  const lines = items.map((line) => {
+    const name = cleanString(line.name) || (language.startsWith("he") ? "מנה" : "item");
+    const quantity = Math.max(1, Number(line.quantity ?? 1));
+    const modifiers = asArray(line.modifiers).map((modifier) => cleanString(modifier?.name)).filter(Boolean);
+    const extras = modifiers.length ? ` (${modifiers.join(", ")})` : "";
+    const total = formatMoney(line.lineTotal ?? line.unitPrice, currency);
+    return `• ${name}${extras} × ${quantity} — ${total}`;
+  });
+  const totalLine = formatMoney(subtotal, currency);
+  if (language.startsWith("ru")) {
+    return askKitchenConfirm
+      ? `Сейчас в заказе:\n${lines.join("\n")}\nИтого ${totalLine}. Можно добавить или изменить блюда. Когда будете готовы отправить на кухню — скажите отправить или подтвердить.`
+      : `Сейчас в заказе:\n${lines.join("\n")}\nИтого ${totalLine}.`;
+  }
+  if (language.startsWith("en")) {
+    return askKitchenConfirm
+      ? `Here's the current order:\n${lines.join("\n")}\nTotal ${totalLine}. You can add or change items. When you want to send this to the kitchen, say send or confirm.`
+      : `Here's the current order:\n${lines.join("\n")}\nTotal ${totalLine}.`;
+  }
+  return askKitchenConfirm
+    ? `בהזמנה כרגע:\n${lines.join("\n")}\nסה״כ ${totalLine}. אפשר להוסיף או לשנות מנות. כשתרצו לשלוח למטבח — תגידו לשלוח או לאשר.`
+    : `בהזמנה כרגע:\n${lines.join("\n")}\nסה״כ ${totalLine}.`;
 }
 
 /**
@@ -85,36 +128,7 @@ export function buildResolvedOrderReviewResult(context, prefetch) {
   const language = guestLanguage(context);
   const order = prefetch.order && typeof prefetch.order === "object" ? prefetch.order : null;
   const items = asArray(order?.items).filter((line) => Number(line?.quantity ?? 0) > 0);
-  const currency = cleanString(order?.currency) || "ILS";
-  const subtotal = Number(order?.subtotal ?? 0);
-
-  let reply;
-  if (!order || !items.length) {
-    reply = language.startsWith("ru")
-      ? "В заказе пока ничего нет. Скажите, что добавить из меню."
-      : language.startsWith("en")
-        ? "There is nothing on the order yet. Tell me what you'd like from the menu."
-        : "עדיין אין פריטים בהזמנה. תרצו לבחור משהו מהתפריט?";
-  } else {
-    const lines = items.map((line) => {
-      const name = cleanString(line.name) || (language.startsWith("he") ? "מנה" : "item");
-      const quantity = Math.max(1, Number(line.quantity ?? 1));
-      const modifiers = asArray(line.modifiers).map((modifier) => cleanString(modifier?.name)).filter(Boolean);
-      const extras = modifiers.length ? ` (${modifiers.join(", ")})` : "";
-      const total = formatMoney(line.lineTotal ?? line.unitPrice, currency);
-      return language.startsWith("en")
-        ? `• ${name}${extras} × ${quantity} — ${total}`
-        : `• ${name}${extras} × ${quantity} — ${total}`;
-    });
-    const totalLine = formatMoney(subtotal, currency);
-    if (language.startsWith("ru")) {
-      reply = `Сейчас в заказе:\n${lines.join("\n")}\nИтого ${totalLine}. Можно добавить или изменить блюда. Когда будете готовы отправить на кухню — скажите отправить или подтвердить.`;
-    } else if (language.startsWith("en")) {
-      reply = `Here's the current order:\n${lines.join("\n")}\nTotal ${totalLine}. You can add or change items. When you want to send this to the kitchen, say send or confirm.`;
-    } else {
-      reply = `בהזמנה כרגע:\n${lines.join("\n")}\nסה״כ ${totalLine}. אפשר להוסיף או לשנות מנות. כשתרצו לשלוח למטבח — תגידו לשלוח או לאשר.`;
-    }
-  }
+  const reply = formatOrderDraftListing(language, order, { askKitchenConfirm: true });
 
   // Stage non-empty reviews so "מאשרת" / "כן" after "תגידו לשלוח או לאשר" can CONFIRM next.
   const stageForKitchen = Boolean(order && items.length);
@@ -227,7 +241,6 @@ export function buildResolvedOrderSubmitResult(context, prefetch, { pendingSubmi
   if (!evidenceId || !anchorId || !items.length) return null;
 
   const language = guestLanguage(context);
-  const listing = buildResolvedOrderReviewResult(context, prefetch);
   const names = items.map((line) => cleanString(line.name)).filter(Boolean).join(", ");
   const status = String(order.status ?? "DRAFT");
 
@@ -256,15 +269,15 @@ export function buildResolvedOrderSubmitResult(context, prefetch, { pendingSubmi
     };
   }
 
-  const reply = listing?.reply
-    ?? (language.startsWith("he")
-      ? `אלה הפריטים בהזמנה. אם זה מדויק, תגידו כן כדי לשלוח למטבח.`
-      : `Here's the current order. Say yes to send it to the kitchen.`);
-  const alreadyAsksConfirm = /(?:תגידו כן|לשלוח או לאשר|say yes|send or confirm|отправ|подтверд)/iu.test(reply);
+  // "סיימתי" / send-to-kitchen must read every line back — never a nameless placeholder.
+  const listing = formatOrderDraftListing(language, order, { askKitchenConfirm: false });
+  const confirmAsk = language.startsWith("ru")
+    ? "Если всё верно, скажите да, чтобы отправить на кухню."
+    : language.startsWith("en")
+      ? "If this looks right, say yes to send it to the kitchen."
+      : "אם זה מדויק, תגידו כן כדי לשלוח למטבח.";
   return {
-    reply: language.startsWith("he") && !alreadyAsksConfirm
-      ? `${reply}\nאם ההזמנה מדויקת, תגידו כן כדי לשלוח למטבח.`
-      : reply,
+    reply: `${listing}\n${confirmAsk}`,
     intent: "ORDER_REVIEW",
     requiresClarification: false,
     requiresHumanReview: false,

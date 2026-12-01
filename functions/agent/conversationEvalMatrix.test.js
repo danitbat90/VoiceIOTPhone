@@ -16,6 +16,9 @@ import {
   resolveConversationalFallback,
 } from "./evidenceRecovery.js";
 import {
+  completeResolvedDirectAddForGuestIfReady,
+} from "./provider.js";
+import {
   hasRecommendationDirection,
   isExplicitMenuOrderRequest,
   isMenuDiscoveryQuestion,
@@ -267,7 +270,7 @@ test("named dish detail follow-up answers from the stored description", async ()
   }
 });
 
-test("guest menu named order answers from the verified dish instead of failing closed", async () => {
+test("guest menu named order adds the verified dish to the cart instead of failing closed", async () => {
   const polenta = {
     id: "polenta",
     name: "פולנטה",
@@ -355,17 +358,105 @@ test("guest menu named order answers from the verified dish instead of failing c
     ],
   };
   const prefetch = await prefetchConversationReference(context, runtime);
-  const completed = completePrefetchedCanonicalIfReady(context, prefetch, runtime);
-  assert.equal(completed?._safetyIntervention, "GUEST_MENU_ORDERING_DEFERRED");
+  const completed = completeResolvedDirectAddForGuestIfReady(context, prefetch, runtime);
+  assert.equal(completed?._safetyIntervention, "SERVER_RESOLVED_DIRECT_ADD");
   assert.equal(completed.groundingStatus, "GROUNDED");
   assert.match(completed.reply, /פולנטה/);
-  assert.match(completed.reply, /62/);
+  assert.match(completed.reply, /סיימתי/);
   assert.equal(completed.reply.includes("פול מאס"), false);
   assert.equal(completed.reply.includes(guestMenuUnverifiedReply("he")), false);
-  assert.deepEqual(completed.actions, [{ type: "NOOP" }]);
+  assert.equal(completed.actions?.[0]?.type, "ADD_ITEM");
+  assert.equal(completed.actions?.[0]?.menuItemId, "polenta");
 
-  const staff = completePrefetchedCanonicalIfReady(guestContext("אני רוצה פולנטה"), prefetch, runtime);
-  assert.equal(staff, null);
+  const staff = completeResolvedDirectAddForGuestIfReady(guestContext("אני רוצה פולנטה"), prefetch, runtime);
+  assert.equal(staff?._safetyIntervention, "SERVER_RESOLVED_DIRECT_ADD");
+  assert.equal(staff.actions?.[0]?.type, "ADD_ITEM");
+});
+
+test("guest-menu fillet add after a meat listing adds the dish and asks to finish later", async () => {
+  const fillet = {
+    id: "veal-fillet",
+    name: "ניוקי פילה עגל",
+    aliases: [],
+    description: "",
+    price: 98,
+    currency: "ILS",
+  };
+  const asado = {
+    id: "asado",
+    name: "אסאדו ודבש הדרים",
+    aliases: [],
+    description: "",
+    price: 89,
+    currency: "ILS",
+  };
+  const tuna = {
+    id: "tuna",
+    name: "פילה טונה צרוב",
+    aliases: [],
+    description: "",
+    price: 110,
+    currency: "ILS",
+  };
+  const catalog = [fillet, asado, tuna];
+  const evidenceFor = (item) => ({
+    evidenceId: `menu-detail:${item.id}`,
+    trust: "CANONICAL",
+    source: "FIRESTORE",
+    sourceId: `menuItems/${item.id}`,
+    label: item.name,
+    fieldPaths: ["name", "price", "currency", "description", "modifierGroups"],
+    facts: { name: item.name, prices: [item.price], currency: "ILS", description: "", menuItemId: item.id },
+  });
+  const runtime = {
+    getCatalog: async () => catalog,
+    execute: async (_name, args) => {
+      const item = catalog.find((row) => row.id === args.menuItemId);
+      if (!item) return { found: false };
+      return {
+        found: true,
+        trust: "CANONICAL",
+        evidenceId: `menu-detail:${item.id}`,
+        item: {
+          menuItemId: item.id,
+          name: item.name,
+          description: item.description,
+          price: item.price,
+          currency: item.currency,
+          available: true,
+          modifierGroups: [],
+        },
+      };
+    },
+    internalEvidence(ids) {
+      return ids.map((id) => catalog.map(evidenceFor).find((entry) => entry.evidenceId === id)).filter(Boolean);
+    },
+    publicEvidence(ids) {
+      return this.internalEvidence(ids);
+    },
+  };
+  const listing = "אלה המנות שמצאתי בתפריט המאומת:\n• אסאדו ודבש הדרים — 89 ₪\n• ניוקי פילה עגל — 98 ₪";
+  for (const utterance of ["כן פילה", "אני רוצה להוסיף את הפילה להזמנה"]) {
+    const context = {
+      ...guestContext(utterance),
+      guestMenuAssistant: true,
+      recentMessages: [
+        { id: "g0", role: "GUEST", content: "יש לכם מנות בשר?" },
+        { id: "a1", role: "ASSISTANT", content: listing },
+        { id: "g1", role: "GUEST", content: utterance },
+      ],
+    };
+    const prefetch = await prefetchConversationReference(context, runtime);
+    const completed = completeResolvedDirectAddForGuestIfReady(context, prefetch, runtime);
+    assert.equal(completed?._safetyIntervention, "SERVER_RESOLVED_DIRECT_ADD");
+    assert.equal(completed.groundingStatus, "GROUNDED");
+    assert.match(completed.reply, /ניוקי פילה עגל/);
+    assert.match(completed.reply, /סיימתי/);
+    assert.equal(completed.actions?.[0]?.type, "ADD_ITEM");
+    assert.equal(completed.actions?.[0]?.menuItemId, "veal-fillet");
+    assert.equal(completed.reply.includes("אין לי כרגע מידע מאומת"), false);
+    assert.equal(completed.reply.includes(guestMenuUnverifiedReply("he")), false);
+  }
 });
 
 test("provider-timeout conversational fallback stays local for known phrases", () => {

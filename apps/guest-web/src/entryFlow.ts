@@ -198,6 +198,8 @@ export interface GuestAnswer {
   orderingUnavailable: boolean;
   assistantUnavailable: boolean;
   sessionClosed: boolean;
+  unsentCart?: GuestCartLine[];
+  orderSubmitted?: boolean;
 }
 
 export interface AuthLike {

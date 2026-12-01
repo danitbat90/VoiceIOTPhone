@@ -6,7 +6,7 @@ import {
   normalizeResult,
   providerInstructions,
   buildProviderInputWithMenuPrefetch,
-  completeResolvedDirectAddIfReady,
+  completeResolvedDirectAddForGuestIfReady,
   completeResolvedModifierAddIfReady,
   completeResolvedOrderReviewIfReady,
   completePrefetchedCanonicalIfReady,
@@ -23,7 +23,6 @@ import {
   localizedFailClosedResult,
 } from "../../agent/safety.js";
 import { generateGeminiContent, geminiCandidateContent, geminiFunctionCalls, geminiText } from "../geminiHttp.js";
-import { isGuestMenuAssistant } from "../../agent/guestMenuMode.js";
 
 /** Gemini function/response schemas reject JSON Schema features OpenAI accepts. */
 export function toGeminiSchema(schema) {
@@ -254,10 +253,8 @@ export async function runGeminiAgent(context, { db, latencyTracker } = {}) {
     ? await latencyTracker.measure("prefetchMs", () => buildProviderInputWithMenuPrefetch(context, runtime))
     : await buildProviderInputWithMenuPrefetch(context, runtime);
   const contents = [{ role: "user", parts: [{ text: prefetchedInput }] }];
-  const completedAdd = isGuestMenuAssistant(context)
-    ? null
-    : (completeResolvedDirectAddIfReady(context, prefetch, runtime)
-      ?? completeResolvedModifierAddIfReady(context, prefetch, runtime));
+  const completedAdd = completeResolvedDirectAddForGuestIfReady(context, prefetch, runtime)
+    ?? completeResolvedModifierAddIfReady(context, prefetch, runtime);
   if (completedAdd) {
     return {
       ...completedAdd,
@@ -284,10 +281,8 @@ export async function runGeminiAgent(context, { db, latencyTracker } = {}) {
       },
     };
   }
-  const completedReview = isGuestMenuAssistant(context)
-    ? completePrefetchedCanonicalIfReady(context, prefetch, runtime)
-    : (completeResolvedOrderReviewIfReady(context, prefetch, runtime)
-      ?? completePrefetchedCanonicalIfReady(context, prefetch, runtime));
+  const completedReview = completeResolvedOrderReviewIfReady(context, prefetch, runtime)
+    ?? completePrefetchedCanonicalIfReady(context, prefetch, runtime);
   if (completedReview) {
     return {
       ...completedReview,

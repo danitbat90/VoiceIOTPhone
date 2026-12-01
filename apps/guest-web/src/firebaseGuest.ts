@@ -106,6 +106,8 @@ function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
     orderingUnavailable: data?.orderingUnavailable === true,
     assistantUnavailable: data?.assistantUnavailable === true,
     sessionClosed: data?.sessionClosed === true,
+    unsentCart: Array.isArray(data?.unsentCart) ? data.unsentCart.map((line) => toCartLine(line)) : undefined,
+    orderSubmitted: data?.orderSubmitted === true,
   };
 }
 

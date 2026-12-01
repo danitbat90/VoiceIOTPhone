@@ -18,6 +18,9 @@ test("order review phrases include Hebrew go-over-the-order wording", () => {
   assert.equal(isKitchenSendRequest("לעבור על ההזמנה תמיד לפני שנשלח למטבח"), false);
   assert.equal(isKitchenSendRequest("שלח למטבח"), true);
   assert.equal(isKitchenSendRequest("כן הגש"), true);
+  assert.equal(isKitchenSendRequest("סיימתי"), true);
+  assert.equal(isKitchenSendRequest("זה הכל"), true);
+  assert.equal(isKitchenSendRequest("that's all"), true);
   assert.equal(isKitchenSendRequest("איפה כתובה מידת העשייה?"), false);
   assert.equal(isDuplicateQuantityComplaint("למה יש שניים בהזמנה? אני רק רציתי אחד"), true);
   assert.equal(isOrderReviewRequest("למה יש שניים בהזמנה? אני רק רציתי אחד"), false);
@@ -155,6 +158,35 @@ test("kitchen submit on a draft stages confirmation instead of adding dishes", (
   });
   assert.equal(result.intent, "ORDER_REVIEW");
   assert.deepEqual(result.actions, [{ type: "REQUEST_ORDER_CONFIRMATION" }]);
+  assert.match(result.reply, /סטייק סינטה/);
+  assert.match(result.reply, /תגידו כן/);
+});
+
+test("סיימתי reads every cart line back before asking to confirm", () => {
+  const context = {
+    restaurant: { defaultLanguage: "he", currency: "ILS" },
+    session: { language: "he", currentGuestLanguage: "he" },
+    turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "g1" },
+    recentMessages: [{ id: "g1", role: "GUEST", content: "סיימתי" }],
+  };
+  const result = buildResolvedOrderSubmitResult(context, {
+    ...draftPrefetch,
+    order: {
+      ...draftPrefetch.order,
+      items: [
+        { lineId: "l1", menuItemId: "veal", name: "ניוקי פילה עגל", quantity: 1, unitPrice: 98, lineTotal: 98, modifiers: [] },
+        { lineId: "l2", menuItemId: "miranda", name: "מירנדה", quantity: 1, unitPrice: 15, lineTotal: 15, modifiers: [] },
+      ],
+      subtotal: 113,
+    },
+  });
+  assert.equal(result.intent, "ORDER_REVIEW");
+  assert.deepEqual(result.actions, [{ type: "REQUEST_ORDER_CONFIRMATION" }]);
+  assert.match(result.reply, /ניוקי פילה עגל/);
+  assert.match(result.reply, /מירנדה/);
+  assert.match(result.reply, /113/);
+  assert.match(result.reply, /תגידו כן/);
+  assert.equal(result.reply.includes("אלה הפריטים בהזמנה. אם זה מדויק"), false);
 });
 
 test("yes after a staged kitchen submit confirms the order", () => {

@@ -131,15 +131,15 @@ test("guest live cart keeps each dish until the kitchen send", () => {
   assert.equal(again[0].lineId, "pepsi");
 });
 
-test("guest menu answers drop order mutations and flag unverified menu facts", () => {
+test("guest menu answers keep cart adds and flag unverified menu facts", () => {
   const ordered = presentGuestMenuAnswer({
-    reply: "I added the burger.",
+    reply: "I've added the burger to your cart. Anything else?",
     groundingStatus: "GROUNDED",
     actions: [{ type: "ADD_ITEM", menuItemId: "burger" }],
-  }, "en");
-  assert.equal(ordered.orderingUnavailable, true);
-  assert.equal(ordered.reply.includes("added"), false);
-  assert.equal(ordered.reply.includes("burger"), false);
+  }, "en", { unsentCart: [{ lineId: "1", menuItemId: "burger", quantity: 1, modifierOptionIds: [], notes: "" }] });
+  assert.equal(ordered.orderingUnavailable, false);
+  assert.match(ordered.reply, /burger/);
+  assert.equal(ordered.unsentCart?.length, 1);
 
   const context = {
     guestMenuAssistant: true,
@@ -162,21 +162,21 @@ test("guest menu answers drop order mutations and flag unverified menu facts", (
     (error) => error instanceof AgentGroundingError && error.code === "CANONICAL_EVIDENCE_REQUIRED",
   );
   const named = presentGuestMenuAnswer({
-    reply: "פולנטה — 62 ₪. כדי להוסיף את המנה, השתמשו בכפתור הוספה להזמנה.",
+    reply: "I've added פולנטה to your cart. When you're done, say that's all.",
     groundingStatus: "GROUNDED",
-    _safetyIntervention: "GUEST_MENU_ORDERING_DEFERRED",
-    actions: [{ type: "NOOP" }],
+    _safetyIntervention: "SERVER_RESOLVED_DIRECT_ADD",
+    actions: [{ type: "ADD_ITEM", menuItemId: "polenta" }],
   }, "he");
-  assert.equal(named.orderingUnavailable, true);
+  assert.equal(named.orderingUnavailable, false);
   assert.equal(named.menuInformationUnavailable, false);
   assert.match(named.reply, /פולנטה/);
-  assert.match(named.reply, /62/);
 
   const closed = presentGuestMenuAnswer(localizedFailClosedResult(context, { human: true, reason: "missing dish" }), "en");
   assert.equal(closed.menuInformationUnavailable, true);
   assert.equal(closed.reply.toLowerCase().includes("dragon"), false);
   assert.equal(closed.reply.includes("missing dish"), false);
   assert.match(providerInstructions(context), /GUEST MENU ASSISTANT/);
+  assert.match(providerInstructions(context), /unsent cart/);
   assert.equal(providerInstructions({
     turn: { anchorMessageId: "m1" },
     session: { language: "en", currentGuestLanguage: "en" },
@@ -322,15 +322,14 @@ test("guest menu keeps an alcohol parent above wine and whisky categories", () =
   assert.equal(byId.has("empty-parent"), false);
 });
 
-test("phone ordering requests do not become order actions", () => {
-  const deferred = completeOpenOrderPromptReady({
+test("phone ordering requests open the same order prompt as device", () => {
+  const guestPhone = completeOpenOrderPromptReady({
     guestMenuAssistant: true,
     session: { language: "en", currentGuestLanguage: "en" },
     turn: { anchorMessageId: "m1" },
     recentMessages: [{ id: "m1", role: "GUEST", content: "I want to order food" }],
   });
-  assert.equal(deferred._safetyIntervention, "GUEST_MENU_ORDERING_DEFERRED");
-  assert.equal(deferred.actions.some((action) => action.type !== "NOOP"), false);
+  assert.equal(guestPhone._safetyIntervention, "SERVER_OPEN_ORDER_PROMPT");
   const device = completeOpenOrderPromptReady({
     session: { language: "en", currentGuestLanguage: "en" },
     turn: { anchorMessageId: "m1" },

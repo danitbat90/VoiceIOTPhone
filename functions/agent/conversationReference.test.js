@@ -551,3 +551,38 @@ test("tell me about a named dish resolves the canonical item, including a Hebrew
   const missing = await prefetchConversationReference(contextWithFocus(null, "ספר לי על הפיצה"), runtime);
   assert.equal(missing, null);
 });
+
+test("Hebrew article and short yes-name follow-ups resolve fillet from the previous listing", async () => {
+  assert.deepEqual(detectConversationReferenceIntent("כן פילה"), {
+    directAdd: true,
+    namedTarget: "פילה",
+  });
+  assert.deepEqual(detectConversationReferenceIntent("אני רוצה להוסיף את הפילה להזמנה"), {
+    directAdd: true,
+    namedTarget: "הפילה",
+  });
+
+  const runtime = fakeRuntime([
+    menuItem("veal-fillet", "ניוקי פילה עגל", { dietaryTags: ["meat"], price: 98 }),
+    menuItem("tuna", "פילה טונה צרוב", { dietaryTags: ["fish"], price: 110 }),
+    menuItem("asado", "אסאדו ודבש הדרים", { dietaryTags: ["meat"], price: 89 }),
+  ]);
+  const listing = "אלה המנות שמצאתי בתפריט המאומת:\n• אסאדו ודבש הדרים — 89 ₪\n• ניוקי פילה עגל — 98 ₪";
+  const messages = [
+    { id: "guest_1", role: "GUEST", content: "יש לכם מנות בשר?" },
+    { id: "assistant_1", role: "ASSISTANT", content: listing },
+    { id: "guest_2", role: "GUEST", content: "אני רוצה להוסיף את הפילה להזמנה" },
+  ];
+  const add = await prefetchConversationReference(contextWithFocus(null, "אני רוצה להוסיף את הפילה להזמנה", messages), runtime);
+  assert.equal(add.kind, "CONVERSATION_REFERENCE_RESOLVED");
+  assert.equal(add.directAdd, true);
+  assert.equal(add.menuItemId, "veal-fillet");
+
+  const confirm = await prefetchConversationReference(contextWithFocus(null, "כן פילה", [
+    { id: "guest_1", role: "GUEST", content: "יש לכם מנות בשר?" },
+    { id: "assistant_1", role: "ASSISTANT", content: listing },
+    { id: "guest_2", role: "GUEST", content: "כן פילה" },
+  ]), runtime);
+  assert.equal(confirm.kind, "CONVERSATION_REFERENCE_RESOLVED");
+  assert.equal(confirm.menuItemId, "veal-fillet");
+});

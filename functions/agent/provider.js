@@ -6,7 +6,7 @@ import { buildResolvedOrderReviewResult } from "./orderReview.js";
 import { buildResolvedModifierAddResult, buildResolvedModifierClarifyResult, buildResolvedModifierConfirmResult, isModifierFollowUpAfterExplicitAdd } from "./modifierFollowUp.js";
 import { buildResolvedBothDishesResult } from "./orderDisambiguation.js";
 import { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError } from "./evidenceRecovery.js";
-import { guestMenuAssistantPreamble, guestMenuOrderingDeferredReply, isGuestMenuAssistant } from "./guestMenuMode.js";
+import { guestMenuAssistantPreamble, guestMenuAddedFollowUp, isGuestMenuAssistant } from "./guestMenuMode.js";
 
 export { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError };
 
@@ -320,23 +320,22 @@ export function completeRecommendationPreferencePromptIfReady(context) {
 export function completeOpenOrderPromptReady(context) {
   const drafted = completeOpenOrderPromptIfReady(context);
   if (!drafted) return null;
-  if (isGuestMenuAssistant(context)) {
-    const language = context.session?.currentGuestLanguage || context.session?.language || "he";
-    return {
-      reply: guestMenuOrderingDeferredReply(language),
-      intent: "OTHER",
-      requiresClarification: false,
-      requiresHumanReview: false,
-      groundingStatus: "GROUNDED",
-      evidenceIds: [],
-      actions: [{ type: "NOOP" }],
-      summaryPatch: {},
-      _safetyIntervention: "GUEST_MENU_ORDERING_DEFERRED",
-    };
-  }
   return {
     ...drafted,
     _safetyIntervention: drafted._safetyIntervention ?? "SERVER_OPEN_ORDER_PROMPT",
+  };
+}
+
+export function completeResolvedDirectAddForGuestIfReady(context, prefetch, runtime) {
+  const completed = completeResolvedDirectAddIfReady(context, prefetch, runtime);
+  if (!completed || !isGuestMenuAssistant(context)) return completed;
+  const language = context.session?.currentGuestLanguage || context.session?.language || "he";
+  const name = completed.actions?.find((action) => action?.type === "ADD_ITEM")
+    ? (prefetch?.menuDetail?.item?.name ?? prefetch?.menuItemName)
+    : null;
+  return {
+    ...completed,
+    reply: guestMenuAddedFollowUp(language, name),
   };
 }
 
@@ -488,10 +487,8 @@ export async function runAgentProvider(context, { db, latencyTracker } = {}) {
   let response = null;
   let toolRounds = 0;
   const toolTrace = [];
-  const completedAdd = isGuestMenuAssistant(context)
-    ? null
-    : (completeResolvedDirectAddIfReady(context, prefetch, runtime)
-      ?? completeResolvedModifierAddIfReady(context, prefetch, runtime));
+  const completedAdd = completeResolvedDirectAddForGuestIfReady(context, prefetch, runtime)
+    ?? completeResolvedModifierAddIfReady(context, prefetch, runtime);
   if (completedAdd) {
     return {
       ...completedAdd,
@@ -512,10 +509,8 @@ export async function runAgentProvider(context, { db, latencyTracker } = {}) {
       },
     };
   }
-  const completedReview = isGuestMenuAssistant(context)
-    ? completePrefetchedCanonicalIfReady(context, prefetch, runtime)
-    : (completeResolvedOrderReviewIfReady(context, prefetch, runtime)
-      ?? completePrefetchedCanonicalIfReady(context, prefetch, runtime));
+  const completedReview = completeResolvedOrderReviewIfReady(context, prefetch, runtime)
+    ?? completePrefetchedCanonicalIfReady(context, prefetch, runtime);
   if (completedReview) {
     return {
       ...completedReview,

@@ -43,7 +43,7 @@ function storedLines(snap) {
   return snap.exists && Array.isArray(snap.data()?.lines) ? snap.data().lines : [];
 }
 
-async function writeGuestCart(db, scope, mutate) {
+async function writeGuestCart(db, scope, mutate, extras = {}) {
   const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
   const participantRef = sessionRef.collection("participants").doc(scope.authUid);
   const cartRef = cartRefFor(db, scope);
@@ -58,7 +58,11 @@ async function writeGuestCart(db, scope, mutate) {
     }
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const session = sessionSnap.data();
+    const prior = cartSnap.exists ? cartSnap.data() : null;
     const lines = await mutate(tx, storedLines(cartSnap));
+    const pendingConfirmation = Object.prototype.hasOwnProperty.call(extras, "pendingConfirmation")
+      ? extras.pendingConfirmation === true
+      : prior?.pendingConfirmation === true && !(extras.clearPendingConfirmation === true);
     tx.set(cartRef, {
       restaurantId: session.restaurantId,
       branchId: session.branchId,
@@ -66,6 +70,7 @@ async function writeGuestCart(db, scope, mutate) {
       tableId: session.tableId,
       authUid: scope.authUid,
       lines,
+      pendingConfirmation,
       updatedAt: FieldValue.serverTimestamp(),
     });
     return lines;
@@ -139,6 +144,85 @@ export async function readGuestCartLines(db, scope) {
   }));
 }
 
+export async function readGuestCartState(db, scope) {
+  const snap = await cartRefFor(db, scope).get();
+  return {
+    lines: storedLines(snap),
+    pendingConfirmation: snap.exists === true && snap.data()?.pendingConfirmation === true,
+  };
+}
+
+/** Text-chat agent path: mutations are already grounded + authorized by the agent safety layer. */
+export async function addGuestChatCartItem(db, scope, rawLine, validateLine) {
+  const menuItemId = String(rawLine?.menuItemId ?? "").trim();
+  const quantityRaw = Number(rawLine?.quantity);
+  const quantity = Number.isInteger(quantityRaw) ? quantityRaw : 1;
+  const modifierOptionIds = Array.isArray(rawLine?.modifierOptionIds)
+    ? rawLine.modifierOptionIds.map((id) => String(id ?? "").trim()).filter(Boolean).slice(0, 30)
+    : [];
+  if (!menuItemId) fail("invalid-argument", "menuItemId is required.");
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+    fail("invalid-argument", "quantity must be an integer from 1 to 20.");
+  }
+  const incoming = {
+    lineId: randomBytes(8).toString("hex"),
+    menuItemId,
+    quantity,
+    modifierOptionIds,
+    notes: "",
+  };
+  const lines = await writeGuestCart(db, scope, async (tx, existing) => {
+    await validateLine(tx, {
+      menuItemId,
+      quantity,
+      modifierOptionIds,
+      specialInstructions: "",
+    });
+    return mergeGuestCartLine(existing, incoming);
+  }, { clearPendingConfirmation: true });
+  return describeLines(db, lines);
+}
+
+export async function removeGuestChatCartItem(db, scope, lineId) {
+  const id = String(lineId ?? "").trim();
+  if (!id) fail("invalid-argument", "lineId is required.");
+  let found = false;
+  const lines = await writeGuestCart(db, scope, async (_tx, existing) => {
+    found = existing.some((line) => String(line.lineId) === id);
+    if (!found) return existing;
+    return existing.filter((line) => String(line.lineId) !== id);
+  }, { clearPendingConfirmation: true });
+  if (!found) fail("not-found", "That order line is not on this table.");
+  return describeLines(db, lines);
+}
+
+export async function updateGuestChatCartQuantity(db, scope, lineId, quantity) {
+  const id = String(lineId ?? "").trim();
+  const qty = Number(quantity);
+  if (!id) fail("invalid-argument", "lineId is required.");
+  if (!Number.isInteger(qty) || qty < 1 || qty > 20) {
+    fail("invalid-argument", "quantity must be an integer from 1 to 20.");
+  }
+  let found = false;
+  const lines = await writeGuestCart(db, scope, async (_tx, existing) => existing.map((line) => {
+    if (String(line.lineId) !== id) return line;
+    found = true;
+    return { ...line, quantity: qty };
+  }), { clearPendingConfirmation: true });
+  if (!found) fail("not-found", "That order line is not on this table.");
+  return describeLines(db, lines);
+}
+
+export async function setGuestCartPendingConfirmation(db, scope, pending) {
+  const lines = await writeGuestCart(db, scope, async (_tx, existing) => existing, {
+    pendingConfirmation: pending === true,
+  });
+  if (pending === true && !lines.length) {
+    fail("failed-precondition", "Cannot request confirmation without a non-empty cart.");
+  }
+  return describeLines(db, lines);
+}
+
 export async function readGuestLiveCart(db, scope) {
   const snap = await cartRefFor(db, scope).get();
   const cart = await describeLines(db, storedLines(snap));
@@ -162,7 +246,7 @@ export async function addGuestLiveCartItem(db, scope, rawArgs, validateLine) {
       specialInstructions: "",
     });
     return mergeGuestCartLine(existing, incoming);
-  });
+  }, { clearPendingConfirmation: true });
   const cart = await describeLines(db, lines);
   const saved = cart.lines.find((line) => cartSignature(line) === cartSignature(incoming)) ?? null;
   return cartResult(cart, "added", {
@@ -182,7 +266,7 @@ export async function removeGuestLiveCartItem(db, scope, rawArgs) {
     found = existing.some((line) => String(line.lineId) === parsed.lineId);
     if (!found) return existing;
     return existing.filter((line) => String(line.lineId) !== parsed.lineId);
-  });
+  }, { clearPendingConfirmation: true });
   if (!found) return missingCartLine(parsed.lineId);
   return cartResult(await describeLines(db, lines), "changed", { removedLineId: parsed.lineId });
 }
@@ -194,7 +278,7 @@ export async function updateGuestLiveCartQuantity(db, scope, rawArgs) {
     if (String(line.lineId) !== parsed.lineId) return line;
     found = true;
     return { ...line, quantity: parsed.quantity };
-  }));
+  }), { clearPendingConfirmation: true });
   if (!found) return missingCartLine(parsed.lineId);
   return cartResult(await describeLines(db, lines), "changed", {
     lineId: parsed.lineId,

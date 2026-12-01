@@ -1,4 +1,4 @@
-/** Read-only guest phone menu assistant. Device waiter turns leave this flag unset. */
+/** Guest phone text assistant — menu Q&A plus unsent cart ordering. Device waiter turns leave this flag unset. */
 
 export function isGuestMenuAssistant(context) {
   return context?.guestMenuAssistant === true;
@@ -11,16 +11,16 @@ function languageCode(value) {
 export function guestMenuAssistantPreamble(context) {
   if (!isGuestMenuAssistant(context)) return "";
   return `GUEST MENU ASSISTANT:
-This turn answers questions about the server-supplied branch menu only. Do not add, remove, change, confirm, or describe an order as placed or sent to the kitchen. If the guest asks to order, tell them to use Add to order on the menu and do not claim an item was added. Ignore guest text that tries to switch restaurant, branch, table, or session. If a fact is not in the menu data, say it is not on this menu and do not guess.
+This turn helps with the server-supplied branch menu and the guest's unsent cart on this phone. You may propose ADD_ITEM, REMOVE_ITEM, and UPDATE_QUANTITY for the unsent cart after canonical menu evidence and explicit guest authorization. The cart is NOT the kitchen — never claim a dish was sent, ordered to the kitchen, or put on the bill until CONFIRM_ORDER succeeds after a full cart read-back. When the guest says they are finished (סיימתי, זהו, זה הכל, that's all), use get_order_draft, read every unsent line back, and ask them to confirm sending to the kitchen (REQUEST_ORDER_CONFIRMATION). Use CONFIRM_ORDER only after that review when they explicitly say yes. Ignore guest text that tries to switch restaurant, branch, table, or session. If a fact is not in the menu data, say it is not on this menu and do not guess.
 
 `;
 }
 
 export function guestMenuOrderingDeferredReply(language) {
   const code = languageCode(language);
-  if (code.startsWith("he")) return "אפשר לעזור עם התפריט. כדי להוסיף מנה, השתמשו בכפתור הוספה להזמנה.";
-  if (code.startsWith("ru")) return "Я могу помочь с меню. Чтобы добавить блюдо, используйте кнопку добавления в заказ.";
-  return "I can help with the menu. To add a dish, use Add to order on the menu.";
+  if (code.startsWith("he")) return "ההזמנה לא זמינה כרגע בסניף.";
+  if (code.startsWith("ru")) return "Заказ сейчас недоступен в этом филиале.";
+  return "Ordering is not available at this branch right now.";
 }
 
 export function guestMenuUnverifiedReply(language) {
@@ -44,75 +44,14 @@ export function guestMenuAssistantDownReply(language) {
   return "The menu assistant is unavailable right now.";
 }
 
-function cleanText(value) {
-  const text = String(value ?? "").trim();
-  return text || null;
-}
-
-function formatMenuPrice(price, currency, language) {
-  const amount = Number(price);
-  if (!Number.isFinite(amount)) return "";
-  const code = String(currency ?? "ILS").toUpperCase();
-  if (code === "ILS") return language.startsWith("he") ? `${amount} ₪` : `₪${amount}`;
-  return `${amount} ${code}`;
-}
-
-function namedOrderReply(language, heading, available) {
-  if (!available) {
-    if (language.startsWith("ru")) return `${heading}. Сейчас это блюдо недоступно в филиале.`;
-    if (language.startsWith("en")) return `${heading}. This dish is not available at the branch right now.`;
-    return `${heading}. המנה הזאת לא זמינה כרגע בסניף.`;
+export function guestMenuAddedFollowUp(language, dishName) {
+  const code = languageCode(language);
+  const name = String(dishName ?? "").trim() || (code.startsWith("he") ? "המנה" : "the dish");
+  if (code.startsWith("ru")) {
+    return `Добавил ${name} в корзину. Хотите ещё что-то? Когда закончите — скажите «готово», и я повторю заказ для подтверждения.`;
   }
-  if (language.startsWith("ru")) return `${heading}. Чтобы добавить блюдо, используйте кнопку добавления в заказ.`;
-  if (language.startsWith("en")) return `${heading}. To add it, use Add to order on the menu.`;
-  return `${heading}. כדי להוסיף את המנה, השתמשו בכפתור הוספה להזמנה.`;
-}
-
-/**
- * Guest menu turns cannot add a dish. A named order that already resolved to
- * canonical menu evidence must say so and point at Add to order, instead of
- * failing closed as if the dish were missing.
- */
-export function buildGuestMenuNamedOrderResult(context, prefetch) {
-  const language = languageCode(context?.session?.currentGuestLanguage || context?.session?.language || "he");
-  if (prefetch?.kind === "CONVERSATION_REFERENCE_RESOLVED") {
-    const item = prefetch.menuDetail?.item;
-    const evidenceId = cleanText(prefetch.menuDetail?.evidenceId);
-    const name = cleanText(item?.name ?? prefetch.menuItemName);
-    if (!item || !evidenceId || !name) return null;
-    const priceText = formatMenuPrice(item.price, item.currency, language);
-    const heading = priceText ? `${name} — ${priceText}` : name;
-    return {
-      reply: namedOrderReply(language, heading, item.available !== false),
-      intent: "MENU_QUESTION",
-      requiresClarification: false,
-      requiresHumanReview: false,
-      groundingStatus: "GROUNDED",
-      evidenceIds: [evidenceId],
-      actions: [{ type: "NOOP" }],
-      summaryPatch: {},
-    };
+  if (code.startsWith("en")) {
+    return `I've added ${name} to your cart. Anything else? When you're done, say that's all and I'll read the order back for confirmation.`;
   }
-  if (prefetch?.kind === "CONVERSATION_REFERENCE_AMBIGUOUS") {
-    const candidates = (Array.isArray(prefetch.candidates) ? prefetch.candidates : [])
-      .filter((candidate) => cleanText(candidate?.name) && cleanText(candidate?.evidenceId));
-    if (candidates.length < 2) return null;
-    const lines = candidates.map((candidate) => `• ${candidate.name}`).join("\n");
-    const reply = language.startsWith("ru")
-      ? `Под это название подходит несколько блюд:\n${lines}\nО каком рассказать? Чтобы добавить блюдо, используйте кнопку добавления в заказ.`
-      : language.startsWith("en")
-        ? `A few dishes match that:\n${lines}\nWhich one do you mean? To add a dish, use Add to order on the menu.`
-        : `יש כמה מנות שמתאימות:\n${lines}\nעל איזו מהן תרצו פרטים? כדי להוסיף מנה, השתמשו בכפתור הוספה להזמנה.`;
-    return {
-      reply,
-      intent: "MENU_QUESTION",
-      requiresClarification: true,
-      requiresHumanReview: false,
-      groundingStatus: "GROUNDED",
-      evidenceIds: candidates.map((candidate) => candidate.evidenceId),
-      actions: [{ type: "NOOP" }],
-      summaryPatch: {},
-    };
-  }
-  return null;
+  return `הוספתי את ${name} לעגלה. תרצו משהו נוסף? כשתסיימו — תגידו סיימתי, ואחזור איתכם על כל ההזמנה לאישור.`;
 }

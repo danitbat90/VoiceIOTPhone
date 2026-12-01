@@ -14,11 +14,16 @@ import {
 import { localizedFailClosedResult } from "./agent/safety.js";
 import { AgentProviderNotConfiguredError, runConfiguredAgentProvider } from "./providers/registry.js";
 import {
+  addGuestChatCartItem,
   addGuestLiveCartItem,
   readGuestCartLines,
+  readGuestCartState,
   readGuestLiveCart,
+  removeGuestChatCartItem,
   removeGuestLiveCartItem,
+  setGuestCartPendingConfirmation,
   submitGuestLiveCart,
+  updateGuestChatCartQuantity,
   updateGuestLiveCartQuantity,
 } from "./guestLiveCart.js";
 import { submitGuestOrder } from "./phoneOrdering.js";
@@ -26,7 +31,7 @@ import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
 const GUEST_LANGUAGES = new Set(["he", "en", "ru"]);
-const MUTATING_ACTIONS = new Set(["ADD_ITEM", "REMOVE_ITEM", "UPDATE_QUANTITY", "SET_GUEST_NOTES", "CONFIRM_ORDER", "REQUEST_ORDER_CONFIRMATION"]);
+const CART_MUTATING_ACTIONS = new Set(["ADD_ITEM", "REMOVE_ITEM", "UPDATE_QUANTITY", "CONFIRM_ORDER"]);
 
 function fail(code, message) {
   throw new TableSessionError(code, message);
@@ -296,25 +301,27 @@ function publicAnswer(reply, flags = {}) {
     orderingUnavailable: flags.orderingUnavailable === true,
     assistantUnavailable: flags.assistantUnavailable === true,
     sessionClosed: flags.sessionClosed === true,
+    unsentCart: Array.isArray(flags.unsentCart) ? flags.unsentCart : undefined,
+    orderSubmitted: flags.orderSubmitted === true,
   };
 }
 
-/** Drop order mutations. Unverified menu facts stay fail-closed. */
-export function presentGuestMenuAnswer(result, language) {
+/** Present grounded guest-chat replies. Cart mutations are applied separately before this. */
+export function presentGuestMenuAnswer(result, language, extras = {}) {
   if (result?.assistantUnavailable === true) {
     return publicAnswer(guestMenuAssistantDownReply(language), {
       groundingStatus: "NEEDS_HUMAN",
       assistantUnavailable: true,
+      unsentCart: extras.unsentCart,
+    });
+  }
+  if (extras.orderingUnavailable === true) {
+    return publicAnswer(guestMenuOrderingDeferredReply(language), {
+      orderingUnavailable: true,
+      unsentCart: extras.unsentCart,
     });
   }
   const actions = Array.isArray(result?.actions) ? result.actions : [];
-  const mutating = actions.some((action) => action && MUTATING_ACTIONS.has(action.type));
-  if (mutating || result?._safetyIntervention === "SERVER_RESOLVED_DIRECT_ADD" || result?._safetyIntervention === "SERVER_OPEN_ORDER_PROMPT") {
-    return publicAnswer(guestMenuOrderingDeferredReply(language), { orderingUnavailable: true });
-  }
-  if (result?._safetyIntervention === "GUEST_MENU_ORDERING_DEFERRED") {
-    return publicAnswer(String(result.reply || guestMenuOrderingDeferredReply(language)), { orderingUnavailable: true });
-  }
   const groundingStatus = ["GROUNDED", "NEEDS_CLARIFICATION", "NEEDS_HUMAN"].includes(result?.groundingStatus)
     ? result.groundingStatus
     : "NEEDS_HUMAN";
@@ -322,7 +329,12 @@ export function presentGuestMenuAnswer(result, language) {
     || result?._safetyIntervention === "FAIL_CLOSED_HUMAN"
     || actions.some((action) => action?.type === "REQUEST_HUMAN");
   const reply = String(result?.reply ?? "").trim() || guestMenuUnverifiedReply(language);
-  return publicAnswer(reply, { groundingStatus, menuInformationUnavailable });
+  return publicAnswer(reply, {
+    groundingStatus,
+    menuInformationUnavailable,
+    unsentCart: extras.unsentCart,
+    orderSubmitted: extras.orderSubmitted === true,
+  });
 }
 
 export async function loadGuestBranchMenu(db, auth, data) {
@@ -366,11 +378,53 @@ function agentMessage(id, role, text, language, authUid) {
   };
 }
 
-function buildGuestMenuContext(scope, history, question, messageId, language, aiConfig) {
+function guestCartOrderDraft(scope, cartState, described) {
+  const currency = /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS";
+  const lines = Array.isArray(described?.lines) ? described.lines : [];
+  if (!lines.length && !(cartState?.lines?.length > 0)) return null;
+  const items = lines.length
+    ? lines.map((line) => ({
+      lineId: String(line.lineId ?? ""),
+      menuItemId: String(line.menuItemId ?? ""),
+      name: displayText(line.name),
+      quantity: Number(line.quantity ?? 0),
+      unitPrice: Number(line.unitPrice ?? 0),
+      lineTotal: Number(line.lineTotal ?? 0),
+      modifiers: [],
+      specialInstructions: "",
+    }))
+    : (cartState.lines || []).map((line) => ({
+      lineId: String(line.lineId ?? ""),
+      menuItemId: String(line.menuItemId ?? ""),
+      name: String(line.menuItemId ?? ""),
+      quantity: Number(line.quantity ?? 0),
+      unitPrice: 0,
+      lineTotal: 0,
+      modifiers: [],
+      specialInstructions: "",
+    }));
+  return {
+    id: `guest-cart:${scope.sessionId}:${scope.authUid}`,
+    restaurantId: scope.restaurant.id,
+    branchId: scope.branch.id,
+    tableId: scope.table.id,
+    tableLabel: displayText(scope.table.label),
+    conversationSessionId: null,
+    status: cartState?.pendingConfirmation === true ? "PENDING_CONFIRMATION" : "DRAFT",
+    currency,
+    items,
+    subtotal: Number(described?.subtotal ?? items.reduce((sum, line) => sum + Number(line.lineTotal ?? 0), 0)),
+    guestNotes: "",
+    guestConfirmed: false,
+  };
+}
+
+function buildGuestMenuContext(scope, history, question, messageId, language, aiConfig, cartState = null, describedCart = null) {
   const recentMessages = [
     ...history.map((message, index) => agentMessage(`prior-${index}`, message.role, message.text, language, scope.authUid)),
     agentMessage(messageId, "GUEST", question, language, scope.authUid),
   ].slice(-20);
+  const orderDraft = guestCartOrderDraft(scope, cartState, describedCart);
   return {
     guestMenuAssistant: true,
     restaurant: {
@@ -426,7 +480,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
         requiresHumanReview: false,
       },
       conversationFocus: null,
-      orderDraftId: null,
+      orderDraftId: orderDraft?.id ?? null,
       agentStatus: "IDLE",
       controlMode: "AI_ACTIVE",
       controlRevision: 0,
@@ -434,7 +488,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
     },
     recentMessages,
     internalNotes: [],
-    orderDraft: null,
+    orderDraft,
     aiConfig,
     turn: {
       triggerType: "GUEST_MESSAGE",
@@ -443,6 +497,44 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
       controlRevision: 0,
     },
   };
+}
+
+async function applyGuestChatOrderActions(db, auth, scope, result) {
+  const actions = Array.isArray(result?.actions) ? result.actions : [];
+  let orderSubmitted = false;
+  const validateLine = (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine);
+  for (const action of actions) {
+    if (!action || typeof action !== "object") continue;
+    if (action.type === "ADD_ITEM") {
+      await addGuestChatCartItem(db, scope, {
+        menuItemId: action.menuItemId,
+        quantity: action.quantity,
+        modifierOptionIds: action.modifierOptionIds,
+      }, validateLine);
+      continue;
+    }
+    if (action.type === "REMOVE_ITEM") {
+      await removeGuestChatCartItem(db, scope, action.lineId);
+      continue;
+    }
+    if (action.type === "UPDATE_QUANTITY") {
+      await updateGuestChatCartQuantity(db, scope, action.lineId, action.quantity);
+      continue;
+    }
+    if (action.type === "REQUEST_ORDER_CONFIRMATION") {
+      await setGuestCartPendingConfirmation(db, scope, true);
+      continue;
+    }
+    if (action.type === "CONFIRM_ORDER") {
+      const submitted = await submitGuestLiveCart(db, scope, auth, {
+        guestConfirmed: true,
+        guestUtterance: "כן",
+      }, submitGuestOrder);
+      orderSubmitted = submitted?.sentToKitchen === true || submitted?.ok === true;
+    }
+  }
+  const unsentCart = await readGuestCartLines(db, scope);
+  return { unsentCart, orderSubmitted };
 }
 
 async function rememberTurn(db, scope, question, answer) {
@@ -490,7 +582,11 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
   const history = threadMessages(threadSnap);
   const messageId = randomBytes(8).toString("hex");
-  const context = buildGuestMenuContext(scope, history, question, messageId, language, aiConfig);
+  const cartState = await readGuestCartState(db, scope);
+  const describedCart = cartState.lines.length
+    ? await readGuestLiveCart(db, scope).then((payload) => payload.cart).catch(() => null)
+    : null;
+  const context = buildGuestMenuContext(scope, history, question, messageId, language, aiConfig, cartState, describedCart);
   let result;
   if (!aiConfig.enabled) {
     result = { assistantUnavailable: true };
@@ -505,7 +601,50 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
         : localizedFailClosedResult(context, { human: true, reason: "guest-menu" });
     }
   }
-  const answer = presentGuestMenuAnswer(result, language);
+
+  const orderingBlocked = scope.restaurant.orderingEnabled === false
+    || scope.branch.orderingEnabled === false
+    || ["PAUSED", "CLOSED"].includes(String(scope.branch.kitchenStatus ?? "OPEN"));
+  const wantsCartMutation = Array.isArray(result?.actions)
+    && result.actions.some((action) => action && CART_MUTATING_ACTIONS.has(action.type));
+  let applied = {
+    unsentCart: await readGuestCartLines(db, scope),
+    orderSubmitted: false,
+  };
+  if (wantsCartMutation && orderingBlocked) {
+    result = { ...result, actions: [{ type: "NOOP" }] };
+    applied = { ...applied, orderingUnavailable: true };
+  } else if (Array.isArray(result?.actions) && result.actions.some((action) => action && (
+    CART_MUTATING_ACTIONS.has(action.type) || action.type === "REQUEST_ORDER_CONFIRMATION"
+  ))) {
+    try {
+      applied = await applyGuestChatOrderActions(db, auth, scope, result);
+    } catch (error) {
+      if (error?.modifierResult) {
+        const answer = presentGuestMenuAnswer({
+          reply: String(error.modifierResult.instruction || guestMenuUnverifiedReply(language)),
+          groundingStatus: "NEEDS_CLARIFICATION",
+          actions: [{ type: "NOOP" }],
+        }, language, { unsentCart: await readGuestCartLines(db, scope) });
+        await rememberTurn(db, scope, question, answer).catch(() => false);
+        return answer;
+      }
+      if (error instanceof TableSessionError) throw error;
+      const answer = presentGuestMenuAnswer(
+        localizedFailClosedResult(context, { human: false, clarification: true, reason: "guest-cart" }),
+        language,
+        { unsentCart: await readGuestCartLines(db, scope) },
+      );
+      await rememberTurn(db, scope, question, answer).catch(() => false);
+      return answer;
+    }
+  }
+
+  const answer = presentGuestMenuAnswer(result, language, {
+    unsentCart: applied.unsentCart,
+    orderSubmitted: applied.orderSubmitted,
+    orderingUnavailable: applied.orderingUnavailable === true,
+  });
   let saved = false;
   try {
     saved = await rememberTurn(db, scope, question, answer);
@@ -517,6 +656,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
     return publicAnswer(guestMenuSessionClosedReply(language), {
       groundingStatus: "NEEDS_HUMAN",
       sessionClosed: true,
+      unsentCart: applied.unsentCart,
     });
   }
   return answer;
