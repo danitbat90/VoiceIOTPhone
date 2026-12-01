@@ -301,20 +301,12 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         onAssistantTranscript: handlers.onAssistantTranscript,
         onDishPreview: (preview) => handlers.onDishPreview?.(preview ? { name: preview.name, imageUrl: preview.imageUrl } : null),
         onError: handlers.onError,
-        onTranscript: async (event) => {
+        onTranscript: (event) => {
           const text = String(event.text ?? "").trim();
-          if (!text) return;
+          if (!text || event.provider !== "GEMINI") return;
+          // Live owns this turn: it speaks and calls menu tools itself.
+          // Typing uses askGuestMenuAssistant and the separate TTS callable.
           handlers.onGuestTranscript?.(text);
-          try {
-            const callable = httpsCallable<ReturnType<typeof assistantPayload>, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
-            const result = await callable(assistantPayload(sessionId, text, language));
-            const answer = toAnswer(result.data);
-            const reply = answer.sessionClosed ? "" : answer.reply.trim();
-            if (!reply) return;
-            await provider.speak(reply, language);
-          } catch (error) {
-            handlers.onError?.(error instanceof Error ? error : new Error("The waiter could not answer."));
-          }
         },
       };
       await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);

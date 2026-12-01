@@ -19,6 +19,8 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   const starting = useRef(false);
   const mutedRef = useRef(false);
   const voiceTurnRef = useRef(0);
+  /** One hold is one exchange. Echo during the reply must not open a second turn. */
+  const utteranceOpenRef = useRef(false);
 
   function speakAssistant(sessionId: string) {
     if (mutedRef.current) return;
@@ -68,11 +70,17 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
         initiallyMuted: mutedRef.current,
         onReady: () => setVoiceVisual("listening"),
         onSpeechStarted: () => {
-          voiceTurnRef.current += 1;
+          if (!utteranceOpenRef.current) {
+            voiceTurnRef.current += 1;
+            utteranceOpenRef.current = true;
+          }
           setVoiceCaption(null);
           setVoiceVisual("listening");
         },
-        onSpeakingChanged: (speaking) => setVoiceVisual(speaking ? "speaking" : "listening"),
+        onSpeakingChanged: (speaking) => {
+          if (!speaking) utteranceOpenRef.current = false;
+          setVoiceVisual(speaking ? "speaking" : "listening");
+        },
         onAssistantTranscript: (text) => {
           setVoiceCaption(text);
           if (text) rememberLiveLine("ASSISTANT", text, voiceTurnRef.current);

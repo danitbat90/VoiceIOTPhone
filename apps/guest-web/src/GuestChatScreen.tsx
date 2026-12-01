@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import type { GuestChatMessage, GuestNotice, GuestServiceKind, GuestDrinkTiming } from "./entryFlow";
 import { noticeText } from "./guestNotice";
@@ -47,13 +47,12 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, voiceControls, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, requestService, drinkTiming, onDrinkTiming, heldItems, onStartMains, onConfirm, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, requestService, drinkTiming, onDrinkTiming, heldItems, onStartMains, onConfirm, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
   busy: boolean;
   notice: GuestNotice | null;
-  voiceControls?: ReactNode;
   orderLines: { id: string; name: string; quantity: number; imageUrl?: string; priceLabel?: string | null; note?: string }[];
   onReview: () => void;
   onDraft: (value: string) => void;
@@ -194,7 +193,6 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, vo
       ) : null}
 
       <div className="guest-chat-composer">
-        {voiceControls}
         {serviceState === "sent" || serviceState === "error" ? (
           <p className="guest-chat-service-note" role={serviceState === "error" ? "alert" : "status"}>{serviceCopy[serviceState === "sent" ? 4 : 5]}</p>
         ) : null}

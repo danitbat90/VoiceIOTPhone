@@ -17,9 +17,9 @@ import {
   type GuestServices,
 } from "./entryFlow";
 import { noticeText } from "./guestNotice";
+import { placeLiveChatLine } from "./liveChatOrder";
 import { useGuestChatVoice } from "./useGuestChatVoice";
 import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
-import { GuestOrb } from "./GuestOrb";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
 import {
@@ -329,26 +329,13 @@ export function GuestExperience({
     }
   }
 
-  const { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakAssistant, startVoice, stopVoice } =
+  const { voiceVisual, muted, held, setHolding, toggleMute, speakAssistant, startVoice, stopVoice } =
     useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit });
 
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number) {
-    const line = text.trim();
-    if (!line) return;
+    if (!text.trim()) return;
     setChatOpen(true);
-    setMessages((current) => {
-      const next: GuestChatMessage = {
-        role,
-        text: line,
-        liveTurn: turn,
-        menuInformationUnavailable: false,
-        orderingUnavailable: false,
-        assistantUnavailable: false,
-      };
-      const index = current.findIndex((message) => message.liveTurn === turn && message.role === role);
-      if (index < 0) return [...current, next];
-      return current.map((message, messageIndex) => (messageIndex === index ? { ...message, text: line } : message));
-    });
+    setMessages((current) => placeLiveChatLine(current, role, text, turn));
   }
 
   async function addItem(visit: GuestJoinResult, item: GuestMenuItem) {
@@ -1074,16 +1061,6 @@ export function GuestExperience({
             void refreshVisit(visit.session.id);
             setOrderOpen(true);
           }}
-          voiceControls={mode === "voice" && voiceVisual !== "idle" ? (
-            <GuestOrb
-              visual={voiceVisual}
-              language={locale}
-              caption={voiceCaption}
-              canStart={Boolean(services.startVoice)}
-              onStart={() => { void startVoice(visit, true); }}
-              onStop={() => { void stopVoice(); }}
-            />
-          ) : undefined}
         />
       ) : null}
 

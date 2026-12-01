@@ -21,7 +21,10 @@ import {
 } from "./voiceTurnTracker";
 
 export interface GeminiLiveProviderOptions {
-  /** When false, mic frames are replaced with silence (hold-to-talk gate). */
+  /**
+   * Hold-to-talk gate. While this returns false the provider uploads silence
+   * so Gemini's own end-of-speech detection can finish the turn.
+   */
   maySendMicrophone?: () => boolean;
   getClientSecret: (input: VoiceSessionConfig) => Promise<RealtimeClientSecret>;
   executeTool?: (input: {
@@ -202,8 +205,7 @@ export function geminiLiveSetup(
     },
     systemInstruction: { parts: [{ text: [
       "You are a natural, conversational restaurant waiter speaking directly with the guest in real time.",
-      "ANSWER OWNERSHIP: After the guest speaks, do not answer and do not call tools. Stay silent. The trusted waiter reply arrives as text that starts with APPROVED_TEXT. Speak only the SPEAK_VERBATIM line, exactly, then stop.",
-      "Listen to the guest's audio. Do not ask the guest to type or mention transcription.",
+      "Listen to the guest's audio and answer naturally in audio. Do not ask the guest to type or mention transcription.",
       "For factual questions about dishes, prices, ingredients, allergens, dietary suitability, modifiers, availability, or dish appearance, call search_menu_with_details before answering. Only use search_menu alone for a broad name/price listing, or get_menu_item when you already have an exact menuItemId.",
       "Use the read-only restaurant tools for restaurant facts, operations, and the current order. Tool results are the authority for those facts.",
       "GROUNDING FAIL-CLOSED: Never invent, assume, or agree that a dish/drink exists unless a menu tool just returned that exact item. If search returns no match, say it is not on this restaurant's verified menu, offer nearby verified alternatives if any, and do NOT promise to add it. Do not say yes/sure/I'll add it/אוסיף for an unverified item.",
@@ -298,21 +300,55 @@ function downsampleToPcm16(input: Float32Array, inputRate: number, outputRate = 
   return new Uint8Array(buffer);
 }
 
-export function approvedSpeechMatches(approvedText: string, spokenTranscript: string): boolean {
-  const normalize = (value: string) => value
+const SPOKEN_NUMBER_WORDS = new Set([
+  "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand",
+  "אפס", "אחד", "אחת", "שניים", "שתיים", "שלוש", "שלושה", "ארבע", "ארבעה", "חמש", "חמישה",
+  "שש", "שישה", "שבע", "שבעה", "שמונה", "תשע", "תשעה", "עשר", "עשרה", "עשרים", "שלושים",
+  "ארבעים", "חמישים", "שישים", "שבעים", "שמונים", "תשעים", "מאה", "מאתיים", "אלף", "אלפיים",
+]);
+
+const SPOKEN_CURRENCY_WORDS = new Set([
+  "שקל", "שקלים", "שח", "nis", "ils", "shekel", "shekels", "dollar", "dollars",
+]);
+
+function speechTokens(value: string): string[] {
+  return value
     .normalize("NFKC")
     .toLocaleLowerCase()
     .replace(/[\p{P}\p{S}]+/gu, " ")
     .replace(/\s+/g, " ")
-    .trim();
-  const approved = normalize(approvedText);
-  const spoken = normalize(spokenTranscript);
-  return approved.length > 0 && approved === spoken;
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+}
+
+/** Digits and spoken amounts are not part of the wording Gemini has to repeat. */
+function isSpokenAmount(token: string): boolean {
+  if (/^\d+$/.test(token)) return true;
+  const bare = token.replace(/^ו(?=\p{L})/u, "");
+  return SPOKEN_NUMBER_WORDS.has(token) || SPOKEN_NUMBER_WORDS.has(bare)
+    || SPOKEN_CURRENCY_WORDS.has(token) || SPOKEN_CURRENCY_WORDS.has(bare);
+}
+
+export function approvedSpeechMatches(approvedText: string, spokenTranscript: string): boolean {
+  const approvedTokens = speechTokens(approvedText);
+  const spokenTokens = speechTokens(spokenTranscript);
+  if (!approvedTokens.length || !spokenTokens.length) return false;
+  if (approvedTokens.join(" ") === spokenTokens.join(" ")) return true;
+  const approvedWords = approvedTokens.filter((token) => !isSpokenAmount(token));
+  const spokenWords = spokenTokens.filter((token) => !isSpokenAmount(token));
+  if (!spokenWords.length) return approvedTokens.some((token) => /^\d+$/.test(token));
+  const approvedSet = new Set(approvedWords);
+  const hits = spokenWords.filter((token) => approvedSet.has(token)).length;
+  if (spokenWords.length <= 6) return hits === spokenWords.length;
+  return hits / spokenWords.length >= 0.8;
 }
 
 /**
- * Play server-approved audio when Gemini did not return an output transcript.
- * A non-empty transcript that is not the approved reply stays blocked.
+ * Play server-approved audio when Gemini omits the transcript or reads the same
+ * reply aloud, including prices spoken as words. A different answer stays blocked.
  */
 export function shouldPlayApprovedAudio(approvedText: string, spokenTranscript: string): boolean {
   if (!approvedText.trim()) return false;
@@ -368,8 +404,6 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
   private handlers: VoiceProviderHandlers | null = null;
   private connected = false;
   private speaking = false;
-  /** After the guest speaks, Gemini Live must not answer from its own knowledge. */
-  private suppressUngroundedSpeech = false;
   private approvedSpeechActive = false;
   private pendingSpeakResolve: (() => void) | null = null;
   private speakTimeout: number | null = null;
@@ -386,6 +420,8 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
   private readonly latency = createVoiceLatencyTracker(() => performance.now());
   private speechActive = false;
   private silenceTimer: number | null = null;
+  /** Consecutive loud frames while GAIA is talking before treating it as barge-in. */
+  private bargeInFrames = 0;
   /** Timer that fires when AudioContext reaches the first scheduled chunk start. */
   private firstPlaybackTimer: number | null = null;
   private sessionId: string | null = null;
@@ -551,8 +587,8 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     try {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
-        // Session teardown only — automaticActivityDetection stays enabled during turns,
-        // so normal utterance ends do not send audioStreamEnd / activityEnd.
+        // Session teardown only. Automatic activity detection stays on, so a
+        // button release does not send activityEnd.
         this.latency.markClientAudioStreamEnd("session_stop");
       }
     } catch { /* closed */ }
@@ -563,7 +599,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.voiceTurns.reset();
     this.latency.reset();
     this.speechActive = false;
-    this.suppressUngroundedSpeech = false;
+    this.bargeInFrames = 0;
     this.sessionId = null;
   }
 
@@ -661,17 +697,21 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.inputSource = source;
     this.processor = processor;
     this.silentGain = silentGain;
-    const silence = new Float32Array(processor.bufferSize);
     processor.onaudioprocess = (event) => {
       if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      const samples = this.options.maySendMicrophone?.() === false
-        ? silence
-        : event.inputBuffer.getChannelData(0);
-      // The phone speaker plays into the mic. Uploading that echo makes Gemini
-      // treat her own voice as an interruption and cut the sentence.
+      const raw = event.inputBuffer.getChannelData(0);
+      const holdToTalk = typeof this.options.maySendMicrophone === "function";
+      const holding = !holdToTalk || this.options.maySendMicrophone?.() === true;
+      // Releasing the button is silence, not activityEnd. Gemini's own detector
+      // ends the turn after that silence. While GAIA speaks, trackClientSpeech
+      // drops the mic until a real barge-in so speaker echo does not cut her off.
+      const samples = holding ? raw : new Float32Array(raw.length);
       const sendMicAudio = this.trackClientSpeech(samples);
-      if (!sendMicAudio) return;
-      const bytes = downsampleToPcm16(samples, context.sampleRate, 16000);
+      const bytes = downsampleToPcm16(
+        sendMicAudio ? samples : new Float32Array(raw.length),
+        context.sampleRate,
+        16000,
+      );
       this.ws.send(JSON.stringify({
         realtimeInput: { audio: { data: bytesToBase64(bytes), mimeType: "audio/pcm;rate=16000" } },
       }));
@@ -683,20 +723,24 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
   /**
    * @returns whether mic PCM should be forwarded to Gemini this frame.
-   * Returns false for the whole time GAIA is speaking. Phone playback is loud
-   * enough to look like the guest talking, and that was cutting every sentence.
+   * Returns false while GAIA is speaking unless a strong, sustained barge-in is detected.
    */
   private trackClientSpeech(samples: Float32Array): boolean {
-    if (this.speaking) return false;
     let sum = 0;
     for (let i = 0; i < samples.length; i += 1) sum += (samples[i] ?? 0) ** 2;
     const rms = Math.sqrt(sum / Math.max(1, samples.length));
-    const threshold = 0.025;
+    const threshold = this.speaking ? 0.09 : 0.025;
+    const neededBargeInFrames = 3;
 
     if (rms > threshold) {
+      if (this.speaking) {
+        this.bargeInFrames += 1;
+        if (this.bargeInFrames < neededBargeInFrames) return false;
+      } else {
+        this.bargeInFrames = 0;
+      }
       if (!this.speechActive) {
         this.speechActive = true;
-        this.suppressUngroundedSpeech = true;
         this.beginTrackedUtterance();
         this.transcriptParts = [];
         this.interrupt();
@@ -705,8 +749,9 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
       this.silenceTimer = window.setTimeout(() => {
         this.speechActive = false;
+        this.bargeInFrames = 0;
         // Local RMS silence is only a measurement mark. Audio upload continues,
-        // and Gemini's own ACTIVITY_END is the server end-of-speech signal.
+        // and Gemini's own activity detection is the end-of-speech signal.
         this.latency.markSpeechEnd("local_silence", this.voiceTurns.currentId());
         this.handlers?.onSpeechStopped?.();
       }, BROWSER_SILENCE_TIMER_MS);
@@ -714,6 +759,10 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       return true;
     }
 
+    if (this.speaking) {
+      this.bargeInFrames = 0;
+      return false;
+    }
     return true;
   }
 
@@ -767,6 +816,21 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     return voiceTurnId;
   }
 
+  /** Push the guest transcript to the chat before the reply is written underneath it. */
+  private publishGuestTranscript(transcriptFinal: boolean): void {
+    if (this.approvedSpeechActive) return;
+    const text = joinGeminiTranscriptParts(this.transcriptParts);
+    if (!text) return;
+    void this.handlers?.onTranscript({
+      text,
+      provider: "GEMINI",
+      language: null,
+      providerItemId: null,
+      voiceTurnId: this.voiceTurns.currentId(),
+      transcriptFinal,
+    });
+  }
+
   private handleServerMessage(message: GeminiServerMessage): void {
     const voiceActivity = message.voiceActivity;
     if (voiceActivity && typeof voiceActivity === "object") {
@@ -784,10 +848,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
     const toolCall = message.toolCall;
     const functionCalls = Array.isArray(toolCall?.functionCalls) ? toolCall.functionCalls as Array<Record<string, unknown>> : [];
-    if (functionCalls.length) {
-      if (this.suppressUngroundedSpeech && !this.approvedSpeechActive) this.rejectUngroundedToolCalls(functionCalls);
-      else void this.handleToolCalls(functionCalls);
-    }
+    if (functionCalls.length) void this.handleToolCalls(functionCalls);
 
     const serverContent = message.serverContent;
     if (!serverContent || typeof serverContent !== "object") return;
@@ -798,21 +859,17 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
     const inputTranscription = serverContent.inputTranscription as Record<string, unknown> | undefined;
     if (inputTranscription?.text) {
-      this.suppressUngroundedSpeech = true;
-      if (!this.approvedSpeechActive && this.speaking) {
-        this.stopOutputAudio();
-        this.speaking = false;
-        this.handlers?.onSpeakingChanged?.(false);
-      }
       // Gemini does not provide a stable provider item id for input transcription.
       // Keep the current utterance id until local speech/VAD explicitly starts a
       // new utterance. This makes provider replay after turnComplete/reconnect
       // resolve to the same canonical Firestore message instead of a new UUID.
       this.ensureTrackedUtterance();
       this.transcriptParts.push(String(inputTranscription.text));
+      // Show the guest line as soon as it is heard, before the spoken reply.
+      this.publishGuestTranscript(false);
     }
     const outputTranscription = serverContent.outputTranscription as Record<string, unknown> | undefined;
-    if (outputTranscription?.text && !(this.suppressUngroundedSpeech && !this.approvedSpeechActive)) {
+    if (outputTranscription?.text) {
       const piece = String(outputTranscription.text);
       if (this.approvedSpeechActive) {
         this.outputTranscriptParts.push(piece);
@@ -828,7 +885,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
     const modelTurn = serverContent.modelTurn as Record<string, unknown> | undefined;
     const parts = Array.isArray(modelTurn?.parts) ? modelTurn?.parts as Array<Record<string, unknown>> : [];
-    if (parts.length && !this.approvedSpeechActive && !this.suppressUngroundedSpeech) {
+    if (parts.length && !this.approvedSpeechActive) {
       this.latency.markResponseStarted({
         voiceTurnId: this.voiceTurns.currentId(),
         source: "model_turn",
@@ -839,7 +896,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
         const inlineData = part.inlineData as Record<string, unknown> | undefined;
         if (inlineData?.data) this.approvedAudioChunks.push(String(inlineData.data));
       }
-    } else if (!this.suppressUngroundedSpeech) {
+    } else {
       for (const part of parts) {
         const inlineData = part.inlineData as Record<string, unknown> | undefined;
         if (inlineData?.data) {
@@ -881,14 +938,9 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
           this.latency.markSpeechEnd("turn_complete", voiceTurnId);
           this.handlers?.onSpeechStopped?.();
         }
-        void this.handlers?.onTranscript({
-          text: transcript,
-          provider: "GEMINI",
-          language: null,
-          providerItemId: null,
-          voiceTurnId,
-          transcriptFinal: true,
-        });
+        this.transcriptParts = [transcript];
+        this.publishGuestTranscript(true);
+        this.transcriptParts = [];
       }
       if (!this.approvedSpeechActive && this.speaking) {
         const context = this.outputContext;
@@ -898,6 +950,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
           this.nativeSpeechTimeout = null;
           if (this.approvedSpeechActive) return;
           this.speaking = false;
+          this.bargeInFrames = 0;
           this.stopCaptionPacing(true);
           this.handlers?.onSpeakingChanged?.(false);
         }, Math.min(delay + 80, 15000));
@@ -916,22 +969,6 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
         void this.playApprovedChunks(audio);
       }
     }
-  }
-
-  private rejectUngroundedToolCalls(calls: Array<Record<string, unknown>>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const responses = calls.map((call) => ({
-      id: String(call.id ?? ""),
-      name: String(call.name ?? ""),
-      response: {
-        result: {
-          ok: false,
-          silent: true,
-          instruction: "Do not speak and do not call tools. Wait for APPROVED_TEXT and read SPEAK_VERBATIM exactly.",
-        },
-      },
-    }));
-    this.ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
   }
 
   private async handleToolCalls(calls: Array<Record<string, unknown>>): Promise<void> {

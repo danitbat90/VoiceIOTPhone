@@ -1,8 +1,5 @@
 import { geminiJson } from "../geminiHttp.js";
-import {
-  GEMINI_LIVE_VAD_PROFILE,
-  geminiLiveAutomaticActivityDetection,
-} from "./geminiLiveVad.js";
+import { GEMINI_LIVE_VAD_PROFILE, geminiLiveAutomaticActivityDetection } from "./geminiLiveVad.js";
 
 export const GEMINI_LIVE_DEFAULT_MODEL = "gemini-3.1-flash-live-preview";
 export const GEMINI_LIVE_DEFAULT_VOICE = "Aoede";
@@ -231,8 +228,8 @@ function liveLanguageInstruction(policy) {
 
 export function geminiLockedLiveSetup(model, voice, languageInput = {}, vadProfile = GEMINI_LIVE_VAD_PROFILE, orderFlow = "draft") {
   const languagePolicy = resolveLiveLanguagePolicy(languageInput);
-  const automaticActivityDetection = geminiLiveAutomaticActivityDetection(vadProfile);
   const flow = orderFlow === "cart" ? "cart" : "draft";
+  const automaticActivityDetection = geminiLiveAutomaticActivityDetection(vadProfile);
   return {
     model: `models/${normalizeGeminiRealtimeModel(model)}`,
     tools: liveVoiceTools(flow),
@@ -248,8 +245,7 @@ export function geminiLockedLiveSetup(model, voice, languageInput = {}, vadProfi
       parts: [{
         text: [
           "You are a natural, conversational restaurant waiter speaking directly with the guest in real time.",
-          "ANSWER OWNERSHIP: After the guest speaks, do not answer and do not call tools. Stay silent. The trusted waiter reply arrives as text that starts with APPROVED_TEXT. Speak only the SPEAK_VERBATIM line, exactly, then stop.",
-          "Listen to the guest's audio. Do not ask the guest to type or mention transcription.",
+          "Listen to the guest's audio and answer naturally in audio. Do not ask the guest to type or mention transcription.",
           "For any factual question about menu items, prices, ingredients, allergens, dietary suitability, modifiers, availability, or dish appearance, call search_menu_with_details before answering (one tool call). Only use search_menu alone for a broad name/price listing, or get_menu_item when you already have an exact menuItemId.",
           "Use the read-only restaurant tools for restaurant facts, operations, and the current order. Treat tool results as the only authority for those facts.",
           "GROUNDING FAIL-CLOSED: Never invent, assume, or agree that a dish/drink exists unless a menu tool just returned that exact item. If the guest asks for something and search_menu_with_details/search_menu returns no matching results, say clearly it is not on this restaurant's verified menu, offer nearby verified alternatives from the tool results if any, and do NOT promise to add it. Do not say yes, sure, okay, I'll add it, or הוספתי/אוסיף for an unverified item.",
@@ -266,7 +262,9 @@ export function geminiLockedLiveSetup(model, voice, languageInput = {}, vadProfi
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     sessionResumption: {},
-    // End-of-speech lives in geminiLiveVad.js. The browser silence timer is unchanged.
+    // End-of-speech lives in geminiLiveVad.js. Hold-to-talk only chooses which
+    // mic frames are real speech; releasing the button uploads silence so this
+    // detector can finish the turn. The browser does not send activityEnd.
     realtimeInputConfig: {
       automaticActivityDetection,
     },

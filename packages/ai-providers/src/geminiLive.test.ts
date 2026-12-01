@@ -58,9 +58,9 @@ describe("Gemini Live setup", () => {
     expect(setup.realtimeInputConfig.automaticActivityDetection).toEqual(geminiLiveAutomaticActivityDetection());
     expect(setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs).toBe(400);
     expect(setup.realtimeInputConfig.automaticActivityDetection.endOfSpeechSensitivity).toBe("END_SENSITIVITY_HIGH");
-    expect(setup.systemInstruction.parts[0].text).toContain("ANSWER OWNERSHIP");
-    expect(setup.systemInstruction.parts[0].text).toContain("APPROVED_TEXT");
-    expect(setup.systemInstruction.parts[0].text).toContain("Stay silent");
+    expect(setup.systemInstruction.parts[0].text).toContain("answer naturally in audio");
+    expect(setup.systemInstruction.parts[0].text).not.toContain("ANSWER OWNERSHIP");
+    expect(setup.systemInstruction.parts[0].text).not.toContain("Stay silent");
     expect(setup.systemInstruction.parts[0].text).toContain("LANGUAGE STICKINESS");
     expect(setup.systemInstruction.parts[0].text).toContain("Hebrew");
     expect(setup.systemInstruction.parts[0].text).toContain("ONLY when the guest explicitly asks");
@@ -151,6 +151,14 @@ describe("Gemini Live setup", () => {
   test("blocks approved audio when the spoken transcript is different", () => {
     expect(shouldPlayApprovedAudio("יש לנו סלמון", "יש לנו המבורגר")).toBe(false);
     expect(shouldPlayApprovedAudio("יש לנו סלמון", "יש לנו סלמון")).toBe(true);
+    expect(shouldPlayApprovedAudio("יש לנו סלמון", "יש לנו סלמון והמבורגר")).toBe(false);
     expect(shouldPlayApprovedAudio("", "יש לנו סלמון")).toBe(false);
+    expect(shouldPlayApprovedAudio("יש לנו סלמון", "私は動画を投稿していました")).toBe(false);
+  });
+
+  test("plays a menu list when Live reads prices as words", () => {
+    const approved = "אלה המנות שמצאתי בתפריט המאומת: פילה סלמון רוסטיקו — 129 ₪. לינגוויני סלמון — 99 ₪. רוצים פרטים על אחת מהן?";
+    const spoken = "אלה המנות שמצאתי בתפריט המאומת פילה סלמון רוסטיקו מאה עשרים ותשע שקלים לינגוויני סלמון תשעים ותשע שקלים רוצים פרטים על אחת מהן";
+    expect(shouldPlayApprovedAudio(approved, spoken)).toBe(true);
   });
 });

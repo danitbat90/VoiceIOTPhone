@@ -54,7 +54,7 @@ export const VOICE_LATENCY_EVENTS = Object.freeze({
 export type VoiceLatencyEventName =
   (typeof VOICE_LATENCY_EVENTS)[keyof typeof VOICE_LATENCY_EVENTS];
 
-export type VoiceLatencySpeechEndSource = "local_silence" | "turn_complete";
+export type VoiceLatencySpeechEndSource = "local_silence" | "hold_release" | "turn_complete";
 
 export type VoiceLatencyGeminiVoiceActivityType = "ACTIVITY_START" | "ACTIVITY_END" | "TYPE_UNSPECIFIED" | "UNKNOWN";
 
@@ -371,7 +371,7 @@ export function createVoiceLatencyTracker(
         ...baseFields(),
         source,
       });
-      if (source === "local_silence") emitEosSpans("local_silence");
+      if (source === "local_silence" || source === "hold_release") emitEosSpans("local_silence");
     },
 
     markClientAudioStreamEnd(reason) {

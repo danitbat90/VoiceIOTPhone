@@ -433,9 +433,9 @@ test("Gemini Live ephemeral token is constrained to one audio-only model session
       automaticActivityDetection: geminiLiveAutomaticActivityDetection(),
     });
     const instruction = captured.body.bidiGenerateContentSetup.systemInstruction.parts[0].text;
-    assert.match(instruction, /ANSWER OWNERSHIP/);
-    assert.match(instruction, /APPROVED_TEXT/);
-    assert.match(instruction, /Stay silent/);
+    assert.match(instruction, /answer naturally in audio/);
+    assert.doesNotMatch(instruction, /ANSWER OWNERSHIP/);
+    assert.doesNotMatch(instruction, /Stay silent/);
     assert.match(instruction, /LANGUAGE STICKINESS/);
     assert.match(instruction, /Hebrew/);
     assert.match(instruction, /ONLY when the guest explicitly asks/);

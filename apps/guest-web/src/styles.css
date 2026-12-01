@@ -827,62 +827,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .lang-btn.is-active { background: var(--color-primary); color: var(--color-on-primary); }
 
-.guest-orb {
-  position: relative;
-  width: min(100%, 210px);
-  aspect-ratio: 1;
-  margin: 0 auto;
-}
-.guest-orb-halo {
-  width: 58%;
-  aspect-ratio: 1;
-  margin: 18% auto 0;
-  border: 0;
-  border-radius: 50%;
-  color: var(--color-accent);
-  background: radial-gradient(circle, var(--color-surface) 45%, var(--color-primary-soft) 68%, transparent 76%);
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--color-accent) 16%, transparent), 0 0 36px color-mix(in srgb, var(--color-accent) 28%, transparent);
-  position: relative;
-}
-.guest-orb-halo::after {
-  content: "";
-  position: absolute;
-  inset: -14%;
-  border-radius: 50%;
-  background: radial-gradient(circle, transparent 58%, color-mix(in srgb, var(--color-accent) 28%, transparent) 78%, transparent 100%);
-  animation: gaia-guest-halo 7s ease-in-out infinite;
-}
-.guest-orb[data-state="listening"] .guest-orb-halo { animation: gaia-guest-listen 1.6s ease-in-out infinite; }
-.guest-orb[data-state="thinking"] .guest-orb-dots i { animation: gaia-guest-dot 1.2s ease-in-out infinite; }
-.guest-orb[data-state="speaking"] .guest-orb-wave i { animation: gaia-guest-wave 1s ease-in-out infinite alternate; }
-.guest-orb-icon, .guest-orb-dots, .guest-orb-wave {
-  position: absolute;
-  inset: 27%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-accent);
-}
-.guest-orb-icon svg { width: 100%; height: 100%; }
-.guest-orb-dots, .guest-orb-wave { gap: 0.28rem; }
-.guest-orb-dots i, .guest-orb-wave i {
-  display: block;
-  background: linear-gradient(100deg, var(--color-primary-soft), var(--color-accent) 55%, var(--color-primary));
-}
-.guest-orb-dots i { width: 0.45rem; height: 0.45rem; border-radius: 50%; }
-.guest-orb-wave i { width: 0.22rem; height: 0.7rem; border-radius: 999px; }
-.guest-orb-caption {
-  margin: 0.35rem 0 0;
-  text-align: center;
-  color: var(--color-text-secondary);
-  font-family: Georgia, "Times New Roman", serif;
-}
-
-@keyframes gaia-guest-halo { 50% { transform: scale(1.04); opacity: 0.8; } }
-@keyframes gaia-guest-listen { 50% { transform: scale(1.03); } }
-@keyframes gaia-guest-dot { 50% { transform: translateY(-3px); } }
-@keyframes gaia-guest-wave { to { transform: scaleY(1.7); } }
-
 @media (hover: hover) {
   .guest-category-toggle:hover { transform: translateY(-3px); }
   .guest-entry:hover, .guest-feature-card:hover { transform: translateY(-2px); }
@@ -895,7 +839,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .guest-item { grid-template-columns: 5.6rem minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .guest-category-toggle, .guest-entry, .guest-feature-card, .guest-orb-halo::after { transition: none; animation: none; }
+  .guest-category-toggle, .guest-entry, .guest-feature-card { transition: none; animation: none; }
 }
 /* Join screen follows the platform Day/Dark theme tokens. */
 .guest-join {
@@ -1349,7 +1293,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: .15rem 0 0;
   background: var(--color-page);
 }
-.guest-chat-composer .guest-orb { margin: 0 auto .1rem; }
 .guest-chat-actions {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
