@@ -19,7 +19,7 @@ import {
   type UserRole,
   type WeeklyOperatingHours,
 } from "@voice-iot-waiter/firebase-data";
-import { useI18n } from "@voice-iot-waiter/i18n";
+import { useI18n, type Locale } from "@voice-iot-waiter/i18n";
 import { useEffect, useMemo, useState } from "react";
 import { getDb, provisionAuthUser } from "./firebase";
 import { retainControlledValue, useRequestNavigation } from "./navigationGuard";
@@ -469,7 +469,7 @@ const WEEK_DAYS: Array<{ key: keyof WeeklyOperatingHours; he: string; en: string
 
 function BranchOperationsForm({ branch, locale, busy, onSave }: {
   branch: BranchProfile;
-  locale: "he" | "en" | "ru" | "ar";
+  locale: Locale;
   busy: boolean;
   onSave: (patch: {
     orderingEnabled: boolean;

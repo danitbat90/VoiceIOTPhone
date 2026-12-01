@@ -13,13 +13,14 @@ import {
   type RestaurantKnowledgeEntry,
   type RestaurantProfile,
 } from "@voice-iot-waiter/firebase-data";
+import type { Locale } from "@voice-iot-waiter/i18n";
 import { useEffect, useRef, useState } from "react";
 import { getDb } from "./firebase";
 
 interface Props {
   restaurant: RestaurantProfile;
   branches: BranchProfile[];
-  locale: "he" | "en" | "ru" | "ar";
+  locale: Locale;
   actorId?: string;
 }
 

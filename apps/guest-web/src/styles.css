@@ -1103,7 +1103,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   min-width: 0;
   overflow: hidden;
 }
-.guest-chat-dock > .guest-chat-timing,
 .guest-chat-dock > .guest-chat-held,
 .guest-chat-dock > .guest-error-inline,
 .guest-chat-dock > .guest-status { flex: none; }
@@ -1150,33 +1149,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 [dir="rtl"] .guest-chat-screen .guest-bubble.is-assistant > div { border-radius: 1.1rem .35rem 1.1rem 1.1rem; }
 .guest-bubble-dot { width: 1.15rem; height: 1.15rem; flex: none; border-radius: 50%; background: var(--color-accent); }
-
-.guest-chat-timing {
-  display: flex;
-  flex-wrap: nowrap;
-  justify-content: flex-start;
-  gap: .35rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  overflow-x: auto;
-}
-.guest-chat-timing button {
-  flex: none;
-  min-height: 36px;
-  padding: 0 .85rem;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  color: var(--color-text-primary);
-  font: inherit;
-  white-space: nowrap;
-}
-.guest-chat-timing button[aria-pressed="true"] {
-  background: var(--color-primary);
-  color: var(--color-on-primary);
-  border-color: var(--color-primary);
-}
 
 .guest-chat-order {
   display: flex;

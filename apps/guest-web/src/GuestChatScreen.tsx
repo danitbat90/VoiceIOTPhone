@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@voice-iot-waiter/i18n";
-import type { GuestChatMessage, GuestNotice, GuestServiceKind, GuestDrinkTiming } from "./entryFlow";
+import type { GuestChatMessage, GuestNotice, GuestServiceKind } from "./entryFlow";
 import { noticeText } from "./guestNotice";
 
 const copy = {
@@ -47,7 +47,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, requestService, drinkTiming, onDrinkTiming, heldItems, onStartMains, onConfirm, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, requestService, heldItems, onStartMains, onConfirm, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -63,8 +63,6 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   onRelease: () => void;
   onService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
-  drinkTiming?: GuestDrinkTiming;
-  onDrinkTiming?: (timing: GuestDrinkTiming) => void;
   heldItems: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
   onStartMains?: () => Promise<void>;
   onConfirm?: () => void;
@@ -75,13 +73,13 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   const [privateChat, unsentOrder, editOrder, placeholder, send, gaia] = copy[locale];
   const confirm = { he: "אישור ושליחה", en: "Confirm and send", ru: "Подтвердить и отправить", ar: "تأكيد وإرسال", es: "Confirmar y enviar", fr: "Confirmer et envoyer" }[locale];
   const [, , hold, service, orderSent] = controls[locale];
-  const pacing = {
-    he: ["מתי להביא את השתייה?", "עכשיו", "עם הראשונות", "עם העיקריות", "להתחיל להכין את העיקריות?", "כן, להתחיל"],
-    en: ["When should we bring your drinks?", "Now", "With starters", "With mains", "Start preparing the mains?", "Yes, start"],
-    ru: ["Когда подать напитки?", "Сейчас", "С закусками", "С основными блюдами", "Начать готовить основные блюда?", "Да, начать"],
-    ar: ["متى نقدّم المشروبات؟", "الآن", "مع المقبّلات", "مع الأطباق الرئيسية", "نبدأ بتحضير الأطباق الرئيسية؟", "نعم، ابدأ"],
-    es: ["¿Cuándo servimos las bebidas?", "Ahora", "Con los entrantes", "Con los platos principales", "¿Empezamos los platos principales?", "Sí, empezar"],
-    fr: ["Quand servir les boissons ?", "Maintenant", "Avec les entrées", "Avec les plats principaux", "Lancer les plats principaux ?", "Oui, lancer"],
+  const startMains = {
+    he: ["להתחיל להכין את העיקריות?", "כן, להתחיל"],
+    en: ["Start preparing the mains?", "Yes, start"],
+    ru: ["Начать готовить основные блюда?", "Да, начать"],
+    ar: ["نبدأ بتحضير الأطباق الرئيسية؟", "نعم، ابدأ"],
+    es: ["¿Empezamos los platos principales?", "Sí, empezar"],
+    fr: ["Lancer les plats principaux ?", "Oui, lancer"],
   }[locale];
   const serviceCopy = {
     he: ["מים", "מפיות", "איש צוות", "עוד בקשות", "הבקשה נשלחה לצוות", "שליחת הבקשה נכשלה"],
@@ -111,7 +109,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   const pendingHold = heldItems.find((item) => !item.approvedAndSent);
   const holdBanner = pendingHold ? heldLabel(pendingHold, locale) : null;
   const showDock = Boolean(
-    onDrinkTiming || orderLines.length > 0 || onStartMains || holdBanner || orderError || (sent && orderLines.length === 0),
+    orderLines.length > 0 || onStartMains || holdBanner || orderError || (sent && orderLines.length === 0),
   );
 
   return (
@@ -144,15 +142,6 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
 
       {showDock ? (
         <div className="guest-chat-dock">
-          {onDrinkTiming ? (
-            <fieldset className="guest-chat-timing">
-              <legend className="guest-sr">{pacing[0]}</legend>
-              {(["NOW", "WITH_STARTERS", "WITH_MAINS"] as const).map((option, index) =>
-                <button type="button" key={option} aria-pressed={(drinkTiming ?? "NOW") === option}
-                  onClick={() => onDrinkTiming(option)}>{pacing[index + 1]}</button>)}
-            </fieldset>
-          ) : null}
-
           {orderLines.length > 0 ? (
             <section className="guest-chat-order" aria-label={unsentOrder}>
               <div className="guest-chat-order-head">
@@ -181,8 +170,8 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
 
           {onStartMains ? (
             <div className="guest-chat-held guest-chat-held-action">
-              <span>{pacing[4]}</span>
-              <button type="button" disabled={confirming} onClick={() => void onStartMains()}>{pacing[5]}</button>
+              <span>{startMains[0]}</span>
+              <button type="button" disabled={confirming} onClick={() => void onStartMains()}>{startMains[1]}</button>
             </div>
           ) : null}
 

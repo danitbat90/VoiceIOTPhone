@@ -7,7 +7,6 @@ import {
   type GuestAnswer,
   type GuestChatMessage,
   type GuestCartLine,
-  type GuestDrinkTiming,
   type GuestJoinResult,
   type GuestMenuItem,
   type GuestTableBill,
@@ -137,24 +136,12 @@ function unsentLineName(line: GuestCartLine, items: GuestMenuItem[], order: Gues
   return fallback || line.menuItemId;
 }
 
-const drinkTimingNotes = {
-  he: ["עכשיו", "עם הראשונות", "עם העיקריות"],
-  en: ["Now", "With starters", "With mains"],
-  ru: ["Сейчас", "С закусками", "С основными"],
-  ar: ["الآن", "مع المقبّلات", "مع الرئيسية"],
-  es: ["Ahora", "Con entrantes", "Con principales"],
-  fr: ["Maintenant", "Avec les entrées", "Avec les plats"],
-} as const;
-
 function chatDraftLines(
   cart: GuestCartLine[],
   menu: GuestMenuResult | null,
   order: GuestOrder | null,
   locale: string,
-  drinkTiming: GuestDrinkTiming | undefined,
 ) {
-  const notes = drinkTimingNotes[locale as keyof typeof drinkTimingNotes] ?? drinkTimingNotes.en;
-  const timingNote = notes[["NOW", "WITH_STARTERS", "WITH_MAINS"].indexOf(drinkTiming ?? "NOW")] ?? notes[0];
   return cart.flatMap((line) => {
     const quantity = Math.max(0, Number(line.quantity) || 0);
     if (quantity < 1) return [];
@@ -181,7 +168,6 @@ function chatDraftLines(
       quantity,
       imageUrl: item?.imageUrl?.trim() ? item.imageUrl : undefined,
       priceLabel,
-      note: item?.isDrink ? timingNote : undefined,
     }];
   });
 }
@@ -205,7 +191,6 @@ export function GuestExperience({
   const [chatOpen, setChatOpen] = useState(openChatOnEntry);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<GuestChatMessage[]>(joinedVisit.menu?.messages ?? []);
-  const [drinkTiming, setDrinkTiming] = useState<GuestDrinkTiming | undefined>();
   const [confirmInChat, setConfirmInChat] = useState(false);
   const [submittedInChat, setSubmittedInChat] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
@@ -539,8 +524,7 @@ export function GuestExperience({
     setSubmitting(true);
     setOrderError(null);
     try {
-      await services.submitOrder(sessionId, crypto.randomUUID(), drinkTiming);
-      setDrinkTiming(undefined);
+      await services.submitOrder(sessionId, crypto.randomUUID());
       setSubmittedInChat(true);
       setConfirmInChat(false);
       setCart([]);
@@ -1011,8 +995,6 @@ export function GuestExperience({
           displayName={visit.displayName}
           held={held}
           sent={submittedInChat}
-          drinkTiming={drinkTiming}
-          onDrinkTiming={cart.some((line) => menu?.items.some((item) => item.id === line.menuItemId && item.isDrink)) ? setDrinkTiming : undefined}
           heldItems={bill?.heldItems ?? []}
           onStartMains={bill?.canStartMains && services.startMains ? async () => {
             setSubmitting(true);
@@ -1053,7 +1035,7 @@ export function GuestExperience({
           notice={chatNotice}
           onDraft={setDraft}
           onSend={() => void sendQuestion(visit)}
-          orderLines={chatDraftLines(cart, menu, order, locale, drinkTiming)}
+          orderLines={chatDraftLines(cart, menu, order, locale)}
           onReview={() => {
             setChatOpen(false);
             setMode("text");
