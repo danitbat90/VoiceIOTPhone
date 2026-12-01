@@ -329,7 +329,7 @@ export function GuestExperience({
     }
   }
 
-  const { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakText, startVoice, stopVoice } =
+  const { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakAssistant, startVoice, stopVoice } =
     useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit });
 
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number) {
@@ -463,6 +463,7 @@ export function GuestExperience({
   async function sendQuestion(visit: GuestJoinResult) {
     const text = draft.trim();
     if (!text || chatBusy) return;
+    services.preparePlayback?.();
     setDraft("");
     setChatBusy(true);
     setChatNotice(null);
@@ -475,7 +476,6 @@ export function GuestExperience({
     }]);
     try {
       const answer: GuestAnswer = await services.ask(visit.session.id, text, locale);
-      if (!answer.sessionClosed && !answer.assistantUnavailable) speakText(answer.reply);
       if (Array.isArray(answer.unsentCart)) setCart(answer.unsentCart);
       setConfirmInChat(answer.orderConfirmationRequested === true);
       if (answer.orderSubmitted) setSubmittedInChat(true);
@@ -493,6 +493,9 @@ export function GuestExperience({
         orderingUnavailable: answer.sessionClosed ? false : answer.orderingUnavailable,
         assistantUnavailable: answer.sessionClosed ? false : answer.assistantUnavailable,
       }]);
+      if (mode === "text" && !answer.sessionClosed && !answer.assistantUnavailable && answer.reply.trim()) {
+        speakAssistant(visit.session.id);
+      }
     } catch (error) {
       setChatNotice(classifyGuestError(error, "assistant"));
     } finally {

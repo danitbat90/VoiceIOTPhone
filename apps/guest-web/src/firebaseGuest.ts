@@ -116,6 +116,24 @@ function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
 }
 
 let activeVoice: GeminiLiveVoiceProvider | null = null;
+let speechSource: AudioBufferSourceNode | null = null;
+let speechGeneration = 0;
+
+function stopSpeechPlayback() {
+  speechGeneration += 1;
+  const source = speechSource;
+  speechSource = null;
+  if (!source) return;
+  try { source.stop(); } catch { /* already stopped */ }
+  source.disconnect();
+}
+
+function wavBytes(audio: string): Uint8Array {
+  const binary = atob(audio);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 
 const LIVE_ORDER_TOOLS = new Set(["add_order_item", "remove_order_item", "update_order_item_quantity", "submit_order"]);
 
@@ -155,6 +173,38 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable(assistantPayload(sessionId, message, language));
       return toAnswer(result.data);
     },
+    speakReply: async (sessionId: string) => {
+      stopSpeechPlayback();
+      const generation = speechGeneration;
+      try {
+        let playback = preparedPlayback;
+        playback ??= new AudioContext({ sampleRate: 24000 });
+        preparedPlayback = playback;
+        primeGeminiPlaybackContext(playback);
+        const callable = httpsCallable<{ sessionId: string }, { mimeType?: string | null; audio?: string | null }>(getFirebaseFunctions(), "speakGuestMenuReply");
+        const result = await callable({ sessionId });
+        const audio = text(result.data?.audio);
+        if (!audio || generation !== speechGeneration) return;
+        if (playback.state === "suspended") await playback.resume();
+        if (generation !== speechGeneration) return;
+        const bytes = wavBytes(audio);
+        const copy = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(copy).set(bytes);
+        const buffer = await playback.decodeAudioData(copy);
+        if (generation !== speechGeneration) return;
+        const source = playback.createBufferSource();
+        source.buffer = buffer;
+        source.connect(playback.destination);
+        speechSource = source;
+        source.onended = () => {
+          if (speechSource === source) speechSource = null;
+        };
+        source.start();
+      } catch {
+        // The written reply stays on screen when speech cannot be played.
+      }
+    },
+    stopSpeech: () => { stopSpeechPlayback(); },
     loadOrder: async (sessionId: string) => {
       const callable = httpsCallable<{ sessionId: string }, GuestOrder>(getFirebaseFunctions(), "getGuestTableOrder");
       const result = await callable({ sessionId });

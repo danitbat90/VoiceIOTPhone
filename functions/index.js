@@ -58,6 +58,7 @@ import {
   addGuestOrderLine as commitGuestOrderLine,
   askGuestMenuAssistant as answerGuestMenuAssistant,
   createGuestLiveVoiceSecret as mintGuestLiveVoiceSecret,
+  speakGuestMenuReply as readGuestMenuReply,
   executeGuestLiveVoiceTool as runGuestLiveVoiceTool,
   loadGuestBranchMenu,
   loadGuestTableOrder,
@@ -1205,6 +1206,23 @@ export const getGuestBranchMenu = onCall(
   async (request) => {
     try {
       return await loadGuestBranchMenu(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Anonymous participant: Gemini TTS for the latest stored Gaia reply. The API key stays here. */
+export const speakGuestMenuReply = onCall(
+  {
+    region: "europe-west1",
+    secrets: [geminiApiKey],
+    enforceAppCheck,
+    timeoutSeconds: 30,
+  },
+  async (request) => {
+    try {
+      return await readGuestMenuReply(db, request.auth, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

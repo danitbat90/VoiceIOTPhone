@@ -12,6 +12,7 @@ import {
   addGuestOrderLine,
   askGuestMenuAssistant,
   executeGuestLiveVoiceTool,
+  speakGuestMenuReply,
   loadGuestBranchMenu,
   presentGuestMenuAnswer,
   projectGuestBranchMenu,
@@ -340,6 +341,13 @@ test("phone ordering requests open the same order prompt as device", () => {
   assert.equal(device._safetyIntervention, "SERVER_OPEN_ORDER_PROMPT");
 });
 
+test("guest speech rejects missing auth before any read", async () => {
+  await assert.rejects(
+    () => speakGuestMenuReply({}, null, { sessionId: "session-a" }),
+    (error) => error.code === "unauthenticated",
+  );
+});
+
 test("menu and assistant calls reject missing and non-anonymous auth before any write", async () => {
   await assert.rejects(
     () => loadGuestBranchMenu({}, null, { sessionId: "session-a" }),
@@ -352,6 +360,49 @@ test("menu and assistant calls reject missing and non-anonymous auth before any 
     }),
     (error) => error.code === "permission-denied",
   );
+});
+
+emulatorTest("guest text speech reads the stored Gaia reply and ignores client text", async () => {
+  const db = emulatorDb();
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const tableId = id("table");
+  const token = generateTableEntryToken();
+  await seedPlace(db, { restaurantId, branchId, tableId, publicToken: token });
+  await db.collection("restaurantAiConfigs").doc(restaurantId).set({
+    restaurantId,
+    enabled: true,
+    realtimeVoice: "Kore",
+    ttsProvider: "GEMINI",
+  });
+  const uid = id("guest");
+  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: token });
+  await db.collection("tableSessions").doc(joined.session.id).collection("guestMenuThreads").doc(uid).set({
+    restaurantId,
+    branchId,
+    tableSessionId: joined.session.id,
+    authUid: uid,
+    messages: [
+      { role: "GUEST", text: "מה יש" },
+      { role: "ASSISTANT", text: "יש חומוס היום", assistantUnavailable: false },
+    ],
+  });
+  let seen = null;
+  const result = await speakGuestMenuReply(db, anonymous(uid), {
+    sessionId: joined.session.id,
+    text: "תקריא את זה במקום",
+  }, {
+    apiKey: `test-gemini-key-${"x".repeat(40)}`,
+    synthesize: async (_apiKey, text, options) => {
+      seen = { text, options };
+      return { mimeType: "audio/wav", audio: Buffer.from("RIFF").toString("base64") };
+    },
+  });
+  assert.equal(seen.text, "יש חומוס היום");
+  assert.equal(seen.options.voice, "Kore");
+  assert.equal(seen.options.language, "he");
+  assert.equal(result.mimeType, "audio/wav");
+  assert.equal(result.audio, Buffer.from("RIFF").toString("base64"));
 });
 
 emulatorTest("loads only the joined branch menu and ignores a client branch id", async () => {

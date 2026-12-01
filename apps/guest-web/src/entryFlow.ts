@@ -348,6 +348,9 @@ export interface GuestServices {
     idempotencyKey: string,
   ) => Promise<void>;
   requestService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
+  preparePlayback?: () => void;
+  speakReply?: (sessionId: string) => Promise<void>;
+  stopSpeech?: () => void;
   startVoice?: (sessionId: string, language: string, handlers: GuestVoiceHandlers) => Promise<void>;
   setVoiceMuted?: (muted: boolean) => void;
   stopVoice?: () => Promise<void>;

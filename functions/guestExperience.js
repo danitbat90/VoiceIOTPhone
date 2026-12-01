@@ -4,6 +4,7 @@ import { canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonical
 import { mapAiConfig } from "./agent/context.js";
 import { buildLiveVoiceRequiredModifierResult } from "./agent/liveVoiceOrder.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
+import { synthesizeGeminiSpeech } from "./providers/geminiTts.js";
 import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
 import {
   guestMenuAssistantDownReply,
@@ -695,6 +696,34 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
     });
   }
   return answer;
+}
+
+function latestAssistantSpeech(messages) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const row = messages[index];
+    if (row?.role !== "ASSISTANT") continue;
+    if (row.assistantUnavailable === true) return "";
+    return String(row.text ?? "").replace(/\s+/g, " ").trim();
+  }
+  return "";
+}
+
+/** Speak the stored assistant reply. Client text is ignored so only Gaia's turn is read. */
+export async function speakGuestMenuReply(db, auth, data, deps = {}) {
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
+  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  if (!aiConfig.enabled) return { mimeType: null, audio: null };
+  const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
+  const text = latestAssistantSpeech(threadMessages(threadSnap));
+  if (!text) return { mimeType: null, audio: null };
+  const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+  if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
+  const synthesize = deps.synthesize ?? synthesizeGeminiSpeech;
+  return synthesize(apiKey, text, {
+    voice: aiConfig.realtimeVoice,
+    language: guestLanguage(data?.language, scope.restaurant),
+  });
 }
 
 const MUTATION_ID = /^[A-Za-z0-9_-]{16,80}$/;

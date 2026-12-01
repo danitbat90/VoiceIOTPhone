@@ -20,10 +20,15 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   const mutedRef = useRef(false);
   const voiceTurnRef = useRef(0);
 
+  function speakAssistant(sessionId: string) {
+    if (mutedRef.current) return;
+    void services.speakReply?.(sessionId);
+  }
+
   async function stopVoice() {
     holding.current = false;
     setHeld(false);
-    window.speechSynthesis?.cancel();
+    services.stopSpeech?.();
     setVoiceVisual("idle");
     setVoiceCaption(null);
     try {
@@ -51,6 +56,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
       setOrderError(message);
       return;
     }
+    services.stopSpeech?.();
     starting.current = true;
     setOrderError(null);
     setVoiceCaption(null);
@@ -99,20 +105,9 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
     mutedRef.current = value;
     setMuted(value);
     services.setVoiceMuted?.(value);
-    if (value) window.speechSynthesis?.cancel();
+    if (value) services.stopSpeech?.();
+    else services.preparePlayback?.();
   }
 
-  function speakText(text: string) {
-    if (mutedRef.current || !window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function" || !text.trim()) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = locale;
-      window.speechSynthesis.speak(utterance);
-    } catch {
-      // The chat reply remains available when the device cannot speak it.
-    }
-  }
-
-  return { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakText, startVoice, stopVoice };
+  return { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakAssistant, startVoice, stopVoice };
 }
