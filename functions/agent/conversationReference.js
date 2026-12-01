@@ -87,12 +87,26 @@ function itemIdentityTokens(item) {
   ]);
 }
 
+function identityPhrase(value) {
+  return identityTokens(value).join(" ");
+}
+
 function namedTargetMatches(target, catalog) {
   const targetTokens = [...new Set(identityTokens(target))];
   if (!targetTokens.length) return [];
   return asArray(catalog).filter((item) => {
     const itemTokens = itemIdentityTokens(item);
     return targetTokens.every((token) => itemTokens.has(token));
+  });
+}
+
+/** A full name or alias equals the guest's phrase, so "פפסי" does not select "פפסי מקס". */
+function exactNamedTargetMatches(target, catalog) {
+  const phrase = identityPhrase(target);
+  if (!phrase) return [];
+  return asArray(catalog).filter((item) => {
+    const phrases = [item?.name, ...asArray(item?.aliases)].map(identityPhrase).filter(Boolean);
+    return phrases.includes(phrase);
   });
 }
 
@@ -154,6 +168,8 @@ function cleanNamedTarget(value) {
   target = target.replace(/\s+(?:to\s+(?:my|the|our)\s+order)$/u, "");
   target = target.replace(/^(?:the|a|an)\s+/u, "");
   target = target.replace(/\s+please$/u, "");
+  // "פפסי אחד" names Pepsi. The count is not part of the dish.
+  target = target.replace(/(?:^|\s)(?:אחד|אחת|one)(?=\s|$)/gu, " ").replace(/\s+/g, " ").trim();
   const normalized = normalizeMenuText(target);
   if (!target || DEICTIC_OR_ADD_ONLY_TARGETS.has(normalized)) return null;
   if (/^(?:להוסיף|add|order)\b/u.test(normalized)) return null;
@@ -393,11 +409,18 @@ export function catalogItemsMentionedInText(text, catalog) {
   }
 
   return hits
-    .filter((hit) => !hits.some((other) => (
-      other !== hit
-      && other.matchedLabel.length > hit.matchedLabel.length
-      && other.matchedLabel.includes(hit.matchedLabel)
-    )))
+    .filter((hit) => {
+      const longerLabels = hits
+        .filter((other) => other !== hit
+          && other.matchedLabel.length > hit.matchedLabel.length
+          && other.matchedLabel.includes(hit.matchedLabel))
+        .map((other) => other.matchedLabel);
+      if (!longerLabels.length) return true;
+      // "פפסי או פפסי מקס" names both. "פפסי מקס" alone does not also name "פפסי".
+      let remainder = haystack;
+      for (const longer of longerLabels) remainder = remainder.split(longer).join("\u0000");
+      return remainder.includes(hit.matchedLabel);
+    })
     .map((hit) => hit.item);
 }
 
@@ -435,7 +458,13 @@ export async function prefetchConversationReference(context, { execute, getCatal
     return null;
   }
   const pendingAdd = isPendingOrderConfirmation(context, guestText);
-  const intent = pendingAdd ? { directAdd: true } : detectConversationReferenceIntent(guestText);
+  const detectedIntent = detectConversationReferenceIntent(guestText);
+  // "תוסיפי פפסי אחד" during a yes/add prompt still names Pepsi. A bare "כן" or "תוסיפי" does not.
+  const intent = detectedIntent?.namedTarget
+    ? { ...detectedIntent, directAdd: detectedIntent.directAdd === true || pendingAdd }
+    : pendingAdd
+      ? { directAdd: true }
+      : detectedIntent;
   if (!intent) return null;
 
   const focus = mapConversationFocus(context?.session?.conversationFocus);
@@ -495,6 +524,12 @@ export async function prefetchConversationReference(context, { execute, getCatal
   // (name + aliases) only. Never use descriptions/categories for identity
   // matching because that can turn "salmon" into an unrelated fish dish.
   if (intent.namedTarget) {
+    const exactMatches = exactNamedTargetMatches(intent.namedTarget, catalog);
+    if (exactMatches.length === 1) {
+      return resolved(String(exactMatches[0].id), String(exactMatches[0].name ?? ""));
+    }
+    if (exactMatches.length > 1) return ambiguous(exactMatches);
+
     if (freshFocus) {
       const focusIds = new Set(freshFocus.candidates.map((candidate) => candidate.menuItemId));
       const focusCatalog = asArray(catalog).filter((item) => focusIds.has(String(item?.id ?? "")));

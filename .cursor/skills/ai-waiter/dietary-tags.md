@@ -37,6 +37,7 @@ Ranking uses **both** `dietaryTags` and category/name/ingredients. Tags win for 
 ## Anti-patterns
 
 - Do not tag salmon `vegetarian`.
+- Do not tag shrimp/seafood `meat` for guest lane filtering (even when a garnish has pancetta) — `בשרי` must stay beef/lamb/poultry-style mains.
 - Do not rely on “פילה” alone to mean fish.
 - Do not leave demo items with empty `dietaryTags` if they are used in pilot conversations.
 

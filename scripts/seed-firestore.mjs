@@ -759,7 +759,7 @@ async function main() {
       price: 98,
       ingredients: ["לינגוויני", "שרימפס", "פנצ'טה", "צ'ילי", "רוטב רוזה", "פירורי לחם", "שום", "פטרוזיליה"],
       allergens: ["gluten", "crustacean", "milk"],
-      dietaryTags: ["fish", "meat", "dairy"],
+      dietaryTags: ["fish", "pescatarian", "dairy"],
       flavorTags: ["spicy", "savory"],
       recommendationTags: [],
       spiceLevel: "HOT",

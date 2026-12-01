@@ -21,6 +21,8 @@ import {
 } from "./voiceTurnTracker";
 
 export interface GeminiLiveProviderOptions {
+  /** When false, mic frames are replaced with silence (hold-to-talk gate). */
+  maySendMicrophone?: () => boolean;
   getClientSecret: (input: VoiceSessionConfig) => Promise<RealtimeClientSecret>;
   executeTool?: (input: {
     sessionId: string;
@@ -359,6 +361,8 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
   private processor: ScriptProcessorNode | null = null;
   private silentGain: GainNode | null = null;
   private outputContext: AudioContext | null = null;
+  private playbackGain: GainNode | null = null;
+  private muted = false;
   private outputSources = new Set<AudioBufferSourceNode>();
   private outputCursor = 0;
   private handlers: VoiceProviderHandlers | null = null;
@@ -507,6 +511,11 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     }
   }
 
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.playbackGain) this.playbackGain.gain.value = muted ? 0 : 1;
+  }
+
   async stop(): Promise<void> {
     this.connected = false;
     if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
@@ -537,6 +546,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     releaseGeminiPlaybackContext(this.outputContext);
     await this.outputContext?.close().catch(() => undefined);
     this.inputContext = null;
+    this.playbackGain = null;
     this.outputContext = null;
     try {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -651,9 +661,12 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.inputSource = source;
     this.processor = processor;
     this.silentGain = silentGain;
+    const silence = new Float32Array(processor.bufferSize);
     processor.onaudioprocess = (event) => {
       if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-      const samples = event.inputBuffer.getChannelData(0);
+      const samples = this.options.maySendMicrophone?.() === false
+        ? silence
+        : event.inputBuffer.getChannelData(0);
       // The phone speaker plays into the mic. Uploading that echo makes Gemini
       // treat her own voice as an interruption and cut the sentence.
       const sendMicAudio = this.trackClientSpeech(samples);
@@ -1049,7 +1062,12 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     for (let i = 0; i < sampleCount; i += 1) channel[i] = view.getInt16(i * 2, true) / 32768;
     const source = context.createBufferSource();
     source.buffer = buffer;
-    source.connect(context.destination);
+    if (!this.playbackGain) {
+      this.playbackGain = context.createGain();
+      this.playbackGain.gain.value = this.muted ? 0 : 1;
+      this.playbackGain.connect(context.destination);
+    }
+    source.connect(this.playbackGain);
     // Keep ~80ms lookahead so jittery Live chunks do not create audible gaps.
     const leadSeconds = 0.08;
     const previousCursor = this.outputCursor;

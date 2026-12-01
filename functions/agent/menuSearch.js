@@ -19,9 +19,11 @@ const MENU_QUERY_STOPWORDS = new Set([
   // its name (for example "יש" inside "ישראלי").
   "איזה", "איזו", "אילו", "האם", "יש", "לכם", "לך", "לנו", "מה", "בתפריט",
   "תפריט", "מנה", "מנות", "אפשר", "לקבל", "של", "את", "עם", "או",
+  // Pronouns / copula — "שרימפס הוא לא בשרי" must not score water copy that says "הוא פריט".
+  "הוא", "היא", "הם", "הן", "זה", "זאת", "אלה", "אלו",
   // English interrogatives / glue words.
   "what", "which", "do", "does", "you", "your", "have", "has", "any", "are",
-  "there", "the", "a", "an", "menu", "dish", "dishes", "food", "please",
+  "is", "there", "the", "a", "an", "menu", "dish", "dishes", "food", "please",
   // Russian interrogatives / glue words.
   "есть", "какие", "какой", "какая", "что", "меню", "у", "вас", "блюдо", "блюда",
 ]);
@@ -211,12 +213,52 @@ export function negatedCategoryGroups(text) {
   }));
 }
 
+/**
+ * "שרימפס הוא לא בשרי" — guest rejects a dish for a lane while still wanting that lane.
+ * Bare refinements like "לא שתייה" stay real negations (no leftover dish tokens).
+ */
+export function laneMembershipCorrection(text) {
+  const value = normalizeMenuText(text);
+  if (!value) return null;
+  const negated = negatedCategoryGroups(value);
+  if (negated.length !== 1) return null;
+  const lane = negated[0];
+  if (!RECOMMENDATION_DIRECTION_IDS.has(lane.id)) return null;
+
+  let remainder = value;
+  for (const group of negated) {
+    for (const term of [...group.triggers, ...group.synonyms]) {
+      const trigger = normalizeMenuText(term);
+      if (!trigger) continue;
+      const escaped = escapeRegExp(trigger);
+      remainder = remainder.replace(
+        new RegExp(`(?:^|[^\\p{L}])(?:לא|ולא|בלי|ללא|without|no|not)\\s+${escaped}(?:י|ית|ים|ות|ה)?(?=$|[^\\p{L}])`, "giu"),
+        " ",
+      );
+    }
+  }
+
+  const leftover = meaningfulQueryTokens(remainder).filter((token) => {
+    if (NON_FOOD_QUERY_TOKENS.has(token)) return false;
+    return !negated.some((group) => [...group.triggers, ...group.synonyms].some((term) => {
+      const trigger = normalizeMenuText(term);
+      return trigger === token || textContainsCategoryTrigger(token, trigger);
+    }));
+  });
+  if (!leftover.length) return null;
+  return { laneId: lane.id, excludeTokens: leftover };
+}
+
 /** Active recommendation / browse lanes named in the guest text. */
 export function directedCategoryGroups(text) {
   const value = normalizeMenuText(text);
   if (!value) return [];
   if (["תפתיע", "תפתיעי", "תפתיעו", "surprise me", "surprise us", "удиви"].some((needle) => value.includes(needle))) {
     return [];
+  }
+  const correction = laneMembershipCorrection(value);
+  if (correction) {
+    return MENU_CATEGORY_GROUPS.filter((group) => group.id === correction.laneId);
   }
   const negatedIds = new Set(negatedCategoryGroups(value).map((group) => group.id));
   return MENU_CATEGORY_GROUPS.filter((group) => RECOMMENDATION_DIRECTION_IDS.has(group.id)
@@ -271,8 +313,15 @@ function isFoodOrientedQuery(text) {
 }
 
 export function itemMatchesDirectedQuery(item, query) {
-  const negated = negatedCategoryGroups(query);
+  const correction = laneMembershipCorrection(query);
+  // Membership corrections ("shrimp is not meat") keep browsing the named lane; bare
+  // "לא שתייה" still excludes that category.
+  const negated = correction ? [] : negatedCategoryGroups(query);
   if (negated.some((group) => itemMatchesCategoryGroup(item, group))) return false;
+  if (correction) {
+    const haystack = buildMenuItemHaystack(item);
+    if (correction.excludeTokens.some((token) => haystackHasToken(haystack, token))) return false;
+  }
   // Sodas/coffee are often tagged vegan/vegetarian — never mix them into food recommendations.
   if (isDrinkMenuItem(item) && isFoodOrientedQuery(query)) return false;
   const directed = directedCategoryGroups(query);
@@ -290,12 +339,24 @@ export function wantsFoodNotDrinks(text) {
 }
 
 export function expandMenuSearchTokens(query) {
-  const negatedIds = new Set(negatedCategoryGroups(query).map((group) => group.id));
+  const correction = laneMembershipCorrection(query);
+  const negatedGroups = correction ? [] : negatedCategoryGroups(query);
+  const negatedIds = new Set(negatedGroups.map((group) => group.id));
   const expanded = new Set(meaningfulQueryTokens(query).filter((token) => !NON_FOOD_QUERY_TOKENS.has(token)));
   // Drop tokens that only exist because of a negated category mention ("שתייה" in "לא שתייה").
-  for (const group of negatedCategoryGroups(query)) {
+  for (const group of negatedGroups) {
     for (const term of [...group.triggers, ...group.synonyms]) {
       expanded.delete(normalizeMenuText(term));
+    }
+  }
+  if (correction) {
+    for (const token of correction.excludeTokens) {
+      expanded.delete(token);
+      for (const variant of hebrewVariants(token)) expanded.delete(variant);
+    }
+    const lane = MENU_CATEGORY_GROUPS.find((group) => group.id === correction.laneId);
+    if (lane) {
+      for (const synonym of lane.synonyms) expanded.add(normalizeMenuText(synonym));
     }
   }
   for (const token of [...expanded]) {
@@ -509,6 +570,12 @@ export function isAdvisoryKnowledgeQuestion(text) {
 export function recommendationSearchQuery(text) {
   const raw = String(text ?? "").trim();
   if (isSurpriseRecommendationRequest(raw)) return "";
+  const correction = laneMembershipCorrection(raw);
+  if (correction) {
+    const lane = MENU_CATEGORY_GROUPS.find((group) => group.id === correction.laneId);
+    const label = lane?.synonyms?.[0] || lane?.triggers?.[0] || correction.laneId;
+    return String(label);
+  }
   return raw;
 }
 

@@ -1371,6 +1371,12 @@ service cloud.firestore {
         allow get, list: if canListByRestaurant(resource.data);
         allow create, update, delete: if false;
       }
+
+      // Guest water/napkins/staff calls are written by Cloud Functions only.
+      match /serviceRequests/{requestId} {
+        allow get, list: if canListByRestaurant(resource.data);
+        allow create, update, delete: if false;
+      }
     }
 
     match /draftCarts/{cartId} {

@@ -481,8 +481,16 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
     await act(async () => { chat?.click(); });
-    const voice = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Voice mode live");
-    await act(async () => { voice?.click(); });
+    const voice = host?.querySelector<HTMLButtonElement>(".guest-chat-mic");
+    await act(async () => {
+      const event = new Event("pointerdown", { bubbles: true });
+      Object.defineProperties(event, {
+        isPrimary: { value: true },
+        button: { value: 0 },
+        pointerId: { value: 1 },
+      });
+      voice?.dispatchEvent(event);
+    });
     expect(voiceHandlers).toBeTruthy();
     const orderButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton()?.click(); });
@@ -823,6 +831,105 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("Not sent yet");
     expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.querySelector("#guest-order")).toBeTruthy();
+  });
+
+  it("shows the same unsent cart in chat, including lines the menu cannot name", async () => {
+    localStorage.setItem("voice-iot-locale", "he");
+    const stocked: GuestMenuResult = {
+      ...menu,
+      messages: [{
+        role: "ASSISTANT",
+        text: "המלצה ארוכה שממלאת את היסטוריית השיחה ולא אמורה לדחוף את כרטיס ההזמנה מהמסך.",
+        menuInformationUnavailable: false,
+        orderingUnavailable: false,
+        assistantUnavailable: false,
+      }],
+      items: [{
+        ...menu.items[0],
+        id: "item-hummus",
+        name: "Hummus",
+        available: true,
+        price: 32,
+        imageUrl: "https://cdn.example/hummus.jpg",
+        modifierGroups: [{
+          id: "extra",
+          name: "Extra",
+          required: false,
+          minSelections: 0,
+          maxSelections: 1,
+          options: [{ id: "opt-tahini", name: "Tahini", priceDelta: 4, available: true }],
+        }],
+      }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => stocked,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => undefined,
+      startVoice: async () => undefined,
+      stopVoice: async () => undefined,
+      loadOrder: async () => ({
+        orderId: "draft-1",
+        status: "DRAFT",
+        currency: "ILS",
+        subtotal: 18,
+        items: [{
+          lineId: "line-lemonade",
+          menuItemId: "item-off-menu",
+          name: "House lemonade",
+          quantity: 1,
+          unitPrice: 18,
+          lineTotal: 18,
+          modifiers: [],
+          participantAuthUid: "guest",
+        }],
+        unsentCart: [
+          { lineId: "line-hummus", menuItemId: "item-hummus", quantity: 1, modifierOptionIds: ["opt-tahini"], notes: "" },
+          { lineId: "line-lemonade", menuItemId: "item-off-menu", quantity: 1, modifierOptionIds: [], notes: "" },
+        ],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: stocked }} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "צ'אט");
+    await act(async () => { chat?.click(); });
+    const card = host?.querySelector(".guest-chat-order");
+    expect(card).toBeTruthy();
+    expect(card?.closest(".guest-chat-body")).toBeNull();
+    expect(host?.querySelector(".guest-chat-body .guest-log")?.textContent).toContain("המלצה ארוכה");
+    expect(card?.textContent).toContain("ההזמנה שלך (טרם נשלחה)");
+    expect(card?.textContent).toContain("1 × Hummus");
+    expect(card?.textContent).toContain("1 × House lemonade");
+    expect(card?.textContent).toContain(formatMenuPrice(36, "ILS", "he"));
+    expect(card?.textContent).toContain(formatMenuPrice(18, "ILS", "he"));
+    expect(card?.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/hummus.jpg");
+    expect(shell().getAttribute("dir")).toBe("rtl");
+    const form = host?.querySelector(".guest-chat-composer form");
+    expect(form?.children[0]?.classList.contains("guest-chat-field")).toBe(true);
+    expect(form?.children[1]?.classList.contains("guest-chat-mic")).toBe(true);
+    expect(form?.querySelector("textarea")?.getAttribute("rows")).toBe("1");
+    const edit = [...(card?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("עריכה"));
+    await act(async () => { edit?.click(); });
+    expect(host?.querySelector("#guest-chat")).toBeNull();
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("1 × Hummus");
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("1 × House lemonade");
+  });
+
+  it("hides the chat draft card when nothing is waiting to be sent", async () => {
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: [] }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); });
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    expect(host?.querySelector(".guest-chat-order")).toBeNull();
+    expect(host?.querySelector("#guest-question")).toBeTruthy();
   });
 
   it("uses a right-to-left menu in Hebrew", async () => {

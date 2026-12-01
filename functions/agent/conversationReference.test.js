@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildResolvedDirectAddResult,
   buildSocialAcknowledgementResult,
+  catalogItemsMentionedInText,
   deriveConversationFocus,
   detectConversationReferenceIntent,
   isBareGreeting,
@@ -585,4 +586,72 @@ test("Hebrew article and short yes-name follow-ups resolve fillet from the previ
   ]), runtime);
   assert.equal(confirm.kind, "CONVERSATION_REFERENCE_RESOLVED");
   assert.equal(confirm.menuItemId, "veal-fillet");
+});
+
+test("explicit Pepsi add after a Pepsi or Pepsi Max offer selects Pepsi and not the longer name", async () => {
+  const pepsi = menuItem("demo-item-pepsi", "פפסי", { aliases: ["pepsi", "פפסי", "cola", "קולה"], price: 15 });
+  const pepsiMax = menuItem("demo-item-pepsi-max", "פפסי מקס", { aliases: ["pepsi max", "פפסי מקס", "max"], price: 15 });
+  const offer = "יש לנו פפסי ופפסי מקס. האם תרצה פפסי רגיל או פפסי מקס? אם תרצו שאוסיף את זה להזמנה, תגידו כן או כתבו תוסיף.";
+  assert.deepEqual(
+    catalogItemsMentionedInText(offer, [pepsi, pepsiMax]).map((item) => item.id),
+    ["demo-item-pepsi", "demo-item-pepsi-max"],
+  );
+  assert.deepEqual(
+    catalogItemsMentionedInText("פפסי מקס", [pepsi, pepsiMax]).map((item) => item.id),
+    ["demo-item-pepsi-max"],
+  );
+
+  assert.deepEqual(detectConversationReferenceIntent("תוסיפי פפסי אחד להזמנה"), {
+    directAdd: true,
+    namedTarget: "פפסי",
+  });
+  assert.equal(detectConversationReferenceIntent("כן"), null);
+  const can = await prefetchConversationReference(
+    contextWithFocus(null, "can", [
+      { id: "guest_1", role: "GUEST", content: "אני רוצה קולה" },
+      { id: "assistant_1", role: "ASSISTANT", content: offer },
+      { id: "guest_2", role: "GUEST", content: "can" },
+    ]),
+    fakeRuntime([pepsi, pepsiMax]),
+  );
+  assert.equal(can, null);
+
+  const runtime = fakeRuntime([pepsi, pepsiMax]);
+  const messages = [
+    { id: "guest_1", role: "GUEST", content: "אני רוצה קולה" },
+    { id: "assistant_1", role: "ASSISTANT", content: offer },
+    { id: "guest_2", role: "GUEST", content: "תוסיפי פפסי אחד להזמנה" },
+  ];
+  const selected = await prefetchConversationReference(
+    contextWithFocus(null, "תוסיפי פפסי אחד להזמנה", messages),
+    runtime,
+  );
+  assert.equal(selected.kind, "CONVERSATION_REFERENCE_RESOLVED");
+  assert.equal(selected.directAdd, true);
+  assert.equal(selected.menuItemId, "demo-item-pepsi");
+  const added = buildResolvedDirectAddResult(contextWithFocus(null, "תוסיפי פפסי אחד להזמנה", messages), selected);
+  assert.equal(added.actions[0].type, "ADD_ITEM");
+  assert.equal(added.actions[0].menuItemId, "demo-item-pepsi");
+  assert.equal(added.actions[0].quantity, 1);
+
+  const max = await prefetchConversationReference(
+    contextWithFocus(null, "תוסיפי פפסי מקס להזמנה", [
+      { id: "guest_1", role: "GUEST", content: "אני רוצה קולה" },
+      { id: "assistant_1", role: "ASSISTANT", content: offer },
+      { id: "guest_2", role: "GUEST", content: "תוסיפי פפסי מקס להזמנה" },
+    ]),
+    runtime,
+  );
+  assert.equal(max.menuItemId, "demo-item-pepsi-max");
+
+  const unresolved = await prefetchConversationReference(
+    contextWithFocus(null, "תוסיפי", [
+      { id: "guest_1", role: "GUEST", content: "אני רוצה קולה" },
+      { id: "assistant_1", role: "ASSISTANT", content: offer },
+      { id: "guest_2", role: "GUEST", content: "תוסיפי" },
+    ]),
+    runtime,
+  );
+  assert.equal(unresolved.kind, "CONVERSATION_REFERENCE_AMBIGUOUS");
+  assert.equal(buildResolvedDirectAddResult(contextWithFocus(null, "תוסיפי"), unresolved), null);
 });

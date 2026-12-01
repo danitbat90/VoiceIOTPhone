@@ -112,6 +112,30 @@ async function readRows(db, collectionName, restaurantId) {
  * The authenticated participant and the OPEN session decide restaurant, branch, and table.
  * Payload restaurant, branch, table, and token fields are ignored.
  */
+export async function sendGuestServiceRequest(db, auth, data) {
+  const kind = data?.kind;
+  if (!["WATER", "NAPKINS", "STAFF"].includes(kind)) fail("invalid-argument", "Unknown service request.");
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const session = db.collection("tableSessions").doc(scope.sessionId);
+  const request = session.collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
+  await db.runTransaction(async (tx) => {
+    const [current, existing] = await Promise.all([tx.get(session), tx.get(request)]);
+    if (current.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (existing.exists && existing.data().status === "PENDING") return;
+    tx.set(request, {
+      restaurantId: scope.restaurant.id,
+      branchId: scope.branch.id,
+      tableId: scope.table.id,
+      tableSessionId: scope.sessionId,
+      authUid: scope.authUid,
+      kind,
+      status: "PENDING",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+  return { ok: true };
+}
+
 export async function resolveGuestTableScope(db, auth, data) {
   const authUid = assertAnonymousGuest(auth);
   const sessionId = normalizeSessionId(data?.sessionId);
@@ -240,6 +264,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       allergens: publicTags(item.allergens),
       mayContain: publicTags(item.mayContain),
       allergenDataStatus: publicVerification(item.allergenDataStatus),
+      isDrink: item.isAlcohol === true || item.alcoholic === true || ["drink", "drinks", "beverage"].includes(String(item.courseType ?? "").toLowerCase().trim()),
     });
   }
   projected.sort((a, b) => a.name.localeCompare(b.name));
@@ -303,6 +328,7 @@ function publicAnswer(reply, flags = {}) {
     sessionClosed: flags.sessionClosed === true,
     unsentCart: Array.isArray(flags.unsentCart) ? flags.unsentCart : undefined,
     orderSubmitted: flags.orderSubmitted === true,
+    ...(flags.orderConfirmationRequested === true ? { orderConfirmationRequested: true } : {}),
   };
 }
 
@@ -334,6 +360,7 @@ export function presentGuestMenuAnswer(result, language, extras = {}) {
     menuInformationUnavailable,
     unsentCart: extras.unsentCart,
     orderSubmitted: extras.orderSubmitted === true,
+    orderConfirmationRequested: extras.orderConfirmationRequested === true,
   });
 }
 
@@ -502,6 +529,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
 async function applyGuestChatOrderActions(db, auth, scope, result) {
   const actions = Array.isArray(result?.actions) ? result.actions : [];
   let orderSubmitted = false;
+  let orderConfirmationRequested = false;
   const validateLine = (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine);
   for (const action of actions) {
     if (!action || typeof action !== "object") continue;
@@ -523,6 +551,7 @@ async function applyGuestChatOrderActions(db, auth, scope, result) {
     }
     if (action.type === "REQUEST_ORDER_CONFIRMATION") {
       await setGuestCartPendingConfirmation(db, scope, true);
+      orderConfirmationRequested = true;
       continue;
     }
     if (action.type === "CONFIRM_ORDER") {
@@ -534,7 +563,11 @@ async function applyGuestChatOrderActions(db, auth, scope, result) {
     }
   }
   const unsentCart = await readGuestCartLines(db, scope);
-  return { unsentCart, orderSubmitted };
+  return {
+    unsentCart,
+    orderSubmitted,
+    orderConfirmationRequested: orderConfirmationRequested && !orderSubmitted && unsentCart.length > 0,
+  };
 }
 
 async function rememberTurn(db, scope, question, answer) {
@@ -610,6 +643,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   let applied = {
     unsentCart: await readGuestCartLines(db, scope),
     orderSubmitted: false,
+    orderConfirmationRequested: false,
   };
   if (wantsCartMutation && orderingBlocked) {
     result = { ...result, actions: [{ type: "NOOP" }] };
@@ -643,6 +677,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   const answer = presentGuestMenuAnswer(result, language, {
     unsentCart: applied.unsentCart,
     orderSubmitted: applied.orderSubmitted,
+    orderConfirmationRequested: applied.orderConfirmationRequested === true,
     orderingUnavailable: applied.orderingUnavailable === true,
   });
   let saved = false;

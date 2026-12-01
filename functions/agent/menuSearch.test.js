@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { expandMenuSearchTokens, hasRecommendationDirection, isAdvisoryKnowledgeQuestion, isExplicitMenuOrderRequest, isMenuDiscoveryQuestion, isMenuListingQuestion, isRecommendationRequest, isSurpriseRecommendationRequest, isUndirectedOrderStart, isUndirectedRecommendationRequest, negatedCategoryGroups, rankMenuItems, recommendationSearchQuery, scoreMenuItemMatch, wantsFoodNotDrinks } from "./menuSearch.js";
+import { directedCategoryGroups, expandMenuSearchTokens, hasRecommendationDirection, isAdvisoryKnowledgeQuestion, isExplicitMenuOrderRequest, isMenuDiscoveryQuestion, isMenuListingQuestion, isRecommendationRequest, isSurpriseRecommendationRequest, isUndirectedOrderStart, isUndirectedRecommendationRequest, laneMembershipCorrection, negatedCategoryGroups, rankMenuItems, recommendationSearchQuery, scoreMenuItemMatch, wantsFoodNotDrinks } from "./menuSearch.js";
 
 const pastaRosa = {
   id: "pasta-rosa",
@@ -190,6 +190,34 @@ test("fish dish requests do not surface pasta or beef fillet steak", () => {
   assert.equal(scoreMenuItemMatch(query, pasta), 0);
   const ranked = rankMenuItems(query, [tuna, steak, pasta, salmon], { maxResults: 8 });
   assert.deepEqual(ranked.map(({ item }) => item.id).sort(), ["salmon", "tuna"]);
+});
+
+test("shrimp is not listed under meat and membership corrections stay on the meat lane", () => {
+  const query = "שרימפס הוא לא בשרי";
+  assert.deepEqual(laneMembershipCorrection(query)?.laneId, "meat");
+  assert.deepEqual(directedCategoryGroups(query).map((group) => group.id), ["meat"]);
+  assert.equal(recommendationSearchQuery(query), "בשר");
+
+  const shrimp = {
+    id: "shrimp", name: "לינגוויני שרימפס פיקנטו", aliases: ["שרימפס", "linguini shrimp"], description: "",
+    categoryName: "פסטות", menuName: "Main", ingredients: ["שרימפס", "פנצ'טה"], dietaryTags: ["fish", "pescatarian", "dairy"],
+    flavorTags: [], recommendationTags: [], available: true,
+  };
+  const asado = {
+    id: "asado", name: "אסאדו ודבש הדרים", aliases: [], description: "בקר",
+    categoryName: "עיקריות", menuName: "Main", ingredients: ["בקר"], dietaryTags: ["meat"],
+    flavorTags: [], recommendationTags: [], available: true,
+  };
+  const water = {
+    id: "water", name: "מים מינרלים סאן בנדטו גדול", aliases: [],
+    description: "בקבוק מים. הגודל הקטן הוא פריט נפרד.",
+    categoryName: "שתייה קלה", menuName: "Main", ingredients: [], dietaryTags: ["vegan", "vegetarian"],
+    flavorTags: [], recommendationTags: [], available: true, courseType: "drink",
+  };
+
+  assert.equal(scoreMenuItemMatch(query, water), 0);
+  assert.deepEqual(rankMenuItems("בשרי", [shrimp, asado, water], { maxResults: 8 }).map(({ item }) => item.id), ["asado"]);
+  assert.deepEqual(rankMenuItems(query, [shrimp, asado, water], { maxResults: 8 }).map(({ item }) => item.id), ["asado"]);
 });
 
 test("לא שתייה does not expand into drink synonyms or list sodas", () => {

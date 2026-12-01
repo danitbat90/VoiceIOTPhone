@@ -40,6 +40,7 @@ export interface GuestJoinResult {
     themeId?: string;
     status: string;
   };
+  displayName?: string;
   menu?: GuestMenuResult;
 }
 
@@ -70,6 +71,7 @@ export interface GuestMenuItem {
   available: boolean;
   modifierGroups?: GuestMenuModifierGroup[];
   dietaryTags?: string[];
+  isDrink?: boolean;
   allergens?: string[];
   mayContain?: string[];
   allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
@@ -115,7 +117,11 @@ export interface GuestCartLine {
   notes: string;
 }
 
+export type GuestDrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
+
 export interface GuestTableBill {
+  heldItems?: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
+  canStartMains?: boolean;
   currency: string;
   grossItemsMinor: number;
   serviceChargeMinor: number;
@@ -149,9 +155,13 @@ export interface GuestTableBill {
   }>;
 }
 
+export type GuestServiceKind = "WATER" | "NAPKINS" | "STAFF";
+
 export type GuestVoiceVisual = "idle" | "listening" | "thinking" | "speaking" | "unavailable";
 
 export interface GuestVoiceHandlers {
+  maySendMicrophone?: () => boolean;
+  initiallyMuted?: boolean;
   onReady?: () => void;
   onSpeechStarted?: () => void;
   onSpeakingChanged?: (speaking: boolean) => void;
@@ -200,6 +210,7 @@ export interface GuestAnswer {
   sessionClosed: boolean;
   unsentCart?: GuestCartLine[];
   orderSubmitted?: boolean;
+  orderConfirmationRequested?: boolean;
 }
 
 export interface AuthLike {
@@ -315,7 +326,8 @@ export interface GuestServices {
   addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
   saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;
-  submitOrder?: (sessionId: string, idempotencyKey: string) => Promise<{ orderId: string; grossTotalMinor: number }>;
+  startMains?: (sessionId: string) => Promise<void>;
+  submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming) => Promise<{ orderId: string; grossTotalMinor: number }>;
   loadBill?: (sessionId: string) => Promise<GuestTableBill>;
   reserveItems?: (
     sessionId: string,
@@ -335,6 +347,8 @@ export interface GuestServices {
     },
     idempotencyKey: string,
   ) => Promise<void>;
+  requestService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
   startVoice?: (sessionId: string, language: string, handlers: GuestVoiceHandlers) => Promise<void>;
+  setVoiceMuted?: (muted: boolean) => void;
   stopVoice?: () => Promise<void>;
 }

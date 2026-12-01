@@ -41,7 +41,7 @@ export function KitchenBoard({ restaurantId, branchId, he, canCook }: { restaura
     ), (snap) => {
       setTasks(snap.docs
         .map((entry) => ({ id: entry.id, ...(entry.data() as Omit<Task, "id">) }))
-        .filter((task) => task.status !== "SERVED" && task.status !== "CANCELLED"));
+        .filter((task) => task.status !== "SERVED" && task.status !== "CANCELLED" && task.status !== "HELD"));
     }, (cause) => setError(cause.message));
   }, [restaurantId, branchId, stationId]);
 

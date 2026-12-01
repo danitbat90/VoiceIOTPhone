@@ -1067,6 +1067,42 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(owner, "tableSessions/session-a/guestMenuThreads/guest-a")));
   });
 
+  test("service requests are readable by floor staff and never writable by clients", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await Promise.all([
+        setDoc(doc(db, "users/manager-a"), {
+          role: "SHIFT_MANAGER", active: true, restaurantIds: [], restaurantId: "restaurant-a", branchId: "branch-a",
+        }),
+        setDoc(doc(db, "users/manager-b"), {
+          role: "SHIFT_MANAGER", active: true, restaurantIds: [], restaurantId: "restaurant-a", branchId: "branch-b",
+        }),
+        setDoc(doc(db, "tableSessions/session-a/serviceRequests/guest-a_WATER"), {
+          restaurantId: "restaurant-a",
+          branchId: "branch-a",
+          tableId: "table-a",
+          tableSessionId: "session-a",
+          authUid: "guest-a",
+          kind: "WATER",
+          status: "PENDING",
+        }),
+      ]);
+    });
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const guest = environment.authenticatedContext("guest-a").firestore();
+    const otherBranch = environment.authenticatedContext("manager-b").firestore();
+    await assertSucceeds(getDoc(doc(manager, "tableSessions/session-a/serviceRequests/guest-a_WATER")));
+    await assertFails(getDoc(doc(guest, "tableSessions/session-a/serviceRequests/guest-a_WATER")));
+    await assertFails(getDoc(doc(otherBranch, "tableSessions/session-a/serviceRequests/guest-a_WATER")));
+    await assertFails(setDoc(doc(guest, "tableSessions/session-a/serviceRequests/guest-a_NAPKINS"), {
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      kind: "NAPKINS",
+      status: "PENDING",
+    }));
+    await assertFails(updateDoc(doc(manager, "tableSessions/session-a/serviceRequests/guest-a_WATER"), { status: "COMPLETED" }));
+  });
+
   test("records current same-session money reads and denies another session", async () => {
     // Unchanged by this remediation. A participant may get this session document,
     // including its ledger fields, and a payment whose tableSessionId is this

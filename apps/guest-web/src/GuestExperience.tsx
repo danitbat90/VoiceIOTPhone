@@ -1,6 +1,5 @@
-import { isPrivateLanHostname } from "@voice-iot-waiter/firebase-data/emulatorHost";
 import { LanguageSwitcher, LOCALES, ThemeToggle, useI18n, useTheme } from "@voice-iot-waiter/i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   classifyGuestError,
   formatMenuPrice,
@@ -8,6 +7,7 @@ import {
   type GuestAnswer,
   type GuestChatMessage,
   type GuestCartLine,
+  type GuestDrinkTiming,
   type GuestJoinResult,
   type GuestMenuItem,
   type GuestTableBill,
@@ -15,9 +15,10 @@ import {
   type GuestNotice,
   type GuestOrder,
   type GuestServices,
-  type GuestVoiceVisual,
 } from "./entryFlow";
 import { noticeText } from "./guestNotice";
+import { useGuestChatVoice } from "./useGuestChatVoice";
+import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { GuestOrb } from "./GuestOrb";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
@@ -26,6 +27,7 @@ import {
   cartItemCount,
   cartTotalAmount,
   categoryDishCount,
+  lineUnitPrice,
   childCategories,
   dishStockState,
   isServiceCategory,
@@ -52,8 +54,13 @@ function LeafMark({ className = "" }: { className?: string }) {
   );
 }
 
-function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuResult | null }) {
-  const { t } = useI18n();
+function VisitHeader({ visit, menu, chatAudio }: {
+  visit: GuestJoinResult;
+  menu: GuestMenuResult | null;
+  chatAudio?: { muted: boolean; onToggle: () => void };
+}) {
+  const { t, locale } = useI18n();
+  const settings = { he: "הגדרות", en: "Settings", ru: "Настройки", ar: "الإعدادات", es: "Ajustes", fr: "Paramètres" }[locale];
   const restaurantName = menu?.restaurantName || visit.session.restaurantName;
   const branchName = menu?.branchName || visit.session.branchName;
   const tableLabel = menu?.tableLabel || visit.session.tableLabel;
@@ -66,14 +73,19 @@ function VisitHeader({ visit, menu }: { visit: GuestJoinResult; menu: GuestMenuR
             <h1>{restaurantName || t.guest.menuTitle}</h1>
             <p className="guest-header-meta">
               <span className="guest-table">{tableLabel ? t.common.tableWithLabel(tableLabel) : t.common.table}</span>
-              {branchName ? <span className="guest-branch">{branchName}</span> : null}
+              {chatAudio && visit.displayName ? <bdi className="guest-branch">{visit.displayName}</bdi> : branchName ? <span className="guest-branch">{branchName}</span> : null}
             </p>
           </div>
         </div>
-        <div className="guest-toolbar">
-          <LanguageSwitcher locales={LOCALES} />
-          <ThemeToggle />
-        </div>
+        {chatAudio ? (
+          <div className="guest-chat-header-actions">
+            <GuestChatMute muted={chatAudio.muted} onToggle={chatAudio.onToggle} />
+            <details className="guest-chat-settings">
+              <summary aria-label={settings} title={settings}>☰</summary>
+              <div className="guest-toolbar"><LanguageSwitcher locales={LOCALES} /><ThemeToggle /></div>
+            </details>
+          </div>
+        ) : <div className="guest-toolbar"><LanguageSwitcher locales={LOCALES} /><ThemeToggle /></div>}
       </div>
       <p className="guest-connected" role="status">{t.guest.connected}</p>
     </header>
@@ -112,6 +124,68 @@ function canSplitLine(line: BillLine): boolean {
   return Boolean(line.lineId) && typeof line.unitPriceMinor === "number" && lineAvailable(line) > 0;
 }
 
+function matchingOrderLine(order: GuestOrder | null, line: GuestCartLine) {
+  if (!order) return undefined;
+  return order.items.find((item) => item.lineId && item.lineId === line.lineId)
+    ?? order.items.find((item) => item.menuItemId === line.menuItemId);
+}
+
+function unsentLineName(line: GuestCartLine, items: GuestMenuItem[], order: GuestOrder | null): string {
+  const named = items.find((candidate) => candidate.id === line.menuItemId)?.name?.trim();
+  if (named) return named;
+  const fallback = matchingOrderLine(order, line)?.name?.trim();
+  return fallback || line.menuItemId;
+}
+
+const drinkTimingNotes = {
+  he: ["עכשיו", "עם הראשונות", "עם העיקריות"],
+  en: ["Now", "With starters", "With mains"],
+  ru: ["Сейчас", "С закусками", "С основными"],
+  ar: ["الآن", "مع المقبّلات", "مع الرئيسية"],
+  es: ["Ahora", "Con entrantes", "Con principales"],
+  fr: ["Maintenant", "Avec les entrées", "Avec les plats"],
+} as const;
+
+function chatDraftLines(
+  cart: GuestCartLine[],
+  menu: GuestMenuResult | null,
+  order: GuestOrder | null,
+  locale: string,
+  drinkTiming: GuestDrinkTiming | undefined,
+) {
+  const notes = drinkTimingNotes[locale as keyof typeof drinkTimingNotes] ?? drinkTimingNotes.en;
+  const timingNote = notes[["NOW", "WITH_STARTERS", "WITH_MAINS"].indexOf(drinkTiming ?? "NOW")] ?? notes[0];
+  return cart.flatMap((line) => {
+    const quantity = Math.max(0, Number(line.quantity) || 0);
+    if (quantity < 1) return [];
+    const item = menu?.items.find((candidate) => candidate.id === line.menuItemId);
+    const detail = matchingOrderLine(order, line);
+    const name = unsentLineName(line, menu?.items ?? [], order);
+    if (!name) return [];
+    const currency = item?.currency || menu?.currency || order?.currency || "ILS";
+    let priceLabel: string | null = null;
+    if (item) {
+      const unit = lineUnitPrice(item, line);
+      if (unit !== null) priceLabel = formatMenuPrice(unit * quantity, currency, locale);
+    } else if (detail) {
+      const unit = Number(detail.unitPrice);
+      const total = Number(detail.lineTotal);
+      if (Number.isFinite(unit) && unit > 0) priceLabel = formatMenuPrice(unit * quantity, order?.currency || currency, locale);
+      else if (Number.isFinite(total) && total > 0 && detail.quantity === quantity) {
+        priceLabel = formatMenuPrice(total, order?.currency || currency, locale);
+      }
+    }
+    return [{
+      id: line.lineId || line.menuItemId,
+      name,
+      quantity,
+      imageUrl: item?.imageUrl?.trim() ? item.imageUrl : undefined,
+      priceLabel,
+      note: item?.isDrink ? timingNote : undefined,
+    }];
+  });
+}
+
 export function GuestExperience({
   joinedVisit,
   openChatOnEntry = false,
@@ -131,11 +205,12 @@ export function GuestExperience({
   const [chatOpen, setChatOpen] = useState(openChatOnEntry);
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<GuestChatMessage[]>(joinedVisit.menu?.messages ?? []);
+  const [drinkTiming, setDrinkTiming] = useState<GuestDrinkTiming | undefined>();
+  const [confirmInChat, setConfirmInChat] = useState(false);
+  const [submittedInChat, setSubmittedInChat] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatNotice, setChatNotice] = useState<GuestNotice | null>(null);
   const [mode, setMode] = useState<"text" | "voice">("text");
-  const [voiceVisual, setVoiceVisual] = useState<GuestVoiceVisual>("idle");
-  const [voiceCaption, setVoiceCaption] = useState<string | null>(null);
   const [orderOverride, setOrderOverride] = useState<GuestOrder | null>(null);
   const [cart, setCart] = useState<GuestCartLine[]>([]);
   const [bill, setBill] = useState<GuestTableBill | null>(null);
@@ -158,7 +233,6 @@ export function GuestExperience({
   const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
   const [optionPromptId, setOptionPromptId] = useState<string | null>(null);
-  const voiceTurnRef = useRef(0);
   const compact = guestShellCompact(viewportWidth);
   const splitSelection = (bill?.orders ?? []).flatMap((ticket) => ticket.lines.flatMap((line) => {
     if (!line.lineId || !canSplitLine(line)) return [];
@@ -255,64 +329,8 @@ export function GuestExperience({
     }
   }
 
-  async function stopVoice() {
-    setVoiceVisual("idle");
-    setVoiceCaption(null);
-    try {
-      await services.stopVoice?.();
-    } catch (error) {
-      setOrderError(error instanceof Error ? error.message : t.guest.voiceFailed);
-    }
-  }
-
-  async function startVoice(visit: GuestJoinResult) {
-    if (!services.startVoice) {
-      setVoiceVisual("unavailable");
-      setVoiceCaption(t.guest.voiceFailed);
-      setOrderError(t.guest.voiceFailed);
-      return;
-    }
-    if (typeof window !== "undefined" && window.isSecureContext === false) {
-      const phoneUrl = isPrivateLanHostname(window.location.hostname)
-        ? `https://${window.location.hostname}:8443${window.location.pathname}${window.location.search}`
-        : "";
-      const message = phoneUrl ? t.guest.voicePhone(phoneUrl) : t.guest.voiceInsecure;
-      setVoiceVisual("unavailable");
-      setVoiceCaption(message);
-      setOrderError(message);
-      return;
-    }
-    setOrderError(null);
-    setVoiceCaption(null);
-    setVoiceVisual("thinking");
-    setChatOpen(true);
-    try {
-      await services.startVoice(visit.session.id, locale, {
-        onReady: () => setVoiceVisual("listening"),
-        onSpeechStarted: () => {
-          voiceTurnRef.current += 1;
-          setVoiceCaption(null);
-          setVoiceVisual("listening");
-        },
-        onSpeakingChanged: (speaking) => setVoiceVisual(speaking ? "speaking" : "listening"),
-        onAssistantTranscript: (text) => {
-          setVoiceCaption(text);
-          if (text) rememberLiveLine("ASSISTANT", text, voiceTurnRef.current);
-        },
-        onGuestTranscript: (text) => rememberLiveLine("GUEST", text, voiceTurnRef.current),
-        onOrderChanged: () => { void refreshVisit(visit.session.id); },
-        onError: (error) => {
-          setVoiceVisual("unavailable");
-          setOrderError(error.message || t.guest.voiceFailed);
-        },
-      });
-    } catch (error) {
-      setVoiceVisual("unavailable");
-      const message = error instanceof Error && error.message ? error.message : t.guest.voiceFailed;
-      setVoiceCaption(t.guest.voiceFailed);
-      setOrderError(message);
-    }
-  }
+  const { voiceVisual, voiceCaption, muted, held, setHolding, toggleMute, speakText, startVoice, stopVoice } =
+    useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit });
 
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number) {
     const line = text.trim();
@@ -457,7 +475,10 @@ export function GuestExperience({
     }]);
     try {
       const answer: GuestAnswer = await services.ask(visit.session.id, text, locale);
+      if (!answer.sessionClosed && !answer.assistantUnavailable) speakText(answer.reply);
       if (Array.isArray(answer.unsentCart)) setCart(answer.unsentCart);
+      setConfirmInChat(answer.orderConfirmationRequested === true);
+      if (answer.orderSubmitted) setSubmittedInChat(true);
       if (answer.orderSubmitted && services.loadBill) {
         try {
           setBill(await services.loadBill(visit.session.id));
@@ -504,12 +525,34 @@ export function GuestExperience({
     };
   }, [visitId, services]);
 
+  useEffect(() => {
+    if (!chatOpen || !visitId || !services.loadBill) return;
+    let active = true;
+    let loading = false;
+    const timer = window.setInterval(async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const next = await services.loadBill?.(visitId);
+        if (active && next) setBill(next);
+      } catch {
+        // Retain the last verified order state until polling recovers.
+      } finally {
+        loading = false;
+      }
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [chatOpen, visitId, services]);
+
   async function submitCart(sessionId: string) {
     if (!services.submitOrder || submitting || cart.length === 0) return;
     setSubmitting(true);
     setOrderError(null);
     try {
-      await services.submitOrder(sessionId, crypto.randomUUID());
+      await services.submitOrder(sessionId, crypto.randomUUID(), drinkTiming);
+      setDrinkTiming(undefined);
+      setSubmittedInChat(true);
+      setConfirmInChat(false);
       setCart([]);
       if (services.loadBill) setBill(await services.loadBill(sessionId));
     } catch (error) {
@@ -555,8 +598,8 @@ export function GuestExperience({
   const allergenOptions = menu ? allergenPickerOptions(menu.items) : [];
 
   return (
-    <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
-      {visit ? <VisitHeader visit={visit} menu={menu} /> : (
+    <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-chat-open={chatOpen} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
+      {visit ? <VisitHeader visit={visit} menu={menu} chatAudio={chatOpen ? { muted, onToggle: toggleMute } : undefined} /> : (
         <div className="guest-toolbar">
           <LanguageSwitcher locales={LOCALES} />
           <ThemeToggle />
@@ -577,7 +620,7 @@ export function GuestExperience({
           <button type="button" aria-pressed={chatOpen} onClick={() => {
             setOrderOpen(false);
             setTableOpen(false);
-            setChatOpen((open) => !open);
+            setChatOpen(true);
           }}
           >
             {t.guest.navChat}
@@ -617,7 +660,7 @@ export function GuestExperience({
           </button>
         </nav>
       ) : null}
-      {orderError && !orderOpen ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
+      {orderError && !orderOpen && !chatOpen ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
       {menu && visit && tableOpen ? (
         <section className="guest-table-panel" aria-label={t.guest.navTable}>
           <h2>{menu.tableLabel ? t.common.tableWithLabel(menu.tableLabel) : t.common.table}</h2>
@@ -774,10 +817,9 @@ export function GuestExperience({
                 <>
                   <p>{t.guest.unsentCart}</p>
                   <ul>
-                    {cart.map((line) => {
-                      const named = menu.items.find((item) => item.id === line.menuItemId);
-                      return <li key={line.lineId}><span>{line.quantity} × {named?.name ?? line.menuItemId}</span></li>;
-                    })}
+                    {cart.map((line) => (
+                      <li key={line.lineId}><span>{line.quantity} × {unsentLineName(line, menu.items, order)}</span></li>
+                    ))}
                   </ul>
                   {flow.step === "ready" ? (
                     <button type="button" disabled={submitting} onClick={() => void submitCart(flow.visit.session.id)}>
@@ -975,54 +1017,71 @@ export function GuestExperience({
       ) : null}
 
       {flow.step === "ready" && visit && (chatOpen || mode === "voice") ? (
-        <section className="guest-assistant guest-sheet" id="guest-chat">
-          {mode === "voice" ? (
+        <GuestChatScreen
+          displayName={visit.displayName}
+          held={held}
+          sent={submittedInChat}
+          drinkTiming={drinkTiming}
+          onDrinkTiming={cart.some((line) => menu?.items.some((item) => item.id === line.menuItemId && item.isDrink)) ? setDrinkTiming : undefined}
+          heldItems={bill?.heldItems ?? []}
+          onStartMains={bill?.canStartMains && services.startMains ? async () => {
+            setSubmitting(true);
+            setOrderError(null);
+            try {
+              await services.startMains?.(visit.session.id);
+              if (services.loadBill) setBill(await services.loadBill(visit.session.id));
+            } catch {
+              setOrderError(t.guest.orderFailed);
+            } finally {
+              setSubmitting(false);
+            }
+          } : undefined}
+          orderError={orderError}
+          onConfirm={confirmInChat && services.submitOrder && cart.length ? () => void submitCart(visit.session.id) : undefined}
+          confirming={submitting}
+          onHold={services.startVoice ? () => {
+            setHolding(true);
+            if (mode !== "voice" || voiceVisual === "idle" || voiceVisual === "unavailable") {
+              setMode("voice");
+              void startVoice(visit, true);
+            }
+          } : undefined}
+          onRelease={() => setHolding(false)}
+          requestService={services.requestService
+            ? (kind) => services.requestService!(visit.session.id, kind)
+            : undefined}
+          onService={serviceChoices.length ? () => {
+            setSelectedCategoryId(serviceChoices[0].id);
+            setChatOpen(false);
+            setMode("text");
+            void stopVoice();
+            revealMenu();
+          } : undefined}
+          messages={messages}
+          draft={draft}
+          busy={chatBusy}
+          notice={chatNotice}
+          onDraft={setDraft}
+          onSend={() => void sendQuestion(visit)}
+          orderLines={chatDraftLines(cart, menu, order, locale, drinkTiming)}
+          onReview={() => {
+            setChatOpen(false);
+            setMode("text");
+            void stopVoice();
+            void refreshVisit(visit.session.id);
+            setOrderOpen(true);
+          }}
+          voiceControls={mode === "voice" && voiceVisual !== "idle" ? (
             <GuestOrb
               visual={voiceVisual}
               language={locale}
               caption={voiceCaption}
               canStart={Boolean(services.startVoice)}
-              onStart={() => { void startVoice(visit); }}
+              onStart={() => { void startVoice(visit, true); }}
               onStop={() => { void stopVoice(); }}
             />
-          ) : null}
-          <div className="guest-modes" role="group" aria-label={t.guest.voiceMode}>
-            <button type="button" aria-pressed={mode === "text"} onClick={() => { setMode("text"); void stopVoice(); }}>{t.guest.textMode}</button>
-            <button type="button" aria-pressed={mode === "voice"} onClick={() => { setMode("voice"); void startVoice(visit); }}>{t.guest.voiceMode}</button>
-          </div>
-          {chatOpen ? (
-            <div className="guest-chat">
-              <div className="guest-log" role="log" aria-live="polite">
-                {messages.map((message, index) => (
-                  <article key={`${message.role}-${index}`} className={message.role === "GUEST" ? "guest-bubble is-guest" : "guest-bubble is-assistant"}>
-                    <p>{message.text}</p>
-                    {message.menuInformationUnavailable ? <p className="guest-note">{t.guest.menuUnknown}</p> : null}
-                    {message.orderingUnavailable ? <p className="guest-note">{t.guest.orderingLater}</p> : null}
-                    {message.assistantUnavailable ? <p className="guest-note">{t.guest.assistantUnavailable}</p> : null}
-                  </article>
-                ))}
-                {chatBusy ? <p className="guest-status" role="status">{t.guest.thinking}</p> : null}
-                {chatNotice ? <p className="guest-error-inline" role="alert">{noticeText(chatNotice, t)}</p> : null}
-              </div>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (flow.step === "ready") void sendQuestion(flow.visit);
-                }}
-              >
-                <label className="guest-sr" htmlFor="guest-question">{t.guest.openChat}</label>
-                <textarea
-                  id="guest-question"
-                  value={draft}
-                  placeholder={t.guest.askPlaceholder}
-                  rows={3}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-                <button type="submit" disabled={chatBusy || !draft.trim()}>{t.guest.send}</button>
-              </form>
-            </div>
-          ) : null}
-        </section>
+          ) : undefined}
+        />
       ) : null}
 
       {menu && visit ? (

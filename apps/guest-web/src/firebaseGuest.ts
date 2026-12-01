@@ -15,6 +15,7 @@ import {
   type GuestCartLine,
   type GuestOrder,
   type GuestOrderInput,
+  type GuestServiceKind,
   type GuestServices,
   type GuestTableBill,
   type GuestVoiceHandlers,
@@ -30,6 +31,7 @@ interface JoinWire {
     themeId?: unknown;
     status?: unknown;
   };
+  participant?: { displayName?: unknown };
   menu?: GuestMenuResult | null;
 }
 
@@ -57,6 +59,7 @@ function toJoinResult(data: JoinWire): GuestJoinResult {
       themeId: normalizePaletteId(session?.themeId),
       status,
     },
+    displayName: text(data.participant?.displayName) || undefined,
     ...(menu ? { menu } : {}),
   };
 }
@@ -108,6 +111,7 @@ function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
     sessionClosed: data?.sessionClosed === true,
     unsentCart: Array.isArray(data?.unsentCart) ? data.unsentCart.map((line) => toCartLine(line)) : undefined,
     orderSubmitted: data?.orderSubmitted === true,
+    orderConfirmationRequested: data?.orderConfirmationRequested === true,
   };
 }
 
@@ -160,9 +164,12 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "saveGuestDraftCart");
       await callable({ sessionId, lines });
     },
-    submitOrder: async (sessionId: string, idempotencyKey: string) => {
-      const callable = httpsCallable<{ sessionId: string; idempotencyKey: string }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
-      const result = await callable({ sessionId, idempotencyKey });
+    startMains: async (sessionId) => {
+      await httpsCallable(getFirebaseFunctions(), "startGuestMains")({ sessionId });
+    },
+    submitOrder: async (sessionId, idempotencyKey, drinkTiming) => {
+      const callable = httpsCallable<{ sessionId: string; idempotencyKey: string; drinkTiming?: import("./entryFlow").GuestDrinkTiming }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
+      const result = await callable({ sessionId, idempotencyKey, ...(drinkTiming ? { drinkTiming } : {}) });
       return result.data;
     },
     loadBill: async (sessionId: string) => {
@@ -212,6 +219,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await activeVoice?.stop().catch(() => undefined);
       const provider = new GeminiLiveVoiceProvider({
         preparedAudio: { microphone, playback },
+        maySendMicrophone: handlers.maySendMicrophone,
         getClientSecret: async () => {
           const callable = httpsCallable<{ sessionId: string; language: string }, RealtimeClientSecret>(getFirebaseFunctions(), "createGuestLiveVoiceSecret");
           const result = await callable({ sessionId, language });
@@ -235,6 +243,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         },
       });
       activeVoice = provider;
+      provider.setMuted(handlers.initiallyMuted ?? false);
       const bridge: VoiceProviderHandlers = {
         onReady: handlers.onReady,
         onSpeechStarted: handlers.onSpeechStarted,
@@ -259,6 +268,10 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         },
       };
       await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);
+    },
+    setVoiceMuted: (muted) => { activeVoice?.setMuted(muted); },
+    requestService: async (sessionId: string, kind: GuestServiceKind) => {
+      await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind });
     },
     stopVoice: async () => {
       const current = activeVoice;

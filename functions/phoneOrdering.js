@@ -187,6 +187,13 @@ export async function getGuestTableBill(db, auth, data) {
   const sameVisit = (row) => row.restaurantId === session.restaurantId && row.branchId === session.branchId;
   const orders = ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit);
   const bill = publicBill(session, orders);
+  const visitTasks = tasksSnap.docs.map((doc) => doc.data()).filter(sameVisit);
+  const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
+  bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
+    .map((task) => ({ name: task.nameSnapshot, approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true, approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
+  const starters = visitTasks.filter((task) => task.course === "starter");
+  bill.canStartMains = starters.length > 0 && starters.every((task) => ["SERVED", "CANCELLED"].includes(task.status))
+    && visitTasks.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS" && ownOrders.has(task.orderId));
   bill.checkout = { providerId: provider.id, mode: provider.checkout };
   bill.tasks = tasksSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((task) => ({
     taskId: task.id,
@@ -233,6 +240,8 @@ function selectedModifiers(groups, selectedIds, itemName) {
 
 export async function submitGuestOrder(db, auth, data) {
   assertAnonymous(auth);
+  const drinkTiming = data?.drinkTiming ?? "NOW";
+  if (!["NOW", "WITH_STARTERS", "WITH_MAINS"].includes(drinkTiming)) fail("invalid-argument", "Drink timing is invalid.");
   const sessionId = String(data?.sessionId ?? "").trim();
   const idempotencyKey = String(data?.idempotencyKey ?? "").trim();
   if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
@@ -344,6 +353,9 @@ export async function submitGuestOrder(db, auth, data) {
         quantityReserved: 0,
         quantityPaid: 0,
         notes: line.notes,
+        course: String(item.courseType ?? "").toLowerCase().trim(),
+        alcohol: item.isAlcohol === true || item.alcoholic === true,
+        allergenReview: item.requiresManagerApproval === true || /allerg|אלרג/i.test(line.notes),
         preparationStationId: itemStationId,
         modifiers,
       });
@@ -396,11 +408,30 @@ export async function submitGuestOrder(db, auth, data) {
       Number(session.paymentsWithTipsCount ?? 0),
       Number(session.activeTaskCount ?? 0),
     );
-    let newTasks = 0;
+    const hasStarters = built.some((line) => line.course === "starter") ||
+      priorOrders.some((prior) => prior.status !== "SERVED" && asArray(prior.lines).some((line) => line.course === "starter"));
+    const hasMains = built.some((line) => ["main", "mains"].includes(line.course)) ||
+      priorOrders.some((prior) => prior.status !== "SERVED" && asArray(prior.lines).some((line) => ["main", "mains"].includes(line.course)));
+    const quantityByItem = new Map();
+    for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
+    const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
+      || line.allergenReview || quantityByItem.get(line.menuItemId) > 3;
+    const waitForStarterApproval = !priorOrders.some((prior) => asArray(prior.lines).some((line) => line.course === "starter"))
+      && built.some((line) => line.course === "starter")
+      && !built.some((line) => line.course === "starter" && !needsApproval(line));
     const orderRef = db.collection("orders").doc();
     const taskWrites = [];
     for (const line of built) {
+      const drink = line.alcohol || ["drink", "drinks", "beverage"].includes(line.course);
+      const waitForMains = hasStarters && hasMains && (["main", "mains"].includes(line.course) || (drink && drinkTiming === "WITH_MAINS"));
+      const releaseAt = waitForMains ? "WITH_MAINS"
+        : drink && drinkTiming === "WITH_STARTERS" && waitForStarterApproval ? "WITH_STARTERS" : "NOW";
+      const alcoholApproval = line.alcohol && session.alcoholApproved !== true;
+      const approvalPending = needsApproval(line);
+      const release = { course: line.course, releaseAt, alcoholApproval, approvalPending };
       taskWrites.push({
+        ...release,
+        primaryComponent: true,
         preparationStationId: line.preparationStationId,
         preparationStationNameSnapshot: line.preparationStationNameSnapshot,
         orderComponentId: line.lineId,
@@ -410,6 +441,7 @@ export async function submitGuestOrder(db, auth, data) {
       });
       for (const modifier of line.modifiers) {
         taskWrites.push({
+          ...release,
           preparationStationId: modifier.preparationStationId,
           preparationStationNameSnapshot: modifier.preparationStationNameSnapshot,
           orderComponentId: `${line.lineId}:${modifier.optionId}`,
@@ -419,8 +451,7 @@ export async function submitGuestOrder(db, auth, data) {
         });
       }
     }
-    newTasks = taskWrites.length;
-    projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + newTasks;
+    projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + taskWrites.length;
 
     tx.set(orderRef, order);
     for (const task of taskWrites) {
@@ -432,7 +463,7 @@ export async function submitGuestOrder(db, auth, data) {
         tableLabel: session.tableLabel ?? "",
         orderId: orderRef.id,
         ...task,
-        status: "PENDING",
+        status: task.approvalPending || task.releaseAt !== "NOW" ? "HELD" : "PENDING",
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });

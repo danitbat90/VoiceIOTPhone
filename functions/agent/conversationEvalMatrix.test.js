@@ -87,6 +87,7 @@ const MATRIX = [
   { text: "חלבי", route: "MENU_DISCOVERY" },
   { text: "תפתיע אותי", route: "MENU_DISCOVERY" },
   { text: "תמליץ לי על משהו בשרי", route: "MENU_DISCOVERY" },
+  { text: "שרימפס הוא לא בשרי", route: "MENU_DISCOVERY" },
   { text: "something vegetarian", route: "MENU_DISCOVERY" },
 
   // Named dish orders — not social / not undirected recommend.
@@ -198,6 +199,18 @@ test("directed preference lanes complete from menu prefetch without Gemini", () 
   );
   assert.equal(meat?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING");
   assert.match(meat.reply, /סטייק בקר/);
+
+  const meatCorrection = completePrefetchedCanonicalIfReady(
+    guestContext("שרימפס הוא לא בשרי"),
+    {
+      kind: "MENU_DISCOVERY_PREFETCHED",
+      trust: "CANONICAL",
+      results: [{ name: meatEvidence.label, price: 120, currency: "ILS", evidenceId: meatEvidence.evidenceId }],
+    },
+    meatRuntime,
+  );
+  assert.equal(meatCorrection?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING");
+  assert.match(meatCorrection.reply, /סטייק בקר/);
 
   const empty = completePrefetchedCanonicalIfReady(
     guestContext("צמחוני"),

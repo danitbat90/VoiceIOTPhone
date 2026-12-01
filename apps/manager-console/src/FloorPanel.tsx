@@ -18,7 +18,7 @@ interface TableRow {
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
   orders: Array<{ orderId: string; status: string; lines: Array<{ name: string; quantity: number }> }>;
-  tasks: Array<{ taskId: string; name: string; quantity: number; status: string; stationName: string }>;
+  tasks: Array<{ taskId: string; approvalPending?: boolean; name: string; quantity: number; status: string; stationName: string }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{ paymentId: string; method: string; billAmountMinor: number; tipAmountMinor: number; totalCollectedMinor: number }>;
   requests: Array<{ intentId: string; billAmountMinor: number; tipAmountMinor: number }>;
@@ -41,6 +41,7 @@ function statusLabel(status: string, he: boolean): string {
   const labels: Record<string, [string, string]> = {
     SUBMITTED: ["נשלחה", "Sent"],
     PENDING: ["ממתינה", "Waiting"],
+    HELD: ["מוחזקת", "Held"],
     IN_PROGRESS: ["בהכנה", "Preparing"],
     READY: ["מוכנה", "Ready"],
     SERVED: ["הוגשה", "Served"],
@@ -62,6 +63,7 @@ function statusTone(status: string): string {
 }
 
 export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId: string; branchId: string; role: string; he: boolean }) {
+  const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string }[]>([]);
   const [tables, setTables] = useState<TableRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<FloorDetail | null>(null);
@@ -70,16 +72,20 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
   const [reason, setReason] = useState("");
 
   async function refresh(sessionId = selected) {
-    const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[] }>(getFirebaseFunctions(), "getBranchFloor");
+    const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
     const result = await floor({ restaurantId, branchId });
     setTables(result.data.tables);
+    setServiceRequests(result.data.serviceRequests ?? []);
     if (!sessionId) return;
     const table = httpsCallable<{ sessionId: string }, FloorDetail>(getFirebaseFunctions(), "getTableFloor");
     setDetail((await table({ sessionId })).data);
   }
 
   useEffect(() => {
-    void refresh(null).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+    const load = () => void refresh(null).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => window.clearInterval(timer);
   }, [restaurantId, branchId]);
 
   async function run(action: () => Promise<unknown>) {
@@ -99,6 +105,18 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
 
   return (
     <section className="floor-board">
+      {serviceRequests.length > 0 ? <section aria-label={he ? "בקשות שירות" : "Service requests"}>
+        <h2>{he ? "בקשות שירות" : "Service requests"}</h2>
+        <ul>{serviceRequests.map((request) => <li key={`${request.sessionId}/${request.id}`}>
+          {he ? "שולחן" : "Table"} {request.tableLabel} · {he
+            ? (({ WATER: "מים", NAPKINS: "מפיות", STAFF: "קריאה לצוות" } as Record<string, string>)[request.kind] ?? request.kind)
+            : (({ WATER: "Water", NAPKINS: "Napkins", STAFF: "Staff requested" } as Record<string, string>)[request.kind] ?? request.kind)}
+          <button type="button" disabled={busy} onClick={() => void run(() =>
+            httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({
+              sessionId: request.sessionId, requestId: request.id,
+            }))}>{he ? "סימון כבוצע" : "Mark done"}</button>
+        </li>)}</ul>
+      </section> : null}
       <header className="floor-head">
         <div>
           <h2>{he ? "רצפה" : "Floor"}</h2>
@@ -165,7 +183,17 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
                   <li key={task.taskId}>
                     <span className={`floor-status ${statusTone(task.status)}`}>{statusLabel(task.status, he)}</span>
                     <span><strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small></span>
-                    {task.status !== "SERVED" && task.status !== "CANCELLED" ? (
+                    {task.approvalPending && ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role) ? (
+                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
+                        httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId })
+                      )}>{he ? "אישור מנהל" : "Approve item"}</button>
+                    ) : null}
+                    {task.approvalPending && ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role) ? (
+                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
+                        httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "REJECT" })
+                      )}>{he ? "דחייה" : "Reject item"}</button>
+                    ) : null}
+                    {task.status !== "HELD" && task.status !== "SERVED" && task.status !== "CANCELLED" ? (
                       <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: task.taskId, status: "SERVED" }))}>{he ? "סמן כהוגש" : "Mark served"}</button>
                     ) : null}
                   </li>

@@ -110,7 +110,8 @@ const NAME_TAGS = new Map([
   ["פפרדלה פונגי", ["vegetarian", "dairy"]],
   ["רדיאטורי קרם דלעת", ["vegetarian", "dairy"]],
   ["לינגוויני סלמון", ["fish", "pescatarian", "dairy"]],
-  ["לינגוויני שרימפס פיקנטו", ["fish", "meat", "dairy"]],
+  // Guest "בשרי" means meat mains — do not dual-tag shrimp/seafood as meat (pancetta garnish stays in ingredients).
+  ["לינגוויני שרימפס פיקנטו", ["fish", "pescatarian", "dairy"]],
   ["קמפנלה קרבונרה", ["meat", "dairy"]],
   ["קמפנלה ראגו בולונז", ["meat"]],
   ["פפרדלה שורט ריבס", ["meat", "dairy"]],
@@ -171,6 +172,7 @@ const NAME_TAGS = new Map([
   ["סיידר צלול", ["vegan", "vegetarian", "gluten-free"]],
   ["סאן פלגרינו / טעמים", ["vegan", "vegetarian", "gluten-free"]],
   ["בירה שחורה", ["vegan", "vegetarian"]],
+  ["בקרדי לבן", ["vegan", "vegetarian"]],
   ["מיץ ענבים", ["vegan", "vegetarian", "gluten-free"]],
   ["מיץ אשכוליות", ["vegan", "vegetarian", "gluten-free"]],
   ["טירמיסו", ["vegetarian", "dairy"]],
@@ -203,7 +205,11 @@ function inferTags(item) {
     tags.add("fish");
     tags.add("pescatarian");
   }
-  if (/סטייק|המבורגר|בקר|אנטריקוט|סינטה|ריב|steak|burger|hamburger|meat/.test(name)) {
+  // Whole-token "בקר" only — "בקרדי" must not become meat.
+  if (
+    /סטייק|המבורגר|אנטריקוט|סינטה|ריב איי|steak|burger|hamburger|\bmeat\b/.test(name)
+    || /(?:^|[^\p{L}])בקר(?:$|[^\p{L}])/u.test(name)
+  ) {
     tags.add("meat");
   }
   if (/שניצל|עוף|chicken|schnitzel/.test(name) && !/ירקות|vegetable/.test(name)) {

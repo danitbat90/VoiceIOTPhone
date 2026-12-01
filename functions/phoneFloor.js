@@ -127,12 +127,12 @@ async function loadVisit(tx, db, sessionId) {
 }
 
 function activeTaskCount(tasks) {
-  return tasks.filter((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY").length;
+  return tasks.filter((task) => task.status === "HELD" || task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY").length;
 }
 
 function refreshOrderStatus(tx, order, tasks) {
   const own = tasks.filter((task) => task.orderId === order.id);
-  if (!own.length || own.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY")) return;
+  if (!own.length || own.some((task) => task.status === "HELD" || task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY")) return;
   const status = own.every((task) => task.status === "CANCELLED") ? "CANCELLED" : "SERVED";
   if (order.status !== status) {
     tx.update(order.ref, { status, updatedAt: FieldValue.serverTimestamp() });
@@ -179,6 +179,7 @@ export async function advancePreparationTask(db, uid, data) {
     if (cancelling && !isCook(profile, restaurantId, branchId) && !isFloor(profile, restaurantId, branchId)) {
       fail("permission-denied", "Caller cannot cancel this task.");
     }
+    if (task.status === "HELD") fail("failed-precondition", "This task is waiting for release.");
     if (task.status === "SERVED" || task.status === "CANCELLED") fail("failed-precondition", "This task is already finished.");
     const visit = await loadVisit(tx, db, task.tableSessionId);
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
@@ -241,6 +242,91 @@ export async function advancePreparationTask(db, uid, data) {
   });
 }
 
+export async function releaseGuestMains(db, auth, data) {
+  if (auth?.token?.firebase?.sign_in_provider !== "anonymous" || !auth.uid) fail("permission-denied", "Guest authentication is required.");
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  return db.runTransaction(async (tx) => {
+    const visit = await loadVisit(tx, db, sessionId);
+    const membership = await tx.get(visit.sessionRef.collection("participants").doc(auth.uid));
+    if (!membership.exists || membership.data().authUid !== auth.uid || visit.session.status !== "OPEN") fail("permission-denied", "This session is unavailable.");
+    const starters = visit.tasks.filter((task) => task.course === "starter");
+    if (!starters.length || starters.some((task) => !["SERVED", "CANCELLED"].includes(task.status))) fail("failed-precondition", "The starters have not been served.");
+    for (const task of visit.tasks) {
+      if (task.status !== "HELD" || task.releaseAt !== "WITH_MAINS") continue;
+      tx.update(task.ref, { releaseAt: "NOW", status: task.approvalPending ? "HELD" : "PENDING", updatedAt: FieldValue.serverTimestamp() });
+    }
+    return { ok: true };
+  });
+}
+
+export async function approveGuestOrderLine(db, uid, data) {
+  const profile = await profileOf(db, uid);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  const taskId = String(data?.taskId ?? "").trim();
+  if (!sessionId || sessionId.includes("/") || !taskId || taskId.includes("/")) fail("invalid-argument", "A session and task are required.");
+  return db.runTransaction(async (tx) => {
+    const visit = await loadVisit(tx, db, sessionId);
+    const { restaurantId, branchId } = visit.session;
+    const allowed = isPlatformAdmin(profile) || isOwner(profile, restaurantId)
+      || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
+    if (!allowed) fail("permission-denied", "Manager approval is required.");
+    if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    const selected = visit.tasks.find((task) => task.id === taskId && task.primaryComponent);
+    if (!selected) fail("not-found", "The order item was not found.");
+    if (!selected.approvalPending) return { ok: true };
+    const rejected = data?.decision === "REJECT";
+    const component = String(selected.orderComponentId);
+    const order = visit.orders.find((entry) => entry.id === selected.orderId);
+    if (!order) fail("failed-precondition", "The order for this task is missing.");
+    if (rejected) {
+      const line = componentOf(order, component, "");
+      if (!line || [line, ...asArray(line.modifiers)].some((entry) =>
+        Number(entry.quantityReserved ?? 0) > 0 || Number(entry.quantityPaid ?? 0) > 0)) {
+        fail("failed-precondition", "Reserved or paid quantity cannot be rejected.");
+      }
+      for (const entry of [line, ...asArray(line.modifiers)]) {
+        entry.quantityCancelled = Number(entry.quantity ?? 0);
+      }
+      const paid = Number(visit.session.paidMinor ?? 0);
+      const reserved = Number(visit.session.reservedMinor ?? 0);
+      const projected = projectSession(nonCancelled(visit.orders), visit.branch.serviceCharge, paid, reserved);
+      if (paid + reserved > projected.grossTotalMinor) {
+        fail("failed-precondition", "Rejecting this item would drop the bill below money already taken.");
+      }
+      tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
+    }
+    for (const task of visit.tasks) {
+      if (task.orderId !== selected.orderId || task.status !== "HELD") continue;
+      if (task.orderComponentId !== component && !String(task.orderComponentId).startsWith(`${component}:`)) continue;
+      task.status = rejected ? "CANCELLED" : task.releaseAt === "NOW" ? "PENDING" : "HELD";
+      tx.update(task.ref, {
+        approvalPending: false, approvalRejected: rejected, approvalGranted: !rejected, status: task.status,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    if (selected.alcoholApproval && !rejected) tx.update(visit.sessionRef, { alcoholApproved: true });
+    if (selected.course === "starter") {
+      const starters = visit.tasks.filter((task) => task.course === "starter" && task.primaryComponent);
+      const starterDispatched = starters.some((task) => !["HELD", "CANCELLED"].includes(task.status));
+      if (starterDispatched || starters.every((task) => task.status === "CANCELLED")) {
+        for (const task of visit.tasks) {
+          if (task.status !== "HELD" || task.releaseAt !== "WITH_STARTERS") continue;
+          task.status = task.approvalPending ? "HELD" : "PENDING";
+          tx.update(task.ref, { releaseAt: "NOW", status: task.status, updatedAt: FieldValue.serverTimestamp() });
+        }
+      }
+    }
+    if (rejected) {
+      refreshOrderStatus(tx, order, visit.tasks);
+      applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,
+        Number(visit.session.paidMinor ?? 0), Number(visit.session.reservedMinor ?? 0), activeTaskCount(visit.tasks));
+    }
+    audit(tx, db, { restaurantId, branchId, actorId: uid, role: profile.role, action: rejected ? "ORDER_LINE_REJECTED" : "ORDER_LINE_APPROVED", detail: { taskId } });
+    return { ok: true };
+  });
+}
+
 export async function getBranchFloor(db, uid, data) {
   const restaurantId = String(data?.restaurantId ?? "").trim();
   const branchId = String(data?.branchId ?? "").trim();
@@ -248,6 +334,15 @@ export async function getBranchFloor(db, uid, data) {
   if (!isFloor(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot view this floor.");
   const sessions = await db.collection("tableSessions").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).where("status", "==", "OPEN").get();
   return {
+    serviceRequests: (await Promise.all(sessions.docs.map(async (session) => {
+      const requests = await session.ref.collection("serviceRequests").where("status", "==", "PENDING").get();
+      return requests.docs.map((request) => ({
+        id: request.id,
+        sessionId: session.id,
+        tableLabel: session.data().tableLabel ?? "",
+        kind: request.data().kind,
+      }));
+    }))).flat(),
     tables: sessions.docs.map((doc) => {
       const row = doc.data();
       return {
@@ -265,6 +360,27 @@ export async function getBranchFloor(db, uid, data) {
       };
     }).sort((left, right) => left.tableLabel.localeCompare(right.tableLabel)),
   };
+}
+
+export async function completeGuestServiceRequest(db, uid, data) {
+  const sessionId = String(data?.sessionId ?? "");
+  const requestId = String(data?.requestId ?? "");
+  if (!sessionId || !requestId || [sessionId, requestId].some((id) => /[/]/.test(id) || id === "." || id === "..")) {
+    fail("invalid-argument", "A session and request are required.");
+  }
+  const profile = await profileOf(db, uid);
+  const session = db.collection("tableSessions").doc(sessionId);
+  const request = session.collection("serviceRequests").doc(requestId);
+  return db.runTransaction(async (tx) => {
+    const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
+    const row = sessionSnap.data();
+    if (!row || !isFloor(profile, row.restaurantId, row.branchId)) fail("permission-denied", "Caller cannot operate this table.");
+    if (!requestSnap.exists) fail("not-found", "Service request was not found.");
+    if (requestSnap.data().status === "PENDING") {
+      tx.update(request, { status: "COMPLETED", completedAt: FieldValue.serverTimestamp() });
+    }
+    return { ok: true };
+  });
 }
 
 export async function getTableFloor(db, uid, data) {
@@ -312,6 +428,7 @@ export async function getTableFloor(db, uid, data) {
     })),
     tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)).map((task) => ({
       taskId: task.id,
+      approvalPending: task.primaryComponent === true && task.approvalPending === true,
       orderId: task.orderId,
       name: task.nameSnapshot,
       quantity: Number(task.quantity ?? 0),

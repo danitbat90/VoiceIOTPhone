@@ -15,7 +15,9 @@ import {
   loadGuestBranchMenu,
   presentGuestMenuAnswer,
   projectGuestBranchMenu,
+  sendGuestServiceRequest,
 } from "./guestExperience.js";
+import { completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
 import { mergeGuestCartLine } from "./guestLiveCart.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
@@ -630,6 +632,31 @@ async function enableAssistant(db, restaurantId) {
 async function threadDoc(db, sessionId, uid) {
   return db.collection("tableSessions").doc(sessionId).collection("guestMenuThreads").doc(uid).get();
 }
+
+emulatorTest("a joined guest sends a deduplicated service request that floor staff can complete", async () => {
+  const db = emulatorDb();
+  const place = {
+    restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"),
+    publicToken: generateTableEntryToken(),
+  };
+  await seedPlace(db, place);
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const input = { sessionId: session.id, kind: "WATER" };
+  await assert.rejects(sendGuestServiceRequest(db, anonymous(id("other")), input), { code: "permission-denied" });
+  await Promise.all([sendGuestServiceRequest(db, guest, input), sendGuestServiceRequest(db, guest, input)]);
+  const staff = id("staff");
+  await db.collection("users").doc(staff).set({
+    active: true, role: "WAITER", restaurantId: place.restaurantId, branchId: place.branchId,
+  });
+  const floor = await getBranchFloor(db, staff, place);
+  assert.equal(floor.serviceRequests.length, 1);
+  const request = floor.serviceRequests[0];
+  assert.equal(request.kind, "WATER");
+  await assert.rejects(completeGuestServiceRequest(db, guest.uid, { sessionId: session.id, requestId: request.id }), { code: "permission-denied" });
+  await completeGuestServiceRequest(db, staff, { sessionId: session.id, requestId: request.id });
+  assert.deepEqual((await getBranchFloor(db, staff, place)).serviceRequests, []);
+});
 
 emulatorTest("a normal assistant turn is saved while the session is open", async () => {
   const db = emulatorDb();

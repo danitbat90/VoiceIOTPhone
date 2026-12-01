@@ -62,20 +62,24 @@ import {
   loadGuestBranchMenu,
   loadGuestTableOrder,
   removeGuestOrderLine as commitGuestOrderRemoval,
+  sendGuestServiceRequest,
   updateGuestOrderQuantity as commitGuestOrderQuantity,
 } from "./guestExperience.js";
 import {
   advancePreparationTask as movePreparationTask,
+  approveGuestOrderLine,
   cancelItemPaymentAccount as releaseItemPaymentAccount,
   closeItemPaymentAccount as finishItemPaymentAccount,
   closeTableSession as finishTableSession,
   completeGuestCheckout as settleGuestCheckout,
+  completeGuestServiceRequest,
   createGuestPaymentRequest as askGuestPayment,
   createItemPaymentAccount as reserveItemPaymentAccount,
   getBranchFloor as readBranchFloor,
   getTableFloor as readTableFloor,
   listKitchenStations as readKitchenStations,
   recordStaffPayment as writeStaffPayment,
+  releaseGuestMains,
 } from "./phoneFloor.js";
 
 initializeApp();
@@ -1155,6 +1159,40 @@ export const joinOrCreateTableSession = onCall(
         menuIncluded: menu !== null,
       });
       return menu ? { ...result, menu } : result;
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Anonymous participant: water / napkins / staff call for the joined OPEN session. */
+export const requestGuestService = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await sendGuestServiceRequest(db, request.auth, request.data);
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const startGuestMains = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await releaseGuestMains(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const approveTableOrderLine = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await approveGuestOrderLine(db, request.auth?.uid, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+/** Floor staff: mark a pending guest service request completed. */
+export const completeTableServiceRequest = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await completeGuestServiceRequest(db, request.auth?.uid, request.data);
     } catch (error) {
       mapTableSessionError(error);
     }
