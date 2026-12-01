@@ -21,6 +21,25 @@ const controls = {
   fr: ["Couper le son", "Activer le son", "Maintenez pour parler", "Demandes de service", "Commande envoyée"],
 } as const;
 
+function MicIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="9" y="2.75" width="6" height="11" rx="3" fill="none" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M6.5 11.25a5.5 5.5 0 0 0 11 0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M12 16.75v3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20.5 3.5 10.2 13.8" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M20.5 3.5 13.6 20.2l-3.4-6.4-6.4-3.4 16.7-6.9Z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function ServiceIcon({ kind }: { kind: GuestServiceKind }) {
   if (kind === "WATER") return <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M12 3s6 6.2 6 10.2A6 6 0 0 1 6 13.2C6 9.2 12 3 12 3Z" /></svg>;
   if (kind === "NAPKINS") return <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.7" d="M7 5h10v14H7zM9 8h6M9 12h6" /></svg>;
@@ -201,7 +220,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             <textarea id="guest-question" value={draft} dir="auto" placeholder={placeholder} rows={1}
               onChange={(event) => onDraft(event.target.value)} />
             <button type="submit" className="guest-chat-send" aria-label={send} disabled={busy || !draft.trim()}>
-              <span aria-hidden="true">➤</span>
+              <SendIcon />
             </button>
           </div>
           {onHold ? <button type="button" className="guest-chat-mic" aria-label={hold} title={hold} aria-pressed={held}
@@ -220,7 +239,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
               if (event.key !== " " && event.key !== "Enter") return;
               event.preventDefault();
               onRelease();
-            }}><span aria-hidden="true">🎙</span></button> : null}
+            }}><MicIcon /></button> : null}
         </form>
       </div>
     </section>

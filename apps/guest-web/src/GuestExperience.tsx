@@ -573,7 +573,7 @@ export function GuestExperience({
 
   return (
     <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-chat-open={chatOpen} data-compact={compact ? "true" : "false"} data-tabbar={menu ? "true" : "false"}>
-      {visit ? <VisitHeader visit={visit} menu={menu} chatAudio={chatOpen ? { muted, onToggle: toggleMute } : undefined} /> : (
+      {visit ? <VisitHeader visit={visit} menu={menu} chatAudio={menu ? { muted, onToggle: toggleMute } : undefined} /> : (
         <div className="guest-toolbar">
           <LanguageSwitcher locales={LOCALES} />
           <ThemeToggle />
@@ -715,6 +715,9 @@ export function GuestExperience({
                 {t.guest.vegVegan}
               </button>
               <button type="button" className="guest-chip is-alert" aria-pressed={hiddenAllergens.length > 0} onClick={() => setAllergenPickerOpen((open) => !open)}>
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <path fill="currentColor" d="M12 3.2 2.8 20h18.4L12 3.2Zm0 6.2a1 1 0 0 1 1 1v4.2a1 1 0 0 1-2 0v-4.2a1 1 0 0 1 1-1Zm0 8.1a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Z" />
+                </svg>
                 {t.guest.hideAllergens}
               </button>
             </div>
@@ -785,7 +788,10 @@ export function GuestExperience({
 
       {menu && orderOpen ? (
         <section className="guest-order guest-sheet" id="guest-order">
-            <h2>{t.guest.yourOrder}</h2>
+            <div className="guest-order-head">
+              <h2>{t.guest.yourOrder}</h2>
+              <button type="button" className="guest-sheet-close" aria-label={t.guest.closeChat} onClick={() => setOrderOpen(false)}>×</button>
+            </div>
             <>
               {cart.length > 0 ? (
                 <>
