@@ -27,6 +27,9 @@ const view: GuestTableView = {
         name: "Hummus",
         quantity: 1,
         status: "UNSENT",
+        imageUrl: "https://cdn.example/hummus.jpg",
+        description: "Chickpeas",
+        unitPriceMinor: 3200,
         approvalPending: false,
         approvalRejected: false,
         orderedByName: null,
@@ -147,6 +150,39 @@ describe("guest table view", () => {
     expect(host?.textContent).toContain("0/2 paid");
     expect(host?.textContent).toContain("Add a dish for the table");
     expect(host?.querySelector(".guest-shared-card img")?.getAttribute("src")).toBe("https://cdn.example/bread.jpg");
+  });
+
+  it("opens a guest order with sent dishes separate from ones still waiting", async () => {
+    await renderGuest(
+      <TableView
+        view={view}
+        loading={false}
+        error={false}
+        locale="en"
+        t={(await import("@voice-iot-waiter/i18n")).MESSAGES.en}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={() => undefined}
+        onAddDish={() => undefined}
+        viewerId="ada"
+      />,
+    );
+    const ada = [...(host?.querySelectorAll<HTMLButtonElement>("button.guest-person") ?? [])].find((button) => button.textContent?.includes("Ada"));
+    await act(async () => { ada?.click(); });
+    const order = host?.querySelector(".guest-order-detail");
+    expect(order?.textContent).toContain("My order");
+    expect(order?.textContent).toContain("Hummus");
+    expect(order?.textContent).toContain("Chickpeas");
+    expect(order?.textContent).toContain("Not sent");
+    expect(order?.textContent).toContain("Not sent yet");
+    expect(order?.textContent).toContain("Allergy: Gluten (goes to a manager)");
+    expect(order?.textContent).toContain("Alcohol is waiting for a manager");
+    expect(order?.textContent).toContain("Waiting for manager");
+    expect(order?.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/hummus.jpg");
+    expect(host?.textContent).not.toContain("Add a dish for the table");
+    const back = [...(order?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((button) => button.textContent === "Back to guests");
+    await act(async () => { back?.click(); });
+    expect(host?.textContent).toContain("Add a dish for the table");
   });
 
   it("edits an open allocation and explains when it is locked", async () => {

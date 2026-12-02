@@ -1,6 +1,6 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
 import { useState } from "react";
-import { formatMenuPrice, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
+import { formatMenuPrice, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
 
 function paidGuestShares(item: GuestTableSharedItem): number {
   const guests = Math.max(0, item.participantCount);
@@ -43,12 +43,104 @@ function personStatus(participant: GuestTableParticipant, t: Messages): { label:
   return { label: labels.statusConfirmed, tone: "CONFIRMED" };
 }
 
+function waitingToSend(dish: GuestTableDish): boolean {
+  return dish.status === "UNSENT" || dish.approvalPending;
+}
+
+function dishBadge(dish: GuestTableDish, t: Messages): { label: string; tone: string } {
+  const labels = t.guest.tableView;
+  if (dish.approvalRejected) return { label: labels.approvalRejected, tone: "REJECTED" };
+  if (dish.status === "UNSENT") return { label: labels.notSent, tone: "CHOOSING" };
+  if (dish.approvalPending) return { label: labels.approvalPending, tone: "HELD" };
+  if (dish.status === "READY") return { label: labels.dishReady, tone: "READY" };
+  if (dish.status === "SERVED") return { label: labels.dishServed, tone: "SERVED" };
+  if (dish.status === "IN_PROGRESS") return { label: labels.dishProgress, tone: "SENT" };
+  if (dish.status === "CANCELLED") return { label: labels.dishCancelled, tone: "REJECTED" };
+  const station = dish.stationName?.trim();
+  return { label: station ? labels.sentToStation(station) : labels.statusSent, tone: "SENT" };
+}
+
+function dishNotes(dish: GuestTableDish, t: Messages): string[] {
+  const names = [...new Set((dish.allergens ?? []).map((id) => allergenName(t, id)).filter(Boolean))];
+  const pending = dish.status === "UNSENT" || dish.approvalPending;
+  const notes: string[] = [];
+  if (dish.alcohol && dish.approvalPending) notes.push(t.guest.tableView.alcoholHold);
+  else if (dish.alcohol && dish.status === "UNSENT") notes.push(t.guest.tableView.alcoholReview);
+  if (names.length) notes.push(pending ? t.guest.tableView.allergyReview(names.join(", ")) : t.guest.tableView.allergy(names.join(", ")));
+  else if (dish.approvalPending && !dish.alcohol) notes.push(t.guest.tableView.approvalPending);
+  if (dish.approvalRejected) notes.push(t.guest.tableView.approvalRejected);
+  if (dish.orderedByName) notes.push(t.guest.tableView.orderedBy(dish.orderedByName));
+  return notes;
+}
+
+export function GuestParticipantOrder({
+  participant,
+  viewerId,
+  currency,
+  locale,
+  t,
+  onBack,
+}: {
+  participant: GuestTableParticipant;
+  viewerId: string | null;
+  currency: string;
+  locale: string;
+  t: Messages;
+  onBack: () => void;
+}) {
+  const labels = t.guest.tableView;
+  const mine = viewerId != null && participant.id === viewerId;
+  const name = participant.displayName || labels.guestFallback;
+  const dishes = [...participant.dishes].sort((left, right) => Number(waitingToSend(right)) - Number(waitingToSend(left)));
+  const unsentMinor = participant.dishes
+    .filter((dish) => dish.status === "UNSENT")
+    .reduce((sum, dish) => sum + Math.max(0, dish.unitPriceMinor ?? 0) * Math.max(0, dish.quantity), 0);
+  const unsentPrice = unsentMinor > 0 ? formatMenuPrice(unsentMinor / 100, currency, locale) : null;
+  return (
+    <section className="guest-order-detail" aria-label={mine ? labels.myOrder : labels.orderOf(name)}>
+      <header className="guest-order-detail-head">
+        <h2>{mine ? labels.myOrder : labels.orderOf(name)}</h2>
+        <button type="button" onClick={onBack}>{labels.backToGuests}</button>
+      </header>
+      {dishes.length === 0 ? <p className="guest-empty">{labels.waitingConfirm}</p> : (
+        <ul>
+          {dishes.map((dish) => {
+            const badge = dishBadge(dish, t);
+            const price = (dish.unitPriceMinor ?? 0) > 0
+              ? formatMenuPrice((dish.unitPriceMinor ?? 0) * Math.max(dish.quantity, 1) / 100, currency, locale)
+              : null;
+            return (
+              <li key={`${participant.id}-${dish.lineId}-${dish.name}`} className="guest-order-card" data-waiting={waitingToSend(dish) ? "true" : "false"}>
+                <div className="guest-order-card-main">
+                  {dish.imageUrl ? <img src={dish.imageUrl} alt="" /> : <span className="guest-shared-fallback" aria-hidden="true">{labels.noSharedImage}</span>}
+                  <span>
+                    <strong>{dishTitle(dish)}</strong>
+                    {dish.description ? <em>{dish.description}</em> : null}
+                    {price ? <span className="guest-order-price">{price}</span> : null}
+                    {dishNotes(dish, t).map((note) => <em key={note} className="guest-order-caution">{note}</em>)}
+                  </span>
+                </div>
+                <span className="guest-status-badge" data-status={badge.tone}>{badge.label}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {unsentPrice ? (
+        <p className="guest-order-total"><span>{labels.unsentTotal}</span><strong>{unsentPrice}</strong></p>
+      ) : null}
+    </section>
+  );
+}
+
 export function GuestTableParticipantCard({
   participant,
   t,
+  onOpen,
 }: {
   participant: GuestTableParticipant;
   t: Messages;
+  onOpen: () => void;
 }) {
   const status = personStatus(participant, t);
   const allergy = allergyNote(participant, t);
@@ -57,7 +149,7 @@ export function GuestTableParticipantCard({
   const rejected = participant.dishes.some((dish) => dish.approvalRejected);
   const orderedBy = [...new Set(participant.dishes.map((dish) => dish.orderedByName).filter((name): name is string => Boolean(name)))];
   return (
-    <article className="guest-person">
+    <button type="button" className="guest-person" onClick={onOpen}>
       <header className="guest-person-head">
         <span className="guest-person-id">
           <span className="guest-avatar" aria-hidden="true">{initial(participant.displayName)}</span>
@@ -80,7 +172,7 @@ export function GuestTableParticipantCard({
       {otherHeld ? <p className="guest-person-note">{t.guest.tableView.approvalPending}</p> : null}
       {rejected ? <p className="guest-person-note is-rejected">{t.guest.tableView.approvalRejected}</p> : null}
       {orderedBy.map((name) => <p key={name} className="guest-person-note">{t.guest.tableView.orderedBy(name)}</p>)}
-    </article>
+    </button>
   );
 }
 
@@ -95,10 +187,12 @@ export function GuestTableParticipants({
   participants,
   viewerId,
   t,
+  onOpen,
 }: {
   participants: GuestTableParticipant[];
   viewerId: string | null;
   t: Messages;
+  onOpen: (participantId: string) => void;
 }) {
   const ordered = withViewerFirst(participants, viewerId);
   return (
@@ -109,6 +203,7 @@ export function GuestTableParticipants({
           key={participant.id}
           participant={participant}
           t={t}
+          onOpen={() => onOpen(participant.id)}
         />
       ))}
     </section>
@@ -294,6 +389,8 @@ export function GuestTableView({
   onAddDish: () => void;
   viewerId?: string | null;
 }) {
+  const [openGuestId, setOpenGuestId] = useState<string | null>(null);
+  const openGuest = view?.participants.find((participant) => participant.id === openGuestId) ?? null;
   return (
     <section className="guest-table-panel guest-table-view" aria-label={t.guest.navTable}>
       {loading ? <p className="guest-status" role="status">{t.guest.tableView.loading}</p> : null}
@@ -305,6 +402,17 @@ export function GuestTableView({
       ) : null}
       {view ? (
         <>
+          {openGuest ? (
+            <GuestParticipantOrder
+              participant={openGuest}
+              viewerId={viewerId ?? null}
+              currency={view.currency}
+              locale={locale}
+              t={t}
+              onBack={() => setOpenGuestId(null)}
+            />
+          ) : (
+            <>
           {view.course.mainsReady && onStartMains ? (
             <button type="button" className="guest-course" disabled={busy} onClick={onStartMains}>{t.guest.tableView.startMains}</button>
           ) : null}
@@ -312,6 +420,7 @@ export function GuestTableView({
             participants={view.participants}
             viewerId={viewerId ?? null}
             t={t}
+            onOpen={setOpenGuestId}
           />
           <GuestTableSharedItems
             items={view.sharedItems}
@@ -322,11 +431,15 @@ export function GuestTableView({
             busy={busy}
             onSave={onSaveAllocation}
           />
+            </>
+          )}
         </>
       ) : null}
-      <div className="guest-table-action">
-        <button type="button" onClick={onAddDish}>{t.guest.tableView.addShared}</button>
-      </div>
+      {openGuest ? null : (
+        <div className="guest-table-action">
+          <button type="button" onClick={onAddDish}>{t.guest.tableView.addShared}</button>
+        </div>
+      )}
     </section>
   );
 }

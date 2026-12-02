@@ -127,6 +127,9 @@ export interface GuestTableDish {
   quantity: number;
   status: string;
   stationName?: string | null;
+  imageUrl?: string | null;
+  description?: string;
+  unitPriceMinor?: number;
   alcohol?: boolean;
   allergens?: string[];
   approvalPending: boolean;

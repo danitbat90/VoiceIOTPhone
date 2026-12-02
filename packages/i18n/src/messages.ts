@@ -210,6 +210,13 @@ export interface Messages {
       approvalPending: string;
       alcoholHold: string;
       allergy: (names: string) => string;
+      allergyReview: (names: string) => string;
+      alcoholReview: string;
+      orderOf: (name: string) => string;
+      myOrder: string;
+      notSent: string;
+      unsentTotal: string;
+      backToGuests: string;
       sharedSplit: (count: number, each: string) => string;
       approvalRejected: string;
       orderedBy: (name: string) => string;
@@ -455,6 +462,13 @@ const en: Messages = {
       approvalPending: "Waiting for manager",
       alcoholHold: "Alcohol is waiting for a manager",
       allergy: (names) => `Allergy: ${names}`,
+      allergyReview: (names) => `Allergy: ${names} (goes to a manager)`,
+      alcoholReview: "Alcohol (goes to a manager)",
+      orderOf: (name) => `${name}'s order`,
+      myOrder: "My order",
+      notSent: "Not sent",
+      unsentTotal: "Not sent yet",
+      backToGuests: "Back to guests",
       sharedSplit: (count, each) => `For the table · split ${count} ways (${each} each)`,
       approvalRejected: "Not approved",
       orderedBy: (name) => `Ordered for them by ${name}`,
@@ -700,6 +714,13 @@ const he: Messages = {
       approvalPending: "ממתין לאישור מנהל",
       alcoholHold: "אלכוהול ממתין לאישור מנהל",
       allergy: (names) => `אלרגיה: ${names}`,
+      allergyReview: (names) => `אלרגיה: ${names} (יעבור לאישור מנהל)`,
+      alcoholReview: "אלכוהול (יעבור לאישור מנהל)",
+      orderOf: (name) => `ההזמנה של ${name}`,
+      myOrder: "ההזמנה שלי",
+      notSent: "לא נשלח",
+      unsentTotal: "ס״כ טרם נשלח",
+      backToGuests: "חזרה לאורחים",
       sharedSplit: (count, each) => `לשולחן · מתחלק ל-${count} (${each} לאורח)`,
       approvalRejected: "לא אושר",
       orderedBy: (name) => `הוזמן עבורם על ידי ${name}`,
@@ -954,6 +975,13 @@ const ru: Messages = {
       approvalPending: "Ждёт подтверждения менеджера",
       alcoholHold: "Алкоголь ждёт подтверждения менеджера",
       allergy: (names) => `Аллергия: ${names}`,
+      allergyReview: (names) => `Аллергия: ${names} (нужно подтверждение менеджера)`,
+      alcoholReview: "Алкоголь (нужно подтверждение менеджера)",
+      orderOf: (name) => `Заказ ${name}`,
+      myOrder: "Мой заказ",
+      notSent: "Не отправлено",
+      unsentTotal: "Ещё не отправлено",
+      backToGuests: "К гостям",
       sharedSplit: (count, each) => `На стол · на ${count} (${each} каждому)`,
       approvalRejected: "Не подтверждено",
       orderedBy: (name) => `Заказано для них: ${name}`,
