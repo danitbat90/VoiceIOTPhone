@@ -244,6 +244,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "setSharedDishAllocation");
       await callable({ sessionId, orderId, mode, participantIds });
     },
+    viewerId: () => getFirebaseAuth().currentUser?.uid ?? null,
     addSharedDish: async (sessionId, input) => {
       const callable = httpsCallable(getFirebaseFunctions(), "submitGuestOrder");
       await callable({

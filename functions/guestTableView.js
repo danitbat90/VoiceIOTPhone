@@ -111,7 +111,8 @@ function unsentRows(participant, draft, orderDrafts, names) {
   const seen = new Set();
   const push = (lineId, menuItemId, name, quantity) => {
     const id = String(lineId || menuItemId || "");
-    const label = textName(name) || textName(names.get(menuItemId)?.name);
+    const item = names.get(menuItemId);
+    const label = textName(name) || textName(item?.name);
     if (!label || seen.has(id)) return;
     seen.add(id);
     rows.push({
@@ -119,6 +120,9 @@ function unsentRows(participant, draft, orderDrafts, names) {
       name: label,
       quantity: Number(quantity ?? 0),
       status: "UNSENT",
+      stationName: null,
+      alcohol: item?.alcohol === true,
+      allergens: asArray(item?.allergens),
       approvalPending: false,
       approvalRejected: false,
       orderedByName: null,
@@ -138,7 +142,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
   return rows.filter((line) => line.quantity > 0);
 }
 
-function dishRows(order, tasks, participants) {
+function dishRows(order, tasks, participants, names) {
   const beneficiary = String(order.beneficiaryParticipantId ?? "");
   const orderedByName = beneficiary && beneficiary !== order.participantAuthUid
     ? (participants.find((participant) => participant.id === order.participantAuthUid)?.displayName
@@ -148,12 +152,15 @@ function dishRows(order, tasks, participants) {
   return asArray(order.lines).map((line) => {
     const task = tasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true && entry.orderComponentId === line.lineId)
       ?? tasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true && entry.nameSnapshot === line.nameSnapshot);
+    const item = names.get(String(line.menuItemId ?? ""));
     return {
       lineId: String(line.lineId ?? ""),
       name: String(line.nameSnapshot ?? ""),
       quantity: Number(line.quantity ?? 0),
       status: String(task?.status ?? "SUBMITTED"),
       stationName: String(task?.preparationStationNameSnapshot ?? "").trim() || null,
+      alcohol: line.alcohol === true || task?.alcoholApproval === true || item?.alcohol === true,
+      allergens: asArray(item?.allergens),
       approvalPending: task?.approvalPending === true,
       approvalRejected: task?.approvalRejected === true,
       orderedByName,
@@ -177,7 +184,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
     const own = personalOrders(participant, visitOrders);
     const draft = asArray(drafts).find((cart) => cart.authUid === participant.id);
     const waiting = unsentRows(participant, draft, orderDrafts.filter((order) => sameVisit(order, session)), names);
-    const dishes = own.flatMap((order) => dishRows(order, visitTasks, people));
+    const dishes = own.flatMap((order) => dishRows(order, visitTasks, people, names));
     return {
       id: participant.id,
       displayName: participant.displayName,
@@ -266,12 +273,17 @@ async function loadGuestTableRecords(db, sessionId) {
   });
   const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const orderDrafts = orderDraftsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  const menuIds = [...new Set(drafts.flatMap((draft) => asArray(draft.lines).map((line) => String(line.menuItemId ?? ""))).filter(Boolean))];
+  const menuIds = [...new Set([
+    ...drafts.flatMap((draft) => asArray(draft.lines).map((line) => String(line.menuItemId ?? ""))),
+    ...orders.flatMap((order) => asArray(order.lines).map((line) => String(line.menuItemId ?? ""))),
+  ].filter(Boolean))];
   const menuSnaps = await Promise.all(menuIds.map((id) => db.collection("menuItems").doc(id).get()));
   const menuItems = menuSnaps.filter((snap) => snap.exists && snap.data().restaurantId === session.restaurantId).map((snap) => ({
     id: snap.id,
     name: String(snap.data().name ?? ""),
     imageUrl: httpsUrl(snap.data().imageUrl),
+    alcohol: snap.data().isAlcohol === true || snap.data().alcoholic === true,
+    allergens: asArray(snap.data().allergens).map((value) => textName(value)).filter(Boolean),
   }));
   return buildGuestTableView({ sessionId, session, participants, drafts, orders, tasks, accounts, menuItems, orderDrafts });
 }

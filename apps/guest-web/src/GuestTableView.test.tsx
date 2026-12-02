@@ -38,6 +38,8 @@ const view: GuestTableView = {
         approvalPending: true,
         approvalRejected: false,
         orderedByName: null,
+        alcohol: true,
+        allergens: ["gluten"],
       }],
     },
     {
@@ -125,20 +127,24 @@ describe("guest table view", () => {
         onRetry={() => undefined}
         onSaveAllocation={() => undefined}
         onAddDish={() => undefined}
+        viewerId="ben"
       />,
     );
+    expect(host?.querySelector(".guest-person h3")?.textContent).toBe("Ben");
     expect(host?.textContent).toContain("Ada");
-    expect(host?.textContent).toContain("Hummus");
-    expect(host?.textContent).toContain("Not sent yet");
-    expect(host?.textContent).toContain("Salad");
-    expect(host?.textContent).toContain("Held");
+    expect(host?.textContent).toContain("Hummus • Salad");
+    expect(host?.textContent).toContain("Allergy: Gluten");
+    expect(host?.querySelector(".guest-person-order")?.textContent).not.toContain("Allergy");
+    expect(host?.textContent).toContain("Alcohol is waiting for a manager");
     expect(host?.textContent).toContain("Soup");
     expect(host?.textContent).toContain("Sent to bar");
-    expect(host?.textContent).toContain("Waiting for manager");
+    expect(host?.textContent).toContain("Confirmed");
     expect(host?.textContent).toContain("Ordered for them by Ada");
+    expect(host?.textContent).toContain("Change split");
+    expect(host?.textContent).toContain("split 2 ways");
     expect(host?.textContent).toContain("For the table");
     expect(host?.textContent).toContain("Bread");
-    expect(host?.textContent).toContain("Nothing has been sent yet");
+    expect(host?.textContent).toContain("0/2 paid");
     expect(host?.textContent).toContain("Add a dish for the table");
     expect(host?.querySelector(".guest-shared-card img")?.getAttribute("src")).toBe("https://cdn.example/bread.jpg");
   });

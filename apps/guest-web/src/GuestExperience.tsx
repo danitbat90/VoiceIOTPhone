@@ -688,6 +688,7 @@ export function GuestExperience({
               setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
             }).finally(() => setSubmitting(false));
           }}
+          viewerId={services.viewerId?.() ?? null}
           onAddDish={() => {
             setSharingDish(true);
             setTableOpen(false);

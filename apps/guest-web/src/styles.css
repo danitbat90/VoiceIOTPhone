@@ -1557,14 +1557,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 0.55rem 0.9rem;
 }
 .guest-person-head,
-.guest-person-dishes li,
-.guest-shared-open {
+.guest-shared-row {
   display: flex;
   align-items: center;
   gap: 0.55rem;
   min-width: 0;
 }
 .guest-person-head { justify-content: space-between; }
+.guest-person-id { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
 .guest-avatar {
   display: grid;
   place-items: center;
@@ -1576,28 +1576,43 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   color: var(--color-primary);
   font-weight: 700;
 }
-.guest-person h3 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.guest-person h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.guest-person-order,
+.guest-person-note {
+  margin: 0.35rem 0 0;
+  color: var(--color-text-secondary);
+  font-size: 0.92rem;
+}
+.guest-person-note { font-style: normal; color: var(--color-status-warning); }
+.guest-person-note.is-rejected { color: var(--color-status-error); }
 .guest-status-badge,
-.guest-dish-status,
-.guest-hold-badge {
+.guest-hold-badge,
+.guest-price-chip {
   border-radius: 999px;
-  padding: 0.15rem 0.5rem;
+  padding: 0.2rem 0.65rem;
   font-size: 0.75rem;
   font-style: normal;
+  font-weight: 700;
   background: var(--color-primary-soft);
   color: var(--color-text-primary);
+  white-space: nowrap;
 }
+.guest-status-badge[data-status="CONFIRMED"],
 .guest-status-badge[data-status="READY"],
-.guest-dish-status[data-status="READY"],
-.guest-dish-status[data-status="SERVED"] {
+.guest-status-badge[data-status="SERVED"] {
+  background: transparent;
+  border: 1px solid var(--color-status-success);
+  color: var(--color-status-success);
+}
+.guest-status-badge[data-status="SENT"] {
   background: color-mix(in srgb, var(--color-status-success) 18%, var(--color-surface));
   color: var(--color-status-success);
 }
-.guest-status-badge[data-status="SENT"],
-.guest-dish-status[data-status="PENDING"],
-.guest-dish-status[data-status="IN_PROGRESS"] {
-  background: color-mix(in srgb, var(--color-status-info) 18%, var(--color-surface));
-  color: var(--color-status-info);
+.guest-status-badge[data-status="CHOOSING"] {
+  background: transparent;
+  border: 1px dashed var(--color-border);
+  color: var(--color-text-secondary);
+  font-weight: 600;
 }
 .guest-hold-badge {
   background: color-mix(in srgb, var(--color-status-warning) 20%, var(--color-surface));
@@ -1607,29 +1622,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: color-mix(in srgb, var(--color-status-error) 16%, var(--color-surface));
   color: var(--color-status-error);
 }
-.guest-person-dishes {
-  list-style: none;
-  margin: 0.7rem 0 0;
-  padding: 0;
-  display: grid;
-  gap: 0.45rem;
-}
-.guest-person-dishes li {
-  flex-wrap: wrap;
-  color: var(--color-text-secondary);
-}
-.guest-person-dishes li > span:first-child { color: var(--color-text-primary); flex: 1; min-width: 8rem; }
 .guest-shared { display: grid; gap: 0.65rem; min-width: 0; }
-.guest-shared-open {
-  width: 100%;
-  text-align: start;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  padding: 0;
-}
-.guest-shared-open img,
+.guest-shared-row { align-items: flex-start; }
+.guest-shared-copy { display: grid; gap: 0.15rem; min-width: 0; flex: 1; }
+.guest-shared-copy strong { overflow-wrap: anywhere; }
+.guest-shared-row img,
 .guest-shared-fallback {
   width: 4.25rem;
   height: 4.25rem;
@@ -1640,8 +1637,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   color: var(--color-text-secondary);
 }
 .guest-shared-fallback { display: grid; place-items: center; font-size: 0.75rem; }
-.guest-shared-open > span { display: grid; gap: 0.15rem; min-width: 0; }
-.guest-shared-open strong { overflow-wrap: anywhere; }
+.guest-price-chip { background: var(--color-primary); color: var(--color-on-primary); }
+.guest-shared-open {
+  margin-top: 0.65rem;
+  min-height: 2.25rem;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+  text-align: start;
+}
 .guest-shared-card[data-locked="true"] { outline: 1px solid var(--color-status-warning); }
 .guest-allocation {
   margin-top: 0.7rem;

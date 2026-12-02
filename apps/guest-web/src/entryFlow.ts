@@ -127,6 +127,8 @@ export interface GuestTableDish {
   quantity: number;
   status: string;
   stationName?: string | null;
+  alcohol?: boolean;
+  allergens?: string[];
   approvalPending: boolean;
   approvalRejected: boolean;
   orderedByName: string | null;
@@ -392,6 +394,7 @@ export interface GuestServices {
     participantIds: string[],
   ) => Promise<void>;
   addSharedDish?: (sessionId: string, input: GuestSharedDishInput) => Promise<void>;
+  viewerId?: () => string | null;
   submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming) => Promise<{ orderId: string; grossTotalMinor: number }>;
   loadBill?: (sessionId: string) => Promise<GuestTableBill>;
   reserveItems?: (

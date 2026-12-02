@@ -208,6 +208,9 @@ export interface Messages {
       dishServed: string;
       dishCancelled: string;
       approvalPending: string;
+      alcoholHold: string;
+      allergy: (names: string) => string;
+      sharedSplit: (count: number, each: string) => string;
       approvalRejected: string;
       orderedBy: (name: string) => string;
       shareCount: (count: number) => string;
@@ -438,7 +441,7 @@ const en: Messages = {
       addingShared: "Choose a dish for the table",
       cancelShared: "Back to the table",
       sharedAdded: "Added for the table",
-      statusChoosing: "Choosing",
+      statusChoosing: "Choosing…",
       statusConfirmed: "Confirmed",
       statusSent: "Sent",
       statusReady: "Ready",
@@ -450,13 +453,16 @@ const en: Messages = {
       dishServed: "Served",
       dishCancelled: "Cancelled",
       approvalPending: "Waiting for manager",
+      alcoholHold: "Alcohol is waiting for a manager",
+      allergy: (names) => `Allergy: ${names}`,
+      sharedSplit: (count, each) => `For the table · split ${count} ways (${each} each)`,
       approvalRejected: "Not approved",
       orderedBy: (name) => `Ordered for them by ${name}`,
       shareCount: (count) => (count === 1 ? "1 guest" : `${count} guests`),
       allocationUnlocked: "Split can be changed",
       allocationLocked: "Allocation is locked because a share was paid",
       paidShares: (paid, total) => `${paid}/${total} paid`,
-      editAllocation: "Edit split",
+      editAllocation: "Change split",
       allocationTitle: "Who shares this dish",
       allocationAll: "All guests",
       allocationSome: "Selected guests",
@@ -680,7 +686,7 @@ const he: Messages = {
       addingShared: "בחרו מנה לשולחן",
       cancelShared: "חזרה לשולחן",
       sharedAdded: "נוספה לשולחן",
-      statusChoosing: "בוחרים",
+      statusChoosing: "בבחירה…",
       statusConfirmed: "אושר",
       statusSent: "נשלח",
       statusReady: "מוכן",
@@ -692,13 +698,16 @@ const he: Messages = {
       dishServed: "הוגש",
       dishCancelled: "בוטל",
       approvalPending: "ממתין לאישור מנהל",
+      alcoholHold: "אלכוהול ממתין לאישור מנהל",
+      allergy: (names) => `אלרגיה: ${names}`,
+      sharedSplit: (count, each) => `לשולחן · מתחלק ל-${count} (${each} לאורח)`,
       approvalRejected: "לא אושר",
       orderedBy: (name) => `הוזמן עבורם על ידי ${name}`,
       shareCount: (count) => (count === 1 ? "אורח אחד" : `${count} אורחים`),
       allocationUnlocked: "אפשר לשנות את החלוקה",
       allocationLocked: "החלוקה נעולה כי חלק מהמנה כבר שולם",
-      paidShares: (paid, total) => `${paid}/${total} שולם`,
-      editAllocation: "עריכת חלוקה",
+      paidShares: (paid, total) => `${paid}/${total} שולמו`,
+      editAllocation: "שינוי חלוקה",
       allocationTitle: "מי חולק את המנה",
       allocationAll: "כל האורחים",
       allocationSome: "אורחים נבחרים",
@@ -943,6 +952,9 @@ const ru: Messages = {
       dishServed: "Подано",
       dishCancelled: "Отменено",
       approvalPending: "Ждёт подтверждения менеджера",
+      alcoholHold: "Алкоголь ждёт подтверждения менеджера",
+      allergy: (names) => `Аллергия: ${names}`,
+      sharedSplit: (count, each) => `На стол · на ${count} (${each} каждому)`,
       approvalRejected: "Не подтверждено",
       orderedBy: (name) => `Заказано для них: ${name}`,
       shareCount: (count) => (count === 1 ? "1 гость" : `${count} гостей`),
