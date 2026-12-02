@@ -173,6 +173,55 @@ export interface Messages {
       fish: string;
       pescatarian: string;
     };
+    tableView: {
+      loading: string;
+      unavailable: string;
+      retry: string;
+      empty: string;
+      guestFallback: string;
+      courseStarter: string;
+      courseMain: string;
+      courseDessert: string;
+      waitingConfirm: string;
+      sentToStation: (station: string) => string;
+      startersKitchen: string;
+      mainsPrompt: string;
+      mainsKitchen: string;
+      dessertKitchen: string;
+      startMains: string;
+      participants: string;
+      sharedTitle: string;
+      sharedEmpty: string;
+      addShared: string;
+      addingShared: string;
+      cancelShared: string;
+      sharedAdded: string;
+      statusChoosing: string;
+      statusConfirmed: string;
+      statusSent: string;
+      statusReady: string;
+      statusServed: string;
+      dishHeld: string;
+      dishPending: string;
+      dishProgress: string;
+      dishReady: string;
+      dishServed: string;
+      dishCancelled: string;
+      approvalPending: string;
+      approvalRejected: string;
+      orderedBy: (name: string) => string;
+      shareCount: (count: number) => string;
+      allocationUnlocked: string;
+      allocationLocked: string;
+      paidShares: (paid: number, total: number) => string;
+      editAllocation: string;
+      allocationTitle: string;
+      allocationAll: string;
+      allocationSome: string;
+      saveAllocation: string;
+      closeAllocation: string;
+      noSharedImage: string;
+    };
   };
 }
 
@@ -366,6 +415,55 @@ const en: Messages = {
       fish: "Fish",
       pescatarian: "Pescatarian",
     },
+    tableView: {
+      loading: "Loading the table…",
+      unavailable: "The table could not be loaded.",
+      retry: "Try again",
+      empty: "No one is at this table yet.",
+      guestFallback: "Guest",
+      courseStarter: "First course",
+      courseMain: "Main course",
+      courseDessert: "Dessert",
+      waitingConfirm: "Nothing has been sent yet",
+      sentToStation: (station) => `Sent to ${station}`,
+      startersKitchen: "Starters are being prepared",
+      mainsPrompt: "Starters are done. The table can send the mains",
+      mainsKitchen: "Mains are being prepared",
+      dessertKitchen: "Dessert is being prepared",
+      startMains: "Send mains",
+      participants: "Guests",
+      sharedTitle: "For the table",
+      sharedEmpty: "No dishes have been added for the table yet.",
+      addShared: "Add a dish for the table",
+      addingShared: "Choose a dish for the table",
+      cancelShared: "Back to the table",
+      sharedAdded: "Added for the table",
+      statusChoosing: "Choosing",
+      statusConfirmed: "Confirmed",
+      statusSent: "Sent",
+      statusReady: "Ready",
+      statusServed: "Served",
+      dishHeld: "Held",
+      dishPending: "Sent",
+      dishProgress: "In progress",
+      dishReady: "Ready",
+      dishServed: "Served",
+      dishCancelled: "Cancelled",
+      approvalPending: "Waiting for manager",
+      approvalRejected: "Not approved",
+      orderedBy: (name) => `Ordered for them by ${name}`,
+      shareCount: (count) => (count === 1 ? "1 guest" : `${count} guests`),
+      allocationUnlocked: "Split can be changed",
+      allocationLocked: "Allocation is locked because a share was paid",
+      paidShares: (paid, total) => `${paid}/${total} paid`,
+      editAllocation: "Edit split",
+      allocationTitle: "Who shares this dish",
+      allocationAll: "All guests",
+      allocationSome: "Selected guests",
+      saveAllocation: "Save split",
+      closeAllocation: "Close",
+      noSharedImage: "Dish",
+    },
   },
 };
 
@@ -558,6 +656,55 @@ const he: Messages = {
       dairy: "חלבי",
       fish: "דג",
       pescatarian: "פסקטריאני",
+    },
+    tableView: {
+      loading: "טוענים את השולחן…",
+      unavailable: "לא הצלחנו לטעון את השולחן.",
+      retry: "נסו שוב",
+      empty: "עדיין אין אורחים בשולחן.",
+      guestFallback: "אורח",
+      courseStarter: "מנה ראשונה",
+      courseMain: "מנה עיקרית",
+      courseDessert: "קינוח",
+      waitingConfirm: "עדיין לא נשלח כלום",
+      sentToStation: (station) => `נשלח ל${station}`,
+      startersKitchen: "המנות הראשונות בהכנה",
+      mainsPrompt: "המנות הראשונות הסתיימו. אפשר לשלוח את המנות העיקריות",
+      mainsKitchen: "המנות העיקריות בהכנה",
+      dessertKitchen: "הקינוח בהכנה",
+      startMains: "שליחת מנות עיקריות",
+      participants: "אורחים",
+      sharedTitle: "לשולחן",
+      sharedEmpty: "עדיין לא נוספו מנות לשולחן.",
+      addShared: "הוספת מנה לשולחן",
+      addingShared: "בחרו מנה לשולחן",
+      cancelShared: "חזרה לשולחן",
+      sharedAdded: "נוספה לשולחן",
+      statusChoosing: "בוחרים",
+      statusConfirmed: "אושר",
+      statusSent: "נשלח",
+      statusReady: "מוכן",
+      statusServed: "הוגש",
+      dishHeld: "ממתין",
+      dishPending: "נשלח",
+      dishProgress: "בהכנה",
+      dishReady: "מוכן",
+      dishServed: "הוגש",
+      dishCancelled: "בוטל",
+      approvalPending: "ממתין לאישור מנהל",
+      approvalRejected: "לא אושר",
+      orderedBy: (name) => `הוזמן עבורם על ידי ${name}`,
+      shareCount: (count) => (count === 1 ? "אורח אחד" : `${count} אורחים`),
+      allocationUnlocked: "אפשר לשנות את החלוקה",
+      allocationLocked: "החלוקה נעולה כי חלק מהמנה כבר שולם",
+      paidShares: (paid, total) => `${paid}/${total} שולם`,
+      editAllocation: "עריכת חלוקה",
+      allocationTitle: "מי חולק את המנה",
+      allocationAll: "כל האורחים",
+      allocationSome: "אורחים נבחרים",
+      saveAllocation: "שמירת חלוקה",
+      closeAllocation: "סגירה",
+      noSharedImage: "מנה",
     },
   },
 };
@@ -760,6 +907,55 @@ const ru: Messages = {
       dairy: "Молочное",
       fish: "Рыба",
       pescatarian: "Пескатарианское",
+    },
+    tableView: {
+      loading: "Загружаем стол…",
+      unavailable: "Не удалось загрузить стол.",
+      retry: "Повторить",
+      empty: "За столом пока никого нет.",
+      guestFallback: "Гость",
+      courseStarter: "Первое блюдо",
+      courseMain: "Основное блюдо",
+      courseDessert: "Десерт",
+      waitingConfirm: "Пока ничего не отправлено",
+      sentToStation: (station) => `Отправлено: ${station}`,
+      startersKitchen: "Закуски готовятся",
+      mainsPrompt: "Закуски поданы. Стол может отправить основные блюда",
+      mainsKitchen: "Основные блюда готовятся",
+      dessertKitchen: "Десерт готовится",
+      startMains: "Отправить основные",
+      participants: "Гости",
+      sharedTitle: "На стол",
+      sharedEmpty: "Блюд на стол пока нет.",
+      addShared: "Добавить блюдо на стол",
+      addingShared: "Выберите блюдо на стол",
+      cancelShared: "Назад к столу",
+      sharedAdded: "Добавлено на стол",
+      statusChoosing: "Выбирает",
+      statusConfirmed: "Подтверждено",
+      statusSent: "Отправлено",
+      statusReady: "Готово",
+      statusServed: "Подано",
+      dishHeld: "Ожидает",
+      dishPending: "Отправлено",
+      dishProgress: "Готовится",
+      dishReady: "Готово",
+      dishServed: "Подано",
+      dishCancelled: "Отменено",
+      approvalPending: "Ждёт подтверждения менеджера",
+      approvalRejected: "Не подтверждено",
+      orderedBy: (name) => `Заказано для них: ${name}`,
+      shareCount: (count) => (count === 1 ? "1 гость" : `${count} гостей`),
+      allocationUnlocked: "Разделение можно изменить",
+      allocationLocked: "Разделение закрыто: доля уже оплачена",
+      paidShares: (paid, total) => `${paid}/${total} оплачено`,
+      editAllocation: "Изменить разделение",
+      allocationTitle: "Кто делит это блюдо",
+      allocationAll: "Все гости",
+      allocationSome: "Выбранные гости",
+      saveAllocation: "Сохранить",
+      closeAllocation: "Закрыть",
+      noSharedImage: "Блюдо",
     },
   },
 };

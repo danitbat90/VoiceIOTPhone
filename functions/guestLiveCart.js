@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
+import { touchGuestTableView } from "./guestTablePublish.js";
 import {
   parseLiveVoiceAddOrderArgs,
   parseLiveVoiceRemoveOrderArgs,
@@ -47,7 +48,7 @@ async function writeGuestCart(db, scope, mutate, extras = {}) {
   const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
   const participantRef = sessionRef.collection("participants").doc(scope.authUid);
   const cartRef = cartRefFor(db, scope);
-  return db.runTransaction(async (tx) => {
+  const savedLines = await db.runTransaction(async (tx) => {
     const [sessionSnap, participantSnap, cartSnap] = await Promise.all([
       tx.get(sessionRef),
       tx.get(participantRef),
@@ -75,12 +76,17 @@ async function writeGuestCart(db, scope, mutate, extras = {}) {
     });
     return lines;
   });
+  await touchGuestTableView(db, scope.sessionId);
+  return savedLines;
 }
 
 async function describeLines(db, lines) {
   const itemIds = [...new Set(lines.map((line) => String(line.menuItemId ?? "")).filter(Boolean))];
   const snaps = await Promise.all(itemIds.map((id) => db.collection("menuItems").doc(id).get()));
   const items = new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
+  const stationIds = [...new Set([...items.values()].map((item) => String(item.preparationStationId ?? "")).filter(Boolean))];
+  const stationSnaps = await Promise.all(stationIds.map((id) => db.collection("preparationStations").doc(id).get()));
+  const stationNames = new Map(stationSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, String(snap.data().name ?? "").trim()]));
   const described = lines.map((line) => {
     const item = items.get(String(line.menuItemId ?? ""));
     const unitPrice = Number(item?.price ?? 0) || 0;
@@ -89,6 +95,7 @@ async function describeLines(db, lines) {
       lineId: String(line.lineId ?? ""),
       menuItemId: String(line.menuItemId ?? ""),
       name: String(item?.name ?? line.menuItemId ?? ""),
+      stationName: stationNames.get(String(item?.preparationStationId ?? "")) || "",
       quantity,
       modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
       unitPrice,
@@ -105,12 +112,12 @@ async function describeLines(db, lines) {
 
 function cartInstruction(kind) {
   if (kind === "empty") {
-    return "The unsent cart is empty. Nothing has been sent to the kitchen. Ask what the guest would like.";
+    return "The unsent cart is empty. Nothing has been sent. Ask what the guest would like.";
   }
   if (kind === "added" || kind === "changed") {
-    return "The change is only in the unsent cart. It has NOT been sent to the kitchen. Tell the guest what changed, mention that they can still change the order, and ask if they want anything else. When they say they are finished, call get_order_draft, read every line back, and wait for an explicit yes before submit_order.";
+    return "The change is only in the unsent cart. It has NOT been sent. Tell the guest what changed, mention that they can still change the order, and ask if they want anything else. When they say they are finished, call get_order_draft, read every line back with its stationName, and wait for an explicit yes before submit_order. Name the bar or the kitchen from stationName. Do not call a bar item a kitchen order.";
   }
-  return "Read every unsent line and its quantity back to the guest. Ask if they want to change anything. Call submit_order only after they explicitly confirm this review. Do not say the kitchen has the order.";
+  return "Read every unsent line, its quantity, and its stationName back to the guest. Ask if they want to change anything. Call submit_order only after they explicitly confirm this review. Do not say a station has the order yet.";
 }
 
 function cartResult(cart, kind, extra = {}) {
@@ -129,7 +136,7 @@ function missingCartLine(lineId) {
     ok: false,
     sentToKitchen: false,
     lineId,
-    instruction: "That line is not in the unsent cart. If it was already sent to the kitchen, a person on the floor has to change it. Do not claim it was removed.",
+    instruction: "That line is not in the unsent cart. If it was already sent to its station, a person on the floor has to change it. Do not claim it was removed.",
   };
 }
 
@@ -294,7 +301,7 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
     return {
       ok: false,
       sentToKitchen: false,
-      instruction: "The cart is empty, so nothing was sent to the kitchen. Ask what the guest would like to order.",
+      instruction: "The cart is empty, so nothing was sent. Ask what the guest would like to order.",
     };
   }
   const described = await describeLines(db, lines);
@@ -309,6 +316,6 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
     orderId: submitted.orderId,
     grossTotalMinor: submitted.grossTotalMinor,
     cart: described,
-    instruction: "The cart was sent to the kitchen. Tell the guest the order is in, and read only the lines in this tool result. Do not add dishes that are not listed.",
+    instruction: "The cart was sent to each line's preparation station. Tell the guest the order is in, name the station on each line, and read only the lines in this tool result. A bar station is not the kitchen. Do not add dishes that are not listed.",
   };
 }

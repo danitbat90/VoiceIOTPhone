@@ -1,0 +1,335 @@
+import { I18nProvider, ThemeProvider, paletteTokens, writeStoredPalette, type PaletteId } from "@voice-iot-waiter/i18n";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { GuestJoinResult, GuestMenuResult, GuestServices, GuestTableView } from "./entryFlow";
+import { GuestExperience } from "./GuestExperience";
+import { GuestTableView as TableView } from "./GuestTableView";
+import { useGuestTableView } from "./useGuestTableView";
+
+const view: GuestTableView = {
+  sessionId: "session-1",
+  tableLabel: "12",
+  currency: "ILS",
+  course: {
+    course: "starter",
+    phase: "waiting",
+    startersFired: false,
+    mainsReady: false,
+  },
+  participants: [
+    {
+      id: "ada",
+      displayName: "Ada",
+      status: "CONFIRMED",
+      dishes: [{
+        lineId: "hummus",
+        name: "Hummus",
+        quantity: 1,
+        status: "UNSENT",
+        approvalPending: false,
+        approvalRejected: false,
+        orderedByName: null,
+      }, {
+        lineId: "salad",
+        name: "Salad",
+        quantity: 1,
+        status: "HELD",
+        approvalPending: true,
+        approvalRejected: false,
+        orderedByName: null,
+      }],
+    },
+    {
+      id: "ben",
+      displayName: "Ben",
+      status: "SENT",
+      dishes: [{
+        lineId: "soup",
+        name: "Soup",
+        quantity: 1,
+        status: "PENDING",
+        stationName: "bar",
+        approvalPending: false,
+        approvalRejected: false,
+        orderedByName: "Ada",
+      }],
+    },
+  ],
+  sharedItems: [{
+    orderId: "shared-1",
+    name: "Bread",
+    imageUrl: "https://cdn.example/bread.jpg",
+    totalMinor: 4800,
+    quantity: 1,
+    allocationMode: "ALL",
+    participantIds: [],
+    participantCount: 2,
+    locked: false,
+    paidQuantity: 0,
+    status: "PENDING",
+  }],
+};
+
+const lockedView: GuestTableView = {
+  ...view,
+  sharedItems: [{ ...view.sharedItems[0], locked: true, paidQuantity: 1, allocationMode: "SUBSET", participantIds: ["ada"], participantCount: 1 }],
+};
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
+describe("guest table view", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("voice-iot-locale", "en");
+    document.documentElement.lang = "en";
+    document.documentElement.dir = "ltr";
+  });
+
+  afterEach(() => {
+    act(() => { root?.unmount(); });
+    host?.remove();
+    root = null;
+    host = null;
+  });
+
+  async function renderGuest(node: ReactNode) {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ThemeProvider>{node}</ThemeProvider>
+        </I18nProvider>,
+      );
+    });
+  }
+
+  it("renders participants, held items, shared dishes, and course progress", async () => {
+    await renderGuest(
+      <TableView
+        view={view}
+        loading={false}
+        error={false}
+        locale="en"
+        t={(await import("@voice-iot-waiter/i18n")).MESSAGES.en}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={() => undefined}
+        onAddDish={() => undefined}
+      />,
+    );
+    expect(host?.textContent).toContain("Ada");
+    expect(host?.textContent).toContain("Hummus");
+    expect(host?.textContent).toContain("Not sent yet");
+    expect(host?.textContent).toContain("Salad");
+    expect(host?.textContent).toContain("Held");
+    expect(host?.textContent).toContain("Soup");
+    expect(host?.textContent).toContain("Sent to bar");
+    expect(host?.textContent).toContain("Waiting for manager");
+    expect(host?.textContent).toContain("Ordered for them by Ada");
+    expect(host?.textContent).toContain("For the table");
+    expect(host?.textContent).toContain("Bread");
+    expect(host?.textContent).toContain("Nothing has been sent yet");
+    expect(host?.textContent).toContain("Add a dish for the table");
+    expect(host?.querySelector(".guest-shared-card img")?.getAttribute("src")).toBe("https://cdn.example/bread.jpg");
+  });
+
+  it("edits an open allocation and explains when it is locked", async () => {
+    let saved: unknown = null;
+    const messages = (await import("@voice-iot-waiter/i18n")).MESSAGES.en;
+    await renderGuest(
+      <TableView
+        view={view}
+        loading={false}
+        error={false}
+        locale="en"
+        t={messages}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={(orderId, mode, participantIds) => { saved = { orderId, mode, participantIds }; }}
+        onAddDish={() => undefined}
+      />,
+    );
+    const open = host?.querySelector<HTMLButtonElement>(".guest-shared-open");
+    await act(async () => { open?.click(); });
+    const some = [...(host?.querySelectorAll<HTMLInputElement>("input[type='radio']") ?? [])].find((input) => input.parentElement?.textContent?.includes("Selected guests"));
+    await act(async () => { some?.click(); });
+    const ada = [...(host?.querySelectorAll<HTMLInputElement>("input[type='checkbox']") ?? [])].find((input) => input.parentElement?.textContent?.includes("Ada"));
+    await act(async () => { ada?.click(); });
+    const save = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Save split");
+    await act(async () => { save?.click(); });
+    expect(saved).toEqual({ orderId: "shared-1", mode: "SUBSET", participantIds: ["ada"] });
+
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(
+      <TableView
+        view={lockedView}
+        loading={false}
+        error={false}
+        locale="en"
+        t={messages}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={() => undefined}
+        onAddDish={() => undefined}
+      />,
+    );
+    const lockedOpen = host?.querySelector<HTMLButtonElement>(".guest-shared-open");
+    await act(async () => { lockedOpen?.click(); });
+    expect(host?.textContent).toContain("Allocation is locked because a share was paid");
+    expect(host?.querySelector("input[type='radio']")).toBeNull();
+  });
+
+  it("follows the live table snapshot and clears the listener", async () => {
+    const first = deferred<GuestTableView>();
+    let live: ((next: GuestTableView) => void) | null = null;
+    let unsubscribed = false;
+    const services = {
+      loadTableView: () => first.promise,
+      subscribeTableView: (_sessionId: string, onView: (next: GuestTableView) => void) => {
+        live = onView;
+        return () => { unsubscribed = true; };
+      },
+    } as unknown as GuestServices;
+    function Probe() {
+      const state = useGuestTableView("session-1", services);
+      return <p>{state.view?.participants[0]?.displayName ?? (state.loading ? "loading" : "empty")}</p>;
+    }
+    await renderGuest(<Probe />);
+    expect(host?.textContent).toContain("loading");
+    await act(async () => { live?.(view); });
+    expect(host?.textContent).toContain("Ada");
+    const next = { ...view, participants: [{ ...view.participants[0], displayName: "Noa", dishes: [] }] };
+    await act(async () => { live?.(next); });
+    expect(host?.textContent).toContain("Noa");
+    await act(async () => { first.resolve(view); });
+    expect(host?.textContent).toContain("Noa");
+    await act(async () => { root?.unmount(); });
+    root = null;
+    expect(unsubscribed).toBe(true);
+  });
+
+  it("uses the active restaurant theme tokens", async () => {
+    const messages = (await import("@voice-iot-waiter/i18n")).MESSAGES.en;
+    const palettes: PaletteId[] = ["gaia-bronze", "forest-gold", "midnight-plum"];
+    const seen = new Set<string>();
+    for (const palette of palettes) {
+      writeStoredPalette(palette);
+      await renderGuest(
+        <TableView
+          view={view}
+          loading={false}
+          error={false}
+          locale="en"
+          t={messages}
+          busy={false}
+          onRetry={() => undefined}
+          onSaveAllocation={() => undefined}
+          onAddDish={() => undefined}
+        />,
+      );
+      expect(document.documentElement.dataset.palette).toBe(palette);
+      const primary = document.documentElement.style.getPropertyValue("--color-primary").trim();
+      expect(primary).toBe(paletteTokens(palette, "light").primary);
+      expect(primary.startsWith("#")).toBe(true);
+      seen.add(primary);
+      expect(host?.querySelector(".guest-table-view")?.getAttribute("style") ?? "").not.toContain("#");
+      await act(async () => { root?.unmount(); });
+      host?.remove();
+      root = null;
+      host = null;
+    }
+    expect(seen.size).toBe(3);
+  });
+});
+
+describe("guest table actions", () => {
+  let root: Root | null = null;
+  let host: HTMLDivElement | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("voice-iot-locale", "en");
+  });
+
+  afterEach(() => {
+    act(() => { root?.unmount(); });
+    host?.remove();
+  });
+
+  it("opens the menu to add a shared dish and keeps the personal menu available", async () => {
+    const menu: GuestMenuResult = {
+      restaurantName: "Harbor House",
+      branchName: "Port",
+      tableLabel: "12",
+      currency: "ILS",
+      empty: false,
+      categories: [{ id: "mains", name: "Mains", sortOrder: 1 }],
+      items: [{
+        id: "bread",
+        categoryId: "mains",
+        name: "Bread",
+        description: "Warm",
+        price: 18,
+        currency: "ILS",
+        imageUrl: "",
+        available: true,
+      }],
+      messages: [],
+    };
+    const joined: GuestJoinResult = {
+      session: { id: "session-1", tableLabel: "12", restaurantName: "Harbor House", branchName: "Port", status: "OPEN" },
+      menu,
+    };
+    let shared: unknown = null;
+    const services = {
+      ensureAnonymous: async () => undefined,
+      join: async () => joined,
+      loadMenu: async () => menu,
+      ask: async () => ({ reply: "", groundingStatus: "GROUNDED", menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false, sessionClosed: false }),
+      loadTableView: async () => view,
+      subscribeTableView: () => () => undefined,
+      addSharedDish: async (_sessionId: string, input: unknown) => { shared = input; },
+      saveDraftCart: async () => undefined,
+    } as unknown as GuestServices;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ThemeProvider>
+            <GuestExperience joinedVisit={joined} services={services} viewportWidth={390} />
+          </ThemeProvider>
+        </I18nProvider>,
+      );
+    });
+    expect(host.textContent).toContain("Bread");
+    const table = [...host.querySelectorAll("button")].find((button) => button.textContent === "Table");
+    await act(async () => { table?.click(); });
+    expect(host.textContent).toContain("For the table");
+    const add = [...host.querySelectorAll("button")].find((button) => button.textContent === "Add a dish for the table");
+    await act(async () => { add?.click(); });
+    expect(host.textContent).toContain("Choose a dish for the table");
+    const dish = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Bread"));
+    await act(async () => { dish?.click(); });
+    expect(shared).toMatchObject({ menuItemId: "bread", quantity: 1 });
+    expect(host.textContent).toContain("For the table");
+    const menuButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Menu");
+    await act(async () => { menuButton?.click(); });
+    expect(host.textContent).toContain("Bread");
+    const bill = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Bill"));
+    await act(async () => { bill?.click(); });
+    expect(host.textContent).not.toContain("For the table");
+  });
+});

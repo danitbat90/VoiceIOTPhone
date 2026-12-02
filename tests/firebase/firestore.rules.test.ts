@@ -784,6 +784,13 @@ describe("phone waiter phase 1 access", () => {
         setDoc(doc(db, "draftCarts/session-a_guest-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", tableId: "table-a", authUid: "guest-a", lines: [],
         }),
+        setDoc(doc(db, "tableSessions/session-a/guestView/current"), {
+          sessionId: "session-a",
+          tableLabel: "7",
+          currency: "ILS",
+          participants: [{ id: "guest-a", displayName: "Dana" }],
+          sharedItems: [],
+        }),
         setDoc(doc(db, "tableSessions/session-a/participants/guest-c"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", authUid: "guest-c", displayName: null,
         }),
@@ -863,6 +870,9 @@ describe("phone waiter phase 1 access", () => {
     await assertSucceeds(updateDoc(doc(guest, "tableSessions/session-a/participants/guest-a"), { displayName: "Dana" }));
     await assertFails(updateDoc(doc(guest, "tableSessions/session-a/participants/guest-a"), { authUid: "guest-b" }));
     await assertFails(updateDoc(doc(stranger, "tableSessions/session-a/participants/guest-a"), { displayName: "Other" }));
+    await assertSucceeds(getDoc(doc(guest, "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(stranger, "tableSessions/session-a/guestView/current")));
+    await assertFails(updateDoc(doc(guest, "tableSessions/session-a/guestView/current"), { tableLabel: "9" }));
     await assertSucceeds(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { lines: [{ lineId: "1", menuItemId: "burger", quantity: 1, modifierOptionIds: [], notes: "" }] }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { billAmountMinor: 1 }));
   });

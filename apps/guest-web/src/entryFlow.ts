@@ -119,6 +119,62 @@ export interface GuestCartLine {
 
 export type GuestDrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
 
+export type GuestTableParticipantStatus = "CHOOSING" | "CONFIRMED" | "SENT" | "READY" | "SERVED";
+
+export interface GuestTableDish {
+  lineId: string;
+  name: string;
+  quantity: number;
+  status: string;
+  stationName?: string | null;
+  approvalPending: boolean;
+  approvalRejected: boolean;
+  orderedByName: string | null;
+}
+
+export interface GuestTableParticipant {
+  id: string;
+  displayName: string;
+  status: GuestTableParticipantStatus;
+  dishes: GuestTableDish[];
+}
+
+export interface GuestTableSharedItem {
+  orderId: string;
+  name: string;
+  imageUrl: string | null;
+  totalMinor: number;
+  quantity: number;
+  allocationMode: "ALL" | "SUBSET";
+  participantIds: string[];
+  participantCount: number;
+  locked: boolean;
+  paidQuantity: number;
+  status: string;
+}
+
+export interface GuestTableView {
+  sessionId: string;
+  tableLabel: string;
+  currency: string;
+  course: {
+    course: string;
+    phase: string;
+    startersFired: boolean;
+    mainsReady: boolean;
+  };
+  participants: GuestTableParticipant[];
+  sharedItems: GuestTableSharedItem[];
+}
+
+export interface GuestSharedDishInput {
+  lineId: string;
+  menuItemId: string;
+  quantity: number;
+  modifierOptionIds: string[];
+  idempotencyKey: string;
+}
+
 export interface GuestTableBill {
   heldItems?: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
   canStartMains?: boolean;
@@ -327,6 +383,15 @@ export interface GuestServices {
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
   saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;
   startMains?: (sessionId: string) => Promise<void>;
+  loadTableView?: (sessionId: string) => Promise<GuestTableView>;
+  subscribeTableView?: (sessionId: string, onView: (view: GuestTableView) => void) => () => void;
+  setSharedAllocation?: (
+    sessionId: string,
+    orderId: string,
+    mode: "ALL" | "SUBSET",
+    participantIds: string[],
+  ) => Promise<void>;
+  addSharedDish?: (sessionId: string, input: GuestSharedDishInput) => Promise<void>;
   submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming) => Promise<{ orderId: string; grossTotalMinor: number }>;
   loadBill?: (sessionId: string) => Promise<GuestTableBill>;
   reserveItems?: (

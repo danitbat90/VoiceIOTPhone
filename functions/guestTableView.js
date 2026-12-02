@@ -1,0 +1,348 @@
+import { FieldValue } from "firebase-admin/firestore";
+import { TableSessionError } from "./tableSession.js";
+
+function fail(code, message) {
+  throw new TableSessionError(code, message);
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function assertAnonymous(auth) {
+  if (!auth?.uid || auth.uid.includes("/")) fail("unauthenticated", "Guest authentication is required.");
+  const provider = auth.token?.firebase?.sign_in_provider;
+  if (provider && provider !== "anonymous") fail("permission-denied", "Guest ordering requires anonymous authentication.");
+}
+
+function courseOf(value) {
+  const course = String(value ?? "").toLowerCase().trim();
+  if (course === "starters") return "starter";
+  if (course === "mains") return "main";
+  return course;
+}
+
+function lineTotalMinor(line) {
+  const quantity = Math.max(0, Number(line.quantity ?? 0) - Number(line.quantityCancelled ?? 0));
+  const extras = asArray(line.modifiers).reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0);
+  return (Number(line.unitPriceMinor ?? 0) + extras) * quantity;
+}
+
+function httpsUrl(value) {
+  const url = String(value ?? "").trim();
+  return /^https:\/\//i.test(url) ? url : null;
+}
+
+function sameVisit(row, session) {
+  return row.restaurantId === session.restaurantId && row.branchId === session.branchId;
+}
+
+function personalOrders(participant, orders) {
+  return orders.filter((order) => {
+    if (order.shared === true || order.status === "CANCELLED") return false;
+    const beneficiary = String(order.beneficiaryParticipantId ?? "");
+    if (beneficiary) return beneficiary === participant.id;
+    return order.participantAuthUid === participant.id;
+  });
+}
+
+function primaryTasks(order, tasks) {
+  return tasks.filter((task) => task.orderId === order.id && task.primaryComponent === true && task.status !== "CANCELLED");
+}
+
+/** Guest-facing rollup. Dish rows keep the preparation-task status unchanged. */
+export function participantStatus(participant, orders, tasks) {
+  const own = personalOrders(participant, orders);
+  if (!own.length) return "CHOOSING";
+  const dishes = own.flatMap((order) => primaryTasks(order, tasks));
+  if (!dishes.length) return "CONFIRMED";
+  if (dishes.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS")) return "SENT";
+  if (dishes.some((task) => task.status === "READY")) return "READY";
+  if (dishes.every((task) => task.status === "SERVED")) return "SERVED";
+  return "CONFIRMED";
+}
+
+export function courseProgress(tasks, session) {
+  const startersFired = session.startersFired === true;
+  const starterTasks = tasks.filter((task) => courseOf(task.course) === "starter" && task.primaryComponent === true && task.status !== "CANCELLED");
+  const mainTasks = tasks.filter((task) => courseOf(task.course) === "main" && task.primaryComponent === true && task.status !== "CANCELLED");
+  const dessertTasks = tasks.filter((task) => courseOf(task.course) === "dessert" && task.primaryComponent === true && task.status !== "CANCELLED");
+  const finished = (list) => list.length > 0 && list.every((task) => task.status === "SERVED" || task.status === "CANCELLED");
+  const mainsReady = starterTasks.length > 0
+    && starterTasks.every((task) => task.status === "SERVED" || task.status === "CANCELLED")
+    && tasks.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS");
+  let course = "starter";
+  if (finished(starterTasks) && mainTasks.length && !finished(mainTasks)) course = "main";
+  else if ((finished(mainTasks) || (!starterTasks.length && !mainTasks.length)) && dessertTasks.length && !finished(dessertTasks)) course = "dessert";
+  else if (!starterTasks.length && mainTasks.length) course = "main";
+  let phase = "waiting";
+  if (mainsReady) phase = "mainsPrompt";
+  else if (course === "dessert") phase = "dessert";
+  else if (course === "main" && mainTasks.some((task) => ["PENDING", "IN_PROGRESS", "READY", "SERVED"].includes(task.status))) phase = "mains";
+  else if (starterTasks.some((task) => ["PENDING", "IN_PROGRESS", "READY", "SERVED"].includes(task.status))) phase = "starters";
+  else phase = "waiting";
+  return {
+    course,
+    phase,
+    startersFired,
+    mainsReady,
+  };
+}
+
+function allocationLocked(order, accounts) {
+  const paidOnOrder = asArray(order.lines).some((line) => Number(line.quantityPaid ?? 0) > 0
+    || asArray(line.modifiers).some((modifier) => Number(modifier.quantityPaid ?? 0) > 0));
+  if (paidOnOrder) return true;
+  return accounts.some((account) => (account.status === "PAID" || account.status === "CLOSED")
+    && asArray(account.lines).some((line) => line.orderId === order.id));
+}
+
+function textName(value) {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") {
+    const localized = ["he", "en", "ar", "ru"].map((key) => (typeof value[key] === "string" ? value[key].trim() : "")).find(Boolean);
+    return localized || "";
+  }
+  return "";
+}
+
+function unsentRows(participant, draft, orderDrafts, names) {
+  const rows = [];
+  const seen = new Set();
+  const push = (lineId, menuItemId, name, quantity) => {
+    const id = String(lineId || menuItemId || "");
+    const label = textName(name) || textName(names.get(menuItemId)?.name);
+    if (!label || seen.has(id)) return;
+    seen.add(id);
+    rows.push({
+      lineId: id,
+      name: label,
+      quantity: Number(quantity ?? 0),
+      status: "UNSENT",
+      approvalPending: false,
+      approvalRejected: false,
+      orderedByName: null,
+    });
+  };
+  for (const line of asArray(draft?.lines)) {
+    push(line.lineId, line.menuItemId, line.name, line.quantity);
+  }
+  for (const order of asArray(orderDrafts)) {
+    if (String(order.status ?? "DRAFT") !== "DRAFT") continue;
+    for (const line of asArray(order.items)) {
+      const owner = String(line.participantAuthUid ?? "");
+      if (owner !== participant.id) continue;
+      push(line.lineId, line.menuItemId, line.name, line.quantity);
+    }
+  }
+  return rows.filter((line) => line.quantity > 0);
+}
+
+function dishRows(order, tasks, participants) {
+  const beneficiary = String(order.beneficiaryParticipantId ?? "");
+  const orderedByName = beneficiary && beneficiary !== order.participantAuthUid
+    ? (participants.find((participant) => participant.id === order.participantAuthUid)?.displayName
+      || String(order.participantDisplayName ?? "").trim()
+      || null)
+    : null;
+  return asArray(order.lines).map((line) => {
+    const task = tasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true && entry.orderComponentId === line.lineId)
+      ?? tasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true && entry.nameSnapshot === line.nameSnapshot);
+    return {
+      lineId: String(line.lineId ?? ""),
+      name: String(line.nameSnapshot ?? ""),
+      quantity: Number(line.quantity ?? 0),
+      status: String(task?.status ?? "SUBMITTED"),
+      stationName: String(task?.preparationStationNameSnapshot ?? "").trim() || null,
+      approvalPending: task?.approvalPending === true,
+      approvalRejected: task?.approvalRejected === true,
+      orderedByName,
+    };
+  });
+}
+
+export function buildGuestTableView({ sessionId, session, participants, drafts, orders, tasks, accounts, menuItems, orderDrafts = [] }) {
+  const names = new Map(asArray(menuItems).map((item) => [item.id, item]));
+  const people = asArray(participants).map((participant) => ({
+    id: participant.id,
+    displayName: String(participant.displayName ?? "").trim(),
+    joinedAfterStarters: participant.joinedAfterStarters === true,
+    courseConfirmed: participant.courseConfirmed === true,
+  }));
+  const visitOrders = asArray(orders).filter((order) => sameVisit(order, session));
+  const visitTasks = asArray(tasks).filter((task) => sameVisit(task, session));
+  const visitAccounts = asArray(accounts).filter((account) => sameVisit(account, session));
+  const progress = courseProgress(visitTasks, session);
+  const participantRows = people.map((participant) => {
+    const own = personalOrders(participant, visitOrders);
+    const draft = asArray(drafts).find((cart) => cart.authUid === participant.id);
+    const waiting = unsentRows(participant, draft, orderDrafts.filter((order) => sameVisit(order, session)), names);
+    const dishes = own.flatMap((order) => dishRows(order, visitTasks, people));
+    return {
+      id: participant.id,
+      displayName: participant.displayName,
+      status: waiting.length && !dishes.length ? "CHOOSING" : participantStatus(participant, visitOrders, visitTasks),
+      dishes: [...waiting, ...dishes],
+    };
+  });
+  const sharedItems = visitOrders.filter((order) => order.shared === true && order.status !== "CANCELLED").map((order) => {
+    const lines = asArray(order.lines);
+    const mode = order.allocationMode === "SUBSET" ? "SUBSET" : "ALL";
+    const participantIds = asArray(order.allocationParticipantIds).map((id) => String(id)).filter((id) => people.some((participant) => participant.id === id));
+    const task = visitTasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true);
+    const imageUrl = lines.map((line) => httpsUrl(line.imageUrl)).find(Boolean) ?? null;
+    return {
+      orderId: order.id,
+      name: lines.map((line) => String(line.nameSnapshot ?? "")).filter(Boolean).join(", "),
+      imageUrl,
+      totalMinor: lines.reduce((sum, line) => sum + lineTotalMinor(line), 0),
+      quantity: lines.reduce((sum, line) => sum + Number(line.quantity ?? 0), 0),
+      allocationMode: mode,
+      participantIds,
+      participantCount: mode === "ALL" ? people.length : participantIds.length,
+      locked: allocationLocked(order, visitAccounts),
+      paidQuantity: lines.reduce((sum, line) => sum + Number(line.quantityPaid ?? 0), 0),
+      status: String(task?.status ?? order.status ?? ""),
+    };
+  });
+  return {
+    sessionId,
+    tableLabel: String(session.tableLabel ?? ""),
+    currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
+    course: progress,
+    participants: participantRows,
+    sharedItems,
+  };
+}
+
+async function loadGuestTableRecords(db, sessionId) {
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const [sessionSnap, participantsSnap, draftsSnap, ordersSnap, tasksSnap, accountsSnap, orderDraftsSnap] = await Promise.all([
+    sessionRef.get(),
+    sessionRef.collection("participants").get(),
+    db.collection("draftCarts").where("tableSessionId", "==", sessionId).get(),
+    db.collection("orders").where("tableSessionId", "==", sessionId).get(),
+    db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
+    db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
+    db.collection("orderDrafts").where("tableSessionId", "==", sessionId).get(),
+  ]);
+  if (!sessionSnap.exists) return null;
+  const session = sessionSnap.data();
+  const participants = participantsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const drafts = draftsSnap.docs.map((doc) => doc.data()).filter((draft) => sameVisit(draft, session));
+  const orders = ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const gated = tasksSnap.docs.filter((doc) => {
+    const task = doc.data();
+    return task.restaurantId === session.restaurantId && task.releaseAt === "COURSE_GATE" && task.status === "HELD";
+  });
+  if (gated.length) {
+    const batch = db.batch();
+    let releasedStarter = false;
+    for (const doc of gated) {
+      const task = doc.data();
+      if (courseOf(task.course) === "starter") releasedStarter = true;
+      batch.update(doc.ref, {
+        releaseAt: "NOW",
+        status: task.approvalPending === true ? "HELD" : "PENDING",
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    if (releasedStarter && session.startersFired !== true) {
+      batch.set(sessionRef, { startersFired: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      session.startersFired = true;
+    }
+    await batch.commit();
+  }
+  const tasks = tasksSnap.docs.map((doc) => {
+    const data = doc.data();
+    const released = gated.some((entry) => entry.id === doc.id);
+    if (!released) return { id: doc.id, ...data };
+    return {
+      id: doc.id,
+      ...data,
+      releaseAt: "NOW",
+      status: data.approvalPending === true ? "HELD" : "PENDING",
+    };
+  });
+  const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const orderDrafts = orderDraftsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const menuIds = [...new Set(drafts.flatMap((draft) => asArray(draft.lines).map((line) => String(line.menuItemId ?? ""))).filter(Boolean))];
+  const menuSnaps = await Promise.all(menuIds.map((id) => db.collection("menuItems").doc(id).get()));
+  const menuItems = menuSnaps.filter((snap) => snap.exists && snap.data().restaurantId === session.restaurantId).map((snap) => ({
+    id: snap.id,
+    name: String(snap.data().name ?? ""),
+    imageUrl: httpsUrl(snap.data().imageUrl),
+  }));
+  return buildGuestTableView({ sessionId, session, participants, drafts, orders, tasks, accounts, menuItems, orderDrafts });
+}
+
+export async function publishGuestTableView(db, sessionId) {
+  const view = await loadGuestTableRecords(db, sessionId);
+  if (!view) return null;
+  await db.collection("tableSessions").doc(sessionId).collection("guestView").doc("current").set({
+    ...view,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return view;
+}
+
+export async function getGuestTableView(db, auth, data) {
+  assertAnonymous(auth);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const [sessionSnap, participantSnap] = await Promise.all([
+    sessionRef.get(),
+    sessionRef.collection("participants").doc(auth.uid).get(),
+  ]);
+  if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+  if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+  const view = await publishGuestTableView(db, sessionId);
+  if (!view) fail("failed-precondition", "This table session is not open.");
+  return view;
+}
+
+export async function setSharedDishAllocation(db, auth, data) {
+  assertAnonymous(auth);
+  const sessionId = String(data?.sessionId ?? "").trim();
+  const orderId = String(data?.orderId ?? "").trim();
+  const mode = String(data?.mode ?? "").trim();
+  const requestedIds = [...new Set(asArray(data?.participantIds).map((id) => String(id ?? "").trim()).filter(Boolean))];
+  if (!sessionId || sessionId.includes("/") || !orderId || orderId.includes("/")) fail("invalid-argument", "sessionId and orderId are required.");
+  if (mode !== "ALL" && mode !== "SUBSET") fail("invalid-argument", "Allocation mode must be ALL or SUBSET.");
+  if (mode === "SUBSET" && requestedIds.length < 1) fail("invalid-argument", "Choose at least one guest.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const orderRef = db.collection("orders").doc(orderId);
+  await db.runTransaction(async (tx) => {
+    const [sessionSnap, participantSnap, membersSnap, orderSnap, accountsSnap] = await Promise.all([
+      tx.get(sessionRef),
+      tx.get(sessionRef.collection("participants").doc(auth.uid)),
+      tx.get(sessionRef.collection("participants")),
+      tx.get(orderRef),
+      tx.get(db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId)),
+    ]);
+    if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+    if (!orderSnap.exists) fail("not-found", "The shared dish was not found.");
+    const session = sessionSnap.data();
+    const order = { id: orderSnap.id, ...orderSnap.data() };
+    if (order.shared !== true || order.tableSessionId !== sessionId || !sameVisit(order, session)) {
+      fail("permission-denied", "This dish is not a shared item on this table.");
+    }
+    const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter((account) => sameVisit(account, session));
+    if (allocationLocked(order, accounts)) {
+      fail("failed-precondition", "Shared allocation is locked because a share has been paid.");
+    }
+    const memberIds = new Set(membersSnap.docs.map((doc) => doc.id));
+    if (mode === "SUBSET" && requestedIds.some((id) => !memberIds.has(id))) {
+      fail("invalid-argument", "Allocation includes a guest who is not at this table.");
+    }
+    tx.update(orderRef, {
+      allocationMode: mode,
+      allocationParticipantIds: mode === "ALL" ? [] : requestedIds,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+  await publishGuestTableView(db, sessionId).catch(() => undefined);
+  return { orderId, mode, participantIds: mode === "ALL" ? [] : requestedIds };
+}

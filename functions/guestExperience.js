@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { touchGuestTableView } from "./guestTablePublish.js";
 import { canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonicalOrder.js";
 import { mapAiConfig } from "./agent/context.js";
 import { buildLiveVoiceRequiredModifierResult } from "./agent/liveVoiceOrder.js";
@@ -825,7 +826,7 @@ async function commitGuestOrder(db, scope, clientMutationId, mutate) {
   const mutationRef = sessionRef.collection("guestOrderMutations").doc(clientMutationId);
   const currency = /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS";
 
-  return db.runTransaction(async (tx) => {
+  const saved = await db.runTransaction(async (tx) => {
     const [sessionSnap, mutationSnap] = await Promise.all([tx.get(sessionRef), tx.get(mutationRef)]);
     const session = sessionSnap.exists ? sessionSnap.data() : null;
     if (!session || session.status !== "OPEN" || session.restaurantId !== scope.restaurant.id || session.branchId !== scope.branch.id || session.tableId !== scope.table.id) {
@@ -895,6 +896,8 @@ async function commitGuestOrder(db, scope, clientMutationId, mutate) {
       subtotal,
     }, currency);
   });
+  await touchGuestTableView(db, scope.sessionId);
+  return saved;
 }
 
 async function canonicalGuestLine(tx, db, scope, rawLine) {
@@ -1067,7 +1070,7 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
       if (error?.modifierResult) return error.modifierResult;
       if (error instanceof TableSessionError && ["permission-denied", "unauthenticated"].includes(error.code)) throw error;
       const message = error instanceof Error ? error.message : "The cart was not changed.";
-      return { ok: false, sentToKitchen: false, instruction: `${message} Do not say this was sent to the kitchen.` };
+      return { ok: false, sentToKitchen: false, instruction: `${message} Do not say this was sent. Each dish goes to its own station.` };
     }
   }
   if (!GUEST_LIVE_READ_TOOLS.has(name)) fail("permission-denied", "This Live voice tool is not allowed.");

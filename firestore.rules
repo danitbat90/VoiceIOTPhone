@@ -1361,6 +1361,11 @@ service cloud.firestore {
         allow list, create, delete: if false;
       }
 
+      match /guestView/{viewId} {
+        allow get: if viewId == 'current' && isSessionParticipant(sessionId);
+        allow list, create, update, delete: if false;
+      }
+
       match /idempotency/{key} {
         allow read, write: if false;
       }

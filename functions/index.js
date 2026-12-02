@@ -55,6 +55,10 @@ import {
   upsertPreparationStation as writePreparationStation,
 } from "./phoneOrdering.js";
 import {
+  getGuestTableView as readGuestTableView,
+  setSharedDishAllocation as writeSharedDishAllocation,
+} from "./guestTableView.js";
+import {
   addGuestOrderLine as commitGuestOrderLine,
   askGuestMenuAssistant as answerGuestMenuAssistant,
   createGuestLiveVoiceSecret as mintGuestLiveVoiceSecret,
@@ -1317,6 +1321,30 @@ export const getGuestTableBill = onCall(
   async (request) => {
     try {
       return await readGuestTableBill(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Anonymous participant: shared table view for the joined visit. */
+export const getGuestTableView = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await readGuestTableView(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+/** Anonymous participant: change who shares a table dish, until any share is paid. */
+export const setSharedDishAllocation = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeSharedDishAllocation(db, request.auth, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

@@ -207,14 +207,14 @@ export function localizedFailClosedResult(context, { human = true, clarification
   const reply = language.startsWith("he")
     ? (human
       ? "אין לי כרגע מספיק מידע מאומת כדי לענות על זה בבטחה. אעביר את הבקשה לצוות כדי שיוודאו עבורך."
-      : "אני כאן. אפשר לעזור עם התפריט, ההזמנה הנוכחית, או לשלוח למטבח. מה תרצו?")
+      : "אני כאן. אפשר לעזור עם התפריט, ההזמנה הנוכחית, או לשלוח אותה לתחנה שלה. מה תרצו?")
     : language.startsWith("ru")
       ? (human
         ? "У меня сейчас недостаточно подтверждённых данных, чтобы безопасно ответить. Я передам вопрос сотруднику для проверки."
-        : "Я здесь. Могу помочь с меню, текущим заказом или отправкой на кухню. Что вам нужно?")
+        : "Я здесь. Могу помочь с меню, текущим заказом или его отправкой. Что вам нужно?")
       : (human
         ? "I do not have enough verified information to answer that safely right now. I’ll pass this to the team to verify for you."
-        : "I’m here. I can help with the menu, the current order, or sending it to the kitchen. What would you like?");
+        : "I’m here. I can help with the menu, the current order, or sending it. What would you like?");
   return {
     reply,
     _safetyIntervention: human ? "FAIL_CLOSED_HUMAN" : "TRANSACTION_CONFIRMATION_REQUIRED",
@@ -253,10 +253,10 @@ export function localizedTransientFailureResult(context, reason = "Temporary age
 export function localizedStayActiveResult(context, reason = "Stay AI-active and offer the next useful step.") {
   const language = guestReplyLanguage(context);
   const reply = language.startsWith("he")
-    ? "אני כאן. אפשר לעזור עם התפריט, ההזמנה הנוכחית, או לשלוח למטבח. מה תרצו?"
+    ? "אני כאן. אפשר לעזור עם התפריט, ההזמנה הנוכחית, או לשלוח אותה לתחנה שלה. מה תרצו?"
     : language.startsWith("ru")
-      ? "Я здесь. Могу помочь с меню, текущим заказом или отправкой на кухню. Что вам нужно?"
-      : "I’m here. I can help with the menu, the current order, or sending it to the kitchen. What would you like?";
+      ? "Я здесь. Могу помочь с меню, текущим заказом или его отправкой. Что вам нужно?"
+      : "I’m here. I can help with the menu, the current order, or sending it. What would you like?";
   return {
     reply,
     _safetyIntervention: "SERVER_STAY_ACTIVE",

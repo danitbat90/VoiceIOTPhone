@@ -63,13 +63,17 @@ async function queryRestaurantCollection(db, collectionName, restaurantId) {
 async function loadCatalog(db, context) {
   const restaurantId = context.restaurant.id;
   const branchId = context.branch.id;
-  const [menus, categories, items, modifiers, branchSettings] = await Promise.all([
+  const [menus, categories, items, modifiers, branchSettings, stations] = await Promise.all([
     queryRestaurantCollection(db, "menus", restaurantId),
     queryRestaurantCollection(db, "menuCategories", restaurantId),
     queryRestaurantCollection(db, "menuItems", restaurantId),
     queryRestaurantCollection(db, "modifierGroups", restaurantId),
     queryRestaurantCollection(db, "menuItemBranchSettings", restaurantId),
+    queryRestaurantCollection(db, "preparationStations", restaurantId),
   ]);
+  const stationNameById = new Map(stations
+    .filter((station) => station.branchId === branchId)
+    .map((station) => [station.id, String(station.name ?? "").trim()]));
   const menuById = new Map(menus.map((row) => [row.id, row]));
   const categoryById = new Map(categories.map((row) => [row.id, row]));
   const settingsByItem = new Map(branchSettings.filter((row) => row.branchId === branchId).map((row) => [row.menuItemId, row]));
@@ -122,6 +126,8 @@ async function loadCatalog(db, context) {
       preparationTimeMin: Number(setting?.preparationTimeMin ?? item.preparationTimeMin ?? 0),
       preparationTimeMax: Number(setting?.preparationTimeMax ?? item.preparationTimeMax ?? 0),
       additionalDelayMinutes: Number(setting?.additionalDelayMinutes ?? 0),
+      preparationStationId: String(item.preparationStationId ?? ""),
+      preparationStationName: stationNameById.get(String(item.preparationStationId ?? "")) || "",
       available,
       modifierGroups: asArray(modifiersByItem.get(item.id)).map((group) => ({
         id: String(group.id),
@@ -502,6 +508,8 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       const ev = orderEvidence(context);
       const status = String(context.orderDraft?.status ?? "");
       const closedTicket = Boolean(context.orderDraft) && status !== "DRAFT";
+      const catalog = await getCatalog();
+      const stationByItem = new Map(catalog.map((item) => [item.id, String(item.preparationStationName ?? "")]));
       return {
         trust: "CANONICAL",
         order: context.orderDraft ? {
@@ -516,7 +524,9 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
             lineId: String(line.lineId ?? ""), menuItemId: String(line.menuItemId ?? ""), name: String(line.name ?? ""),
             quantity: Number(line.quantity ?? 0), unitPrice: Number(line.unitPrice ?? 0), modifiers: asArray(line.modifiers),
             specialInstructions: String(line.specialInstructions ?? ""), lineTotal: Number(line.lineTotal ?? 0),
+            stationName: stationByItem.get(String(line.menuItemId ?? "")) || "",
           })),
+          instruction: "Each line has stationName, the preparation station that receives it. Name that station when asking to send the order. A bar station is not the kitchen.",
           subtotal: Number(context.orderDraft.subtotal ?? 0),
           guestNotes: String(context.orderDraft.guestNotes ?? ""),
         } : null,

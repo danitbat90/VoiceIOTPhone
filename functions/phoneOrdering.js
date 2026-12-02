@@ -1,6 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
+import { touchGuestTableView } from "./guestTablePublish.js";
 import { TableSessionError } from "./tableSession.js";
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
@@ -91,6 +92,7 @@ export async function saveGuestDraftCart(db, auth, data) {
     lines,
     updatedAt: FieldValue.serverTimestamp(),
   });
+  await touchGuestTableView(db, sessionId);
   return { lines };
 }
 
@@ -250,7 +252,7 @@ export async function submitGuestOrder(db, auth, data) {
   const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
   const idemRef = sessionRef.collection("idempotency").doc(idempotencyKey);
 
-  return db.runTransaction(async (tx) => {
+  const submitted = await db.runTransaction(async (tx) => {
     const [sessionSnap, participantSnap, cartSnap, idemSnap] = await Promise.all([
       tx.get(sessionRef),
       tx.get(sessionRef.collection("participants").doc(auth.uid)),
@@ -267,9 +269,10 @@ export async function submitGuestOrder(db, auth, data) {
       if (!existing.exists) fail("failed-precondition", "The submitted order could not be reloaded.");
       return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
     }
-    const lines = cartLines(cartSnap.exists ? cartSnap.data().lines : []);
-    if (!lines.length) fail("failed-precondition", "The cart is empty.");
-    if (cartSnap.exists && cartSnap.data().authUid !== auth.uid) fail("permission-denied", "This cart belongs to another guest.");
+    const shared = data?.shared === true;
+    const lines = cartLines(shared ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
+    if (!lines.length) fail("failed-precondition", shared ? "The shared dish is missing." : "The cart is empty.");
+    if (!shared && cartSnap.exists && cartSnap.data().authUid !== auth.uid) fail("permission-denied", "This cart belongs to another guest.");
 
     const branchSnap = await tx.get(db.collection("branches").doc(session.branchId));
     if (!branchSnap.exists || branchSnap.data().restaurantId !== session.restaurantId) {
@@ -354,6 +357,7 @@ export async function submitGuestOrder(db, auth, data) {
         quantityPaid: 0,
         notes: line.notes,
         course: String(item.courseType ?? "").toLowerCase().trim(),
+        ...(shared && /^https:\/\//i.test(String(item.imageUrl ?? "")) ? { imageUrl: String(item.imageUrl) } : {}),
         alcohol: item.isAlcohol === true || item.alcoholic === true,
         allergenReview: item.requiresManagerApproval === true || /allerg|אלרג/i.test(line.notes),
         preparationStationId: itemStationId,
@@ -398,6 +402,7 @@ export async function submitGuestOrder(db, auth, data) {
       currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
       subtotalMinor,
       lines: built,
+      ...(shared ? { shared: true, allocationMode: "ALL", allocationParticipantIds: [] } : {}),
     };
     const projection = projectSession(
       [...priorOrders, order],
@@ -453,6 +458,17 @@ export async function submitGuestOrder(db, auth, data) {
     }
     projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + taskWrites.length;
 
+    let fireStarters = false;
+    if (session.startersFired === true) {
+      if (participantSnap.data().joinedAfterStarters === true) {
+        for (const task of taskWrites) {
+          if (task.releaseAt !== "NOW") task.releaseAt = "NOW";
+        }
+      }
+    } else if (taskWrites.some((task) => task.primaryComponent && task.course === "starter" && task.releaseAt === "NOW" && !task.approvalPending)) {
+      fireStarters = true;
+    }
+
     tx.set(orderRef, order);
     for (const task of taskWrites) {
       tx.set(db.collection("preparationTasks").doc(), {
@@ -468,8 +484,14 @@ export async function submitGuestOrder(db, auth, data) {
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
-    tx.set(sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    tx.set(cartRef, { lines: [], pendingConfirmation: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    tx.set(sessionRef, {
+      ...projection,
+      ...(fireStarters ? { startersFired: true } : {}),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    if (!shared) {
+      tx.set(cartRef, { lines: [], pendingConfirmation: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
     tx.set(idemRef, {
       authUid: auth.uid,
       orderId: orderRef.id,
@@ -478,6 +500,9 @@ export async function submitGuestOrder(db, auth, data) {
     });
     return { orderId: orderRef.id, alreadySubmitted: false, grossTotalMinor: projection.grossTotalMinor };
   });
+  const { publishGuestTableView } = await import("./guestTableView.js");
+  await publishGuestTableView(db, sessionId).catch(() => undefined);
+  return submitted;
 }
 
 export async function upsertPreparationStation(db, uid, data) {

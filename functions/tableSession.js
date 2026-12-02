@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
+import { touchGuestTableView } from "./guestTablePublish.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -336,6 +337,7 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
         tableId: tableRef.id,
         authUid,
         displayName,
+        joinedAfterStarters: session.startersFired === true,
         joinedAt: Timestamp.now(),
       };
       tx.set(participantRef, participant);
@@ -355,11 +357,13 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
 /** Callable entry. The uid comes from auth. */
 export async function performGuestJoin(db, auth, data) {
   const authUid = assertAnonymousGuest(auth);
-  return joinOrCreateTableSessionForGuest(db, {
+  const joined = await joinOrCreateTableSessionForGuest(db, {
     authUid,
     publicToken: data?.publicToken,
     displayName: data?.displayName,
   });
+  await touchGuestTableView(db, joined.session.id);
+  return joined;
 }
 
 function openSessionBody(table, tableId, restaurantId, branchId, restaurant, now, guestLimit) {

@@ -1,6 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "./payments/providers.js";
+import { touchGuestTableView } from "./guestTablePublish.js";
 import { TableSessionError } from "./tableSession.js";
 
 const KEY = /^[A-Za-z0-9_-]{16,80}$/;
@@ -164,7 +165,7 @@ export async function advancePreparationTask(db, uid, data) {
     fail("invalid-argument", "Task status is not valid.");
   }
   const profile = await profileOf(db, uid);
-  return db.runTransaction(async (tx) => {
+  const moved = await db.runTransaction(async (tx) => {
     const taskRef = db.collection("preparationTasks").doc(taskId);
     const taskSnap = await tx.get(taskRef);
     if (!taskSnap.exists) fail("not-found", "Preparation task was not found.");
@@ -238,15 +239,17 @@ export async function advancePreparationTask(db, uid, data) {
       Number(visit.session.reservedMinor ?? 0),
       activeTaskCount(tasks),
     );
-    return { taskId, status };
+    return { taskId, status, sessionId: String(task.tableSessionId ?? "") };
   });
+  await touchGuestTableView(db, moved.sessionId);
+  return { taskId: moved.taskId, status: moved.status };
 }
 
 export async function releaseGuestMains(db, auth, data) {
   if (auth?.token?.firebase?.sign_in_provider !== "anonymous" || !auth.uid) fail("permission-denied", "Guest authentication is required.");
   const sessionId = String(data?.sessionId ?? "").trim();
   if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
-  return db.runTransaction(async (tx) => {
+  const released = await db.runTransaction(async (tx) => {
     const visit = await loadVisit(tx, db, sessionId);
     const membership = await tx.get(visit.sessionRef.collection("participants").doc(auth.uid));
     if (!membership.exists || membership.data().authUid !== auth.uid || visit.session.status !== "OPEN") fail("permission-denied", "This session is unavailable.");
@@ -258,6 +261,8 @@ export async function releaseGuestMains(db, auth, data) {
     }
     return { ok: true };
   });
+  await touchGuestTableView(db, sessionId);
+  return released;
 }
 
 export async function approveGuestOrderLine(db, uid, data) {
@@ -265,7 +270,7 @@ export async function approveGuestOrderLine(db, uid, data) {
   const sessionId = String(data?.sessionId ?? "").trim();
   const taskId = String(data?.taskId ?? "").trim();
   if (!sessionId || sessionId.includes("/") || !taskId || taskId.includes("/")) fail("invalid-argument", "A session and task are required.");
-  return db.runTransaction(async (tx) => {
+  const approved = await db.runTransaction(async (tx) => {
     const visit = await loadVisit(tx, db, sessionId);
     const { restaurantId, branchId } = visit.session;
     const allowed = isPlatformAdmin(profile) || isOwner(profile, restaurantId)
@@ -325,6 +330,8 @@ export async function approveGuestOrderLine(db, uid, data) {
     audit(tx, db, { restaurantId, branchId, actorId: uid, role: profile.role, action: rejected ? "ORDER_LINE_REJECTED" : "ORDER_LINE_APPROVED", detail: { taskId } });
     return { ok: true };
   });
+  await touchGuestTableView(db, sessionId);
+  return approved;
 }
 
 export async function getBranchFloor(db, uid, data) {
@@ -620,7 +627,7 @@ export async function recordStaffPayment(db, uid, data) {
   const profile = await profileOf(db, uid);
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
-  return db.runTransaction(async (tx) => {
+  const recorded = await db.runTransaction(async (tx) => {
     const idemSnap = await tx.get(idemRef);
     const prior = idempotent(tx, idemSnap, uid);
     if (prior?.paymentId) return { paymentId: prior.paymentId, alreadyRecorded: true };
@@ -711,6 +718,8 @@ export async function recordStaffPayment(db, uid, data) {
     tx.set(idemRef, { authUid: uid, paymentId: paymentRef.id, createdAt: FieldValue.serverTimestamp() });
     return { paymentId: paymentRef.id, outstandingMinor: projection.outstandingMinor, alreadyRecorded: false };
   });
+  await touchGuestTableView(db, sessionId);
+  return recorded;
 }
 
 function guestOnly(auth) {
@@ -785,7 +794,7 @@ export async function completeGuestCheckout(db, auth, data) {
   if (accountId && selections.length) fail("invalid-argument", "Pay either selected items or a saved bill.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
-  return db.runTransaction(async (tx) => {
+  const settled = await db.runTransaction(async (tx) => {
     const [participantSnap, idemSnap] = await Promise.all([
       tx.get(sessionRef.collection("participants").doc(auth.uid)),
       tx.get(idemRef),
@@ -900,6 +909,8 @@ export async function completeGuestCheckout(db, auth, data) {
     });
     return { paymentId: paymentRef.id, outstandingMinor: projection.outstandingMinor, billAmountMinor, alreadyRecorded: false };
   });
+  await touchGuestTableView(db, sessionId);
+  return settled;
 }
 
 export async function cancelItemPaymentAccount(db, actor, data) {

@@ -2,6 +2,7 @@ import { GeminiLiveVoiceProvider, primeGeminiPlaybackContext, type RealtimeClien
 import { normalizePaletteId } from "@voice-iot-waiter/i18n";
 import { signInAnonymously } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
+import { doc, onSnapshot } from "firebase/firestore";
 import {
   assistantPayload,
   ensureAnonymousGuest,
@@ -18,9 +19,10 @@ import {
   type GuestServiceKind,
   type GuestServices,
   type GuestTableBill,
+  type GuestTableView,
   type GuestVoiceHandlers,
 } from "./entryFlow";
-import { getFirebaseAuth, getFirebaseFunctions } from "./firebase";
+import { getFirebaseAuth, getFirebaseFirestore, getFirebaseFunctions } from "./firebase";
 
 interface JoinWire {
   session?: {
@@ -226,6 +228,36 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable<{ sessionId: string }, GuestTableBill>(getFirebaseFunctions(), "getGuestTableBill");
       const result = await callable({ sessionId });
       return result.data;
+    },
+    loadTableView: async (sessionId: string) => {
+      const callable = httpsCallable<{ sessionId: string }, GuestTableView>(getFirebaseFunctions(), "getGuestTableView");
+      const result = await callable({ sessionId });
+      return result.data;
+    },
+    subscribeTableView: (sessionId, onView) => onSnapshot(
+      doc(getFirebaseFirestore(), "tableSessions", sessionId, "guestView", "current"),
+      (snapshot) => {
+        if (snapshot.exists()) onView(snapshot.data() as GuestTableView);
+      },
+    ),
+    setSharedAllocation: async (sessionId, orderId, mode, participantIds) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "setSharedDishAllocation");
+      await callable({ sessionId, orderId, mode, participantIds });
+    },
+    addSharedDish: async (sessionId, input) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "submitGuestOrder");
+      await callable({
+        sessionId,
+        shared: true,
+        idempotencyKey: input.idempotencyKey,
+        lines: [{
+          lineId: input.lineId,
+          menuItemId: input.menuItemId,
+          quantity: input.quantity,
+          modifierOptionIds: input.modifierOptionIds,
+          notes: "",
+        }],
+      });
     },
     reserveItems: async (sessionId: string, selections, idempotencyKey: string) => {
       const callable = httpsCallable(getFirebaseFunctions(), "createItemPaymentAccount");

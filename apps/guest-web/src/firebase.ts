@@ -9,6 +9,7 @@ import { initializeAnalytics, isSupported, type Analytics } from "firebase/analy
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth";
 import { connectFunctionsEmulator, getFunctions, type Functions } from "firebase/functions";
+import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
 import { guestAnalyticsConfig } from "./analyticsPrivacy";
 
 const firebaseConfig = {
@@ -39,6 +40,7 @@ let app: FirebaseApp | null = null;
 let analytics: Analytics | null = null;
 let auth: Auth | null = null;
 let functions: Functions | null = null;
+let firestore: Firestore | null = null;
 
 export function initFirebase(): FirebaseApp {
   if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) {
@@ -58,6 +60,7 @@ export function initFirebase(): FirebaseApp {
     }
     auth = getAuth(app);
     functions = getFunctions(app, "europe-west1");
+    firestore = getFirestore(app);
 
     if (shouldUseFirebaseEmulators()) {
       const host = emulatorHost();
@@ -65,10 +68,12 @@ export function initFirebase(): FirebaseApp {
       if (secure) {
         connectAuthEmulator(auth, secure.authUrl, { disableWarnings: true });
         connectFunctionsEmulator(functions, host, firebaseEmulatorPorts.functions);
+        connectFirestoreEmulator(firestore, host, firebaseEmulatorPorts.firestore);
         (functions as Functions & { emulatorOrigin: string }).emulatorOrigin = secure.functionsOrigin;
       } else {
         connectAuthEmulator(auth, firebaseEmulatorAuthUrl(host), { disableWarnings: true });
         connectFunctionsEmulator(functions, host, firebaseEmulatorPorts.functions);
+        connectFirestoreEmulator(firestore, host, firebaseEmulatorPorts.firestore);
       }
     } else {
       void isSupported().then((ok) => {
@@ -97,6 +102,11 @@ export function getFirebaseAuth(): Auth {
 export function getFirebaseFunctions(): Functions {
   initFirebase();
   return functions!;
+}
+
+export function getFirebaseFirestore(): Firestore {
+  initFirebase();
+  return firestore!;
 }
 
 export function getFirebaseAnalytics(): Analytics | null {

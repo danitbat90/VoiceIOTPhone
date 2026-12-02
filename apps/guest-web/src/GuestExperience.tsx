@@ -21,6 +21,8 @@ import { useGuestChatVoice } from "./useGuestChatVoice";
 import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
+import { GuestTableView } from "./GuestTableView";
+import { useGuestTableView } from "./useGuestTableView";
 import {
   allergenPickerOptions,
   cartItemCount,
@@ -217,8 +219,11 @@ export function GuestExperience({
   const [hiddenAllergens, setHiddenAllergens] = useState<string[]>([]);
   const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [sharingDish, setSharingDish] = useState(false);
+  const [tableReload, setTableReload] = useState(0);
   const [optionPromptId, setOptionPromptId] = useState<string | null>(null);
   const compact = guestShellCompact(viewportWidth);
+  const tableState = useGuestTableView(tableOpen ? joinedVisit.session.id : null, services, tableReload);
   const splitSelection = (bill?.orders ?? []).flatMap((ticket) => ticket.lines.flatMap((line) => {
     if (!line.lineId || !canSplitLine(line)) return [];
     const available = lineAvailable(line);
@@ -325,7 +330,9 @@ export function GuestExperience({
 
   async function addItem(visit: GuestJoinResult, item: GuestMenuItem) {
     const stock = dishStockState(item);
-    if ((!services.addOrderLine && !services.saveDraftCart) || addingId || (stock !== "available" && stock !== "limited")) return;
+    if (sharingDish) {
+      if (!services.addSharedDish || addingId || (stock !== "available" && stock !== "limited")) return;
+    } else if ((!services.addOrderLine && !services.saveDraftCart) || addingId || (stock !== "available" && stock !== "limited")) return;
     const choice = choices[item.id] ?? { quantity: 1, options: {} };
     const missingOption = (item.modifierGroups ?? []).some((group) => (
       (group.required || group.minSelections > 0) && !choice.options[group.id]
@@ -346,6 +353,20 @@ export function GuestExperience({
     setAddingId(item.id);
     setOrderError(null);
     try {
+      if (sharingDish && services.addSharedDish) {
+        await services.addSharedDish(visit.session.id, {
+          lineId: crypto.randomUUID(),
+          menuItemId: item.id,
+          quantity,
+          modifierOptionIds,
+          idempotencyKey: crypto.randomUUID(),
+        });
+        setOptionPromptId(null);
+        setSharingDish(false);
+        setTableOpen(true);
+        setTableReload((current) => current + 1);
+        return;
+      }
       if (services.saveDraftCart) {
         const signature = [...modifierOptionIds].sort().join("\0");
         const existing = cart.find((line) => (
@@ -594,6 +615,7 @@ export function GuestExperience({
           <button type="button" aria-pressed={chatOpen} onClick={() => {
             setOrderOpen(false);
             setTableOpen(false);
+            setSharingDish(false);
             setChatOpen(true);
           }}
           >
@@ -603,6 +625,7 @@ export function GuestExperience({
             setChatOpen(false);
             setOrderOpen(false);
             setTableOpen(false);
+            setSharingDish(false);
             setMode("text");
             void stopVoice();
             revealMenu();
@@ -613,6 +636,7 @@ export function GuestExperience({
           <button type="button" aria-pressed={tableOpen} onClick={() => {
             setChatOpen(false);
             setOrderOpen(false);
+            setSharingDish(false);
             setMode("text");
             void stopVoice();
             setTableOpen((open) => !open);
@@ -623,6 +647,7 @@ export function GuestExperience({
           <button type="button" className="guest-order-toggle" aria-pressed={orderOpen} onClick={() => {
             setChatOpen(false);
             setTableOpen(false);
+            setSharingDish(false);
             setMode("text");
             void stopVoice();
             if (!orderOpen) void refreshVisit(visit.session.id);
@@ -636,15 +661,50 @@ export function GuestExperience({
       ) : null}
       {orderError && !orderOpen && !chatOpen ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
       {menu && visit && tableOpen ? (
-        <section className="guest-table-panel" aria-label={t.guest.navTable}>
-          <h2>{menu.tableLabel ? t.common.tableWithLabel(menu.tableLabel) : t.common.table}</h2>
-          {menu.branchName ? <p>{menu.branchName}</p> : null}
-          <p className="guest-connected" role="status">{t.guest.connected}</p>
-        </section>
+        <GuestTableView
+          view={tableState.view}
+          loading={tableState.loading}
+          error={tableState.error}
+          locale={locale}
+          t={t}
+          busy={submitting}
+          onRetry={() => setTableReload((current) => current + 1)}
+          onStartMains={tableState.view?.course.mainsReady && services.startMains ? () => {
+            setSubmitting(true);
+            setOrderError(null);
+            void services.startMains?.(visit.session.id).then(() => {
+              setTableReload((current) => current + 1);
+            }).catch(() => {
+              setOrderError(t.guest.orderFailed);
+            }).finally(() => setSubmitting(false));
+          } : undefined}
+          onSaveAllocation={(orderId, mode, participantIds) => {
+            if (!services.setSharedAllocation) return;
+            setSubmitting(true);
+            setOrderError(null);
+            void services.setSharedAllocation(visit.session.id, orderId, mode, participantIds).then(() => {
+              setTableReload((current) => current + 1);
+            }).catch((error: unknown) => {
+              setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+            }).finally(() => setSubmitting(false));
+          }}
+          onAddDish={() => {
+            setSharingDish(true);
+            setTableOpen(false);
+            setChatOpen(false);
+            setOrderOpen(false);
+          }}
+        />
       ) : null}
 
       {menu && visit && !tableOpen ? (
         <section className="guest-menu" id="guest-menu" aria-label={t.guest.menuTitle}>
+          {sharingDish ? (
+            <div className="guest-table-sharing" role="status">
+              <p>{t.guest.tableView.addingShared}</p>
+              <button type="button" onClick={() => { setSharingDish(false); setTableOpen(true); }}>{t.guest.tableView.cancelShared}</button>
+            </div>
+          ) : null}
           <div className="guest-menu-tools">
             <div className="guest-search" role="search">
               <span className="guest-search-icon" aria-hidden="true">

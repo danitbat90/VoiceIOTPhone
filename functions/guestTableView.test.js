@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+import { buildGuestTableView, setSharedDishAllocation } from "./guestTableView.js";
+import { saveGuestDraftCart, submitGuestOrder } from "./phoneOrdering.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
+
+const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+if (EMULATOR && getApps().length === 0) {
+  initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
+}
+
+function emulatorTest(name, fn) {
+  test(name, { skip: EMULATOR ? false : "FIRESTORE_EMULATOR_HOST is not set" }, fn);
+}
+
+function anonymous(uid) {
+  return { uid, token: { firebase: { sign_in_provider: "anonymous" } } };
+}
+
+function id(prefix) {
+  return `${prefix}-${randomBytes(4).toString("hex")}`;
+}
+
+function visitFixture() {
+  const session = { restaurantId: "restaurant-a", branchId: "branch-a", tableLabel: "12", currency: "ILS", startersFired: false };
+  const participants = [
+    { id: "ada", displayName: "Ada", ordering: true },
+    { id: "ben", displayName: "Ben", ordering: true },
+    { id: "noa", displayName: "Noa", ordering: false },
+  ];
+  const orders = [{
+    id: "order-ada",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "SUBMITTED",
+    participantAuthUid: "ada",
+    participantDisplayName: "Ada",
+    lines: [{ lineId: "line-1", nameSnapshot: "Salad", quantity: 1, unitPriceMinor: 2000, quantityPaid: 0, modifiers: [] }],
+  }, {
+    id: "order-for-ben",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "SUBMITTED",
+    participantAuthUid: "ada",
+    participantDisplayName: "Ada",
+    beneficiaryParticipantId: "ben",
+    lines: [{ lineId: "line-2", nameSnapshot: "Soup", quantity: 1, unitPriceMinor: 1800, quantityPaid: 0, modifiers: [] }],
+  }];
+  const tasks = [{
+    id: "task-1",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    orderId: "order-ada",
+    orderComponentId: "line-1",
+    primaryComponent: true,
+    course: "starter",
+    nameSnapshot: "Salad",
+    status: "HELD",
+    releaseAt: "COURSE_GATE",
+    approvalPending: true,
+  }, {
+    id: "task-2",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    orderId: "order-for-ben",
+    orderComponentId: "line-2",
+    primaryComponent: true,
+    course: "starter",
+    nameSnapshot: "Soup",
+    status: "PENDING",
+    releaseAt: "NOW",
+    approvalPending: false,
+  }];
+  return { session, participants, orders, tasks };
+}
+
+test("unsent cart lines stay listed beside dishes that were already sent", () => {
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: false },
+    participants: [{ id: "danit", displayName: "DANIT", ordering: true }],
+    drafts: [{
+      authUid: "danit",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      lines: [{ lineId: "cart-1", menuItemId: "hummus", quantity: 2 }],
+    }],
+    orders: [{
+      id: "order-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      participantAuthUid: "danit",
+      lines: [{ lineId: "line-1", nameSnapshot: "Salad", quantity: 1, unitPriceMinor: 1000, modifiers: [] }],
+    }],
+    tasks: [{
+      id: "task-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      orderId: "order-1",
+      orderComponentId: "line-1",
+      primaryComponent: true,
+      course: "starter",
+      status: "PENDING",
+      nameSnapshot: "Salad",
+    }],
+    accounts: [],
+    menuItems: [{ id: "hummus", name: "Hummus" }],
+    orderDrafts: [{
+      id: "draft-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "DRAFT",
+      items: [{ lineId: "draft-soup", menuItemId: "soup", name: "Soup", quantity: 1, participantAuthUid: "danit" }],
+    }],
+  });
+  assert.deepEqual(view.participants[0].dishes.map((dish) => [dish.name, dish.status]), [
+    ["Hummus", "UNSENT"],
+    ["Soup", "UNSENT"],
+    ["Salad", "PENDING"],
+  ]);
+});
+
+test("a sent dish is in the kitchen while another guest is still choosing", () => {
+  const { session, participants, orders, tasks } = visitFixture();
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session,
+    participants,
+    drafts: [],
+    orders,
+    tasks,
+    accounts: [],
+    menuItems: [],
+  });
+  assert.equal(view.course.phase, "starters");
+  assert.equal(view.participants.find((person) => person.id === "noa").status, "CHOOSING");
+  const ben = view.participants.find((person) => person.id === "ben");
+  assert.equal(ben.dishes[0].orderedByName, "Ada");
+  assert.equal(ben.status, "SENT");
+  const ada = view.participants.find((person) => person.id === "ada");
+  assert.equal(ada.dishes[0].approvalPending, true);
+  assert.equal(ada.status, "CONFIRMED");
+});
+
+test("a paid share locks the shared dish allocation in the table view", () => {
+  const unlocked = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: true },
+    participants: [{ id: "ada", displayName: "Ada", ordering: true }],
+    drafts: [],
+    orders: [{
+      id: "shared-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      shared: true,
+      allocationMode: "ALL",
+      allocationParticipantIds: [],
+      participantAuthUid: "ada",
+      lines: [{ lineId: "line-s", nameSnapshot: "Bread", quantity: 1, unitPriceMinor: 4000, quantityPaid: 0, imageUrl: "https://cdn.example/bread.jpg", modifiers: [] }],
+    }],
+    tasks: [],
+    accounts: [],
+    menuItems: [],
+  });
+  assert.equal(unlocked.sharedItems[0].locked, false);
+  assert.equal(unlocked.sharedItems[0].imageUrl, "https://cdn.example/bread.jpg");
+  const locked = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: true },
+    participants: [{ id: "ada", displayName: "Ada", ordering: true }, { id: "ben", displayName: "Ben", ordering: true }],
+    drafts: [],
+    orders: [{
+      id: "shared-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      shared: true,
+      allocationMode: "SUBSET",
+      allocationParticipantIds: ["ada"],
+      participantAuthUid: "ada",
+      lines: [{ lineId: "line-s", nameSnapshot: "Bread", quantity: 2, unitPriceMinor: 4000, quantityPaid: 1, modifiers: [] }],
+    }],
+    tasks: [],
+    accounts: [],
+    menuItems: [],
+  });
+  assert.equal(locked.sharedItems[0].locked, true);
+  assert.equal(locked.sharedItems[0].participantCount, 1);
+  assert.equal(locked.sharedItems[0].paidQuantity, 1);
+});
+
+async function openVisit(db) {
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const tableId = id("table");
+  const stationId = id("station");
+  const menuId = id("menu");
+  const token = generateTableEntryToken();
+  const managerUid = id("manager");
+  await db.collection("restaurants").doc(restaurantId).set({ name: "Harbor", active: true, currency: "ILS", defaultLanguage: "he" });
+  await db.collection("branches").doc(branchId).set({
+    restaurantId, name: "Port", active: true, orderingEnabled: true, kitchenStatus: "OPEN", serviceCharge: { enabled: false, rateBps: 0 },
+  });
+  await db.collection("tables").doc(tableId).set({
+    restaurantId, branchId, label: "4", active: true, publicToken: token, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Hot", status: "ACTIVE" });
+  await db.collection("menus").doc(menuId).set({ restaurantId, name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
+  await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
+  return { restaurantId, branchId, stationId, menuId, token };
+}
+
+emulatorTest("a sent starter goes to the kitchen while another guest is still choosing", async () => {
+  const db = getFirestore();
+  const place = await openVisit(db);
+  const starterId = id("starter");
+  await db.collection("menuItems").doc(starterId).set({
+    restaurantId: place.restaurantId,
+    branchId: place.branchId,
+    menuId: place.menuId,
+    name: "Salad",
+    price: 20,
+    currency: "ILS",
+    available: true,
+    courseType: "starter",
+    preparationStationId: place.stationId,
+  });
+  const first = anonymous(id("guest"));
+  const second = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, first, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, second, { publicToken: place.token, displayName: "Ben" });
+  const line = { lineId: "line-salad", menuItemId: starterId, quantity: 1, modifierOptionIds: [], notes: "" };
+  await saveGuestDraftCart(db, first, { sessionId: joined.session.id, lines: [line] });
+  await submitGuestOrder(db, first, { sessionId: joined.session.id, idempotencyKey: "starter-key-first1" });
+  const sent = await db.collection("preparationTasks").where("tableSessionId", "==", joined.session.id).get();
+  assert.equal(sent.docs[0].data().releaseAt, "NOW");
+  assert.equal(sent.docs[0].data().status, "PENDING");
+  assert.equal((await db.collection("tableSessions").doc(joined.session.id).get()).data().startersFired, true);
+  const secondMember = await db.collection("tableSessions").doc(joined.session.id).collection("participants").doc(second.uid).get();
+  assert.equal(secondMember.exists, true);
+  const late = anonymous(id("guest"));
+  await performGuestJoin(db, late, { publicToken: place.token, displayName: "Lia" });
+  const lateMember = await db.collection("tableSessions").doc(joined.session.id).collection("participants").doc(late.uid).get();
+  assert.equal(lateMember.data().joinedAfterStarters, true);
+  await saveGuestDraftCart(db, late, { sessionId: joined.session.id, lines: [{ ...line, lineId: "line-salad-late" }] });
+  await submitGuestOrder(db, late, { sessionId: joined.session.id, idempotencyKey: "starter-key-late01" });
+  const lateTasks = (await db.collection("preparationTasks").where("tableSessionId", "==", joined.session.id).get())
+    .docs.filter((doc) => doc.data().orderComponentId === "line-salad-late");
+  assert.equal(lateTasks[0].data().releaseAt, "NOW");
+  assert.equal(lateTasks[0].data().status, "PENDING");
+});
+
+emulatorTest("shared allocation can change until a share is paid, including a concurrent payment", async () => {
+  const db = getFirestore();
+  const place = await openVisit(db);
+  const itemId = id("bread");
+  await db.collection("menuItems").doc(itemId).set({
+    restaurantId: place.restaurantId,
+    branchId: place.branchId,
+    menuId: place.menuId,
+    name: "Bread",
+    price: 40,
+    currency: "ILS",
+    available: true,
+    courseType: "main",
+    imageUrl: "https://cdn.example/bread.jpg",
+    preparationStationId: place.stationId,
+  });
+  const ada = anonymous(id("guest"));
+  const ben = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, ben, { publicToken: place.token, displayName: "Ben" });
+  const submitted = await submitGuestOrder(db, ada, {
+    sessionId: joined.session.id,
+    idempotencyKey: "shared-key-bread01",
+    shared: true,
+    lines: [{ lineId: "line-bread", menuItemId: itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
+  });
+  const orderRef = db.collection("orders").doc(submitted.orderId);
+  assert.equal((await orderRef.get()).data().shared, true);
+  await setSharedDishAllocation(db, ada, {
+    sessionId: joined.session.id,
+    orderId: submitted.orderId,
+    mode: "SUBSET",
+    participantIds: [ada.uid],
+  });
+  assert.deepEqual((await orderRef.get()).data().allocationParticipantIds, [ada.uid]);
+  const live = await db.collection("tableSessions").doc(joined.session.id).collection("guestView").doc("current").get();
+  assert.equal(live.data().sharedItems[0].locked, false);
+  await Promise.all([
+    setSharedDishAllocation(db, ben, {
+      sessionId: joined.session.id,
+      orderId: submitted.orderId,
+      mode: "ALL",
+      participantIds: [],
+    }).catch((error) => error),
+    db.runTransaction(async (tx) => {
+      const snap = await tx.get(orderRef);
+      const lines = snap.data().lines.map((line) => ({ ...line, quantityPaid: line.quantity }));
+      tx.update(orderRef, { lines });
+    }),
+  ]);
+  const paid = (await orderRef.get()).data();
+  assert.equal(paid.lines[0].quantityPaid, 1);
+  await assert.rejects(
+    () => setSharedDishAllocation(db, ada, {
+      sessionId: joined.session.id,
+      orderId: submitted.orderId,
+      mode: "SUBSET",
+      participantIds: [ben.uid],
+    }),
+    (error) => error instanceof TableSessionError && error.code === "failed-precondition",
+  );
+  assert.equal((await orderRef.get()).data().lines[0].quantityPaid, 1);
+});
+

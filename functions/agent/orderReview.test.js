@@ -7,9 +7,35 @@ import {
   isDuplicateQuantityComplaint,
   isKitchenSendRequest,
   isOrderReviewRequest,
+  orderDestinationPhrase,
 } from "./orderReview.js";
 import { completeResolvedOrderReviewIfReady } from "./provider.js";
 import { enforceAgentGroundingPolicies } from "./safety.js";
+
+test("a drink is sent to the bar station and food to the kitchen station", () => {
+  assert.equal(orderDestinationPhrase("he", [{ stationName: "בר" }]), "לבר");
+  assert.equal(orderDestinationPhrase("he", [{ stationName: "בר" }, { stationName: "מטבח" }]), "לבר ולמטבח");
+  assert.equal(isKitchenSendRequest("שלח לבר"), true);
+  const context = {
+    restaurant: { defaultLanguage: "he", currency: "ILS" },
+    session: { language: "he", currentGuestLanguage: "he" },
+    turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "g1" },
+    recentMessages: [{ id: "g1", role: "GUEST", content: "סיימתי" }],
+  };
+  const result = buildResolvedOrderSubmitResult(context, {
+    kind: "ORDER_DRAFT_PREFETCHED",
+    evidenceId: "order:current",
+    order: {
+      orderId: "draft-bar",
+      status: "DRAFT",
+      currency: "ILS",
+      items: [{ lineId: "wine", menuItemId: "wine", name: "יין", quantity: 1, unitPrice: 40, lineTotal: 40, modifiers: [], stationName: "בר" }],
+      subtotal: 40,
+    },
+  });
+  assert.match(result.reply, /לבר/);
+  assert.doesNotMatch(result.reply, /מטבח/);
+});
 
 test("order review phrases include Hebrew go-over-the-order wording", () => {
   assert.equal(isOrderReviewRequest("לעבור על ההזמנה תמיד לפני שנשלח למטבח"), true);
