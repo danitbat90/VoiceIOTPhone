@@ -216,7 +216,14 @@ export interface GuestTableBill {
   }>;
 }
 
-export type GuestServiceKind = "WATER" | "NAPKINS" | "STAFF";
+export type GuestServiceKind = "CUTLERY" | "NAPKINS" | "WATER" | "STAFF" | "TAKEAWAY" | "HIGH_CHAIR" | "BILL" | "MISSING_ITEM" | "RETURN_DISH" | "OTHER";
+
+export interface GuestServiceRequestRow {
+  kind: GuestServiceKind;
+  status: "PENDING" | "COMPLETED";
+  requestedAtMs: number;
+  note?: string;
+}
 
 export type GuestVoiceVisual = "idle" | "listening" | "thinking" | "speaking" | "unavailable";
 
@@ -418,7 +425,9 @@ export interface GuestServices {
     },
     idempotencyKey: string,
   ) => Promise<void>;
-  requestService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
+  requestService?: (sessionId: string, kind: GuestServiceKind, note?: string) => Promise<void>;
+  cancelService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
+  subscribeServiceRequests?: (sessionId: string, onRows: (rows: GuestServiceRequestRow[]) => void) => () => void;
   preparePlayback?: () => void;
   speakReply?: (sessionId: string) => Promise<void>;
   stopSpeech?: () => void;

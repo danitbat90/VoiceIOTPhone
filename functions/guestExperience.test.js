@@ -684,6 +684,10 @@ async function threadDoc(db, sessionId, uid) {
   return db.collection("tableSessions").doc(sessionId).collection("guestMenuThreads").doc(uid).get();
 }
 
+test("an unknown service kind is rejected before it is stored", async () => {
+  await assert.rejects(sendGuestServiceRequest({}, {}, { kind: "WIFI" }), { code: "invalid-argument" });
+});
+
 emulatorTest("a joined guest sends a deduplicated service request that floor staff can complete", async () => {
   const db = emulatorDb();
   const place = {

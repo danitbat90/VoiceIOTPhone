@@ -68,6 +68,7 @@ import {
   loadGuestTableOrder,
   removeGuestOrderLine as commitGuestOrderRemoval,
   sendGuestServiceRequest,
+  cancelGuestServiceRequest,
   updateGuestOrderQuantity as commitGuestOrderQuantity,
 } from "./guestExperience.js";
 import {
@@ -1170,12 +1171,23 @@ export const joinOrCreateTableSession = onCall(
   },
 );
 
-/** Anonymous participant: water / napkins / staff call for the joined OPEN session. */
+/** Anonymous participant: table service call for the joined OPEN session. */
 export const requestGuestService = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
     try {
       return await sendGuestServiceRequest(db, request.auth, request.data);
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const cancelGuestService = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await cancelGuestServiceRequest(db, request.auth, request.data);
     } catch (error) {
       mapTableSessionError(error);
     }

@@ -21,6 +21,7 @@ import { useGuestChatVoice } from "./useGuestChatVoice";
 import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
+import { GuestServiceScreen } from "./GuestServiceScreen";
 import { GuestTableView } from "./GuestTableView";
 import { useGuestTableView } from "./useGuestTableView";
 import {
@@ -219,6 +220,7 @@ export function GuestExperience({
   const [hiddenAllergens, setHiddenAllergens] = useState<string[]>([]);
   const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [serviceOpen, setServiceOpen] = useState(false);
   const [sharingDish, setSharingDish] = useState(false);
   const [tableReload, setTableReload] = useState(0);
   const [optionPromptId, setOptionPromptId] = useState<string | null>(null);
@@ -616,16 +618,18 @@ export function GuestExperience({
             setOrderOpen(false);
             setTableOpen(false);
             setSharingDish(false);
+            setServiceOpen(false);
             setChatOpen(true);
           }}
           >
             {t.guest.navChat}
           </button>
-          <button type="button" aria-pressed={!chatOpen && !orderOpen && !tableOpen} onClick={() => {
+          <button type="button" aria-pressed={!chatOpen && !orderOpen && !tableOpen && !serviceOpen} onClick={() => {
             setChatOpen(false);
             setOrderOpen(false);
             setTableOpen(false);
             setSharingDish(false);
+            setServiceOpen(false);
             setMode("text");
             void stopVoice();
             revealMenu();
@@ -637,6 +641,7 @@ export function GuestExperience({
             setChatOpen(false);
             setOrderOpen(false);
             setSharingDish(false);
+            setServiceOpen(false);
             setMode("text");
             void stopVoice();
             setTableOpen((open) => !open);
@@ -648,6 +653,7 @@ export function GuestExperience({
             setChatOpen(false);
             setTableOpen(false);
             setSharingDish(false);
+            setServiceOpen(false);
             setMode("text");
             void stopVoice();
             if (!orderOpen) void refreshVisit(visit.session.id);
@@ -660,7 +666,15 @@ export function GuestExperience({
         </nav>
       ) : null}
       {orderError && !orderOpen && !chatOpen ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
-      {menu && visit && tableOpen ? (
+      {menu && visit && serviceOpen ? (
+        <GuestServiceScreen
+          sessionId={visit.session.id}
+          services={services}
+          t={t}
+          onBack={() => setServiceOpen(false)}
+        />
+      ) : null}
+      {menu && visit && tableOpen && !serviceOpen ? (
         <GuestTableView
           view={tableState.view}
           loading={tableState.loading}
@@ -698,7 +712,7 @@ export function GuestExperience({
         />
       ) : null}
 
-      {menu && visit && !tableOpen ? (
+      {menu && visit && !tableOpen && !serviceOpen ? (
         <section className="guest-menu" id="guest-menu" aria-label={t.guest.menuTitle}>
           {sharingDish ? (
             <div className="guest-table-sharing" role="status">
@@ -740,21 +754,22 @@ export function GuestExperience({
                 </button>
               ))}
             </div>
-            {serviceChoices.length > 0 ? (
-              <div className="guest-chip-row is-service-row" role="group" aria-label={t.guest.serviceRequests}>
-                {serviceChoices.map((category) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    className="guest-chip is-service"
-                    aria-pressed={activeTopId === category.id}
-                    onClick={() => setSelectedCategoryId(category.id)}
-                  >
-                    {serviceChoices.length === 1 ? t.guest.serviceRequests : category.name}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            <div className="guest-chip-row is-service-row" role="group" aria-label={t.guest.serviceRequests}>
+              <button
+                type="button"
+                className="guest-chip is-service"
+                aria-pressed={serviceOpen}
+                onClick={() => {
+                  setServiceOpen(true);
+                  setChatOpen(false);
+                  setTableOpen(false);
+                  setOrderOpen(false);
+                  setSharingDish(false);
+                }}
+              >
+                {t.guest.serviceRequests}
+              </button>
+            </div>
             {childChoices.length > 0 ? (
               <div className="guest-chip-row is-child" role="group" aria-label={menu.categories.find((category) => category.id === activeTopId)?.name ?? t.guest.menuTitle}>
                 {childChoices.map((category) => (
@@ -1057,7 +1072,7 @@ export function GuestExperience({
         </section>
       ) : null}
 
-      {flow.step === "ready" && visit && (chatOpen || mode === "voice") ? (
+      {flow.step === "ready" && visit && !serviceOpen && (chatOpen || mode === "voice") ? (
         <GuestChatScreen
           displayName={visit.displayName}
           held={held}
@@ -1089,13 +1104,14 @@ export function GuestExperience({
           requestService={services.requestService
             ? (kind) => services.requestService!(visit.session.id, kind)
             : undefined}
-          onService={serviceChoices.length ? () => {
-            setSelectedCategoryId(serviceChoices[0].id);
+          onOpenService={() => {
+            setServiceOpen(true);
             setChatOpen(false);
+            setTableOpen(false);
+            setOrderOpen(false);
             setMode("text");
             void stopVoice();
-            revealMenu();
-          } : undefined}
+          }}
           messages={messages}
           draft={draft}
           busy={chatBusy}
@@ -1113,7 +1129,7 @@ export function GuestExperience({
         />
       ) : null}
 
-      {menu && visit ? (
+      {menu && visit && !serviceOpen ? (
         <aside className={barCount > 0 ? "guest-cartbar" : "guest-cartbar is-empty"} aria-live="polite">
           <p className="guest-cartbar-summary">
             <span className="guest-cartbar-icon" aria-hidden="true">

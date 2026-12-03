@@ -66,7 +66,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, requestService, heldItems, onStartMains, onConfirm, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, onOpenService, requestService, heldItems, onStartMains, onConfirm, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -81,6 +81,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   onHold?: () => void;
   onRelease: () => void;
   onService?: () => void;
+  onOpenService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
   heldItems: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
   onStartMains?: () => Promise<void>;
@@ -204,7 +205,11 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
         {serviceState === "sent" || serviceState === "error" ? (
           <p className="guest-chat-service-note" role={serviceState === "error" ? "alert" : "status"}>{serviceCopy[serviceState === "sent" ? 4 : 5]}</p>
         ) : null}
-        {requestService || onService ? (
+        {onOpenService ? (
+          <div className="guest-chat-actions" aria-label={service}>
+            <button type="button" onClick={onOpenService}>{service}</button>
+          </div>
+        ) : requestService || onService ? (
           <div className="guest-chat-actions" aria-label={service}>
             {requestService ? (["WATER", "NAPKINS", "STAFF"] as const).map((kind, index) => (
               <button type="button" key={kind} disabled={serviceState === "sending"} onClick={() => void request(kind)}>

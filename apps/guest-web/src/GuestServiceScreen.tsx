@@ -1,0 +1,168 @@
+import type { Messages } from "@voice-iot-waiter/i18n";
+import { useEffect, useState } from "react";
+import type { GuestServiceKind, GuestServiceRequestRow, GuestServices } from "./entryFlow";
+
+const KINDS: GuestServiceKind[] = ["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL"];
+
+function ServiceGlyph({ kind }: { kind: GuestServiceKind }) {
+  if (kind === "CUTLERY") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M8 4v7a2 2 0 0 0 2 2v7M8 4v6M10 4v6M14.5 4v16M14.5 4c1.6 2.2 1.6 4.2 0 6" /></svg>;
+  }
+  if (kind === "NAPKINS") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" d="M7 6h10v13H7z" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M9 9.5h6M9 12.5h6" /></svg>;
+  }
+  if (kind === "WATER") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3.5s5.2 5.6 5.2 9.1a5.2 5.2 0 0 1-10.4 0C6.8 9.1 12 3.5 12 3.5Z" /></svg>;
+  }
+  if (kind === "STAFF") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" d="M8 11.5c.4-2.2 1.6-4 4-4s3.6 1.8 4 4" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M7 14.5c1.2 2.8 3 4 5 4s3.8-1.2 5-4" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M9 18.5 8 21M15 18.5l1 2.5" /></svg>;
+  }
+  if (kind === "TAKEAWAY") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" d="M6 8h12l-1 11H7L6 8Z" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M9 8V6.5A3 3 0 0 1 12 3.5 3 3 0 0 1 15 6.5V8" /></svg>;
+  }
+  if (kind === "HIGH_CHAIR") {
+    return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="3" fill="none" stroke="currentColor" strokeWidth="1.6" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M8 16.5c.8-1.6 2.2-2.4 4-2.4s3.2.8 4 2.4" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M9 19h6" /></svg>;
+  }
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" d="M7 5h10v14H7z" /><path fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" d="M9 9h6M9 12h4" /></svg>;
+}
+
+function labelFor(kind: GuestServiceKind, t: Messages): string {
+  const copy = t.guest;
+  if (kind === "CUTLERY") return copy.serviceCutlery;
+  if (kind === "NAPKINS") return copy.serviceNapkins;
+  if (kind === "WATER") return copy.serviceWater;
+  if (kind === "STAFF") return copy.serviceStaff;
+  if (kind === "TAKEAWAY") return copy.serviceTakeaway;
+  if (kind === "HIGH_CHAIR") return copy.serviceHighChair;
+  if (kind === "BILL") return copy.serviceBill;
+  if (kind === "MISSING_ITEM") return copy.serviceMissing;
+  if (kind === "RETURN_DISH") return copy.serviceReturn;
+  return copy.serviceOther;
+}
+
+const NOTE_KINDS: GuestServiceKind[] = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
+
+function NoteRequest({
+  kind,
+  busy,
+  t,
+  onSend,
+}: {
+  kind: GuestServiceKind;
+  busy: boolean;
+  t: Messages;
+  onSend: (kind: GuestServiceKind, note: string) => Promise<boolean>;
+}) {
+  const [note, setNote] = useState("");
+  return (
+    <form className="guest-service-other" onSubmit={(event) => {
+      event.preventDefault();
+      if (!note.trim()) return;
+      void onSend(kind, note).then((sent) => { if (sent) setNote(""); });
+    }}>
+      <span>
+        <strong>{labelFor(kind, t)}</strong>
+        <label className="guest-sr" htmlFor={`guest-service-note-${kind}`}>{t.guest.serviceOtherNote}</label>
+        <textarea id={`guest-service-note-${kind}`} rows={2} value={note} placeholder={t.guest.serviceOtherNote} onChange={(event) => setNote(event.target.value)} />
+      </span>
+      <button type="submit" disabled={busy || !note.trim()}>{t.guest.serviceSendNote}</button>
+    </form>
+  );
+}
+
+function ageLabel(requestedAtMs: number, t: Messages, now: number): string {
+  const minutes = Math.max(0, Math.round((now - requestedAtMs) / 60000));
+  return minutes < 1 ? t.guest.serviceJustNow : t.guest.serviceMinutesAgo(minutes);
+}
+
+export function GuestServiceScreen({
+  sessionId,
+  services,
+  t,
+  onBack,
+}: {
+  sessionId: string;
+  services: GuestServices;
+  t: Messages;
+  onBack: () => void;
+}) {
+  const [rows, setRows] = useState<GuestServiceRequestRow[]>([]);
+  const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
+  const [error, setError] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => services.subscribeServiceRequests?.(sessionId, setRows) ?? (() => undefined), [services, sessionId]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  async function send(kind: GuestServiceKind, requestNote = "") {
+    if (!services.requestService || busyKind) return false;
+    if (NOTE_KINDS.includes(kind) && !requestNote.trim()) return false;
+    setBusyKind(kind);
+    setError(false);
+    try {
+      await services.requestService(sessionId, kind, requestNote.trim());
+      return true;
+    } catch {
+      setError(true);
+      return false;
+    } finally {
+      setBusyKind(null);
+    }
+  }
+  async function cancel(kind: GuestServiceKind) {
+    if (!services.cancelService || busyKind) return;
+    setBusyKind(kind);
+    setError(false);
+    try {
+      await services.cancelService(sessionId, kind);
+    } catch {
+      setError(true);
+    } finally {
+      setBusyKind(null);
+    }
+  }
+  const visible = [...rows].sort((left, right) => right.requestedAtMs - left.requestedAtMs);
+  return (
+    <section className="guest-service" aria-label={t.guest.serviceHelp}>
+      <header className="guest-service-head">
+        <h2>{t.guest.serviceHelp}</h2>
+        <button type="button" onClick={onBack} aria-label={t.guest.serviceBack}>‹</button>
+      </header>
+      <div className="guest-service-grid">
+        {KINDS.map((kind) => (
+          <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
+            <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
+            {labelFor(kind, t)}
+          </button>
+        ))}
+      </div>
+      {NOTE_KINDS.map((kind) => (
+        <NoteRequest key={kind} kind={kind} busy={busyKind !== null} t={t} onSend={send} />
+      ))}
+      {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+      <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
+        <h3>{t.guest.serviceMine}</h3>
+        {visible.length === 0 ? null : (
+          <ul>
+            {visible.map((row) => (
+              <li key={row.kind}>
+                <span>
+                  <strong>{labelFor(row.kind, t)}</strong>
+                  {row.note ? <small>{row.note}</small> : null}
+                  <small>{ageLabel(row.requestedAtMs, t, now)}</small>
+                </span>
+                <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
+                  {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
+                </span>
+                {row.status === "PENDING" ? (
+                  <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
+                ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </section>
+  );
+}

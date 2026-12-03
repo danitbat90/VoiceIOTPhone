@@ -63,7 +63,7 @@ function statusTone(status: string): string {
 }
 
 export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId: string; branchId: string; role: string; he: boolean }) {
-  const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string }[]>([]);
+  const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string; note?: string }[]>([]);
   const [tables, setTables] = useState<TableRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<FloorDetail | null>(null);
@@ -109,8 +109,9 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
         <h2>{he ? "בקשות שירות" : "Service requests"}</h2>
         <ul>{serviceRequests.map((request) => <li key={`${request.sessionId}/${request.id}`}>
           {he ? "שולחן" : "Table"} {request.tableLabel} · {he
-            ? (({ WATER: "מים", NAPKINS: "מפיות", STAFF: "קריאה לצוות" } as Record<string, string>)[request.kind] ?? request.kind)
-            : (({ WATER: "Water", NAPKINS: "Napkins", STAFF: "Staff requested" } as Record<string, string>)[request.kind] ?? request.kind)}
+            ? (({ CUTLERY: "סכו״ם", NAPKINS: "מפיות", WATER: "מים", STAFF: "איש צוות", TAKEAWAY: "קופסה לדרך", HIGH_CHAIR: "כיסא תינוק", BILL: "חשבון", MISSING_ITEM: "פריט חסר", RETURN_DISH: "להחזיר את המנה", OTHER: "אחר" } as Record<string, string>)[request.kind] ?? request.kind)
+            : (({ CUTLERY: "Cutlery", NAPKINS: "Napkins", WATER: "Water", STAFF: "Staff", TAKEAWAY: "Takeaway box", HIGH_CHAIR: "High chair", BILL: "Bill", MISSING_ITEM: "Missing item", RETURN_DISH: "Return the dish", OTHER: "Other" } as Record<string, string>)[request.kind] ?? request.kind)}
+          {request.note ? ` · ${request.note}` : ""}
           <button type="button" disabled={busy} onClick={() => void run(() =>
             httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({
               sessionId: request.sessionId, requestId: request.id,

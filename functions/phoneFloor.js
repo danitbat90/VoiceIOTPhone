@@ -2,6 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "./payments/providers.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
+import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
 
 const KEY = /^[A-Za-z0-9_-]{16,80}$/;
@@ -348,6 +349,7 @@ export async function getBranchFloor(db, uid, data) {
         sessionId: session.id,
         tableLabel: session.data().tableLabel ?? "",
         kind: request.data().kind,
+        note: String(request.data().note ?? ""),
       }));
     }))).flat(),
     tables: sessions.docs.map((doc) => {
@@ -378,16 +380,20 @@ export async function completeGuestServiceRequest(db, uid, data) {
   const profile = await profileOf(db, uid);
   const session = db.collection("tableSessions").doc(sessionId);
   const request = session.collection("serviceRequests").doc(requestId);
-  return db.runTransaction(async (tx) => {
+  let authUid = "";
+  const completed = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
     if (!row || !isFloor(profile, row.restaurantId, row.branchId)) fail("permission-denied", "Caller cannot operate this table.");
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
+    authUid = String(requestSnap.data().authUid ?? "");
     if (requestSnap.data().status === "PENDING") {
       tx.update(request, { status: "COMPLETED", completedAt: FieldValue.serverTimestamp() });
     }
     return { ok: true };
   });
+  if (authUid) await mirrorGuestServiceRequests(db, sessionId, authUid);
+  return completed;
 }
 
 export async function getTableFloor(db, uid, data) {

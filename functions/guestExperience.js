@@ -114,16 +114,46 @@ async function readRows(db, collectionName, restaurantId) {
  * The authenticated participant and the OPEN session decide restaurant, branch, and table.
  * Payload restaurant, branch, table, and token fields are ignored.
  */
+export const GUEST_SERVICE_KINDS = ["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "OTHER"];
+const NOTE_SERVICE_KINDS = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
+
+function serviceNote(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
+export async function mirrorGuestServiceRequests(db, sessionId, authUid) {
+  const base = db.collection("tableSessions").doc(sessionId).collection("serviceRequests");
+  const snaps = await Promise.all(GUEST_SERVICE_KINDS.map((kind) => base.doc(`${authUid}_${kind}`).get()));
+  const serviceRequests = snaps.flatMap((snap) => {
+    if (!snap.exists) return [];
+    const data = snap.data();
+    if (data.status !== "PENDING" && data.status !== "COMPLETED") return [];
+    return [{
+      kind: data.kind,
+      status: data.status,
+      requestedAtMs: Number(data.requestedAtMs ?? Date.now()),
+      note: String(data.note ?? ""),
+    }];
+  });
+  await db.collection("tableSessions").doc(sessionId).collection("participants").doc(authUid)
+    .set({ serviceRequests }, { merge: true });
+}
+
 export async function sendGuestServiceRequest(db, auth, data) {
   const kind = data?.kind;
-  if (!["WATER", "NAPKINS", "STAFF"].includes(kind)) fail("invalid-argument", "Unknown service request.");
+  const note = serviceNote(data?.note);
+  if (!GUEST_SERVICE_KINDS.includes(kind)) fail("invalid-argument", "Unknown service request.");
+  if (NOTE_SERVICE_KINDS.includes(kind) && !note) fail("invalid-argument", "A note is required.");
   const scope = await resolveGuestTableScope(db, auth, data);
   const session = db.collection("tableSessions").doc(scope.sessionId);
   const request = session.collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
   await db.runTransaction(async (tx) => {
     const [current, existing] = await Promise.all([tx.get(session), tx.get(request)]);
     if (current.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-    if (existing.exists && existing.data().status === "PENDING") return;
+    if (existing.exists && existing.data().status === "PENDING") {
+      if (note && note !== String(existing.data().note ?? "")) tx.update(request, { note, requestedAtMs: Date.now() });
+      return;
+    }
     tx.set(request, {
       restaurantId: scope.restaurant.id,
       branchId: scope.branch.id,
@@ -131,10 +161,27 @@ export async function sendGuestServiceRequest(db, auth, data) {
       tableSessionId: scope.sessionId,
       authUid: scope.authUid,
       kind,
+      note,
       status: "PENDING",
+      requestedAtMs: Date.now(),
       createdAt: FieldValue.serverTimestamp(),
     });
   });
+  await mirrorGuestServiceRequests(db, scope.sessionId, scope.authUid);
+  return { ok: true };
+}
+
+export async function cancelGuestServiceRequest(db, auth, data) {
+  const kind = data?.kind;
+  if (!GUEST_SERVICE_KINDS.includes(kind)) fail("invalid-argument", "Unknown service request.");
+  const scope = await resolveGuestTableScope(db, auth, data);
+  const request = db.collection("tableSessions").doc(scope.sessionId).collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
+  await db.runTransaction(async (tx) => {
+    const existing = await tx.get(request);
+    if (!existing.exists || existing.data().authUid !== scope.authUid || existing.data().status !== "PENDING") return;
+    tx.update(request, { status: "CANCELLED", cancelledAt: FieldValue.serverTimestamp() });
+  });
+  await mirrorGuestServiceRequests(db, scope.sessionId, scope.authUid);
   return { ok: true };
 }
 

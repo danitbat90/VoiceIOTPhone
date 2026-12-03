@@ -17,6 +17,7 @@ import {
   type GuestOrder,
   type GuestOrderInput,
   type GuestServiceKind,
+  type GuestServiceRequestRow,
   type GuestServices,
   type GuestTableBill,
   type GuestTableView,
@@ -345,8 +346,33 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);
     },
     setVoiceMuted: (muted) => { activeVoice?.setMuted(muted); },
-    requestService: async (sessionId: string, kind: GuestServiceKind) => {
-      await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind });
+    requestService: async (sessionId: string, kind: GuestServiceKind, note?: string) => {
+      await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind, note: note ?? "" });
+    },
+    cancelService: async (sessionId: string, kind: GuestServiceKind) => {
+      await httpsCallable(getFirebaseFunctions(), "cancelGuestService")({ sessionId, kind });
+    },
+    subscribeServiceRequests: (sessionId, onRows) => {
+      const uid = getFirebaseAuth().currentUser?.uid;
+      if (!uid) {
+        onRows([]);
+        return () => undefined;
+      }
+      const kinds = new Set(["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "OTHER"]);
+      return onSnapshot(
+        doc(getFirebaseFirestore(), "tableSessions", sessionId, "participants", uid),
+        (snapshot) => {
+          const rows = snapshot.data()?.serviceRequests;
+          onRows(Array.isArray(rows) ? rows.flatMap((row): GuestServiceRequestRow[] => {
+            const kind = String(row?.kind ?? "");
+            const status = row?.status === "COMPLETED" ? "COMPLETED" : row?.status === "PENDING" ? "PENDING" : "";
+            const requestedAtMs = Number(row?.requestedAtMs ?? 0);
+            if (!kinds.has(kind) || !status || !Number.isFinite(requestedAtMs)) return [];
+            return [{ kind: kind as GuestServiceKind, status, requestedAtMs, note: String(row?.note ?? "") }];
+          }) : []);
+        },
+        () => onRows([]),
+      );
     },
     stopVoice: async () => {
       const current = activeVoice;

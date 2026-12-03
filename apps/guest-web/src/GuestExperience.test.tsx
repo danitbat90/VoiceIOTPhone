@@ -378,9 +378,12 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Salmon");
     const service = chips().find((button) => button.textContent === "Service requests");
     await act(async () => { service?.click(); });
-    expect(service?.getAttribute("aria-pressed")).toBe("true");
-    expect(host?.querySelector(".guest-dish-list")?.textContent).toContain("Glass of water");
-    expect(host?.querySelector(".guest-dish-list")?.textContent).not.toContain("Hummus");
+    expect(host?.textContent).toContain("How can we help?");
+    expect(host?.textContent).toContain("Bill");
+    expect(host?.textContent).toContain("Missing item");
+    expect(host?.textContent).toContain("Return the dish");
+    expect(host?.textContent).toContain("Other");
+    expect(host?.querySelector(".guest-dish-list")).toBeNull();
   });
 
   it("keeps a dish unsent until confirm, then shows every ticket on the table bill", async () => {

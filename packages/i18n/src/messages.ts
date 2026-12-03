@@ -130,6 +130,27 @@ export interface Messages {
     searchDishes: string;
     clearSearch: string;
     serviceRequests: string;
+    serviceHelp: string;
+    serviceCutlery: string;
+    serviceNapkins: string;
+    serviceWater: string;
+    serviceStaff: string;
+    serviceTakeaway: string;
+    serviceHighChair: string;
+    serviceBill: string;
+    serviceMissing: string;
+    serviceReturn: string;
+    serviceOther: string;
+    serviceOtherNote: string;
+    serviceSendNote: string;
+    serviceMine: string;
+    serviceSent: string;
+    serviceDone: string;
+    serviceCancel: string;
+    serviceJustNow: string;
+    serviceMinutesAgo: (count: number) => string;
+    serviceFailed: string;
+    serviceBack: string;
     vegVegan: string;
     hideAllergens: string;
     allergenPickerTitle: string;
@@ -382,6 +403,27 @@ const en: Messages = {
     searchDishes: "Search dishes",
     clearSearch: "Clear",
     serviceRequests: "Service requests",
+    serviceHelp: "How can we help?",
+    serviceCutlery: "Cutlery",
+    serviceNapkins: "Napkins",
+    serviceWater: "Water",
+    serviceStaff: "Staff",
+    serviceTakeaway: "Takeaway box",
+    serviceHighChair: "High chair",
+    serviceBill: "Bill",
+    serviceMissing: "Missing item",
+    serviceReturn: "Return the dish",
+    serviceOther: "Other",
+    serviceOtherNote: "Write a note for the team",
+    serviceSendNote: "Send",
+    serviceMine: "My requests",
+    serviceSent: "Sent",
+    serviceDone: "Done",
+    serviceCancel: "Cancel",
+    serviceJustNow: "Just now",
+    serviceMinutesAgo: (count) => `${count} min ago`,
+    serviceFailed: "Could not send your request",
+    serviceBack: "Back",
     vegVegan: "Veg / Vegan",
     hideAllergens: "Hide my allergens",
     allergenPickerTitle: "Allergens to hide",
@@ -634,6 +676,27 @@ const he: Messages = {
     searchDishes: "חיפוש מנות",
     clearSearch: "ניקוי",
     serviceRequests: "בקשות שירות",
+    serviceHelp: "במה אפשר לעזור?",
+    serviceCutlery: "סכו״ם",
+    serviceNapkins: "מפיות",
+    serviceWater: "מים",
+    serviceStaff: "איש צוות",
+    serviceTakeaway: "קופסה לדרך",
+    serviceHighChair: "כיסא תינוק",
+    serviceBill: "חשבון",
+    serviceMissing: "פריט חסר",
+    serviceReturn: "להחזיר את המנה",
+    serviceOther: "אחר",
+    serviceOtherNote: "כתבו הערה לצוות",
+    serviceSendNote: "שליחה",
+    serviceMine: "הבקשות שלי",
+    serviceSent: "נשלח",
+    serviceDone: "בוצע",
+    serviceCancel: "ביטול",
+    serviceJustNow: "עכשיו",
+    serviceMinutesAgo: (count) => `לפני ${count} דק׳`,
+    serviceFailed: "שליחת הבקשה נכשלה",
+    serviceBack: "חזרה",
     vegVegan: "צמחוני / טבעוני",
     hideAllergens: "הסתרת האלרגנים שלי",
     allergenPickerTitle: "אלרגנים להסתרה",
@@ -886,6 +949,27 @@ const ru: Messages = {
     searchDishes: "Поиск блюд",
     clearSearch: "Очистить",
     serviceRequests: "Запросы обслуживания",
+    serviceHelp: "Чем помочь?",
+    serviceCutlery: "Приборы",
+    serviceNapkins: "Салфетки",
+    serviceWater: "Вода",
+    serviceStaff: "Сотрудник",
+    serviceTakeaway: "Коробка с собой",
+    serviceHighChair: "Детский стул",
+    serviceBill: "Счёт",
+    serviceMissing: "Не хватает блюда",
+    serviceReturn: "Вернуть блюдо",
+    serviceOther: "Другое",
+    serviceOtherNote: "Напишите заметку команде",
+    serviceSendNote: "Отправить",
+    serviceMine: "Мои запросы",
+    serviceSent: "Отправлено",
+    serviceDone: "Готово",
+    serviceCancel: "Отмена",
+    serviceJustNow: "Только что",
+    serviceMinutesAgo: (count) => `${count} мин назад`,
+    serviceFailed: "Не удалось отправить запрос",
+    serviceBack: "Назад",
     vegVegan: "Вегетарианское / веган",
     hideAllergens: "Скрыть мои аллергены",
     allergenPickerTitle: "Аллергены, которые скрыть",
