@@ -379,7 +379,8 @@ describe("guest experience", () => {
     const service = chips().find((button) => button.textContent === "Service requests");
     await act(async () => { service?.click(); });
     expect(host?.textContent).toContain("How can we help?");
-    expect(host?.textContent).toContain("Bill");
+    expect(host?.textContent).toContain("Request the bill");
+    expect(host?.textContent).toContain("Report to the team");
     expect(host?.textContent).toContain("Missing item");
     expect(host?.textContent).toContain("Return the dish");
     expect(host?.textContent).toContain("Other");

@@ -143,6 +143,12 @@ export interface Messages {
     serviceOther: string;
     serviceOtherNote: string;
     serviceSendNote: string;
+    serviceNoteLabel: string;
+    serviceSubmit: string;
+    serviceNew: string;
+    serviceMineCount: (count: number) => string;
+    serviceBillRequest: string;
+    serviceReport: string;
     serviceMine: string;
     serviceSent: string;
     serviceDone: string;
@@ -416,6 +422,12 @@ const en: Messages = {
     serviceOther: "Other",
     serviceOtherNote: "Write a note for the team",
     serviceSendNote: "Send",
+    serviceNoteLabel: "Note for the team",
+    serviceSubmit: "Send request",
+    serviceNew: "New request",
+    serviceMineCount: (count) => `My requests (${count})`,
+    serviceBillRequest: "Request the bill",
+    serviceReport: "Report to the team",
     serviceMine: "My requests",
     serviceSent: "Sent",
     serviceDone: "Done",
@@ -685,10 +697,16 @@ const he: Messages = {
     serviceHighChair: "כיסא תינוק",
     serviceBill: "חשבון",
     serviceMissing: "פריט חסר",
-    serviceReturn: "להחזיר את המנה",
-    serviceOther: "אחר",
+    serviceReturn: "להחזיר מנה",
+    serviceOther: "בקשה אחרת",
     serviceOtherNote: "כתבו הערה לצוות",
     serviceSendNote: "שליחה",
+    serviceNoteLabel: "הערה לצוות",
+    serviceSubmit: "שליחת בקשה",
+    serviceNew: "בקשה חדשה",
+    serviceMineCount: (count) => `הבקשות שלי (${count})`,
+    serviceBillRequest: "בקשת חשבון",
+    serviceReport: "דיווח לצוות",
     serviceMine: "הבקשות שלי",
     serviceSent: "נשלח",
     serviceDone: "בוצע",
@@ -962,6 +980,12 @@ const ru: Messages = {
     serviceOther: "Другое",
     serviceOtherNote: "Напишите заметку команде",
     serviceSendNote: "Отправить",
+    serviceNoteLabel: "Заметка команде",
+    serviceSubmit: "Отправить запрос",
+    serviceNew: "Новый запрос",
+    serviceMineCount: (count) => `Мои запросы (${count})`,
+    serviceBillRequest: "Попросить счёт",
+    serviceReport: "Сообщить команде",
     serviceMine: "Мои запросы",
     serviceSent: "Отправлено",
     serviceDone: "Готово",

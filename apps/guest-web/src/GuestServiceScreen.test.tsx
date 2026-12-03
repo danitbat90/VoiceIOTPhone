@@ -47,15 +47,12 @@ describe("guest service screen", () => {
     expect(host?.textContent).toContain("Cutlery");
     expect(host?.textContent).toContain("High chair");
     expect(host?.textContent).toContain("Water");
-    expect(host?.textContent).toContain("Sent");
-    expect(host?.textContent).toContain("Done");
-    expect(host?.textContent).toContain("2 min ago");
     const cutlery = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Cutlery");
     await act(async () => { cutlery?.click(); });
     expect(sent).toEqual(["CUTLERY"]);
-    expect(host?.textContent).toContain("Missing item");
-    expect(host?.textContent).toContain("Return the dish");
-    const note = host?.querySelector<HTMLTextAreaElement>("#guest-service-note-OTHER");
+    const missing = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Missing item"));
+    await act(async () => { missing?.click(); });
+    const note = host?.querySelector<HTMLTextAreaElement>("#guest-service-note");
     await act(async () => {
       if (note) {
         const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
@@ -63,9 +60,14 @@ describe("guest service screen", () => {
         note.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    const sendNote = host?.querySelector<HTMLButtonElement>("#guest-service-note-OTHER")?.closest("form")?.querySelector("button");
+    const sendNote = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Send request");
     await act(async () => { sendNote?.click(); });
-    expect(sent).toEqual(["CUTLERY", "OTHER:Wi-Fi"]);
+    expect(sent).toEqual(["CUTLERY", "MISSING_ITEM:Wi-Fi"]);
+    const mine = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("My requests"));
+    await act(async () => { mine?.click(); });
+    expect(host?.textContent).toContain("Sent");
+    expect(host?.textContent).toContain("Done");
+    expect(host?.textContent).toContain("2 min ago");
     const cancel = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Cancel");
     await act(async () => { cancel?.click(); });
     expect(cancelled).toEqual(["WATER"]);

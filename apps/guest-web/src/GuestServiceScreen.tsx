@@ -2,7 +2,8 @@ import type { Messages } from "@voice-iot-waiter/i18n";
 import { useEffect, useState } from "react";
 import type { GuestServiceKind, GuestServiceRequestRow, GuestServices } from "./entryFlow";
 
-const KINDS: GuestServiceKind[] = ["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL"];
+const QUICK: GuestServiceKind[] = ["WATER", "NAPKINS", "CUTLERY", "STAFF", "TAKEAWAY", "HIGH_CHAIR"];
+const REPORTS: GuestServiceKind[] = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
 
 function ServiceGlyph({ kind }: { kind: GuestServiceKind }) {
   if (kind === "CUTLERY") {
@@ -40,36 +41,6 @@ function labelFor(kind: GuestServiceKind, t: Messages): string {
   return copy.serviceOther;
 }
 
-const NOTE_KINDS: GuestServiceKind[] = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
-
-function NoteRequest({
-  kind,
-  busy,
-  t,
-  onSend,
-}: {
-  kind: GuestServiceKind;
-  busy: boolean;
-  t: Messages;
-  onSend: (kind: GuestServiceKind, note: string) => Promise<boolean>;
-}) {
-  const [note, setNote] = useState("");
-  return (
-    <form className="guest-service-other" onSubmit={(event) => {
-      event.preventDefault();
-      if (!note.trim()) return;
-      void onSend(kind, note).then((sent) => { if (sent) setNote(""); });
-    }}>
-      <span>
-        <strong>{labelFor(kind, t)}</strong>
-        <label className="guest-sr" htmlFor={`guest-service-note-${kind}`}>{t.guest.serviceOtherNote}</label>
-        <textarea id={`guest-service-note-${kind}`} rows={2} value={note} placeholder={t.guest.serviceOtherNote} onChange={(event) => setNote(event.target.value)} />
-      </span>
-      <button type="submit" disabled={busy || !note.trim()}>{t.guest.serviceSendNote}</button>
-    </form>
-  );
-}
-
 function ageLabel(requestedAtMs: number, t: Messages, now: number): string {
   const minutes = Math.max(0, Math.round((now - requestedAtMs) / 60000));
   return minutes < 1 ? t.guest.serviceJustNow : t.guest.serviceMinutesAgo(minutes);
@@ -79,14 +50,18 @@ export function GuestServiceScreen({
   sessionId,
   services,
   t,
-  onBack,
+  onBack: _onBack,
 }: {
   sessionId: string;
   services: GuestServices;
   t: Messages;
   onBack: () => void;
 }) {
+  void _onBack;
   const [rows, setRows] = useState<GuestServiceRequestRow[]>([]);
+  const [tab, setTab] = useState<"new" | "mine">("new");
+  const [sheet, setSheet] = useState<GuestServiceKind | null>(null);
+  const [note, setNote] = useState("");
   const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
   const [error, setError] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -97,11 +72,13 @@ export function GuestServiceScreen({
   }, []);
   async function send(kind: GuestServiceKind, requestNote = "") {
     if (!services.requestService || busyKind) return false;
-    if (NOTE_KINDS.includes(kind) && !requestNote.trim()) return false;
+    if (REPORTS.includes(kind) && !requestNote.trim()) return false;
     setBusyKind(kind);
     setError(false);
     try {
       await services.requestService(sessionId, kind, requestNote.trim());
+      setSheet(null);
+      setNote("");
       return true;
     } catch {
       setError(true);
@@ -125,44 +102,72 @@ export function GuestServiceScreen({
   const visible = [...rows].sort((left, right) => right.requestedAtMs - left.requestedAtMs);
   return (
     <section className="guest-service" aria-label={t.guest.serviceHelp}>
-      <header className="guest-service-head">
-        <h2>{t.guest.serviceHelp}</h2>
-        <button type="button" onClick={onBack} aria-label={t.guest.serviceBack}>‹</button>
-      </header>
-      <div className="guest-service-grid">
-        {KINDS.map((kind) => (
-          <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
-            <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
-            {labelFor(kind, t)}
-          </button>
-        ))}
+      <div className="guest-service-switch" role="tablist">
+        <button type="button" aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>{t.guest.serviceMineCount(visible.length)}</button>
+        <button type="button" aria-pressed={tab === "new"} onClick={() => setTab("new")}>{t.guest.serviceNew}</button>
       </div>
-      {NOTE_KINDS.map((kind) => (
-        <NoteRequest key={kind} kind={kind} busy={busyKind !== null} t={t} onSend={send} />
-      ))}
-      {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
-      <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
-        <h3>{t.guest.serviceMine}</h3>
-        {visible.length === 0 ? null : (
-          <ul>
-            {visible.map((row) => (
-              <li key={row.kind}>
-                <span>
-                  <strong>{labelFor(row.kind, t)}</strong>
-                  {row.note ? <small>{row.note}</small> : null}
-                  <small>{ageLabel(row.requestedAtMs, t, now)}</small>
-                </span>
-                <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
-                  {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
-                </span>
-                {row.status === "PENDING" ? (
-                  <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
-                ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
-              </li>
+      {tab === "mine" ? (
+        <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
+          {visible.length === 0 ? <p>{t.guest.tableView.empty}</p> : (
+            <ul>
+              {visible.map((row) => (
+                <li key={row.kind}>
+                  <span>
+                    <strong>{labelFor(row.kind, t)}</strong>
+                    {row.note ? <small>{row.note}</small> : null}
+                    <small>{ageLabel(row.requestedAtMs, t, now)}</small>
+                  </span>
+                  <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
+                    {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
+                  </span>
+                  {row.status === "PENDING" ? (
+                    <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
+                  ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : (
+        <>
+          <h2>{t.guest.serviceHelp}</h2>
+          <div className="guest-service-grid">
+            {QUICK.map((kind) => (
+              <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
+                <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
+                {labelFor(kind, t)}
+              </button>
             ))}
-          </ul>
-        )}
-      </section>
+          </div>
+          <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
+            <ServiceGlyph kind="BILL" />
+            {t.guest.serviceBillRequest}
+          </button>
+          <section className="guest-service-report" aria-label={t.guest.serviceReport}>
+            <h3>{t.guest.serviceReport}</h3>
+            {REPORTS.map((kind) => (
+              <button key={kind} type="button" onClick={() => { setNote(""); setSheet(kind); }}>
+                <span>{labelFor(kind, t)}</span>
+                <span aria-hidden="true">‹</span>
+              </button>
+            ))}
+          </section>
+        </>
+      )}
+      {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+      {sheet ? (
+        <div className="guest-service-sheet" role="dialog" aria-label={labelFor(sheet, t)}>
+          <form onSubmit={(event) => { event.preventDefault(); void send(sheet, note); }}>
+            <header>
+              <h3>{labelFor(sheet, t)}</h3>
+              <button type="button" onClick={() => setSheet(null)} aria-label={t.guest.serviceBack}>×</button>
+            </header>
+            <label htmlFor="guest-service-note">{t.guest.serviceNoteLabel}</label>
+            <textarea id="guest-service-note" rows={2} value={note} placeholder={t.guest.serviceOtherNote} onChange={(event) => setNote(event.target.value)} />
+            <button type="submit" disabled={busyKind !== null || !note.trim()}>{t.guest.serviceSubmit}</button>
+          </form>
+        </div>
+      ) : null}
     </section>
   );
 }
