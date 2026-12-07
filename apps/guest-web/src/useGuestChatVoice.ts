@@ -19,6 +19,8 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   const starting = useRef(false);
   const mutedRef = useRef(false);
   const voiceTurnRef = useRef(0);
+  /** Bumps when text (or an explicit stop) should abandon an in-flight live session. */
+  const voiceEpoch = useRef(0);
   /** One hold is one exchange. Echo during the reply must not open a second turn. */
   const utteranceOpenRef = useRef(false);
 
@@ -28,6 +30,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   }
 
   async function stopVoice() {
+    voiceEpoch.current += 1;
     holding.current = false;
     setHeld(false);
     services.stopSpeech?.();
@@ -60,6 +63,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
     }
     services.stopSpeech?.();
     starting.current = true;
+    const epoch = voiceEpoch.current;
     setOrderError(null);
     setVoiceCaption(null);
     setVoiceVisual("thinking");
@@ -92,6 +96,10 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
           setOrderError(error.message || t.guest.voiceFailed);
         },
       });
+      if (voiceEpoch.current !== epoch) {
+        await services.stopVoice?.();
+        return;
+      }
     } catch (error) {
       setVoiceVisual("unavailable");
       const message = error instanceof Error && error.message ? error.message : t.guest.voiceFailed;

@@ -14,6 +14,7 @@ import {
   guestMenuUnverifiedReply,
 } from "./agent/guestMenuMode.js";
 import { localizedFailClosedResult } from "./agent/safety.js";
+import { languageFromGuestText, sanitizeLocalizedNames } from "./agent/menuNames.js";
 import { AgentProviderNotConfiguredError, runConfiguredAgentProvider } from "./providers/registry.js";
 import {
   addGuestChatCartItem,
@@ -64,6 +65,13 @@ function guestLanguage(requested, restaurant) {
   if (GUEST_LANGUAGES.has(preferred)) return preferred;
   const fallback = languageCode(restaurant?.defaultLanguage);
   return GUEST_LANGUAGES.has(fallback) ? fallback : "he";
+}
+
+/** Typed language wins over the join-screen language. "Hi" then "what meat" stays English. */
+function resolveGuestTurnLanguage(question, requested, restaurant) {
+  const fromText = languageFromGuestText(question);
+  if (fromText && GUEST_LANGUAGES.has(fromText)) return fromText;
+  return guestLanguage(requested, restaurant);
 }
 
 function displayText(value) {
@@ -303,6 +311,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       id: String(item.id),
       categoryId: String(category.id),
       name: displayText(item.name),
+      localizedNames: sanitizeLocalizedNames(item.localizedNames),
       description: displayText(item.description),
       price: publicPrice(item.price),
       currency: /^[A-Z]{3}$/.test(String(item.currency ?? "")) ? String(item.currency) : (scope.restaurant.currency || "ILS"),
@@ -658,7 +667,7 @@ async function rememberTurn(db, scope, question, answer) {
 export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
   const question = normalizeQuestion(data?.message);
-  const language = guestLanguage(data?.language, scope.restaurant);
+  const language = resolveGuestTurnLanguage(question, data?.language, scope.restaurant);
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();

@@ -1,4 +1,5 @@
 import { normalizeMenuText, rankMenuItems } from "./menuSearch.js";
+import { menuDisplayName } from "./menuNames.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -251,7 +252,7 @@ export function buildResolvedModifierAddResult(context, prefetch) {
   if (requiredModifiersMissing(item.modifierGroups, [prefetch.matchedModifierOptionId]).length) return null;
 
   const language = String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
-  const name = String(item.name ?? prefetch.pendingMenuItemName ?? "").trim() || (language.startsWith("he") ? "המנה" : "the dish");
+  const name = menuDisplayName(item.name ?? prefetch.pendingMenuItemName, item.localizedNames, language) || (language.startsWith("he") ? "המנה" : "the dish");
   const optionName = String(prefetch.matchedModifierOptionName ?? "").trim();
   const reply = language.startsWith("ru")
     ? `Добавил ${name}${optionName ? ` (${optionName})` : ""} в заказ.`
@@ -289,7 +290,7 @@ export function buildResolvedModifierConfirmResult(context, prefetch) {
   if (!item || !evidenceId || item.available === false) return null;
 
   const language = String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
-  const name = String(item.name ?? prefetch.pendingMenuItemName ?? "").trim() || (language.startsWith("he") ? "המנה" : "the dish");
+  const name = menuDisplayName(item.name ?? prefetch.pendingMenuItemName, item.localizedNames, language) || (language.startsWith("he") ? "המנה" : "the dish");
   const optionName = String(prefetch.matchedModifierOptionName ?? "").trim();
   const reply = language.startsWith("ru")
     ? `Запомнил: ${name}${optionName ? ` с ${optionName}` : ""}. Добавить в заказ? Скажите «да» или «добавьте».`
@@ -324,7 +325,7 @@ export function buildResolvedModifierClarifyResult(context, prefetch) {
   if (!options.length) return null;
 
   const language = String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
-  const name = String(item.name ?? prefetch.pendingMenuItemName ?? "").trim() || (language.startsWith("he") ? "המנה" : "the dish");
+  const name = menuDisplayName(item.name ?? prefetch.pendingMenuItemName, item.localizedNames, language) || (language.startsWith("he") ? "המנה" : "the dish");
   const listed = options.join(language.startsWith("he") ? ", " : ", ");
   const reply = language.startsWith("ru")
     ? `Для ${name} можно выбрать: ${listed}. Какой вариант вам подходит?`

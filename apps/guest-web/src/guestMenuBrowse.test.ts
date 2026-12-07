@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GuestCartLine, GuestMenuCategory, GuestMenuItem } from "./entryFlow";
 import {
+  shownDishName,
   allergenNotice,
   allergenPickerOptions,
   cartItemCount,
@@ -128,5 +129,17 @@ describe("guest menu browse", () => {
     ];
     expect(cartItemCount(lines)).toBe(3);
     expect(cartTotalAmount(lines, priced)).toBe(32 * 2 + 4 * 2 + 32);
+  });
+
+  it("shows a stored guest-language name and keeps the Hebrew name when none is stored", () => {
+    const margherita = item({
+      id: "pizza",
+      categoryId: "starters",
+      name: "מרגריטה",
+      localizedNames: { en: "Margherita" },
+    });
+    expect(shownDishName("מרגריטה", [margherita], "en", "pizza")).toBe("Margherita");
+    expect(shownDishName("מרגריטה", [margherita], "he", "pizza")).toBe("מרגריטה");
+    expect(shownDishName("מרגריטה", [margherita], "fr")).toBe("מרגריטה");
   });
 });

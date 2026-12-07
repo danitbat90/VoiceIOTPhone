@@ -282,13 +282,23 @@ function drinksCategoryGroup() {
   return MENU_CATEGORY_GROUPS.find((group) => group.id === "drinks") ?? null;
 }
 
+const DRINK_LANE_IDS = new Set(["drinks", "wine", "beer", "cocktail", "alcohol"]);
+
+function textMatchesDrinkLane(text) {
+  const value = normalizeMenuText(text);
+  if (!value) return false;
+  return MENU_CATEGORY_GROUPS
+    .filter((group) => DRINK_LANE_IDS.has(group.id))
+    .some((group) => [...group.triggers, ...group.synonyms].some((term) => textContainsCategoryTrigger(value, term)));
+}
+
 export function isDrinkMenuItem(item) {
   const course = normalizeMenuText(item.courseType ?? "");
-  if (["drink", "wine", "beer", "cocktail"].includes(course)) return true;
-  const category = normalizeMenuText(item.categoryName ?? "");
-  if (/(?:יין|רוזה|מבעבע|בירה|קוקטייל|וודקה|וויסקי|אלכוהול|אפריטיף|wine|beer|cocktail)/u.test(category)) {
-    return true;
-  }
+  if (["drink", "wine", "beer", "cocktail", "alcohol"].includes(course)) return true;
+  const portion = normalizeMenuText(item.portionDescription ?? "");
+  if (["יין", "אלכוהול", "קוקטייל", "בירה", "wine", "beer", "cocktail", "alcohol"].includes(portion)) return true;
+  // Category only. Ingredient lists mention wine in food (אנילוטי עם יין לבן) and must stay food.
+  if (textMatchesDrinkLane(item.categoryName)) return true;
   const drinks = drinksCategoryGroup();
   return Boolean(drinks && itemMatchesCategoryGroup(item, drinks));
 }
@@ -378,6 +388,7 @@ export function buildMenuItemHaystack(item) {
   return [
     item.name,
     ...asArray(item.aliases),
+    ...(item.localizedNames && typeof item.localizedNames === "object" ? Object.values(item.localizedNames) : []),
     item.description,
     item.categoryName,
     item.menuName,

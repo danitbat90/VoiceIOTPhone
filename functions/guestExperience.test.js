@@ -218,6 +218,34 @@ test("guest menu projection keeps canonical prices and required options", () => 
   assert.equal(menu.items[0].modifierGroups[0].options.length, 1);
   assert.equal(menu.items[0].modifierGroups[0].options[0].id, "medium");
   assert.equal(JSON.stringify(menu).includes("Secret"), false);
+  assert.deepEqual(menu.items[0].localizedNames, {});
+});
+
+test("guest menu projection keeps the kitchen name and guest-language names", () => {
+  const menu = projectGuestBranchMenu(
+    {
+      restaurant: { id: "r1", name: "Harbor House", currency: "ILS" },
+      branch: { id: "b1", name: "Port" },
+      table: { id: "t1", label: "12" },
+      session: { tableLabel: "12" },
+    },
+    [{ id: "menu", restaurantId: "r1", active: true, branchIds: ["b1"] }],
+    [{ id: "pizza", restaurantId: "r1", menuId: "menu", name: "Pizza", active: true, sortOrder: 1 }],
+    [{
+      id: "margherita",
+      restaurantId: "r1",
+      menuId: "menu",
+      categoryId: "pizza",
+      name: "מרגריטה",
+      localizedNames: { en: "Margherita", he: "לא להציג", ru: "  " },
+      price: 62,
+      currency: "ILS",
+      available: true,
+    }],
+    [],
+  );
+  assert.equal(menu.items[0].name, "מרגריטה");
+  assert.deepEqual(menu.items[0].localizedNames, { en: "Margherita" });
 });
 
 test("guest menu projection sends dietary and allergen facts without inventing stock", () => {

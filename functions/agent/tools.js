@@ -7,6 +7,7 @@ import { getCachedMenuCatalog } from "./menuCatalogCache.js";
 import { prefetchConversationReference } from "./conversationReference.js";
 import { isDuplicateQuantityComplaint, isKitchenSendRequest, isOrderReviewRequest } from "./orderReview.js";
 import { isPendingOrderSubmit } from "./modifierFollowUp.js";
+import { guestLanguageCode, menuDisplayName, sanitizeLocalizedNames } from "./menuNames.js";
 
 function asArray(value) { return Array.isArray(value) ? value : []; }
 function normalize(value) { return String(value ?? "").trim().toLocaleLowerCase(); }
@@ -106,6 +107,7 @@ async function loadCatalog(db, context) {
       categoryName: String(category?.name ?? ""),
       name: String(item.name ?? ""),
       aliases: compactStrings(item.aliases),
+      localizedNames: sanitizeLocalizedNames(item.localizedNames),
       description: String(item.description ?? ""),
       price: canonicalPrice,
       currency: String(item.currency ?? context.restaurant.currency ?? "ILS"),
@@ -120,6 +122,7 @@ async function loadCatalog(db, context) {
       recommendationTags: compactStrings(item.recommendationTags),
       pairingItemIds: compactStrings(item.pairingItemIds),
       spiceLevel: String(item.spiceLevel ?? "NONE"),
+      courseType: String(item.courseType ?? ""),
       portionDescription: String(item.portionDescription ?? ""),
       servesPeople: Number(item.servesPeople ?? 1),
       quickPreparation: item.quickPreparation === true,
@@ -149,10 +152,12 @@ async function loadCatalog(db, context) {
   }).filter(Boolean);
 }
 
-function publicMenuItem(item, includeDetail = false) {
+function publicMenuItem(item, includeDetail = false, language = "he") {
   const base = {
     menuItemId: item.id,
     name: item.name,
+    guestName: menuDisplayName(item.name, item.localizedNames, language),
+    localizedNames: sanitizeLocalizedNames(item.localizedNames),
     categoryId: item.categoryId,
     categoryName: item.categoryName,
     price: item.price,
@@ -198,6 +203,10 @@ function menuEvidence(item, detail = false) {
       prices: [item.price, ...item.modifierGroups.flatMap((group) => group.options.map((option) => option.priceDelta))]
         .filter((value) => Number.isFinite(value)),
       name: item.name,
+      localizedNames: sanitizeLocalizedNames(item.localizedNames),
+      categoryName: item.categoryName,
+      courseType: item.courseType,
+      portionDescription: item.portionDescription,
       description: detail ? String(item.description ?? "") : "",
       currency: item.currency,
       available: item.available,
@@ -462,7 +471,7 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
         trust: "CANONICAL",
         results: results.map(({ item }) => {
           const ev = menuEvidence(item, false);
-          return { ...publicMenuItem(item, false), evidenceId: register(ev).evidenceId };
+          return { ...publicMenuItem(item, false, guestLanguageCode(context)), evidenceId: register(ev).evidenceId };
         }),
       };
     }
@@ -478,7 +487,7 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
         return { found: false, trust: "CANONICAL", menuItemId: requestedId };
       }
       const ev = menuEvidence(item, true);
-      return { found: true, trust: "CANONICAL", item: publicMenuItem(item, true), evidenceId: register(ev).evidenceId };
+      return { found: true, trust: "CANONICAL", item: publicMenuItem(item, true, guestLanguageCode(context)), evidenceId: register(ev).evidenceId };
     }
 
     // Live Voice coalesced retrieval: one callable round-trip returns ranked hits
@@ -509,6 +518,8 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       const status = String(context.orderDraft?.status ?? "");
       const closedTicket = Boolean(context.orderDraft) && status !== "DRAFT";
       const catalog = await getCatalog();
+      const language = guestLanguageCode(context);
+      const catalogById = new Map(catalog.map((item) => [item.id, item]));
       const stationByItem = new Map(catalog.map((item) => [item.id, String(item.preparationStationName ?? "")]));
       return {
         trust: "CANONICAL",
@@ -520,12 +531,21 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
             visitStillOpen: true,
             instruction: "This ticket is no longer a draft. The table visit is still open. A confirmed add_order_item starts a new ticket on this same visit and leaves this ticket unchanged.",
           } : {}),
-          items: asArray(context.orderDraft.items).map((line) => ({
-            lineId: String(line.lineId ?? ""), menuItemId: String(line.menuItemId ?? ""), name: String(line.name ?? ""),
-            quantity: Number(line.quantity ?? 0), unitPrice: Number(line.unitPrice ?? 0), modifiers: asArray(line.modifiers),
-            specialInstructions: String(line.specialInstructions ?? ""), lineTotal: Number(line.lineTotal ?? 0),
-            stationName: stationByItem.get(String(line.menuItemId ?? "")) || "",
-          })),
+          items: asArray(context.orderDraft.items).map((line) => {
+            const dish = catalogById.get(String(line.menuItemId ?? ""));
+            return {
+              lineId: String(line.lineId ?? ""),
+              menuItemId: String(line.menuItemId ?? ""),
+              name: String(line.name ?? ""),
+              guestName: menuDisplayName(dish?.name || line.name, dish?.localizedNames, language),
+              quantity: Number(line.quantity ?? 0),
+              unitPrice: Number(line.unitPrice ?? 0),
+              modifiers: asArray(line.modifiers),
+              specialInstructions: String(line.specialInstructions ?? ""),
+              lineTotal: Number(line.lineTotal ?? 0),
+              stationName: stationByItem.get(String(line.menuItemId ?? "")) || "",
+            };
+          }),
           instruction: "Each line has stationName, the preparation station that receives it. Name that station when asking to send the order. A bar station is not the kitchen.",
           subtotal: Number(context.orderDraft.subtotal ?? 0),
           guestNotes: String(context.orderDraft.guestNotes ?? ""),

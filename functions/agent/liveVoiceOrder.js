@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { resolveAgentActionsInTransaction } from "./actions.js";
+import { menuDisplayName } from "./menuNames.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -404,7 +405,7 @@ async function loadLiveVoiceModifierGroups(db, context, menuItemId) {
   const groupsSnap = await db.collection("modifierGroups").where("menuItemId", "==", menuItemId).get();
   const groups = groupsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   return {
-    itemName: String(item.name ?? "").trim() || null,
+    itemName: menuDisplayName(item.name, item.localizedNames, context?.session?.currentGuestLanguage || context?.session?.language) || null,
     groups,
   };
 }

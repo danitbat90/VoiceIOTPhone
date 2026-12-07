@@ -1,6 +1,7 @@
 import { assistantAskedToConfirmOrder, isPendingOrderConfirmation, isPendingOrderSubmit } from "./modifierFollowUp.js";
 import { isDuplicateQuantityComplaint, isKitchenSendRequest } from "./orderReview.js";
 import { normalizeMenuText } from "./menuSearch.js";
+import { languageFromGuestText, menuDisplayName } from "./menuNames.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -610,7 +611,7 @@ export function buildResolvedDirectAddResult(context, prefetch) {
   if (requiredModifiersMissing(item.modifierGroups).length) return null;
 
   const language = String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
-  const name = cleanString(item.name ?? prefetch.menuItemName) || (language.startsWith("he") ? "המנה" : "the dish");
+  const name = menuDisplayName(item.name ?? prefetch.menuItemName, item.localizedNames, language) || (language.startsWith("he") ? "המנה" : "the dish");
   const reply = language.startsWith("ru")
     ? `Добавил ${name} в заказ.`
     : language.startsWith("en")
@@ -657,7 +658,7 @@ export function buildResolvedDishDetailResult(context, prefetch) {
   const evidenceId = cleanString(prefetch.menuDetail?.evidenceId);
   if (!item || !evidenceId || item.available === false) return null;
   const language = dishDetailLanguage(context);
-  const name = cleanString(item.name ?? prefetch.menuItemName);
+  const name = menuDisplayName(item.name ?? prefetch.menuItemName, item.localizedNames, language);
   if (!name) return null;
   const description = cleanString(item.description);
   const priceText = formatDishPrice(item.price, item.currency, language);
@@ -712,11 +713,8 @@ export function buildAmbiguousDishDetailResult(context, prefetch) {
 }
 
 function socialReplyLanguage(context, guestText) {
-  const normalized = normalizeMenuText(guestText);
-  if (/[а-яё]/i.test(normalized)) return "ru";
-  if (/[\u0590-\u05FF]/.test(normalized)) return "he";
-  if (/[a-z]/i.test(normalized)) return "en";
-  return String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
+  return languageFromGuestText(guestText)
+    || String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
 }
 
 /**

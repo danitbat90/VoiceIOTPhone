@@ -117,6 +117,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
     seen.add(id);
     rows.push({
       lineId: id,
+      menuItemId: String(menuItemId ?? ""),
       name: label,
       quantity: Number(quantity ?? 0),
       status: "UNSENT",
@@ -158,6 +159,7 @@ function dishRows(order, tasks, participants, names) {
     const item = names.get(String(line.menuItemId ?? ""));
     return {
       lineId: String(line.lineId ?? ""),
+      menuItemId: String(line.menuItemId ?? ""),
       name: String(line.nameSnapshot ?? ""),
       quantity: Number(line.quantity ?? 0),
       status: String(task?.status ?? "SUBMITTED"),
@@ -206,6 +208,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
     const imageUrl = lines.map((line) => httpsUrl(line.imageUrl)).find(Boolean) ?? null;
     return {
       orderId: order.id,
+      menuItemId: lines.length === 1 ? String(lines[0].menuItemId ?? "") : "",
       name: lines.map((line) => String(line.nameSnapshot ?? "")).filter(Boolean).join(", "),
       imageUrl,
       totalMinor: lines.reduce((sum, line) => sum + lineTotalMinor(line), 0),

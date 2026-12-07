@@ -276,6 +276,31 @@ test("vegetarian dish recommendations exclude sodas and coffee", () => {
   assert.deepEqual(ranked.map(({ item }) => item.id).sort(), ["hummus", "moussaka"]);
 });
 
+test("vegetarian dish questions do not list wine, gin, or ouzo", () => {
+  const query = "אילו מנות צמחוניות יש לכם?";
+  const food = {
+    id: "agnolotti", name: "אנילוטי סלק ומסקרפונה", aliases: [], description: "",
+    categoryName: "פסטות", menuName: "Main", ingredients: ["יין לבן"], dietaryTags: ["vegetarian", "dairy"],
+    flavorTags: [], recommendationTags: [], available: true, courseType: "pasta",
+  };
+  const pizza = {
+    id: "hawaiian", name: "Hawaiian Style טבעוני", aliases: [], description: "",
+    categoryName: "פיצות", menuName: "Main", ingredients: [], dietaryTags: ["vegan", "vegetarian"],
+    flavorTags: [], recommendationTags: [], available: true, courseType: "pizza",
+  };
+  const drinks = [
+    { id: "bianco", name: "VIVINO BIANCO יין הבית", categoryName: "יינות לבנים", courseType: "wine" },
+    { id: "ouzo", name: "אוזו", categoryName: "אניס", courseType: "drink" },
+    { id: "bombay", name: "בומביי", categoryName: "ג'ין", courseType: "drink" },
+    { id: "bordeaux", name: "בורדו סופריור קרוז", categoryName: "יינות אדומים", courseType: "wine" },
+  ].map((item) => ({
+    ...item, aliases: [], description: "", menuName: "Main", ingredients: [],
+    dietaryTags: ["vegetarian"], flavorTags: [], recommendationTags: [], available: true,
+  }));
+  const ranked = rankMenuItems(query, [food, pizza, ...drinks], { maxResults: 8 });
+  assert.deepEqual(ranked.map(({ item }) => item.id).sort(), ["agnolotti", "hawaiian"]);
+});
+
 
 test("fish questions in Russian rank tagged fish dishes and skip meat", () => {
   const tartare = {

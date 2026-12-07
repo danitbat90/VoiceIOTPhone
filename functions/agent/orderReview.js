@@ -142,7 +142,7 @@ export function formatOrderDraftListing(language, order, { askKitchenConfirm = t
     return "עדיין אין פריטים בהזמנה. תרצו לבחור משהו מהתפריט?";
   }
   const lines = items.map((line) => {
-    const name = cleanString(line.name) || (language.startsWith("he") ? "מנה" : "item");
+    const name = cleanString(line.guestName) || cleanString(line.name) || (language.startsWith("he") ? "מנה" : "item");
     const quantity = Math.max(1, Number(line.quantity ?? 1));
     const modifiers = asArray(line.modifiers).map((modifier) => cleanString(modifier?.name)).filter(Boolean);
     const extras = modifiers.length ? ` (${modifiers.join(", ")})` : "";

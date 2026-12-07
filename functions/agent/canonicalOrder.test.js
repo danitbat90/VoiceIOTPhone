@@ -9,6 +9,12 @@ test("canonical order line ignores client snapshots and computes server totals",
     [{ id: "doneness", name: "Doneness", required: true, minSelections: 1, maxSelections: 1, options: [{ id: "medium", name: "Medium", priceDelta: 3 }] }],
   );
   assert.equal(line.name, "Steak");
+  const localized = canonicalizeOrderLine(
+    { quantity: 1, modifierOptionIds: [] },
+    { id: "pizza", name: "מרגריטה", localizedNames: { en: "Margherita" }, price: 62 },
+    [],
+  );
+  assert.equal(localized.name, "מרגריטה");
   assert.equal(line.unitPrice, 70);
   assert.equal(line.lineTotal, 146);
   assert.equal(canonicalOrderSubtotal([line]), 146);

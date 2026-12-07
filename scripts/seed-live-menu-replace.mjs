@@ -34,6 +34,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localizedNamesPatch } from "./menuLocalizedNames.mjs";
 import { readMenuImageOverrides } from "./menuImageOverrides.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -321,6 +322,7 @@ function buildMenuDocs(now, imageOverrides) {
       categoryId: item.categoryId,
       name: item.name,
       aliases: item.aliases ?? [],
+      ...localizedNamesPatch(item),
       description: item.description ?? "",
       price: item.price,
       currency: "ILS",

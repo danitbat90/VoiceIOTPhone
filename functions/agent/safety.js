@@ -9,6 +9,7 @@ import {
   isPendingOrderSubmit,
 } from "./modifierFollowUp.js";
 import { guestMenuUnverifiedReply, isGuestMenuAssistant } from "./guestMenuMode.js";
+import { languageFromGuestText, localizedNameValues, menuDisplayName } from "./menuNames.js";
 
 export { isModifierFollowUpSelection };
 
@@ -20,7 +21,10 @@ function asArray(value) { return Array.isArray(value) ? value : []; }
 function norm(value) { return String(value ?? "").trim().toLocaleLowerCase(); }
 
 function guestReplyLanguage(context) {
-  return norm(context.session?.currentGuestLanguage || context.session?.language || context.restaurant?.defaultLanguage || "he");
+  const locked = String(context?.session?.languageMode ?? "").toUpperCase() === "LOCKED";
+  const anchor = String(latestAnchorMessage(context)?.content ?? context?.turn?.anchorText ?? "");
+  const fromText = locked ? "" : languageFromGuestText(anchor);
+  return fromText || norm(context.session?.currentGuestLanguage || context.session?.language || context.restaurant?.defaultLanguage || "he");
 }
 
 const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
@@ -63,7 +67,7 @@ function tokenUsesOnlyAllowedScripts(token, language) {
 }
 
 export function findUnexpectedReplyTokens(context, reply, knownEvidence = []) {
-  const language = context.session?.currentGuestLanguage || context.session?.language || context.restaurant?.defaultLanguage || "he";
+  const language = guestReplyLanguage(context);
   const canonical = canonicalTextTokens(context, knownEvidence);
   const tokens = normalizedVisibleReply(reply).match(LETTER_TOKEN_RE) ?? [];
   return [...new Set(tokens.filter((token) => {
@@ -95,15 +99,18 @@ function listingReplyIntroducesUnverifiedDish(reply, knownEvidence) {
 }
 
 export function canonicalMenuListingReply(context, knownEvidence, query = "") {
-  const language = norm(context.session?.currentGuestLanguage || context.session?.language || context.restaurant?.defaultLanguage || "he");
+  const language = guestReplyLanguage(context);
   const rows = knownEvidence
     .filter((entry) => entry?.trust === "CANONICAL" && String(entry?.evidenceId ?? "").startsWith("menu:"))
     .map((entry) => {
+      const canonicalName = String(entry?.facts?.name ?? entry?.label ?? "").trim();
       const item = {
-        name: String(entry?.facts?.name ?? entry?.label ?? "").trim(),
-        aliases: [],
+        name: canonicalName,
+        aliases: localizedNameValues(entry?.facts?.localizedNames),
         description: "",
-        categoryName: "",
+        categoryName: String(entry?.facts?.categoryName ?? ""),
+        courseType: String(entry?.facts?.courseType ?? ""),
+        portionDescription: String(entry?.facts?.portionDescription ?? ""),
         menuName: "",
         ingredients: asArray(entry?.facts?.ingredients),
         dietaryTags: asArray(entry?.facts?.dietaryTags),
@@ -112,7 +119,8 @@ export function canonicalMenuListingReply(context, knownEvidence, query = "") {
         available: true,
       };
       return {
-        name: item.name,
+        name: menuDisplayName(canonicalName, entry?.facts?.localizedNames, language),
+        canonicalName,
         price: asArray(entry?.facts?.prices).find((value) => Number.isFinite(Number(value))),
         currency: String(entry?.facts?.currency ?? context.restaurant?.currency ?? "ILS"),
         ingredients: item.ingredients,
@@ -120,7 +128,7 @@ export function canonicalMenuListingReply(context, knownEvidence, query = "") {
         score: scoreMenuItemMatch(query, item),
       };
     })
-    .filter((row) => row.name)
+    .filter((row) => row.canonicalName)
     .filter((row) => itemMatchesDirectedQuery(row.item, query));
   // Prefer score matches. For recommendation / discovery browses, if token
   // re-scoring is weak against Hebrew names, keep the already-retrieved rows.
@@ -129,9 +137,9 @@ export function canonicalMenuListingReply(context, knownEvidence, query = "") {
     || isRecommendationRequest(query)
     || isMenuDiscoveryQuestion(query);
   const chosen = (matched.length ? matched : (allowUnscoredFallback ? rows : []))
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    .sort((a, b) => b.score - a.score || a.canonicalName.localeCompare(b.canonicalName));
   if (!chosen.length) return null;
-  const unique = [...new Map(chosen.map((row) => [row.name, row])).values()];
+  const unique = [...new Map(chosen.map((row) => [row.canonicalName, row])).values()];
   const lines = unique.map((row) => {
     const price = formatCanonicalPrice(row.price, row.currency, language);
     return `• ${row.name}${price ? ` — ${price}` : ""}`;
@@ -463,7 +471,7 @@ function localizedList(values, language) {
 function canonicalAllergenDisclosure(context, entries) {
   const language = guestReplyLanguage(context);
   const lines = entries.map((entry) => {
-    const name = String(entry.facts?.name ?? entry.label ?? "").trim() || "Item";
+    const name = menuDisplayName(entry.facts?.name ?? entry.label, entry.facts?.localizedNames, language) || "Item";
     const allergens = localizedList(entry.facts?.allergens, language);
     const mayContain = localizedList(entry.facts?.mayContain, language);
     if (language.startsWith("he")) return `• ${name} — אלרגנים רשומים: ${allergens}; עלול להכיל: ${mayContain}.`;
@@ -478,7 +486,7 @@ function canonicalAllergenDisclosure(context, entries) {
 function canonicalIngredientDisclosure(context, entries) {
   const language = guestReplyLanguage(context);
   const lines = entries.map((entry) => {
-    const name = String(entry.facts?.name ?? entry.label ?? "").trim() || "Item";
+    const name = menuDisplayName(entry.facts?.name ?? entry.label, entry.facts?.localizedNames, language) || "Item";
     const ingredients = localizedList(entry.facts?.ingredients, language);
     if (language.startsWith("he")) return `• ${name} — מרכיבים: ${ingredients}.`;
     if (language.startsWith("ru")) return `• ${name} — ингредиенты: ${ingredients}.`;

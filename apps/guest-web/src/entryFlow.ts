@@ -64,6 +64,8 @@ export interface GuestMenuItem {
   id: string;
   categoryId: string;
   name: string;
+  /** Guest-facing names. `name` stays the Hebrew kitchen name. */
+  localizedNames?: Record<string, string>;
   description: string;
   price: number | null;
   currency: string;
@@ -123,6 +125,7 @@ export type GuestTableParticipantStatus = "CHOOSING" | "CONFIRMED" | "SENT" | "R
 
 export interface GuestTableDish {
   lineId: string;
+  menuItemId?: string;
   name: string;
   quantity: number;
   status: string;
@@ -146,6 +149,7 @@ export interface GuestTableParticipant {
 
 export interface GuestTableSharedItem {
   orderId: string;
+  menuItemId?: string;
   name: string;
   imageUrl: string | null;
   totalMinor: number;

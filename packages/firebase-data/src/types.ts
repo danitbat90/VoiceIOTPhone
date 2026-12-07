@@ -75,6 +75,8 @@ export interface MenuItem {
   categoryId: string;
   name: string;
   aliases: string[];
+  /** Guest-facing names keyed by language. `name` stays the Hebrew kitchen name. */
+  localizedNames?: Record<string, string>;
   description: string;
   price: number;
   currency: string;

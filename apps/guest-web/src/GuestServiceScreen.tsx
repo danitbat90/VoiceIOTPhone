@@ -106,55 +106,57 @@ export function GuestServiceScreen({
         <button type="button" aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>{t.guest.serviceMineCount(visible.length)}</button>
         <button type="button" aria-pressed={tab === "new"} onClick={() => setTab("new")}>{t.guest.serviceNew}</button>
       </div>
-      {tab === "mine" ? (
-        <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
-          {visible.length === 0 ? <p>{t.guest.tableView.empty}</p> : (
-            <ul>
-              {visible.map((row) => (
-                <li key={row.kind}>
-                  <span>
-                    <strong>{labelFor(row.kind, t)}</strong>
-                    {row.note ? <small>{row.note}</small> : null}
-                    <small>{ageLabel(row.requestedAtMs, t, now)}</small>
-                  </span>
-                  <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
-                    {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
-                  </span>
-                  {row.status === "PENDING" ? (
-                    <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
-                  ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ) : (
-        <>
-          <h2>{t.guest.serviceHelp}</h2>
-          <div className="guest-service-grid">
-            {QUICK.map((kind) => (
-              <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
-                <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
-                {labelFor(kind, t)}
-              </button>
-            ))}
-          </div>
-          <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
-            <ServiceGlyph kind="BILL" />
-            {t.guest.serviceBillRequest}
-          </button>
-          <section className="guest-service-report" aria-label={t.guest.serviceReport}>
-            <h3>{t.guest.serviceReport}</h3>
-            {REPORTS.map((kind) => (
-              <button key={kind} type="button" onClick={() => { setNote(""); setSheet(kind); }}>
-                <span>{labelFor(kind, t)}</span>
-                <span aria-hidden="true">‹</span>
-              </button>
-            ))}
+      <div className="guest-service-body">
+        {tab === "mine" ? (
+          <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
+            {visible.length === 0 ? <p>{t.guest.tableView.empty}</p> : (
+              <ul>
+                {visible.map((row) => (
+                  <li key={row.kind}>
+                    <span>
+                      <strong>{labelFor(row.kind, t)}</strong>
+                      {row.note ? <small>{row.note}</small> : null}
+                      <small>{ageLabel(row.requestedAtMs, t, now)}</small>
+                    </span>
+                    <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
+                      {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
+                    </span>
+                    {row.status === "PENDING" ? (
+                      <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
+                    ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
-        </>
-      )}
-      {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+        ) : (
+          <>
+            <h2>{t.guest.serviceHelp}</h2>
+            <div className="guest-service-grid">
+              {QUICK.map((kind) => (
+                <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
+                  <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
+                  {labelFor(kind, t)}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
+              <ServiceGlyph kind="BILL" />
+              {t.guest.serviceBillRequest}
+            </button>
+            <section className="guest-service-report" aria-label={t.guest.serviceReport}>
+              <h3>{t.guest.serviceReport}</h3>
+              {REPORTS.map((kind) => (
+                <button key={kind} type="button" onClick={() => { setNote(""); setSheet(kind); }}>
+                  <span>{labelFor(kind, t)}</span>
+                  <span aria-hidden="true">‹</span>
+                </button>
+              ))}
+            </section>
+          </>
+        )}
+        {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+      </div>
       {sheet ? (
         <div className="guest-service-sheet" role="dialog" aria-label={labelFor(sheet, t)}>
           <form onSubmit={(event) => { event.preventDefault(); void send(sheet, note); }}>

@@ -27,7 +27,7 @@ import {
   type OrderDraftStatus,
   type OrderLineItem,
 } from "./types";
-import { normalizeGuestLanguageCode } from "./languages";
+import { normalizeGuestLanguageCode, sanitizeLocalizedNames } from "./languages";
 
 function iso(value: unknown): string {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -70,6 +70,7 @@ function mapItem(id: string, data: Record<string, unknown>): MenuItem {
     categoryId: String(data.categoryId ?? ""),
     name: String(data.name ?? ""),
     aliases: strings(data.aliases),
+    localizedNames: sanitizeLocalizedNames(data.localizedNames),
     description: String(data.description ?? ""),
     price: Number(data.price ?? 0),
     currency: String(data.currency ?? "ILS"),
@@ -318,6 +319,7 @@ export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">)
   const ref = await addDoc(collection(db, "menuItems"), {
     ...input,
     imageUrl,
+    localizedNames: sanitizeLocalizedNames(input.localizedNames),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -348,6 +350,13 @@ export async function createModifierGroup(db: Firestore, input: Omit<ModifierGro
 
 export async function setMenuItemAvailability(db: Firestore, itemId: string, available: boolean): Promise<void> {
   await updateDoc(doc(db, "menuItems", itemId), { available, updatedAt: serverTimestamp() });
+}
+
+export async function setMenuItemLocalizedNames(db: Firestore, itemId: string, localizedNames: unknown): Promise<void> {
+  await updateDoc(doc(db, "menuItems", itemId), {
+    localizedNames: sanitizeLocalizedNames(localizedNames),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function setMenuItemImageUrl(db: Firestore, itemId: string, imageUrl: string): Promise<void> {

@@ -1,4 +1,5 @@
-import type { GuestCartLine, GuestMenuCategory, GuestMenuItem } from "./entryFlow";
+import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
+import type { GuestCartLine, GuestMenuCategory, GuestMenuItem, GuestTableView } from "./entryFlow";
 
 export type DishStockState = "hidden" | "out" | "limited" | "available";
 
@@ -94,7 +95,40 @@ export function topLevelIdFor(categories: GuestMenuCategory[], categoryId: strin
 export function dishMatchesQuery(item: GuestMenuItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return item.name.toLowerCase().includes(needle) || item.description.toLowerCase().includes(needle);
+  const haystack = [item.name, item.description, ...Object.values(item.localizedNames ?? {})].join(" ").toLowerCase();
+  return haystack.includes(needle);
+}
+
+export function shownDishName(
+  storedName: string,
+  items: Array<Pick<GuestMenuItem, "id" | "name" | "localizedNames">>,
+  locale: string,
+  menuItemId?: string | null,
+): string {
+  const id = String(menuItemId ?? "").trim();
+  const match = (id ? items.find((item) => item.id === id) : undefined)
+    ?? items.find((item) => item.name === storedName);
+  if (match) return menuDisplayName(match.name, match.localizedNames, locale);
+  if (storedName.includes(", ")) {
+    const parts = storedName.split(", ").map((part) => {
+      const hit = items.find((item) => item.name === part);
+      return hit ? menuDisplayName(hit.name, hit.localizedNames, locale) : "";
+    });
+    if (parts.every(Boolean)) return parts.join(", ");
+  }
+  return storedName;
+}
+
+export function localizeGuestTableNames(view: GuestTableView, items: GuestMenuItem[], locale: string): GuestTableView {
+  const label = (name: string, menuItemId?: string) => shownDishName(name, items, locale, menuItemId);
+  return {
+    ...view,
+    participants: view.participants.map((participant) => ({
+      ...participant,
+      dishes: participant.dishes.map((dish) => ({ ...dish, name: label(dish.name, dish.menuItemId) })),
+    })),
+    sharedItems: view.sharedItems.map((item) => ({ ...item, name: label(item.name, item.menuItemId) })),
+  };
 }
 
 /** Vegetarian / vegan comes only from dietaryTags, never from the dish name. */

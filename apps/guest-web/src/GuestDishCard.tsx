@@ -1,3 +1,4 @@
+import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
 import type { Messages } from "@voice-iot-waiter/i18n";
 import { useState } from "react";
 import type { GuestCartLine, GuestJoinResult, GuestMenuItem } from "./entryFlow";
@@ -59,10 +60,11 @@ export function GuestDishCard({
   const notice = allergenNotice(item);
   const diets = dietaryTagIds(item);
   const allergens = displayedAllergenTags(item);
+  const title = menuDisplayName(item.name, item.localizedNames, locale);
   const showOptions = optionPromptId === item.id && (item.modifierGroups?.length ?? 0) > 0;
   return (
     <li className={out ? "guest-item is-unavailable" : "guest-item"} data-stock={stock}>
-      <FoodImage src={item.imageUrl} alt={item.name} />
+      <FoodImage src={item.imageUrl} alt={title} />
       <div className="guest-item-body">
         <button
           type="button"
@@ -71,7 +73,7 @@ export function GuestDishCard({
           onClick={() => onAdd(visit, item)}
         >
           <span className="guest-item-copy">
-            <span className="guest-item-name">{item.name}</span>
+            <span className="guest-item-name">{title}</span>
             {stock === "limited" && typeof item.remainingQuantity === "number" ? (
               <span className="guest-stock-note">{t.guest.onlyLeft(item.remainingQuantity)}</span>
             ) : null}

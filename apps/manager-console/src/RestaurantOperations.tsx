@@ -8,6 +8,8 @@ import {
   setMenuItemAvailability,
   setMenuItemImageUrl,
   setMenuItemKnowledgeVerification,
+  setMenuItemLocalizedNames,
+  sanitizeLocalizedNames,
   setMenuItemBranchSetting,
   subscribeMenuData,
   updateRestaurantProfile,
@@ -20,7 +22,7 @@ import {
   type ModifierGroup,
   type RestaurantProfile,
 } from "@voice-iot-waiter/firebase-data";
-import type { Locale } from "@voice-iot-waiter/i18n";
+import { LOCALES, type Locale } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
@@ -64,6 +66,46 @@ function voiceStartLanguageOptions(restaurant: RestaurantProfile) {
     const known = VOICE_START_LANGUAGE_CATALOG.find((option) => option.code === code);
     return known ?? { code, labelHe: code, labelEn: code };
   });
+}
+
+function guestNameLanguageCodes(restaurant: RestaurantProfile): string[] {
+  const codes = new Set<string>();
+  for (const value of [...restaurant.supportedLanguages, ...LOCALES]) {
+    const code = String(value).trim().toLowerCase().split(/[-_]/)[0] ?? "";
+    if (/^[a-z]{2,3}$/.test(code) && code !== "he") codes.add(code);
+  }
+  return [...codes];
+}
+
+function guestNamesFromForm(data: FormData, restaurant: RestaurantProfile): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const code of guestNameLanguageCodes(restaurant)) {
+    names[code] = String(data.get(`guestName-${code}`) ?? "");
+  }
+  return sanitizeLocalizedNames(names);
+}
+
+function GuestNameFields({ restaurant, he, values }: {
+  restaurant: RestaurantProfile;
+  he: boolean;
+  values?: Record<string, string>;
+}) {
+  const codes = guestNameLanguageCodes(restaurant);
+  if (!codes.length) return null;
+  return (
+    <>
+      {codes.map((code) => {
+        const known = VOICE_START_LANGUAGE_CATALOG.find((option) => option.code === code);
+        const label = known ? (he ? known.labelHe : known.labelEn) : code;
+        return (
+          <label className="field" key={code}>
+            <span>{he ? `שם לאורח · ${label}` : `Guest name · ${label}`}</span>
+            <input name={`guestName-${code}`} defaultValue={values?.[code] ?? ""} maxLength={160} />
+          </label>
+        );
+      })}
+    </>
+  );
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -1392,6 +1434,17 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                         {item.imageUrl ? <a className="muted-copy" href={item.imageUrl} target="_blank" rel="noreferrer">{he ? "פתיחת תמונה" : "Open image"}</a> : null}
                         <button type="submit" disabled={busy}>{he ? "שמירת תמונה" : "Save image"}</button>
                       </form>
+                      <form className="menu-verification-row" onSubmit={(event) => {
+                        event.preventDefault();
+                        const data = new FormData(event.currentTarget);
+                        void run(
+                          () => setMenuItemLocalizedNames(getDb(), item.id, guestNamesFromForm(data, restaurant)),
+                          he ? "שמות האורח נשמרו" : "Guest names saved",
+                        );
+                      }}>
+                        <GuestNameFields restaurant={restaurant} he={he} values={item.localizedNames} />
+                        <button type="submit" disabled={busy}>{he ? "שמירת שמות לאורח" : "Save guest names"}</button>
+                      </form>
                       {stations.length > 0 ? (
                         <form className="menu-verification-row" onSubmit={(event) => {
                           event.preventDefault();
@@ -1630,6 +1683,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
           categoryId: category.id,
           name: String(data.get("name")),
           aliases: csv(data.get("aliases")),
+          localizedNames: guestNamesFromForm(data, restaurant),
           description: String(data.get("description")),
           price: Number(data.get("price")),
           currency: restaurant.currency,
@@ -1668,7 +1722,8 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
             })}
           </select>
         </Field>
-        <Field label={he ? "שם" : "Name"}><input name="name" required /></Field>
+        <Field label={he ? "שם למטבח (עברית)" : "Kitchen name (Hebrew)"}><input name="name" required /></Field>
+        <GuestNameFields restaurant={restaurant} he={he} />
         <Field label={he ? "תיאור" : "Description"}><input name="description" /></Field>
         <Field label={he ? "מחיר" : "Price"}><input name="price" type="number" min="0" step="0.01" required /></Field>
         <Field label={he ? "קישור לתמונה" : "Image URL"}><input name="imageUrl" type="url" placeholder="https://..." /></Field>

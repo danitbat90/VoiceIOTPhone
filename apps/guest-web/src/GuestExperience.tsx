@@ -25,6 +25,7 @@ import { GuestServiceScreen } from "./GuestServiceScreen";
 import { GuestTableView } from "./GuestTableView";
 import { useGuestTableView } from "./useGuestTableView";
 import {
+  shownDishName,
   allergenPickerOptions,
   cartItemCount,
   cartTotalAmount,
@@ -132,9 +133,9 @@ function matchingOrderLine(order: GuestOrder | null, line: GuestCartLine) {
     ?? order.items.find((item) => item.menuItemId === line.menuItemId);
 }
 
-function unsentLineName(line: GuestCartLine, items: GuestMenuItem[], order: GuestOrder | null): string {
-  const named = items.find((candidate) => candidate.id === line.menuItemId)?.name?.trim();
-  if (named) return named;
+function unsentLineName(line: GuestCartLine, items: GuestMenuItem[], order: GuestOrder | null, locale: string): string {
+  const named = shownDishName("", items, locale, line.menuItemId);
+  if (named && items.some((candidate) => candidate.id === line.menuItemId)) return named;
   const fallback = matchingOrderLine(order, line)?.name?.trim();
   return fallback || line.menuItemId;
 }
@@ -150,7 +151,7 @@ function chatDraftLines(
     if (quantity < 1) return [];
     const item = menu?.items.find((candidate) => candidate.id === line.menuItemId);
     const detail = matchingOrderLine(order, line);
-    const name = unsentLineName(line, menu?.items ?? [], order);
+    const name = unsentLineName(line, menu?.items ?? [], order, locale);
     if (!name) return [];
     const currency = item?.currency || menu?.currency || order?.currency || "ILS";
     let priceLabel: string | null = null;
@@ -458,6 +459,12 @@ export function GuestExperience({
   async function sendQuestion(visit: GuestJoinResult) {
     const text = draft.trim();
     if (!text || chatBusy) return;
+    // A typed turn uses the menu assistant and its read-aloud. An accidental mic
+    // press leaves mode on "voice", which would skip that speech until reload.
+    if (mode === "voice") {
+      setMode("text");
+      await stopVoice();
+    }
     services.preparePlayback?.();
     setDraft("");
     setChatBusy(true);
@@ -488,7 +495,7 @@ export function GuestExperience({
         orderingUnavailable: answer.sessionClosed ? false : answer.orderingUnavailable,
         assistantUnavailable: answer.sessionClosed ? false : answer.assistantUnavailable,
       }]);
-      if (mode === "text" && !answer.sessionClosed && !answer.assistantUnavailable && answer.reply.trim()) {
+      if (!answer.sessionClosed && !answer.assistantUnavailable && answer.reply.trim()) {
         speakAssistant(visit.session.id);
       }
     } catch (error) {
@@ -677,6 +684,7 @@ export function GuestExperience({
       {menu && visit && tableOpen && !serviceOpen ? (
         <GuestTableView
           view={tableState.view}
+          menuItems={menu?.items ?? []}
           loading={tableState.loading}
           error={tableState.error}
           locale={locale}
@@ -874,7 +882,7 @@ export function GuestExperience({
                   <p>{t.guest.unsentCart}</p>
                   <ul>
                     {cart.map((line) => (
-                      <li key={line.lineId}><span>{line.quantity} × {unsentLineName(line, menu.items, order)}</span></li>
+                      <li key={line.lineId}><span>{line.quantity} × {unsentLineName(line, menu.items, order, locale)}</span></li>
                     ))}
                   </ul>
                   {flow.step === "ready" ? (
@@ -902,7 +910,7 @@ export function GuestExperience({
                             <input
                               type="checkbox"
                               checked={chosen > 0}
-                              aria-label={line.name}
+                              aria-label={shownDishName(line.name, menu?.items ?? [], locale)}
                               onChange={(event) => {
                                 setSplitQty((current) => ({
                                   ...current,
@@ -912,7 +920,7 @@ export function GuestExperience({
                             />
                           ) : null}
                           <span>
-                            {line.quantity} × {line.name}{line.modifiers.length ? ` (${line.modifiers.join(", ")})` : ""}
+                            {line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale)}{line.modifiers.length ? ` (${line.modifiers.join(", ")})` : ""}
                             {available > 1 && chosen > 0 ? (
                               <input
                                 className="guest-pay-qty"
@@ -933,7 +941,7 @@ export function GuestExperience({
                       );
                     }))}
                     {(bill.tasks ?? []).map((task) => (
-                      <li key={task.taskId}><span>{t.guest.preparation}: {task.quantity} × {task.name} · {task.status}</span></li>
+                      <li key={task.taskId}><span>{t.guest.preparation}: {task.quantity} × {shownDishName(task.name, menu?.items ?? [], locale)} · {task.status}</span></li>
                     ))}
                     {splitSelection.length > 0 ? (
                       <li className="guest-separate-bill">
@@ -942,7 +950,7 @@ export function GuestExperience({
                           <ul>
                             {splitSelection.map((line) => (
                               <li key={`${line.orderId}-${line.lineId}`}>
-                                <span>{line.quantity} × {line.name}</span>
+                                <span>{line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale)}</span>
                                 <span>{formatMenuPrice(line.amountMinor / 100, bill.currency, locale)}</span>
                               </li>
                             ))}
@@ -981,7 +989,7 @@ export function GuestExperience({
                     ) : null}
                     {(bill.accounts ?? []).filter((account) => account.status === "RESERVED").map((account) => (
                       <li key={account.accountId}>
-                        <span>{t.guest.savedSplitBill}: {account.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")} · {formatMenuPrice(account.billAmountMinor / 100, bill.currency, locale)}</span>
+                        <span>{t.guest.savedSplitBill}: {account.lines.map((line) => `${line.quantity} × ${shownDishName(line.name, menu?.items ?? [], locale)}`).join(", ")} · {formatMenuPrice(account.billAmountMinor / 100, bill.currency, locale)}</span>
                         {flow.step === "ready" && demoCheckout ? (
                           <button type="button" disabled={submitting} onClick={() => {
                             setCheckoutNotice(null);
@@ -1061,7 +1069,7 @@ export function GuestExperience({
                 <ul>
                   {order.items.map((line) => (
                     <li key={line.lineId}>
-                      <span>{line.quantity} × {line.name}</span>
+                      <span>{line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale, line.menuItemId)}</span>
                       <span>{formatMenuPrice(line.lineTotal, order.currency, locale)}</span>
                     </li>
                   ))}
@@ -1077,7 +1085,10 @@ export function GuestExperience({
           displayName={visit.displayName}
           held={held}
           sent={submittedInChat}
-          heldItems={bill?.heldItems ?? []}
+          heldItems={(bill?.heldItems ?? []).map((item) => ({
+            ...item,
+            name: shownDishName(item.name, menu?.items ?? [], locale),
+          }))}
           onStartMains={bill?.canStartMains && services.startMains ? async () => {
             setSubmitting(true);
             setOrderError(null);

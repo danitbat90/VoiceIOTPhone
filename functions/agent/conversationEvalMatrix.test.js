@@ -78,6 +78,7 @@ const MATRIX = [
   // Directed preference / browse lanes — local menu completion path.
   { text: "צמחוני", route: "MENU_DISCOVERY" },
   { text: "משהו צמחוני", route: "MENU_DISCOVERY" },
+  { text: "אילו מנות צמחוניות יש לכם?", route: "MENU_DISCOVERY" },
   { text: "בשרי", route: "MENU_DISCOVERY" },
   { text: "דגים", route: "MENU_DISCOVERY" },
   { text: "what fish dishes can you recommend?", route: "MENU_DISCOVERY" },
@@ -89,6 +90,7 @@ const MATRIX = [
   { text: "תמליץ לי על משהו בשרי", route: "MENU_DISCOVERY" },
   { text: "שרימפס הוא לא בשרי", route: "MENU_DISCOVERY" },
   { text: "something vegetarian", route: "MENU_DISCOVERY" },
+  { text: "What Meat you have?", route: "MENU_DISCOVERY" },
 
   // Named dish orders — not social / not undirected recommend.
   { text: "אני רוצה סלמון", route: "EXPLICIT_ORDER" },
@@ -211,6 +213,36 @@ test("directed preference lanes complete from menu prefetch without Gemini", () 
   );
   assert.equal(meatCorrection?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING");
   assert.match(meatCorrection.reply, /סטייק בקר/);
+
+  const englishMeatEvidence = {
+    ...meatEvidence,
+    evidenceId: "menu:meat-en",
+    facts: {
+      ...meatEvidence.facts,
+      localizedNames: { en: "Beef steak" },
+      dietaryTags: ["meat"],
+    },
+  };
+  const englishMeat = completePrefetchedCanonicalIfReady(
+    guestContext("What Meat you have?"),
+    {
+      kind: "MENU_DISCOVERY_PREFETCHED",
+      trust: "CANONICAL",
+      results: [{ name: englishMeatEvidence.label, price: 120, currency: "ILS", evidenceId: englishMeatEvidence.evidenceId }],
+    },
+    {
+      internalEvidence(ids) {
+        return ids.map((id) => (id === englishMeatEvidence.evidenceId ? englishMeatEvidence : null)).filter(Boolean);
+      },
+      publicEvidence(ids) {
+        return this.internalEvidence(ids);
+      },
+    },
+  );
+  assert.equal(englishMeat?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING");
+  assert.match(englishMeat.reply, /Here are the matching items from the verified menu/);
+  assert.match(englishMeat.reply, /Beef steak/);
+  assert.equal(englishMeat.reply.includes("אלה המנות"), false);
 
   const empty = completePrefetchedCanonicalIfReady(
     guestContext("צמחוני"),

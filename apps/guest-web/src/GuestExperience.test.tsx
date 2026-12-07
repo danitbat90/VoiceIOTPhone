@@ -511,6 +511,55 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("1 × Fish tartare");
   });
 
+  it("reads a typed reply aloud after an accidental mic press", async () => {
+    let spoken = 0;
+    let stopped = 0;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => ({
+        reply: "We have short ribs.",
+        groundingStatus: "GROUNDED",
+        menuInformationUnavailable: false,
+        orderingUnavailable: false,
+        assistantUnavailable: false,
+        sessionClosed: false,
+      }),
+      startVoice: async () => undefined,
+      stopVoice: async () => { stopped += 1; },
+      speakReply: async (id: string) => {
+        expect(id).toBe(sessionId);
+        spoken += 1;
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    const voice = host?.querySelector<HTMLButtonElement>(".guest-chat-mic");
+    await act(async () => {
+      const event = new Event("pointerdown", { bubbles: true });
+      Object.defineProperties(event, {
+        isPrimary: { value: true },
+        button: { value: 0 },
+        pointerId: { value: 1 },
+      });
+      voice?.dispatchEvent(event);
+    });
+    const input = host?.querySelector("textarea");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "What meat do you have?");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host?.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(host?.textContent).toContain("We have short ribs.");
+    expect(stopped).toBeGreaterThan(0);
+    expect(spoken).toBe(1);
+  });
+
   it("shows the voice cart before it is sent to the kitchen", async () => {
     const services = {
       ensureAnonymous: async () => "existing" as const,

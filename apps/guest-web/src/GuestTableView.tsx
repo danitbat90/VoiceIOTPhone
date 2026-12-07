@@ -1,6 +1,7 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
 import { useState } from "react";
-import { formatMenuPrice, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
+import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
+import { localizeGuestTableNames } from "./guestMenuBrowse";
 
 function paidGuestShares(item: GuestTableSharedItem): number {
   const guests = Math.max(0, item.participantCount);
@@ -366,6 +367,7 @@ export function GuestTableSharedItems({
 
 export function GuestTableView({
   view,
+  menuItems = [],
   loading,
   error,
   locale,
@@ -378,6 +380,7 @@ export function GuestTableView({
   viewerId,
 }: {
   view: GuestTableView | null;
+  menuItems?: GuestMenuItem[];
   loading: boolean;
   error: boolean;
   locale: string;
@@ -389,8 +392,9 @@ export function GuestTableView({
   onAddDish: () => void;
   viewerId?: string | null;
 }) {
+  const displayView = view ? localizeGuestTableNames(view, menuItems, locale) : null;
   const [openGuestId, setOpenGuestId] = useState<string | null>(null);
-  const openGuest = view?.participants.find((participant) => participant.id === openGuestId) ?? null;
+  const openGuest = displayView?.participants.find((participant) => participant.id === openGuestId) ?? null;
   return (
     <section className="guest-table-panel guest-table-view" aria-label={t.guest.navTable}>
       {loading ? <p className="guest-status" role="status">{t.guest.tableView.loading}</p> : null}
@@ -400,32 +404,32 @@ export function GuestTableView({
           <button type="button" onClick={onRetry}>{t.guest.tableView.retry}</button>
         </div>
       ) : null}
-      {view ? (
+      {displayView ? (
         <>
           {openGuest ? (
             <GuestParticipantOrder
               participant={openGuest}
               viewerId={viewerId ?? null}
-              currency={view.currency}
+              currency={displayView.currency}
               locale={locale}
               t={t}
               onBack={() => setOpenGuestId(null)}
             />
           ) : (
             <>
-          {view.course.mainsReady && onStartMains ? (
+          {displayView.course.mainsReady && onStartMains ? (
             <button type="button" className="guest-course" disabled={busy} onClick={onStartMains}>{t.guest.tableView.startMains}</button>
           ) : null}
           <GuestTableParticipants
-            participants={view.participants}
+            participants={displayView.participants}
             viewerId={viewerId ?? null}
             t={t}
             onOpen={setOpenGuestId}
           />
           <GuestTableSharedItems
-            items={view.sharedItems}
-            participants={view.participants}
-            currency={view.currency}
+            items={displayView.sharedItems}
+            participants={displayView.participants}
+            currency={displayView.currency}
             locale={locale}
             t={t}
             busy={busy}

@@ -13,6 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readMenuImageOverrides } from "./menuImageOverrides.mjs";
+import { localizedNamesPatch } from "./menuLocalizedNames.mjs";
 import { ALCOHOL_CATEGORIES, buildAlcoholMenuItems } from "./seed-vivino-alcohol.mjs";
 import { assertLocalEmulatorAdmin, forceLocalEmulatorProject, LOCAL_EMULATOR_PROJECT_ID } from "./local-emulator-admin.mjs";
 
@@ -2277,6 +2278,7 @@ async function main() {
       categoryId: item.categoryId,
       name: item.name,
       aliases: item.aliases,
+      ...localizedNamesPatch(item),
       description: item.description,
       price: item.price,
       currency: "ILS",

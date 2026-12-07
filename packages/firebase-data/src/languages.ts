@@ -68,3 +68,31 @@ export function normalizeSupportedLanguageCodes(
   const unique = [...new Set(list)];
   return unique.length ? unique : [fallbackDefault];
 }
+
+const LOCALIZED_NAME_MAX = 160;
+
+function languageBaseCode(value: unknown): string {
+  return String(value ?? "").trim().toLowerCase().split(/[-_]/)[0] ?? "";
+}
+
+/** Guest-facing names only. Hebrew stays on `name` and is what the kitchen receives. */
+export function sanitizeLocalizedNames(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const names: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    const code = languageBaseCode(key);
+    if (!/^[a-z]{2,3}$/.test(code) || code === "he") continue;
+    const text = String(raw ?? "").trim();
+    if (!text || text.length > LOCALIZED_NAME_MAX) continue;
+    names[code] = text;
+  }
+  return names;
+}
+
+/** Name shown to the guest. Missing or Hebrew selections fall back to the kitchen name. */
+export function menuDisplayName(name: unknown, localizedNames: unknown, language: unknown): string {
+  const canonical = String(name ?? "").trim();
+  const code = languageBaseCode(language);
+  if (!code || code === "he") return canonical;
+  return sanitizeLocalizedNames(localizedNames)[code] || canonical;
+}
