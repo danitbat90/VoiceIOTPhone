@@ -245,16 +245,12 @@ describe("guest experience", () => {
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
-    const addButton = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
-    await act(async () => { addButton()?.click(); });
-    const select = host?.querySelector("select");
-    await act(async () => {
-      const setSelect = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set;
-      setSelect?.call(select, "medium");
-      select?.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    const add = addButton();
-    await act(async () => { add?.click(); });
+    const buttonText = (label: string) => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === label);
+    await act(async () => { buttonText("Add")?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeTruthy();
+    await act(async () => { buttonText("Medium")?.click(); });
+    const confirm = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"));
+    await act(async () => { confirm?.click(); });
     expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.textContent).not.toContain("item-hidden");
     expect(shell().getAttribute("data-mode")).toBe("text");
@@ -294,6 +290,10 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const dish = host?.querySelector<HTMLButtonElement>(".guest-item-main");
     await act(async () => { dish?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeTruthy();
+    const confirm = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"));
+    await act(async () => { confirm?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeNull();
     expect(host?.textContent).toContain("1 × Hummus");
   });
 
@@ -323,8 +323,11 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const dish = host?.querySelector<HTMLButtonElement>(".guest-item-main");
     await act(async () => { dish?.click(); });
+    const confirm = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"));
+    await act(async () => { confirm?.click(); });
     expect(added).toBe(0);
-    expect(host?.textContent).toContain("Choose an option");
+    expect(host?.textContent).toContain("Choose the required options");
+    expect(host?.querySelector('[role="dialog"]')).toBeTruthy();
     expect(host?.textContent).not.toContain("1 × Hummus");
   });
 
@@ -383,7 +386,7 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("Report to the team");
     expect(host?.textContent).toContain("Missing item");
     expect(host?.textContent).toContain("Return the dish");
-    expect(host?.textContent).toContain("Other");
+    expect(host?.textContent).toContain("Something else");
     expect(host?.querySelector(".guest-dish-list")).toBeNull();
   });
 
@@ -439,12 +442,233 @@ describe("guest experience", () => {
     await act(async () => { review?.click(); });
     expect(host?.textContent).toContain("Not sent yet");
     expect(host?.textContent).toContain("1 × Hummus");
+    expect(host?.textContent).not.toContain("When should the drinks arrive?");
     const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
     await act(async () => { send?.click(); });
     expect(submitted).toBe(true);
     expect(host?.textContent).toContain("Table bill");
     expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.textContent).not.toContain("Not sent yet");
+  });
+
+  it("sends the chosen drink timing with the order", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], name: "Red wine", available: true, isDrink: true, modifierGroups: [] }],
+    };
+    let timing: string | undefined;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => undefined,
+      submitOrder: async (_id: string, _key: string, drinkTiming?: "NOW" | "WITH_STARTERS" | "WITH_MAINS") => {
+        timing = drinkTiming;
+        return { orderId: "order-drink", grossTotalMinor: 3200 };
+      },
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 0,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 0,
+        paidMinor: 0,
+        outstandingMinor: 0,
+        orders: [],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
+    await act(async () => { add?.click(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.textContent).toContain("When should the drinks arrive?");
+    const withMains = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "With mains");
+    await act(async () => { withMains?.click(); });
+    expect(withMains?.getAttribute("aria-pressed")).toBe("true");
+    const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
+    await act(async () => { send?.click(); });
+    expect(timing).toBe("WITH_MAINS");
+  });
+
+  it("keeps the chosen drink timing when the guest confirms in chat", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], name: "Red wine", available: true, isDrink: true, modifierGroups: [] }],
+    };
+    let timing: string | undefined;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => ({
+        reply: "Send this wine with the mains?",
+        groundingStatus: "GROUNDED" as const,
+        menuInformationUnavailable: false,
+        orderingUnavailable: false,
+        assistantUnavailable: false,
+        sessionClosed: false,
+        orderConfirmationRequested: true,
+      }),
+      saveDraftCart: async () => undefined,
+      submitOrder: async (_id: string, _key: string, drinkTiming?: "NOW" | "WITH_STARTERS" | "WITH_MAINS") => {
+        timing = drinkTiming;
+        return { orderId: "order-drink", grossTotalMinor: 3200 };
+      },
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 0,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 0,
+        paidMinor: 0,
+        outstandingMinor: 0,
+        orders: [],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
+    await act(async () => { add?.click(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    const withMains = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "With mains");
+    await act(async () => { withMains?.click(); });
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    const input = host?.querySelector("textarea");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "Yes");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { host?.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    const confirm = host?.querySelector<HTMLButtonElement>(".guest-chat-confirm");
+    expect(confirm?.textContent).toBe("Confirm and send");
+    await act(async () => { confirm?.click(); });
+    expect(timing).toBe("WITH_MAINS");
+  });
+
+  it("flags an unsent dish, reloads that flag, and lets the guest remove it", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    const flags: boolean[] = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async (_id: string, lines: Array<{ allergyFlag?: boolean }>) => {
+        flags.push(lines[0]?.allergyFlag === true);
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const dish = host?.querySelector<HTMLButtonElement>(".guest-item-main");
+    await act(async () => { dish?.click(); });
+    const flag = host?.querySelector<HTMLButtonElement>('[role="switch"]');
+    expect(flag?.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { flag?.click(); });
+    expect(flag?.getAttribute("aria-checked")).toBe("true");
+    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"));
+    await act(async () => { add?.click(); });
+    expect(flags.at(-1)).toBe(true);
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("1 × Hummus");
+    const orderFlag = host?.querySelector<HTMLButtonElement>("#guest-order .guest-allergy-flag");
+    expect(orderFlag?.getAttribute("aria-pressed")).toBe("true");
+    expect(host?.querySelector(".guest-allergy-notice")?.textContent).toContain("Allergy items go to the manager for approval");
+    await act(async () => { orderFlag?.click(); });
+    expect(flags.at(-1)).toBe(false);
+    expect(host?.querySelector(".guest-allergy-notice")).toBeNull();
+  });
+
+  it("saves the named allergens on the cart line and still sends that cart for approval", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    let saved: Array<{ allergyFlag?: boolean; guestAllergens?: string[] }> = [];
+    let submitted = false;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async (_id: string, lines: Array<{ allergyFlag?: boolean; guestAllergens?: string[] }>) => {
+        saved = lines;
+      },
+      submitOrder: async () => {
+        submitted = true;
+        return { orderId: "order-1", grossTotalMinor: 1000 };
+      },
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 1000,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 1000,
+        paidMinor: 0,
+        outstandingMinor: 1000,
+        orders: [],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    const sheet = host?.querySelector('[role="dialog"]');
+    await act(async () => { sheet?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Egg")?.click(); });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Gluten")?.click(); });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"))?.click(); });
+    expect(saved[0]?.allergyFlag).toBe(true);
+    expect(saved[0]?.guestAllergens).toEqual(["gluten", "egg"]);
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("Gluten, Egg");
+    const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
+    await act(async () => { send?.click(); });
+    expect(submitted).toBe(true);
+    expect(saved[0]?.guestAllergens).toEqual(["gluten", "egg"]);
+    expect(saved[0]?.allergyFlag).toBe(true);
+  });
+
+  it("keeps a reloaded allergy flag on the unsent order", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    let unflagged: boolean | null = null;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({
+        orderId: null,
+        status: "DRAFT",
+        currency: "ILS",
+        items: [],
+        subtotal: 0,
+        unsentCart: [{
+          lineId: "line-hummus",
+          menuItemId: "item-hidden",
+          quantity: 1,
+          modifierOptionIds: [],
+          notes: "",
+          allergyFlag: true,
+        }],
+      }),
+      saveDraftCart: async (_id: string, lines: Array<{ allergyFlag?: boolean }>) => {
+        unflagged = lines[0]?.allergyFlag === true;
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    const orderFlag = host?.querySelector<HTMLButtonElement>("#guest-order .guest-allergy-flag");
+    expect(orderFlag?.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { orderFlag?.click(); });
+    expect(unflagged).toBe(false);
   });
 
   it("shows dishes the voice waiter already sent on the table bill", async () => {
@@ -627,6 +851,9 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-cartbar")?.textContent).not.toContain("Your order is empty");
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
+    expect(host?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    const others = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay for others");
+    await act(async () => { others?.click(); });
     const boxes = [...(host?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
     expect(boxes).toHaveLength(2);
     await act(async () => { boxes[0]?.click(); boxes[1]?.click(); });
@@ -646,6 +873,107 @@ describe("guest experience", () => {
       { orderId: "order-1", lineId: "hummus", quantity: 2 },
       { orderId: "order-1", lineId: "pepsi", quantity: 1 },
     ]);
+  });
+
+  it("shows open, reserved, paid, and runner locks and cancels a cash hold", async () => {
+    let cancelled = "";
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 5000,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 5000,
+        paidMinor: 1800,
+        outstandingMinor: 3200,
+        sharedPayableMinor: 1400,
+        orders: [{
+          orderId: "order-1",
+          status: "SUBMITTED",
+          subtotalMinor: 5000,
+          lines: [
+            { lineId: "paid", name: "Hummus", quantity: 1, availableQuantity: 0, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "paid" as const },
+            { lineId: "held", name: "Pepsi", quantity: 1, availableQuantity: 0, unitPriceMinor: 1400, extrasMinor: 0, modifiers: [], lock: "reserved" as const },
+            { lineId: "runner", name: "Water", quantity: 1, availableQuantity: 1, unitPriceMinor: 0, extrasMinor: 0, modifiers: [], lock: "waiting_for_runner" as const },
+            { lineId: "open", name: "Salad", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" as const },
+          ],
+        }],
+        cashRequests: [{ intentId: "intent-1", billAmountMinor: 1400, accountId: null }],
+      }),
+      cancelCashRequest: async (intentId: string) => {
+        cancelled = intentId;
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); });
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
+    await act(async () => { orderButton?.click(); });
+    expect(host?.textContent).toContain("Total");
+    expect(host?.textContent).toContain("Left");
+    expect(host?.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe("36");
+    expect(host?.textContent).toContain("Paid");
+    expect(host?.textContent).toContain("Reserved");
+    expect(host?.textContent).toContain("Waiting for runner");
+    expect(host?.textContent).toContain("Open");
+    expect(host?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    const others = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay for others");
+    await act(async () => { others?.click(); });
+    const boxes = [...(host?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]?.getAttribute("aria-label")).toContain("Salad");
+    const cancel = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Cancel cash request");
+    await act(async () => { cancel?.click(); });
+    expect(cancelled).toBe("intent-1");
+  });
+
+  it("turns payment off when a later bill refresh fails", async () => {
+    let opened = false;
+    let requested = false;
+    const bill = {
+      currency: "ILS",
+      grossItemsMinor: 1800,
+      serviceChargeMinor: 0,
+      grossTotalMinor: 1800,
+      paidMinor: 0,
+      outstandingMinor: 1800,
+      sharedPayableMinor: 1800,
+      cashEnabled: true,
+      orders: [{
+        orderId: "order-1",
+        status: "SUBMITTED",
+        subtotalMinor: 1800,
+        lines: [
+          { lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" as const },
+        ],
+      }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      loadBill: async () => {
+        if (opened) throw new Error("offline");
+        return bill;
+      },
+      requestPayment: async () => { requested = true; },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    opened = true;
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(host?.textContent).toContain("The bill could not be refreshed. Payment stays off until it loads.");
+    const cash = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Call runner for Cash"));
+    expect(cash?.hasAttribute("disabled")).toBe(true);
+    await act(async () => { cash?.click(); });
+    expect(requested).toBe(false);
   });
 
   it("pays only the marked dishes through the demo card screen", async () => {
@@ -681,8 +1009,16 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
+    const others = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay for others");
+    await act(async () => { others?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     await act(async () => { box?.click(); });
+    const amount = formatMenuPrice(18, "ILS", "en") ?? "";
+    const openMethod = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === `Pay ${amount}`);
+    await act(async () => { openMethod?.click(); });
+    expect(host?.querySelector(".guest-pay-method")?.textContent).toContain(`Pay ${amount} (selected items)`);
+    expect(host?.querySelector(".guest-pay-method")?.textContent).toContain("1 × Hummus");
+    expect(host?.querySelector(".guest-pay-method input")).toBeNull();
     const openPay = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay by card");
     await act(async () => { openPay?.click(); });
     const form = host?.querySelector<HTMLFormElement>("form.guest-card-form");
@@ -706,6 +1042,14 @@ describe("guest experience", () => {
       accountId: undefined,
     }]);
     expect(host?.textContent).toContain("Payment received. The bill was updated.");
+    expect(host?.querySelector(".guest-receipt")?.textContent).toContain("Thank you");
+    expect(host?.querySelector(".guest-receipt")?.textContent).toContain("Demo card ···· 4242");
+    expect(host?.querySelector(".guest-receipt")?.textContent).toContain("1 × Hummus");
+    expect(host?.querySelector(".guest-receipt")?.textContent).toContain("Others at the table still have a balance");
+    const backToBill = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Back to the bill");
+    await act(async () => { backToBill?.click(); });
+    expect(host?.querySelector(".guest-receipt")).toBeNull();
+    expect(host?.textContent).toContain("Total");
     expect(host?.textContent).not.toContain("4242424242424242");
   });
 
@@ -738,11 +1082,67 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
+    const others = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay for others");
+    await act(async () => { others?.click(); });
     const box = host?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     await act(async () => { box?.click(); });
     expect(host?.querySelector("form.guest-card-form")).toBeNull();
     expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay by card")).toBe(false);
     expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay the remaining bill")).toBe(false);
+    const amount = formatMenuPrice(18, "ILS", "en") ?? "";
+    const openMethod = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === `Pay ${amount}`);
+    await act(async () => { openMethod?.click(); });
+    expect(host?.querySelector(".guest-pay-method")).not.toBeNull();
+    expect([...(host?.querySelectorAll("button") ?? [])].some((button) => button.textContent === "Pay by card")).toBe(false);
+    expect(host?.textContent).not.toContain("Tabit");
+  });
+
+  it("opens the payment step for the viewer's share and returns to the bill", async () => {
+    localStorage.setItem("voice-iot-locale", "he");
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      viewerId: () => "dana",
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 1800,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 1800,
+        paidMinor: 0,
+        outstandingMinor: 1800,
+        sharedPayableMinor: 1800,
+        checkout: { providerId: "demo" as const, mode: "demo_card" as const },
+        orders: [{
+          orderId: "order-1",
+          status: "SUBMITTED",
+          subtotalMinor: 1800,
+          guestId: "dana",
+          guestName: "Dana",
+          lines: [
+            { lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" as const },
+          ],
+        }],
+      }),
+      requestPayment: async () => undefined,
+      completeCheckout: async () => undefined,
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("חשבון"));
+    await act(async () => { orderButton?.click(); });
+    const mine = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "תשלום על החלק שלי");
+    await act(async () => { mine?.click(); });
+    const step = host?.querySelector(".guest-pay-method");
+    expect(step?.textContent).toContain("החלק שלי");
+    expect(step?.textContent).toContain("Hummus");
+    expect(step?.textContent).toContain("תשלום בכרטיס");
+    expect(step?.textContent).toContain("קריאה לרץ למזומן");
+    expect(document.documentElement.dir).toBe("rtl");
+    const back = [...(step?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "חזרה");
+    await act(async () => { back?.click(); });
+    expect(host?.querySelector(".guest-pay-method")).toBeNull();
   });
 
   it("applies the joined restaurant theme and replaces it for the next restaurant", async () => {
@@ -1001,5 +1401,286 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("לסיכום");
     expect(host?.querySelector(".guest-chip-row")).toBeTruthy();
     expect(host?.querySelector(".guest-dish-list")).toBeTruthy();
+  });
+
+  it("closes the dish sheet without adding", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    let added = 0;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => { added += 1; },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeTruthy();
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-dish-close")?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeNull();
+    expect(added).toBe(0);
+  });
+
+  it("prices required choices, paid extras, free removals, and blocks a selection past the limit", async () => {
+    const priced: GuestMenuResult = {
+      ...menu,
+      items: [{
+        ...menu.items[0],
+        available: true,
+        price: 118,
+        modifierGroups: [
+          {
+            id: "doneness",
+            name: "Doneness",
+            required: true,
+            minSelections: 1,
+            maxSelections: 1,
+            options: [
+              { id: "mr", name: "Medium rare", priceDelta: 0, available: true },
+              { id: "sold", name: "Sold out", priceDelta: 0, available: false },
+            ],
+          },
+          {
+            id: "extras",
+            name: "Paid extras",
+            required: false,
+            minSelections: 0,
+            maxSelections: 2,
+            options: [
+              { id: "pepper", name: "Pepper sauce", priceDelta: 8, available: true },
+              { id: "mushroom", name: "Mushrooms", priceDelta: 12, available: true },
+              { id: "butter", name: "Butter", priceDelta: 6, available: true },
+            ],
+          },
+          {
+            id: "remove",
+            name: "Remove",
+            required: false,
+            minSelections: 0,
+            maxSelections: 1,
+            options: [{ id: "no-salt", name: "No salt", priceDelta: 0, available: true }],
+          },
+        ],
+      }],
+    };
+    let saved: Array<{ modifierOptionIds: string[]; notes: string; allergyFlag?: boolean; quantity: number }> = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => priced,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async (_id: string, lines: Array<{ modifierOptionIds: string[]; notes: string; allergyFlag?: boolean; quantity: number }>) => {
+        saved = lines;
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-add")?.click(); });
+    const sheet = () => host?.querySelector('[role="dialog"]');
+    expect(sheet()?.textContent).toContain("Required · choose 1");
+    expect(sheet()?.textContent).toContain("Optional");
+    const buttons = () => [...(sheet()?.querySelectorAll("button") ?? [])];
+    const sold = buttons().find((button) => button.textContent?.includes("Sold out"));
+    expect(sold?.hasAttribute("disabled")).toBe(true);
+    await act(async () => { buttons().find((button) => button.textContent?.includes("Pepper sauce"))?.click(); });
+    await act(async () => { buttons().find((button) => button.textContent?.includes("Mushrooms"))?.click(); });
+    await act(async () => { buttons().find((button) => button.textContent?.includes("Butter"))?.click(); });
+    expect(sheet()?.textContent).toContain("You can't choose more options in that group.");
+    expect(buttons().find((button) => button.textContent?.includes("Butter"))?.getAttribute("aria-checked")).toBe("false");
+    expect(buttons().find((button) => button.textContent?.includes("Pepper sauce"))?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => { buttons().find((button) => button.textContent?.includes("No salt"))?.click(); });
+    await act(async () => { buttons().find((button) => button.textContent?.includes("Medium rare"))?.click(); });
+    const note = sheet()?.querySelector("input");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(note, "no salt");
+      note?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(sheet()?.textContent).toContain(formatMenuPrice(138, "ILS", "en"));
+    const confirm = buttons().find((button) => button.textContent?.startsWith("Add to order"));
+    await act(async () => { confirm?.click(); });
+    expect(saved[0]).toEqual(expect.objectContaining({
+      quantity: 1,
+      modifierOptionIds: ["mr", "pepper", "mushroom", "no-salt"],
+      notes: "no salt",
+      allergyFlag: false,
+    }));
+  });
+
+  it("updates an existing cart line from the dish sheet and keeps its quantity", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{
+        ...menu.items[0],
+        available: true,
+        modifierGroups: [{
+          id: "doneness",
+          name: "Doneness",
+          required: true,
+          minSelections: 1,
+          maxSelections: 1,
+          options: [
+            { id: "mr", name: "Medium rare", priceDelta: 0, available: true },
+            { id: "m", name: "Medium", priceDelta: 0, available: true },
+          ],
+        }],
+      }],
+    };
+    let saved: Array<{ quantity: number; modifierOptionIds: string[]; notes: string; allergyFlag?: boolean }> = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({
+        orderId: null,
+        status: "DRAFT",
+        currency: "ILS",
+        items: [],
+        subtotal: 0,
+        unsentCart: [{
+          lineId: "line-steak",
+          menuItemId: "item-hidden",
+          quantity: 2,
+          modifierOptionIds: ["mr"],
+          notes: "",
+          allergyFlag: true,
+        }],
+      }),
+      saveDraftCart: async (_id: string, lines: typeof saved) => { saved = lines; },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} services={services} viewportWidth={390} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.querySelector("#guest-order .guest-allergy-flag")?.getAttribute("aria-pressed")).toBe("true");
+    const edit = [...(host?.querySelectorAll<HTMLButtonElement>("#guest-order button") ?? [])].find((button) => button.textContent === "Edit");
+    await act(async () => { edit?.click(); });
+    const sheet = host?.querySelector('[role="dialog"]');
+    expect(sheet?.textContent).toContain("Medium rare");
+    const medium = [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Medium") && !button.textContent?.includes("rare"));
+    await act(async () => { medium?.click(); });
+    const note = sheet?.querySelector("input");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(note, "well done side");
+      note?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const update = [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Update dish"));
+    await act(async () => { update?.click(); });
+    expect(saved[0]).toEqual(expect.objectContaining({
+      quantity: 2,
+      modifierOptionIds: ["m"],
+      notes: "well done side",
+      allergyFlag: true,
+    }));
+  });
+
+  it("uses Hebrew RTL and Russian LTR on the dish sheet", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      addSharedDish: async () => undefined,
+    } satisfies GuestServices;
+    localStorage.setItem("voice-iot-locale", "he");
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    const hebrew = host?.querySelector('[role="dialog"]');
+    expect(hebrew?.getAttribute("dir")).toBe("rtl");
+    expect(hebrew?.textContent).toContain("שאלו את גאיה");
+    expect(hebrew?.textContent).toContain("לשולחן");
+    expect(hebrew?.textContent).toContain("סימון אלרגיה למנה זו");
+    await act(async () => { hebrew?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
+    expect(hebrew?.getAttribute("dir")).toBe("rtl");
+    expect(hebrew?.textContent).toContain("גלוטן");
+    expect(hebrew?.querySelector("[aria-label='אילו אלרגנים?']")).not.toBeNull();
+    await act(async () => { root?.unmount(); });
+    localStorage.setItem("voice-iot-locale", "ru");
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    const russian = host?.querySelector('[role="dialog"]');
+    expect(russian?.getAttribute("dir")).toBe("ltr");
+    expect(russian?.textContent).toContain("Спросить Гайю");
+    expect(russian?.textContent).toContain("На стол");
+    await act(async () => { russian?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
+    expect(russian?.getAttribute("dir")).toBe("ltr");
+    expect(russian?.textContent).toContain("Глютен");
+    expect(russian?.querySelector("[aria-label='Какие аллергены?']")).not.toBeNull();
+  });
+
+  it("sends a shared dish with its note, allergy flag, and modifiers", async () => {
+    let shared: { notes?: string; allergyFlag?: boolean; modifierOptionIds: string[] } | null = null;
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{
+        ...menu.items[0],
+        available: true,
+        modifierGroups: [{
+          id: "doneness",
+          name: "Doneness",
+          required: true,
+          minSelections: 1,
+          maxSelections: 1,
+          options: [{ id: "mr", name: "Medium rare", priceDelta: 0, available: true }],
+        }],
+      }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      addSharedDish: async (_id: string, input: { notes?: string; allergyFlag?: boolean; modifierOptionIds: string[] }) => {
+        shared = input;
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    const sheet = host?.querySelector('[role="dialog"]');
+    await act(async () => { sheet?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("For the table"))?.click(); });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Medium rare"))?.click(); });
+    const note = sheet?.querySelector("input");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(note, "for the table");
+      note?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"))?.click(); });
+    expect(shared).toEqual(expect.objectContaining({
+      notes: "for the table",
+      allergyFlag: true,
+      modifierOptionIds: ["mr"],
+    }));
+  });
+
+  it("greys out a dish that is already out of stock and asks Gaia in the chat draft", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: false, modifierGroups: [] }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+    const sheet = host?.querySelector('[role="dialog"]');
+    expect(sheet?.getAttribute("data-stock")).toBe("out");
+    expect(sheet?.textContent).toContain("This dish is out of stock.");
+    expect(sheet?.querySelector(".guest-dish-submit")?.hasAttribute("disabled")).toBe(true);
+    await act(async () => { sheet?.querySelector<HTMLButtonElement>(".guest-dish-ask")?.click(); });
+    expect(host?.querySelector('[role="dialog"]')).toBeNull();
+    expect(host?.querySelector<HTMLTextAreaElement>("#guest-question")?.value).toBe("Tell me about Hummus");
   });
 });

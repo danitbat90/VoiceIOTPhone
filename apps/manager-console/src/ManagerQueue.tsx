@@ -13,17 +13,21 @@ import {
   type UserProfile,
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n } from "@voice-iot-waiter/i18n";
+import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
-import { getDb } from "./firebase";
+import { getDb, getFirebaseFunctions } from "./firebase";
 import { useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { FloorPanel } from "./FloorPanel";
+import { EndOfDayReport } from "./EndOfDayReport";
 import { KitchenBoard } from "./KitchenBoard";
+import { ApprovalsBoard } from "./ApprovalsBoard";
+import { RunnersBoard } from "./RunnersBoard";
 import { SeatingBoard } from "./SeatingBoard";
 import { useRestaurantThemeSource } from "./useRestaurantTheme";
 
-type Tab = "floor" | "kitchen" | "conversations" | "operations" | "entry";
+type Tab = "floor" | "approvals" | "kitchen" | "bar" | "runners" | "conversations" | "operations" | "entry" | "report" | "stations";
 type Conn = "connected" | "reconnecting" | "disconnected";
 
 interface Props {
@@ -49,6 +53,10 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
   const [menuCategories, setMenuCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
+  const [approvalCount, setApprovalCount] = useState(0);
+  const canApprove = profile.role === "SHIFT_MANAGER" || profile.role === "RESTAURANT_OWNER" || profile.role === "PLATFORM_ADMIN";
+  const shiftConsole = profile.role === "SHIFT_MANAGER";
+  const copy = shiftCopy(locale);
 
   useEffect(
     () => {
@@ -105,7 +113,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
         : t.manager.offline;
 
   return (
-    <div className="queue-view">
+    <div className={shiftConsole ? "queue-view shift-console" : "queue-view"}>
       <div className="queue-toolbar">
         {onBack && (
           <button type="button" onClick={goBack}>
@@ -122,27 +130,79 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           {flash}
         </div>
       )}
-      <nav className="tabs" aria-label={t.manager.queueViewsAria}>
-        <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>
-          {he ? "רצפה" : "Floor"}
-        </button>
-        <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => openTab("kitchen")}>
-          {he ? "מטבח" : "Kitchen"}
-        </button>
-        <button type="button" className={tab === "conversations" ? "tab is-active" : "tab"} onClick={() => openTab("conversations")}>
-          {he ? "שיחות" : "Conversations"}
-        </button>
-        <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>
-          {he ? "תפעול" : "Operations"}
-        </button>
-        <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => openTab("entry")}>
-          {labels.tables}
-        </button>
+      <nav className={shiftConsole ? "tabs tabs-shift" : "tabs"} aria-label={t.manager.queueViewsAria}>
+        {shiftConsole ? (
+          <>
+            <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>{copy.tables}</button>
+            <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>{copy.menu}</button>
+            <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
+              {copy.approvals}{approvalCount > 0 ? ` (${approvalCount})` : ""}
+            </button>
+            <button type="button" className={tab === "stations" || tab === "kitchen" || tab === "bar" || tab === "runners" ? "tab is-active" : "tab"} onClick={() => openTab("stations")}>{copy.stations}</button>
+            <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>{copy.report}</button>
+          </>
+        ) : (
+          <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>
+            {he ? "רצפה" : "Floor"}
+          </button>
+        )}
+        {shiftConsole ? null : (
+          <>
+            {canApprove ? (
+              <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
+                {he ? "אישורים" : "Approvals"}{approvalCount > 0 ? ` (${approvalCount})` : ""}
+              </button>
+            ) : null}
+            <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => openTab("kitchen")}>
+              {he ? "מטבח" : "Kitchen"}
+            </button>
+            <button type="button" className={tab === "bar" ? "tab is-active" : "tab"} onClick={() => openTab("bar")}>
+              {locale === "ru" ? "Бар" : he ? "בר" : "Bar"}
+            </button>
+            <button type="button" className={tab === "runners" ? "tab is-active" : "tab"} onClick={() => openTab("runners")}>
+              {he ? "רצים" : "Runners"}
+            </button>
+            <button type="button" className={tab === "conversations" ? "tab is-active" : "tab"} onClick={() => openTab("conversations")}>
+              {he ? "שיחות" : "Conversations"}
+            </button>
+            <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>
+              {he ? "תפעול" : "Operations"}
+            </button>
+            <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => openTab("entry")}>
+              {labels.tables}
+            </button>
+            {canApprove ? (
+              <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>
+                {locale === "ru" ? "Отчёт" : he ? "דוח" : "Report"}
+              </button>
+            ) : null}
+          </>
+        )}
       </nav>
+      {shiftConsole && (tab === "kitchen" || tab === "bar" || tab === "runners") ? (
+        <button type="button" className="text-button" onClick={() => openTab("stations")}>{copy.backStations}</button>
+      ) : null}
+      {shiftConsole && (tab === "conversations" || tab === "entry") ? (
+        <button type="button" className="text-button" onClick={() => openTab("floor")}>{copy.backTables}</button>
+      ) : null}
       {tab === "floor" ? (
-        <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} />
+        <>
+          {shiftConsole ? (
+            <div className="shift-links">
+              <button type="button" onClick={() => openTab("entry")}>{copy.seating}</button>
+              <button type="button" onClick={() => openTab("conversations")}>{copy.conversations}</button>
+            </div>
+          ) : null}
+          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} />
+        </>
+      ) : tab === "approvals" && canApprove ? (
+        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} onCount={setApprovalCount} />
       ) : tab === "kitchen" ? (
-        <KitchenBoard restaurantId={restaurantId} branchId={branchId} he={he} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
+        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode="kitchen" />
+      ) : tab === "bar" ? (
+        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode="bar" />
+      ) : tab === "runners" ? (
+        <RunnersBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} />
       ) : tab === "entry" ? (
         <SeatingBoard
           restaurantId={restaurantId}
@@ -161,8 +221,13 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           locale={locale}
           profileUid={profile.uid}
         />
+      ) : tab === "report" && canApprove ? (
+        <EndOfDayReport restaurantId={restaurantId} branchId={branchId} locale={locale} />
+      ) : tab === "stations" && shiftConsole ? (
+        <ShiftStations restaurantId={restaurantId} branchId={branchId} locale={locale} copy={copy} onOpen={openTab} onError={(message) => setFlash(message)} />
       ) : tab === "operations" ? (
         <div className="manager-operations">
+          {shiftConsole ? <p className="shift-note">{copy.menuLimit}</p> : null}
           {!branch ? (
             <div className="empty"><strong>{he ? "טוען סניף" : "Loading branch"}</strong></div>
           ) : (
@@ -252,5 +317,177 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
         </div>
       ) : null}
     </div>
+  );
+}
+
+interface ShiftCopy {
+  tables: string;
+  menu: string;
+  approvals: string;
+  stations: string;
+  report: string;
+  seating: string;
+  conversations: string;
+  backStations: string;
+  backTables: string;
+  menuLimit: string;
+  openKitchen: string;
+  openBar: string;
+  openRunners: string;
+  pause: string;
+  resume: string;
+  stationActive: string;
+  stationPaused: string;
+  stationsEmpty: string;
+  stationsLoading: string;
+}
+
+function shiftCopy(locale: string): ShiftCopy {
+  if (locale === "he") {
+    return {
+      tables: "שולחנות",
+      menu: "תפריט",
+      approvals: "אישורים",
+      stations: "עמדות",
+      report: "דוח",
+      seating: "הושבה",
+      conversations: "שיחות",
+      backStations: "חזרה לעמדות",
+      backTables: "חזרה לשולחנות",
+      menuLimit: "אפשר לסמן מנה כזמינה או כחסרה. מצבי מלאי נוספים עדיין לא קיימים.",
+      openKitchen: "פתיחת מטבח",
+      openBar: "פתיחת בר",
+      openRunners: "פתיחת רצים",
+      pause: "השהיה",
+      resume: "חידוש",
+      stationActive: "פעילה",
+      stationPaused: "מושהית",
+      stationsEmpty: "אין עמדות הכנה בסניף הזה.",
+      stationsLoading: "טוען עמדות",
+    };
+  }
+  if (locale === "ru") {
+    return {
+      tables: "Столы",
+      menu: "Меню",
+      approvals: "Подтверждения",
+      stations: "Станции",
+      report: "Отчёт",
+      seating: "Посадка",
+      conversations: "Разговоры",
+      backStations: "К станциям",
+      backTables: "К столам",
+      menuLimit: "Блюдо можно отметить доступным или недоступным. Остальные состояния запаса ещё не сделаны.",
+      openKitchen: "Открыть кухню",
+      openBar: "Открыть бар",
+      openRunners: "Открыть раннеров",
+      pause: "Пауза",
+      resume: "Возобновить",
+      stationActive: "Активна",
+      stationPaused: "На паузе",
+      stationsEmpty: "На этом филиале нет станций подготовки.",
+      stationsLoading: "Загрузка станций",
+    };
+  }
+  return {
+    tables: "Tables",
+    menu: "Menu",
+    approvals: "Approvals",
+    stations: "Stations",
+    report: "Report",
+    seating: "Seating",
+    conversations: "Conversations",
+    backStations: "Back to stations",
+    backTables: "Back to tables",
+    menuLimit: "A dish can be marked available or unavailable. The other stock states are not built yet.",
+    openKitchen: "Open kitchen",
+    openBar: "Open bar",
+    openRunners: "Open runners",
+    pause: "Pause",
+    resume: "Resume",
+    stationActive: "Active",
+    stationPaused: "Paused",
+    stationsEmpty: "This branch has no preparation stations.",
+    stationsLoading: "Loading stations",
+  };
+}
+
+function ShiftStations({
+  restaurantId,
+  branchId,
+  copy,
+  onOpen,
+  onError,
+}: {
+  restaurantId: string;
+  branchId: string;
+  locale: string;
+  copy: ShiftCopy;
+  onOpen: (tab: Tab) => void;
+  onError: (message: string) => void;
+}) {
+  const [stations, setStations] = useState<Array<{ id: string; name: string; status: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await httpsCallable<{ restaurantId: string; branchId: string }, { stations: Array<{ id: string; name: string; status: string }> }>(getFirebaseFunctions(), "listPreparationStations")({ restaurantId, branchId });
+      setStations(result.data.stations);
+    } catch (cause) {
+      setStations([]);
+      setError(cause instanceof Error ? cause.message : copy.stationsLoading);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, [restaurantId, branchId]);
+
+  async function setStatus(stationId: string, status: "ACTIVE" | "PAUSED") {
+    setBusyId(stationId);
+    setError(null);
+    try {
+      await httpsCallable(getFirebaseFunctions(), "setPreparationStationStatus")({ stationId, status });
+      await load();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : copy.stationsLoading;
+      setError(message);
+      onError(message);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="shift-stations" aria-label={copy.stations}>
+      <div className="shift-links">
+        <button type="button" onClick={() => onOpen("kitchen")}>{copy.openKitchen}</button>
+        <button type="button" onClick={() => onOpen("bar")}>{copy.openBar}</button>
+        <button type="button" onClick={() => onOpen("runners")}>{copy.openRunners}</button>
+      </div>
+      {loading ? <div className="empty"><strong>{copy.stationsLoading}</strong></div> : null}
+      {error ? <p className="login-error" role="alert">{error}</p> : null}
+      {!loading && stations.length === 0 ? <div className="empty"><strong>{copy.stationsEmpty}</strong></div> : null}
+      <ul className="shift-station-list">
+        {stations.map((station) => {
+          const paused = station.status === "PAUSED";
+          return (
+            <li key={station.id}>
+              <span>{station.name}</span>
+              <span className="floor-alert" data-alert={paused ? "paused" : "active"}>{paused ? copy.stationPaused : copy.stationActive}</span>
+              <button type="button" disabled={busyId === station.id} onClick={() => void setStatus(station.id, paused ? "ACTIVE" : "PAUSED")}>
+                {paused ? copy.resume : copy.pause}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

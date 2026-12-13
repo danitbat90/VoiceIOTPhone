@@ -1,84 +1,264 @@
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { subscribeRestaurantProfile, DEFAULT_STATION_TIMERS, type StationTimers } from "@voice-iot-waiter/firebase-data";
+import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { allergenList } from "./allergenNames";
 import { getDb, getFirebaseFunctions } from "./firebase";
-import { useRestaurantThemeSource } from "./useRestaurantTheme";
+import { buildStationTickets, readyTables, type StationMode, type StationTask, type StationTicket } from "./stationTickets";
 
 interface Station { id: string; name: string; status: "ACTIVE" | "PAUSED" }
-interface Task {
-  id: string;
-  nameSnapshot?: string;
-  quantity?: number;
-  notes?: string;
-  status?: string;
-  tableLabel?: string;
-  orderId?: string;
-  createdAt?: { seconds?: number };
+
+const COPY = {
+  en: {
+    kitchen: "Kitchen",
+    bar: "Bar",
+    ready: "Ready",
+    undo: "tap to undo",
+    empty: "No dishes",
+    unavailable: "Station unavailable",
+    failed: "Update failed",
+    live: "online",
+    starter: "Starters",
+    main: "Mains",
+    dessert: "Desserts",
+    NOW: "NOW",
+    WITH_STARTERS: "WITH STARTERS",
+    WITH_MAINS: "WITH MAINS",
+    allergy: "ALLERGY",
+    guest: "Guest",
+    approved: "Approved by",
+    note: "note",
+  },
+  he: {
+    kitchen: "מטבח",
+    bar: "בר",
+    ready: "מוכן",
+    undo: "הקשה לביטול",
+    empty: "אין מנות",
+    unavailable: "התחנה לא זמינה",
+    failed: "העדכון נכשל",
+    live: "מחובר",
+    starter: "מנות ראשונות",
+    main: "עיקריות",
+    dessert: "קינוחים",
+    NOW: "עכשיו",
+    WITH_STARTERS: "עם הראשונות",
+    WITH_MAINS: "עם העיקריות",
+    allergy: "אלרגיה",
+    guest: "אורח",
+    approved: "אישר",
+    note: "הערה",
+  },
+  ru: {
+    kitchen: "Кухня",
+    bar: "Бар",
+    ready: "Готово",
+    undo: "нажмите, чтобы вернуть",
+    empty: "Нет блюд",
+    unavailable: "Станция недоступна",
+    failed: "Не удалось обновить",
+    live: "в сети",
+    starter: "Закуски",
+    main: "Горячее",
+    dessert: "Десерты",
+    NOW: "СЕЙЧАС",
+    WITH_STARTERS: "С ЗАКУСКАМИ",
+    WITH_MAINS: "С ГОРЯЧИМ",
+    allergy: "АЛЛЕРГИЯ",
+    guest: "Гость",
+    approved: "Подтвердил",
+    note: "заметка",
+  },
+} as const;
+
+function copyFor(locale: string) {
+  if (locale === "he") return COPY.he;
+  if (locale === "ru") return COPY.ru;
+  return COPY.en;
 }
 
-export function KitchenBoard({ restaurantId, branchId, he, canCook }: { restaurantId: string; branchId: string; he: boolean; canCook: boolean }) {
-  useRestaurantThemeSource(restaurantId);
+function secondsOf(value: unknown): number | undefined {
+  const stamp = value as Timestamp | undefined;
+  return typeof stamp?.seconds === "number" ? stamp.seconds : undefined;
+}
+
+function minutes(ageSeconds: number): string {
+  return `${Math.max(0, Math.floor(ageSeconds / 60))}m`;
+}
+
+export function KitchenBoard({
+  restaurantId,
+  branchId,
+  locale,
+  canCook,
+  mode,
+  onModeChange,
+}: {
+  restaurantId: string;
+  branchId: string;
+  locale: string;
+  canCook: boolean;
+  mode: StationMode;
+  onModeChange?: (mode: StationMode) => void;
+}) {
+  const copy = copyFor(locale);
   const [stations, setStations] = useState<Station[]>([]);
-  const [stationId, setStationId] = useState("");
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasksByStation, setTasksByStation] = useState<Record<string, StationTask[]>>({});
+  const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
   const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
+
+  useEffect(() => subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
+    setTimers(restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS);
+  }), [restaurantId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const callable = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations");
     void callable({ restaurantId, branchId }).then((result) => {
       setStations(result.data.stations);
-      setStationId((current) => current || result.data.stations[0]?.id || "");
-    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Kitchen unavailable"));
-  }, [restaurantId, branchId]);
+    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : copy.unavailable));
+  }, [restaurantId, branchId, copy.unavailable]);
 
   useEffect(() => {
-    if (!stationId) return;
-    return onSnapshot(query(
+    const stops = stations.map((station) => onSnapshot(query(
       collection(getDb(), "preparationTasks"),
       where("restaurantId", "==", restaurantId),
       where("branchId", "==", branchId),
-      where("preparationStationId", "==", stationId),
+      where("preparationStationId", "==", station.id),
     ), (snap) => {
-      setTasks(snap.docs
-        .map((entry) => ({ id: entry.id, ...(entry.data() as Omit<Task, "id">) }))
-        .filter((task) => task.status !== "SERVED" && task.status !== "CANCELLED" && task.status !== "HELD"));
-    }, (cause) => setError(cause.message));
-  }, [restaurantId, branchId, stationId]);
+      setTasksByStation((current) => ({
+        ...current,
+        [station.id]: snap.docs.map((entry) => {
+          const data = entry.data();
+          return {
+            id: entry.id,
+            status: String(data.status ?? ""),
+            tableSessionId: String(data.tableSessionId ?? ""),
+            tableLabel: String(data.tableLabel ?? ""),
+            course: String(data.course ?? ""),
+            releaseAt: String(data.releaseAt ?? ""),
+            serviceTiming: String(data.serviceTiming ?? ""),
+            nameSnapshot: String(data.nameSnapshot ?? ""),
+            quantity: Number(data.quantity ?? 0),
+            notes: String(data.notes ?? ""),
+            allergyFlag: data.allergyFlag === true,
+            guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map((id) => String(id)) : [],
+            guestDisplayName: typeof data.guestDisplayName === "string" ? data.guestDisplayName : null,
+            approvedByName: typeof data.approvedByName === "string" ? data.approvedByName : null,
+            preparationStationNameSnapshot: String(data.preparationStationNameSnapshot ?? station.name),
+            createdAtSeconds: secondsOf(data.createdAt),
+            priorStatus: data.priorStatus === "IN_PROGRESS" ? "IN_PROGRESS" : data.priorStatus === "PENDING" ? "PENDING" : undefined,
+          };
+        }),
+      }));
+    }, (cause) => setError(cause.message)));
+    return () => stops.forEach((stop) => stop());
+  }, [stations, restaurantId, branchId]);
 
-  async function move(taskId: string, status: string) {
+  const tasks = useMemo(() => Object.values(tasksByStation).flat(), [tasksByStation]);
+  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers), [tasks, mode, nowSeconds, timers]);
+  const done = useMemo(() => readyTables(tasks, mode), [tasks, mode]);
+  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+
+  async function markReady(ticket: StationTicket) {
+    if (!canCook) return;
+    setBusyId(ticket.id);
     setError(null);
     try {
-      await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId, status });
+      for (const item of ticket.items) {
+        await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "READY" });
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Update failed");
+      setError(cause instanceof Error ? cause.message : copy.failed);
+    } finally {
+      setBusyId(null);
     }
   }
 
+  async function undoTable(table: { id: string; tasks: Array<{ taskId: string; priorStatus: "PENDING" | "IN_PROGRESS" }> }) {
+    if (!canCook) return;
+    setBusyId(table.id);
+    setError(null);
+    try {
+      for (const item of table.tasks) {
+        await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: item.priorStatus });
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : copy.failed);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function heading(value: string): string {
+    if (value === "starter" || value === "main" || value === "dessert" || value === "NOW" || value === "WITH_STARTERS" || value === "WITH_MAINS") {
+      return copy[value];
+    }
+    return value;
+  }
+
   return (
-    <section className="resource-section">
-      <h2>{he ? "מטבח" : "Kitchen"}</h2>
+    <section className="station-board" aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
+      <header className="station-head">
+        <h2>{mode === "bar" ? copy.bar : copy.kitchen}</h2>
+        <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
+        <span className="station-live"><i />{copy.live}</span>
+      </header>
+      {onModeChange ? (
+        <div className="station-switch" role="group" aria-label={copy.kitchen}>
+          <button type="button" className={mode === "kitchen" ? "secondary-action is-active" : "secondary-action"} onClick={() => onModeChange("kitchen")}>{copy.kitchen}</button>
+          <button type="button" className={mode === "bar" ? "secondary-action is-active" : "secondary-action"} onClick={() => onModeChange("bar")}>{copy.bar}</button>
+        </div>
+      ) : null}
       {error ? <p className="login-error" role="alert">{error}</p> : null}
-      <div className="device-actions">
-        {stations.map((station) => (
-          <button key={station.id} type="button" className={station.id === stationId ? "secondary-action is-active" : "secondary-action"} onClick={() => setStationId(station.id)}>
-            {station.name}{station.status === "PAUSED" ? (he ? " (מושהית)" : " (paused)") : ""}
-          </button>
-        ))}
-      </div>
-      <div className="resource-list">
-        {tasks.length === 0 ? <div className="empty"><strong>{he ? "אין מנות בתחנה" : "No dishes at this station"}</strong></div> : tasks.map((task) => {
-          const elapsed = task.createdAt?.seconds ? Math.max(0, Math.floor(Date.now() / 1000 - task.createdAt.seconds)) : 0;
-          return (
-            <article key={task.id} className="resource-row">
-              <strong>{task.quantity} × {task.nameSnapshot}</strong>
-              <span>{he ? "שולחן" : "Table"} {task.tableLabel} · {task.orderId} · {task.status} · {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</span>
-              {task.notes ? <span>{task.notes}</span> : null}
-              {canCook && task.status === "PENDING" ? <button type="button" onClick={() => void move(task.id, "IN_PROGRESS")}>{he ? "בהכנה" : "Start"}</button> : null}
-              {canCook && task.status === "IN_PROGRESS" ? <button type="button" onClick={() => void move(task.id, "READY")}>{he ? "מוכן" : "Ready"}</button> : null}
-              {canCook ? <button type="button" onClick={() => void move(task.id, "CANCELLED")}>{he ? "ביטול" : "Cancel"}</button> : null}
-            </article>
+      <div className="station-ticket-grid">
+        {tickets.length === 0 ? <div className="empty"><strong>{copy.empty}</strong></div> : tickets.map((ticket) => {
+          const body = (
+            <>
+              <span className="station-job-main">
+                <strong>T{ticket.tableLabel} {heading(ticket.heading)}</strong>
+                {ticket.items.map((item) => (
+                  <span key={item.taskId}>
+                    {item.quantity}× {item.name}
+                    {item.notes ? ` · ${copy.note}: ${item.notes}` : ""}
+                  </span>
+                ))}
+              </span>
+              <span className="station-job-meta">{minutes(ticket.ageSeconds)}</span>
+              {ticket.allergy ? (
+                <span className="prep-allergy">
+                  <strong>{copy.allergy}</strong>
+                  {allergenList(locale, ticket.allergyAllergens) ? <span>{allergenList(locale, ticket.allergyAllergens)}</span> : null}
+                  {ticket.guestName ? <span>{copy.guest}: {ticket.guestName}</span> : null}
+                  {ticket.approvedByName ? <span>{copy.approved}: {ticket.approvedByName}</span> : null}
+                </span>
+              ) : null}
+            </>
+          );
+          const className = `station-job is-${ticket.tone}${ticket.allergy ? " is-allergy" : ""}`;
+          return canCook ? (
+            <button key={ticket.id} type="button" className={className} disabled={busyId !== null} onClick={() => void markReady(ticket)}>
+              {body}
+            </button>
+          ) : (
+            <article key={ticket.id} className={className}>{body}</article>
           );
         })}
+      </div>
+      <div className="station-done">
+        <span>{copy.ready}</span>
+        {done.length === 0 ? <span>{copy.empty}</span> : done.map((table) => (
+          <button key={table.id} type="button" className="text-button" disabled={!canCook || busyId !== null} onClick={() => void undoTable(table)}>
+            T{table.tableLabel}
+            <span> · {copy.undo}</span>
+          </button>
+        ))}
       </div>
     </section>
   );

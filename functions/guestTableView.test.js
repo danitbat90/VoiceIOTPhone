@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { buildGuestTableView, setSharedDishAllocation } from "./guestTableView.js";
+import { buildGuestTableView, orderingConfirmation, setSharedDishAllocation } from "./guestTableView.js";
 import { saveGuestDraftCart, submitGuestOrder } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
@@ -137,6 +137,8 @@ test("a sent dish is in the kitchen while another guest is still choosing", () =
     menuItems: [],
   });
   assert.equal(view.course.phase, "starters");
+  assert.equal(view.course.confirmedGuests, 2);
+  assert.equal(view.course.orderingGuests, 3);
   assert.equal(view.participants.find((person) => person.id === "noa").status, "CHOOSING");
   const ben = view.participants.find((person) => person.id === "ben");
   assert.equal(ben.dishes[0].orderedByName, "Ada");
@@ -144,6 +146,171 @@ test("a sent dish is in the kitchen while another guest is still choosing", () =
   const ada = view.participants.find((person) => person.id === "ada");
   assert.equal(ada.dishes[0].approvalPending, true);
   assert.equal(ada.status, "CONFIRMED");
+});
+
+test("the confirmation count uses accepted orders, not unsent drafts or latecomers", () => {
+  const session = { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: false };
+  const participants = [
+    { id: "ada", displayName: "Ada" },
+    { id: "ben", displayName: "Ben" },
+    { id: "late", displayName: "Lia", joinedAfterStarters: true },
+  ];
+  const orders = [{
+    id: "order-ada",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "SUBMITTED",
+    participantAuthUid: "ada",
+    lines: [{ lineId: "line-1", nameSnapshot: "Salad", quantity: 1, unitPriceMinor: 2000, modifiers: [] }],
+  }, {
+    id: "order-late",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "SUBMITTED",
+    participantAuthUid: "late",
+    lines: [{ lineId: "line-late", nameSnapshot: "Salad", quantity: 1, unitPriceMinor: 2000, modifiers: [] }],
+  }, {
+    id: "shared-1",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "SUBMITTED",
+    shared: true,
+    participantAuthUid: "ben",
+    lines: [{ lineId: "line-s", nameSnapshot: "Bread", quantity: 1, unitPriceMinor: 1000, modifiers: [] }],
+  }, {
+    id: "cancelled-ben",
+    restaurantId: "restaurant-a",
+    branchId: "branch-a",
+    status: "CANCELLED",
+    participantAuthUid: "ben",
+    lines: [{ lineId: "line-c", nameSnapshot: "Soup", quantity: 1, unitPriceMinor: 1000, modifiers: [] }],
+  }];
+  const held = buildGuestTableView({
+    sessionId: "session-a",
+    session,
+    participants,
+    drafts: [{
+      authUid: "ben",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      lines: [{ lineId: "cart-1", menuItemId: "soup", name: "Soup", quantity: 1 }],
+    }],
+    orders,
+    tasks: [{
+      id: "task-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      orderId: "order-ada",
+      orderComponentId: "line-1",
+      primaryComponent: true,
+      course: "starter",
+      status: "HELD",
+      releaseAt: "COURSE_GATE",
+      approvalPending: true,
+      nameSnapshot: "Salad",
+    }],
+    accounts: [],
+    menuItems: [{ id: "soup", name: "Soup" }],
+  });
+  assert.equal(held.course.phase, "waiting");
+  assert.equal(held.course.startersFired, false);
+  assert.deepEqual(orderingConfirmation(participants, orders.filter((order) => order.restaurantId === "restaurant-a")), {
+    orderingGuests: 2,
+    confirmedGuests: 1,
+  });
+  assert.equal(held.course.orderingGuests, 2);
+  assert.equal(held.course.confirmedGuests, 1);
+  assert.equal(held.participants.find((person) => person.id === "ben").status, "CHOOSING");
+});
+
+test("a guest allergy flag stays separate from the dish allergen list", () => {
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", tableLabel: "12", currency: "ILS" },
+    participants: [{ id: "ada", displayName: "Ada", ordering: true }],
+    drafts: [{ authUid: "ada", restaurantId: "restaurant-a", branchId: "branch-a", lines: [
+      { lineId: "draft-1", menuItemId: "hummus", name: "Hummus", quantity: 1, allergyFlag: true },
+    ] }],
+    orders: [{
+      id: "order-ada",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      participantAuthUid: "ada",
+      lines: [{ lineId: "line-1", menuItemId: "shakshuka", nameSnapshot: "Shakshuka", quantity: 1, unitPriceMinor: 4800, allergyFlag: true, guestAllergens: ["gluten", "egg"], modifiers: [] }],
+    }],
+    tasks: [{
+      id: "task-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      orderId: "order-ada",
+      orderComponentId: "line-1",
+      primaryComponent: true,
+      nameSnapshot: "Shakshuka",
+      status: "HELD",
+      approvalPending: true,
+    }],
+    accounts: [],
+    menuItems: [{ id: "hummus", name: "Hummus", allergens: ["gluten"] }, { id: "shakshuka", name: "Shakshuka", allergens: ["egg"] }],
+  });
+  const dishes = view.participants[0].dishes;
+  assert.equal(dishes.find((dish) => dish.name === "Hummus").allergyFlag, true);
+  assert.deepEqual(dishes.find((dish) => dish.name === "Hummus").allergens, ["gluten"]);
+  assert.equal(dishes.find((dish) => dish.name === "Shakshuka").allergyFlag, true);
+  assert.deepEqual(dishes.find((dish) => dish.name === "Shakshuka").allergens, ["egg"]);
+  assert.deepEqual(dishes.find((dish) => dish.name === "Hummus").guestAllergens, []);
+  assert.deepEqual(dishes.find((dish) => dish.name === "Shakshuka").guestAllergens, ["gluten", "egg"]);
+});
+
+test("table prices include modifier extras and a shared dish keeps the allergy note", () => {
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS" },
+    participants: [{ id: "ada", displayName: "Ada" }],
+    drafts: [],
+    orders: [
+      {
+        id: "order-ada",
+        restaurantId: "restaurant-a",
+        branchId: "branch-a",
+        status: "SUBMITTED",
+        participantAuthUid: "ada",
+        lines: [{
+          lineId: "line-1",
+          nameSnapshot: "Burger",
+          quantity: 1,
+          unitPriceMinor: 4800,
+          modifiers: [{ unitPriceMinor: 500, quantity: 1 }],
+        }],
+      },
+      {
+        id: "shared-1",
+        restaurantId: "restaurant-a",
+        branchId: "branch-a",
+        status: "SUBMITTED",
+        shared: true,
+        participantAuthUid: "ada",
+        lines: [{
+          lineId: "line-s",
+          nameSnapshot: "Bread",
+          quantity: 1,
+          unitPriceMinor: 1200,
+          allergyFlag: true,
+          guestAllergens: ["gluten"],
+          notes: "no salt",
+          modifiers: [],
+        }],
+      },
+    ],
+    tasks: [],
+    accounts: [],
+    menuItems: [],
+  });
+  assert.equal(view.participants[0].dishes[0].unitPriceMinor, 5300);
+  assert.equal(view.sharedItems[0].allergyFlag, true);
+  assert.deepEqual(view.sharedItems[0].guestAllergens, ["gluten"]);
+  assert.equal(view.sharedItems[0].notes, "no salt");
+  assert.equal(view.sharedItems[0].totalMinor, 1200);
 });
 
 test("a paid share locks the shared dish allocation in the table view", () => {

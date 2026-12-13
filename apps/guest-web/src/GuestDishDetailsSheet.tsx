@@ -1,0 +1,265 @@
+import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
+import { useI18n } from "@voice-iot-waiter/i18n";
+import { useEffect, useId, useState } from "react";
+import type { GuestMenuItem } from "./entryFlow";
+import { formatMenuPrice } from "./entryFlow";
+import {
+  DISH_NOTE_LIMIT,
+  GUEST_ALLERGEN_IDS,
+  type DishDraft,
+  draftIssue,
+  draftLineTotal,
+  groupRule,
+  toggleGroupOption,
+  toggleGuestAllergen,
+} from "./guestDishDetails";
+import { dishStockState } from "./guestMenuBrowse";
+
+export function GuestDishDetailsSheet({
+  item,
+  currency,
+  locale,
+  initial,
+  editing,
+  busy,
+  canShare,
+  error,
+  onClose,
+  onAskGaia,
+  onSubmit,
+}: {
+  item: GuestMenuItem;
+  currency: string;
+  locale: string;
+  initial: DishDraft;
+  editing: boolean;
+  busy: boolean;
+  canShare: boolean;
+  error: string | null;
+  onClose: () => void;
+  onAskGaia: (name: string) => void;
+  onSubmit: (draft: DishDraft) => Promise<boolean>;
+}) {
+  const { t, dir } = useI18n();
+  const titleId = useId();
+  const noteId = useId();
+  const [draft, setDraft] = useState(initial);
+  const [attempted, setAttempted] = useState(false);
+  const [limitGroupId, setLimitGroupId] = useState<string | null>(null);
+  const stock = dishStockState(item);
+  const out = stock === "out" || stock === "hidden";
+  const title = menuDisplayName(item.name, item.localizedNames, locale);
+  const issue = draftIssue(item, draft);
+  const total = draftLineTotal(item, draft);
+  const totalLabel = formatMenuPrice(total, item.currency || currency, locale);
+  const actionLabel = editing
+    ? (totalLabel ? t.guest.updateDishPriced(totalLabel) : t.guest.updateDish)
+    : (totalLabel ? t.guest.addToOrderPriced(totalLabel) : t.guest.addToOrder);
+  const baseLabel = formatMenuPrice(item.price, item.currency || currency, locale);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function choose(groupId: string, optionId: string) {
+    const group = (item.modifierGroups ?? []).find((candidate) => candidate.id === groupId);
+    if (!group || out) return;
+    const result = toggleGroupOption(group, draft.optionsByGroup[groupId] ?? [], optionId);
+    setLimitGroupId(result.rejected ? groupId : null);
+    setDraft((current) => ({
+      ...current,
+      optionsByGroup: { ...current.optionsByGroup, [groupId]: result.next },
+    }));
+  }
+
+  async function submit() {
+    setAttempted(true);
+    if (issue || busy) return;
+    const saved = await onSubmit(draft);
+    if (saved) onClose();
+  }
+
+  return (
+    <div className="guest-dish-backdrop" onClick={onClose}>
+      <section
+        className="guest-dish-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        dir={dir}
+        data-stock={stock}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="guest-dish-head">
+          <DishPhoto src={item.imageUrl} alt={title} />
+          <div className="guest-dish-copy">
+            <h2 id={titleId}>{title}</h2>
+            {item.description ? <p>{item.description}</p> : null}
+            <div className="guest-dish-meta">
+              {baseLabel ? <span className="guest-dish-price">{baseLabel}</span> : null}
+              <button type="button" className="guest-dish-ask" onClick={() => onAskGaia(title)}>
+                {t.guest.askGaia}
+              </button>
+            </div>
+          </div>
+          <button type="button" className="guest-dish-close" aria-label={t.guest.closeChat} onClick={onClose}>×</button>
+        </header>
+        {out ? <p className="guest-dish-feedback" role="status">{t.guest.dishOutOfStock}</p> : null}
+        {(item.modifierGroups ?? []).map((group) => {
+          const rule = groupRule(group);
+          const selected = new Set(draft.optionsByGroup[group.id] ?? []);
+          const badge = rule.required
+            ? (rule.min === rule.max ? t.guest.requiredChoice(rule.min) : t.guest.requiredChoiceRange(rule.min, rule.max))
+            : t.guest.optionalChoice;
+          return (
+            <fieldset key={group.id} className="guest-dish-group" disabled={out}>
+              <div className="guest-dish-group-head">
+                <legend>{group.name || t.guest.options}</legend>
+                <span className="guest-dish-badge">{badge}</span>
+              </div>
+              <div className={rule.control === "choice" ? "guest-dish-choices" : "guest-dish-checks"}>
+                {group.options.map((option) => {
+                  const on = selected.has(option.id);
+                  const price = option.priceDelta > 0
+                    ? formatMenuPrice(option.priceDelta, item.currency || currency, locale)
+                    : null;
+                  if (rule.control === "choice") {
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        className="guest-dish-choice"
+                        aria-pressed={on}
+                        disabled={out || option.available === false}
+                        onClick={() => choose(group.id, option.id)}
+                      >
+                        <span>{option.name}</span>
+                        {on ? <span aria-hidden="true">✓</span> : null}
+                      </button>
+                    );
+                  }
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className="guest-dish-check"
+                      role="checkbox"
+                      aria-checked={on}
+                      disabled={out || option.available === false}
+                      onClick={() => choose(group.id, option.id)}
+                    >
+                      <span className="guest-dish-check-copy">
+                        <span className="guest-dish-tick" aria-hidden="true">{on ? "✓" : ""}</span>
+                        <span>{option.name}</span>
+                      </span>
+                      {price ? <span className="guest-dish-extra">+{price}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+              {limitGroupId === group.id ? <p className="guest-dish-feedback" role="alert">{t.guest.optionLimit}</p> : null}
+            </fieldset>
+          );
+        })}
+        <button
+          type="button"
+          className="guest-dish-allergy"
+          role="switch"
+          aria-checked={draft.allergyFlag}
+          disabled={out}
+          onClick={() => setDraft((current) => ({
+            ...current,
+            allergyFlag: !current.allergyFlag,
+            guestAllergens: current.allergyFlag ? [] : current.guestAllergens,
+          }))}
+        >
+          <ShieldMark />
+          <span>
+            <strong>{t.guest.allergyFlagDetail}</strong>
+            <small>{t.guest.allergyFlagAuto}</small>
+          </span>
+          <span className="guest-dish-switch" aria-hidden="true" />
+        </button>
+        {draft.allergyFlag ? (
+          <div className="guest-dish-allergens" role="group" aria-label={t.guest.allergyAllergens}>
+            {GUEST_ALLERGEN_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className="guest-dish-allergen"
+                role="checkbox"
+                aria-checked={draft.guestAllergens.includes(id)}
+                disabled={out}
+                onClick={() => setDraft((current) => ({
+                  ...current,
+                  allergyFlag: true,
+                  guestAllergens: toggleGuestAllergen(current.guestAllergens, id),
+                }))}
+              >
+                {t.guest.allergenLabels[id]}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="guest-dish-note-row">
+          <label className="guest-sr" htmlFor={noteId}>{t.guest.kitchenNoteLabel}</label>
+          <input
+            id={noteId}
+            value={draft.notes}
+            maxLength={DISH_NOTE_LIMIT}
+            placeholder={t.guest.kitchenNote}
+            disabled={out}
+            onChange={(event) => setDraft((current) => ({ ...current, notes: event.target.value }))}
+          />
+          {canShare ? (
+            <button
+              type="button"
+              className="guest-dish-table"
+              aria-pressed={draft.forTheTable}
+              disabled={out}
+              onClick={() => setDraft((current) => ({ ...current, forTheTable: !current.forTheTable }))}
+            >
+              <TableMark />
+              {t.guest.forTheTable}
+            </button>
+          ) : null}
+        </div>
+        {attempted && issue === "required" ? <p className="guest-dish-feedback" role="alert">{t.guest.chooseRequired}</p> : null}
+        {attempted && issue === "unavailable" ? <p className="guest-dish-feedback" role="alert">{t.guest.optionLimit}</p> : null}
+        {error ? <p className="guest-dish-feedback" role="alert">{error}</p> : null}
+        <button type="button" className="guest-dish-submit" disabled={out || busy} onClick={() => void submit()}>
+          {busy ? t.guest.adding : actionLabel}
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function DishPhoto({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  const photo = src.trim();
+  if (!photo || failed) return <div className="guest-dish-photo guest-photo-fallback" aria-hidden="true" />;
+  return <img className="guest-dish-photo" src={photo} alt={alt} onError={() => setFailed(true)} />;
+}
+
+function ShieldMark() {
+  return (
+    <svg className="guest-dish-shield" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <path fill="currentColor" d="M12 2.5 4.5 5.4v6.2c0 4.6 3.1 8.2 7.5 9.9 4.4-1.7 7.5-5.3 7.5-9.9V5.4L12 2.5Zm0 2.2 5.5 2.2v4.7c0 3.5-2.2 6.4-5.5 7.8-3.3-1.4-5.5-4.3-5.5-7.8V6.9L12 4.7Z" />
+    </svg>
+  );
+}
+
+function TableMark() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+      <circle cx="16" cy="8" r="2.2" fill="currentColor" />
+      <path fill="currentColor" d="M4.5 18.5v-1.2c0-2 2.4-3.3 5.5-3.3s5.5 1.3 5.5 3.3v1.2H4.5Zm8.2 0v-1c0-1.3 1.6-2.2 3.6-2.2 1.8 0 3.2.7 3.2 2v1.2h-6.8Z" />
+    </svg>
+  );
+}

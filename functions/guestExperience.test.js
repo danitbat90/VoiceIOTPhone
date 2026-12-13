@@ -19,7 +19,7 @@ import {
   sendGuestServiceRequest,
 } from "./guestExperience.js";
 import { completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
-import { mergeGuestCartLine } from "./guestLiveCart.js";
+import { mergeGuestCartLine, quoteCartLine } from "./guestLiveCart.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
@@ -132,6 +132,24 @@ test("guest live cart keeps each dish until the kitchen send", () => {
   assert.equal(again.length, 2);
   assert.equal(again[0].quantity, 2);
   assert.equal(again[0].lineId, "pepsi");
+  const flagged = mergeGuestCartLine(again, { ...pepsi, lineId: "pepsi-allergy", quantity: 1, allergyFlag: true });
+  assert.equal(flagged.length, 3);
+  assert.equal(flagged[0].quantity, 2);
+  assert.equal(flagged[2].allergyFlag, true);
+  const noted = mergeGuestCartLine(flagged, { ...pepsi, lineId: "pepsi-note", quantity: 1, notes: "no ice" });
+  assert.equal(noted.length, 4);
+  assert.equal(noted[3].notes, "no ice");
+  assert.equal(noted[0].quantity, 2);
+});
+
+test("a quoted cart line includes modifier extras", () => {
+  const quoted = quoteCartLine(
+    { price: 48 },
+    { quantity: 2, modifierOptionIds: ["extra", "gone"] },
+    [{ options: [{ id: "extra", priceDelta: 6 }, { id: "other", priceDelta: 9 }] }],
+  );
+  assert.equal(quoted.unitPrice, 48);
+  assert.equal(quoted.lineTotal, 108);
 });
 
 test("guest menu answers keep cart adds and flag unverified menu facts", () => {

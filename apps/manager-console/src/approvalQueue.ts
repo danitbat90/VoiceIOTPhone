@@ -1,0 +1,57 @@
+export type ApprovalKind = "allergy" | "alcohol" | "quantity" | "other";
+
+export interface ApprovalTask {
+  id: string;
+  primaryComponent?: boolean;
+  approvalPending?: boolean;
+  status?: string;
+  allergyFlag?: boolean;
+  guestAllergens?: string[];
+  alcoholApproval?: boolean;
+  quantityApproval?: boolean;
+  nameSnapshot?: string;
+  quantity?: number;
+  tableLabel?: string;
+  tableSessionId?: string;
+  guestDisplayName?: string | null;
+  createdAtSeconds?: number;
+}
+
+export interface PendingApproval {
+  taskId: string;
+  sessionId: string;
+  tableLabel: string;
+  name: string;
+  quantity: number;
+  guestName: string | null;
+  guestAllergens: string[];
+  kinds: ApprovalKind[];
+  ageSeconds: number;
+}
+
+export function approvalKinds(task: Pick<ApprovalTask, "allergyFlag" | "alcoholApproval" | "quantityApproval">): ApprovalKind[] {
+  const kinds: ApprovalKind[] = [];
+  if (task.allergyFlag === true) kinds.push("allergy");
+  if (task.alcoholApproval === true) kinds.push("alcohol");
+  if (task.quantityApproval === true) kinds.push("quantity");
+  if (kinds.length === 0) kinds.push("other");
+  return kinds;
+}
+
+export function pendingApprovals(tasks: ApprovalTask[], nowSeconds: number): PendingApproval[] {
+  return tasks
+    .filter((task) => task.primaryComponent === true && task.approvalPending === true && task.status !== "CANCELLED" && task.status !== "SERVED")
+    .filter((task) => String(task.tableSessionId ?? "").trim() && task.id)
+    .map((task) => ({
+      taskId: task.id,
+      sessionId: String(task.tableSessionId),
+      tableLabel: String(task.tableLabel ?? ""),
+      name: String(task.nameSnapshot ?? ""),
+      quantity: Number(task.quantity ?? 0),
+      guestName: task.guestDisplayName ? String(task.guestDisplayName) : null,
+      guestAllergens: task.allergyFlag === true ? [...(task.guestAllergens ?? [])] : [],
+      kinds: approvalKinds(task),
+      ageSeconds: task.createdAtSeconds ? Math.max(0, nowSeconds - task.createdAtSeconds) : 0,
+    }))
+    .sort((left, right) => right.ageSeconds - left.ageSeconds);
+}

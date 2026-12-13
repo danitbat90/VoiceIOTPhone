@@ -1,4 +1,5 @@
 export * from "./types";
+export * from "./gaiaSettings";
 export * from "./restaurantTheme";
 export * from "./languages";
 export * from "./management";

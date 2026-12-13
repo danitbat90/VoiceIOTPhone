@@ -153,6 +153,10 @@ export async function sendGuestServiceRequest(db, auth, data) {
   if (!GUEST_SERVICE_KINDS.includes(kind)) fail("invalid-argument", "Unknown service request.");
   if (NOTE_SERVICE_KINDS.includes(kind) && !note) fail("invalid-argument", "A note is required.");
   const scope = await resolveGuestTableScope(db, auth, data);
+  const toggled = ["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF"];
+  if (toggled.includes(kind) && scope.restaurant.serviceButtons?.[kind] === false) {
+    fail("failed-precondition", "This request is turned off.");
+  }
   const session = db.collection("tableSessions").doc(scope.sessionId);
   const request = session.collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
   await db.runTransaction(async (tx) => {

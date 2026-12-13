@@ -20,6 +20,7 @@ import {
 } from "./languages";
 import { normalizeRestaurantThemeId } from "./restaurantTheme";
 import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
+import { assertGaiaSettingsPatch, readDayCutoff, readRestaurantInfo, readServiceButtons, readShiftHours, readStationTimers } from "./gaiaSettings";
 import { mapTableEntryFields } from "./tableEntry";
 import type {
   BranchProfile,
@@ -48,6 +49,30 @@ function mapUser(uid: string, data: Record<string, unknown>): UserProfile {
     restaurantId: data.restaurantId ? String(data.restaurantId) : null,
     branchId: data.branchId ? String(data.branchId) : null,
   };
+}
+
+function storedDayCutoff(value: unknown) {
+  try {
+    return readDayCutoff(value);
+  } catch {
+    return null;
+  }
+}
+
+function storedShiftHours(value: unknown) {
+  try {
+    return readShiftHours(value);
+  } catch {
+    return null;
+  }
+}
+
+function storedRestaurantInfo(value: unknown) {
+  try {
+    return readRestaurantInfo(value);
+  } catch {
+    return readRestaurantInfo({});
+  }
 }
 
 function paymentProviderIdFromDocument(value: unknown): RestaurantProfile["paymentProviderId"] {
@@ -85,6 +110,16 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     paymentProviderId: paymentProviderIdFromDocument(data.paymentProviderId),
     storeTranscripts: data.storeTranscripts !== false,
     transcriptRetentionDays: normalizeTranscriptRetentionDays(data.transcriptRetentionDays),
+    timezoneConfigured: String(data.timezone ?? "").trim().length > 0,
+    cashPaymentsEnabled: data.cashPaymentsEnabled !== false,
+    guestMemoryEnabled: data.guestMemoryEnabled === true,
+    autoOpenOnScan: data.autoOpenOnScan === true,
+    approvalReminderMinutes: Number.isInteger(Number(data.approvalReminderMinutes)) ? Number(data.approvalReminderMinutes) : 3,
+    shiftHours: storedShiftHours(data.shiftHours),
+    dayCutoff: storedDayCutoff(data.dayCutoff),
+    stationTimers: readStationTimers(data.stationTimers),
+    serviceButtons: readServiceButtons(data.serviceButtons),
+    restaurantInfo: storedRestaurantInfo(data.restaurantInfo),
   };
 }
 
@@ -353,6 +388,7 @@ export async function updateRestaurantProfile(
   if (patch.transcriptRetentionDays !== undefined) {
     patch = { ...patch, transcriptRetentionDays: normalizeTranscriptRetentionDays(patch.transcriptRetentionDays) };
   }
+  assertGaiaSettingsPatch(patch);
 
   const normalizedPatch: Partial<Omit<RestaurantProfile, "id">> = { ...patch };
   if (patch.defaultLanguage !== undefined) {

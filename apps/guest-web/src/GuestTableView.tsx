@@ -1,5 +1,5 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
 import { localizeGuestTableNames } from "./guestMenuBrowse";
 
@@ -61,16 +61,21 @@ function dishBadge(dish: GuestTableDish, t: Messages): { label: string; tone: st
   return { label: station ? labels.sentToStation(station) : labels.statusSent, tone: "SENT" };
 }
 
-function dishNotes(dish: GuestTableDish, t: Messages): string[] {
+function dishNotes(dish: GuestTableDish, t: Messages): Array<{ text: string; flag: boolean }> {
   const names = [...new Set((dish.allergens ?? []).map((id) => allergenName(t, id)).filter(Boolean))];
   const pending = dish.status === "UNSENT" || dish.approvalPending;
-  const notes: string[] = [];
-  if (dish.alcohol && dish.approvalPending) notes.push(t.guest.tableView.alcoholHold);
-  else if (dish.alcohol && dish.status === "UNSENT") notes.push(t.guest.tableView.alcoholReview);
-  if (names.length) notes.push(pending ? t.guest.tableView.allergyReview(names.join(", ")) : t.guest.tableView.allergy(names.join(", ")));
-  else if (dish.approvalPending && !dish.alcohol) notes.push(t.guest.tableView.approvalPending);
-  if (dish.approvalRejected) notes.push(t.guest.tableView.approvalRejected);
-  if (dish.orderedByName) notes.push(t.guest.tableView.orderedBy(dish.orderedByName));
+  const notes: Array<{ text: string; flag: boolean }> = [];
+  if (dish.allergyFlag) {
+    const named = (dish.guestAllergens ?? []).map((id) => allergenName(t, id)).filter(Boolean);
+    const base = pending ? t.guest.tableView.allergyFlagHold : t.guest.tableView.allergyFlag;
+    notes.push({ text: named.length ? `${base} (${named.join(", ")})` : base, flag: true });
+  }
+  if (dish.alcohol && dish.approvalPending) notes.push({ text: t.guest.tableView.alcoholHold, flag: false });
+  else if (dish.alcohol && dish.status === "UNSENT") notes.push({ text: t.guest.tableView.alcoholReview, flag: false });
+  if (names.length) notes.push({ text: pending ? t.guest.tableView.allergyReview(names.join(", ")) : t.guest.tableView.allergy(names.join(", ")), flag: false });
+  else if (dish.approvalPending && !dish.alcohol && !dish.allergyFlag) notes.push({ text: t.guest.tableView.approvalPending, flag: false });
+  if (dish.approvalRejected) notes.push({ text: t.guest.tableView.approvalRejected, flag: false });
+  if (dish.orderedByName) notes.push({ text: t.guest.tableView.orderedBy(dish.orderedByName), flag: false });
   return notes;
 }
 
@@ -118,7 +123,7 @@ export function GuestParticipantOrder({
                     <strong>{dishTitle(dish)}</strong>
                     {dish.description ? <em>{dish.description}</em> : null}
                     {price ? <span className="guest-order-price">{price}</span> : null}
-                    {dishNotes(dish, t).map((note) => <em key={note} className="guest-order-caution">{note}</em>)}
+                    {dishNotes(dish, t).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
                   </span>
                 </div>
                 <span className="guest-status-badge" data-status={badge.tone}>{badge.label}</span>
@@ -295,6 +300,9 @@ export function GuestTableSharedItemCard({
   onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const namedAllergens = (item.guestAllergens ?? []).map((id) => allergenName(t, id)).filter(Boolean);
+  const allergy = !item.allergyFlag ? null
+    : namedAllergens.length ? `${t.guest.tableView.allergyFlag} (${namedAllergens.join(", ")})` : t.guest.tableView.allergyFlag;
   const price = formatMenuPrice(item.totalMinor / 100, currency, locale);
   const eachMinor = item.participantCount > 0 ? item.totalMinor / item.participantCount : item.totalMinor;
   const each = formatMenuPrice(eachMinor / 100, currency, locale);
@@ -306,6 +314,8 @@ export function GuestTableSharedItemCard({
           <strong>{item.name}</strong>
           <span>{each ? t.guest.tableView.sharedSplit(item.participantCount, each) : t.guest.tableView.shareCount(item.participantCount)}</span>
           <span>{t.guest.tableView.paidShares(paidGuestShares(item), item.participantCount)}</span>
+          {allergy ? <span className="guest-allergy-notice">{allergy}</span> : null}
+          {item.notes ? <span>{item.notes}</span> : null}
         </span>
         {price ? <span className="guest-price-chip">{price}</span> : null}
       </div>
@@ -326,6 +336,87 @@ export function GuestTableSharedItemCard({
         />
       ) : null}
     </article>
+  );
+}
+
+function countOrNull(value: number | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
+}
+
+type CourseBanner =
+  | { state: "pending"; title: string; note: string; confirmed: number; ordering: number }
+  | { state: "success"; title: string; confirmed: number | null; ordering: number | null; showCount: boolean }
+  | { state: "prompt"; title: string };
+
+/** Banner copy follows the published course phase. A missing count never becomes a completed confirmation. */
+export function courseBannerState(view: GuestTableView, t: Messages): CourseBanner | null {
+  const labels = t.guest.tableView;
+  const ordering = countOrNull(view.course.orderingGuests);
+  const confirmedRaw = countOrNull(view.course.confirmedGuests);
+  const confirmed = ordering != null && confirmedRaw != null ? Math.min(confirmedRaw, ordering) : null;
+  if (view.course.mainsReady || view.course.phase === "mainsPrompt") {
+    return { state: "prompt", title: labels.mainsPrompt };
+  }
+  if (view.course.phase === "dessert") return { state: "success", title: labels.dessertKitchen, confirmed, ordering, showCount: false };
+  if (view.course.phase === "mains") return { state: "success", title: labels.mainsKitchen, confirmed, ordering, showCount: false };
+  if (view.course.phase === "starters") return { state: "success", title: labels.startersKitchen, confirmed, ordering, showCount: true };
+  if (view.course.startersFired || view.course.phase !== "waiting" || ordering == null || confirmed == null || ordering === 0) return null;
+  return { state: "pending", title: labels.startersConfirm, note: labels.startersConfirmNote, confirmed, ordering };
+}
+
+export function GuestCourseBanner({
+  view,
+  loading,
+  error,
+  t,
+  busy,
+  onStartMains,
+}: {
+  view: GuestTableView | null;
+  loading: boolean;
+  error: boolean;
+  t: Messages;
+  busy: boolean;
+  onStartMains?: () => void;
+}) {
+  if (loading || error || !view) return null;
+  const banner = courseBannerState(view, t);
+  if (!banner) return null;
+  const counted = banner.state === "pending" || (banner.state === "success" && banner.showCount)
+    ? banner.confirmed != null && banner.ordering != null && banner.ordering > 0
+      ? { confirmed: banner.confirmed, ordering: banner.ordering }
+      : null
+    : null;
+  const fraction = counted ? `${counted.confirmed}/${counted.ordering}` : null;
+  return (
+    <section
+      className="guest-course-banner"
+      data-state={banner.state}
+      role="status"
+      aria-label={fraction ? `${banner.title} ${fraction}` : banner.title}
+    >
+      <div className="guest-course-banner-row">
+        <p className="guest-course-title">{banner.title}</p>
+        {fraction ? <p className="guest-course-fraction">{fraction}</p> : null}
+      </div>
+      {counted ? (
+        <div
+          className="guest-course-track"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={counted.ordering}
+          aria-valuenow={counted.confirmed}
+          aria-valuetext={fraction ?? undefined}
+          style={{ "--course-progress": String(counted.confirmed / counted.ordering) } as CSSProperties}
+        >
+          <span className="guest-course-fill" data-empty={counted.confirmed === 0 ? "true" : "false"} />
+        </div>
+      ) : null}
+      {banner.state === "pending" ? <p className="guest-course-message">{banner.note}</p> : null}
+      {banner.state === "prompt" && onStartMains ? (
+        <button type="button" className="guest-course" disabled={busy} onClick={onStartMains}>{t.guest.tableView.startMains}</button>
+      ) : null}
+    </section>
   );
 }
 
@@ -417,9 +508,14 @@ export function GuestTableView({
             />
           ) : (
             <>
-          {displayView.course.mainsReady && onStartMains ? (
-            <button type="button" className="guest-course" disabled={busy} onClick={onStartMains}>{t.guest.tableView.startMains}</button>
-          ) : null}
+          <GuestCourseBanner
+            view={displayView}
+            loading={loading}
+            error={error}
+            t={t}
+            busy={busy}
+            onStartMains={onStartMains}
+          />
           <GuestTableParticipants
             participants={displayView.participants}
             viewerId={viewerId ?? null}

@@ -2,8 +2,8 @@ import type { Messages } from "@voice-iot-waiter/i18n";
 import { useEffect, useState } from "react";
 import type { GuestServiceKind, GuestServiceRequestRow, GuestServices } from "./entryFlow";
 
-const QUICK: GuestServiceKind[] = ["WATER", "NAPKINS", "CUTLERY", "STAFF", "TAKEAWAY", "HIGH_CHAIR"];
-const REPORTS: GuestServiceKind[] = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
+const QUICK: GuestServiceKind[] = ["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF"];
+const REPORTS: GuestServiceKind[] = ["MISSING_ITEM", "RETURN_DISH"];
 
 function ServiceGlyph({ kind }: { kind: GuestServiceKind }) {
   if (kind === "CUTLERY") {
@@ -50,16 +50,18 @@ export function GuestServiceScreen({
   sessionId,
   services,
   t,
-  onBack: _onBack,
+  enabledButtons,
+  onBack,
+  onOpenChat,
 }: {
   sessionId: string;
   services: GuestServices;
   t: Messages;
+  enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onBack: () => void;
+  onOpenChat?: () => void;
 }) {
-  void _onBack;
   const [rows, setRows] = useState<GuestServiceRequestRow[]>([]);
-  const [tab, setTab] = useState<"new" | "mine">("new");
   const [sheet, setSheet] = useState<GuestServiceKind | null>(null);
   const [note, setNote] = useState("");
   const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
@@ -102,59 +104,57 @@ export function GuestServiceScreen({
   const visible = [...rows].sort((left, right) => right.requestedAtMs - left.requestedAtMs);
   return (
     <section className="guest-service" aria-label={t.guest.serviceHelp}>
-      <div className="guest-service-switch" role="tablist">
-        <button type="button" aria-pressed={tab === "mine"} onClick={() => setTab("mine")}>{t.guest.serviceMineCount(visible.length)}</button>
-        <button type="button" aria-pressed={tab === "new"} onClick={() => setTab("new")}>{t.guest.serviceNew}</button>
-      </div>
+      <header className="guest-service-head">
+        <h2>{t.guest.serviceHelp}</h2>
+        <button type="button" onClick={onBack}>{t.guest.serviceBack}</button>
+      </header>
       <div className="guest-service-body">
-        {tab === "mine" ? (
-          <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
-            {visible.length === 0 ? <p>{t.guest.tableView.empty}</p> : (
-              <ul>
-                {visible.map((row) => (
-                  <li key={row.kind}>
-                    <span>
-                      <strong>{labelFor(row.kind, t)}</strong>
-                      {row.note ? <small>{row.note}</small> : null}
-                      <small>{ageLabel(row.requestedAtMs, t, now)}</small>
-                    </span>
-                    <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
-                      {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
-                    </span>
-                    {row.status === "PENDING" ? (
-                      <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
-                    ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ) : (
-          <>
-            <h2>{t.guest.serviceHelp}</h2>
-            <div className="guest-service-grid">
-              {QUICK.map((kind) => (
-                <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
-                  <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
-                  {labelFor(kind, t)}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
-              <ServiceGlyph kind="BILL" />
-              {t.guest.serviceBillRequest}
+        <div className="guest-service-grid">
+          {QUICK.filter((kind) => enabledButtons?.[kind] !== false).map((kind) => (
+            <button key={kind} type="button" disabled={busyKind !== null} onClick={() => void send(kind)}>
+              <span className="guest-service-icon" aria-hidden="true"><ServiceGlyph kind={kind} /></span>
+              {labelFor(kind, t)}
             </button>
-            <section className="guest-service-report" aria-label={t.guest.serviceReport}>
-              <h3>{t.guest.serviceReport}</h3>
-              {REPORTS.map((kind) => (
-                <button key={kind} type="button" onClick={() => { setNote(""); setSheet(kind); }}>
-                  <span>{labelFor(kind, t)}</span>
-                  <span aria-hidden="true">‹</span>
-                </button>
+          ))}
+        </div>
+        {onOpenChat ? (
+          <button type="button" className="guest-service-else" onClick={onOpenChat}>{t.guest.serviceSomethingElse}</button>
+        ) : null}
+        <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
+          <ServiceGlyph kind="BILL" />
+          {t.guest.serviceBillRequest}
+        </button>
+        <section className="guest-service-report" aria-label={t.guest.serviceReport}>
+          <h3>{t.guest.serviceReport}</h3>
+          {REPORTS.map((kind) => (
+            <button key={kind} type="button" onClick={() => { setNote(""); setSheet(kind); }}>
+              <span>{labelFor(kind, t)}</span>
+              <span aria-hidden="true">‹</span>
+            </button>
+          ))}
+        </section>
+        <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
+          <h3>{t.guest.serviceMineCount(visible.length)}</h3>
+          {visible.length === 0 ? <p>{t.guest.serviceMineEmpty}</p> : (
+            <ul>
+              {visible.map((row) => (
+                <li key={row.kind}>
+                  <span>
+                    <strong>{labelFor(row.kind, t)}</strong>
+                    {row.note ? <small>{row.note}</small> : null}
+                    <small>{ageLabel(row.requestedAtMs, t, now)}</small>
+                  </span>
+                  <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
+                    {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
+                  </span>
+                  {row.status === "PENDING" ? (
+                    <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
+                  ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
+                </li>
               ))}
-            </section>
-          </>
-        )}
+            </ul>
+          )}
+        </section>
         {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
       </div>
       {sheet ? (

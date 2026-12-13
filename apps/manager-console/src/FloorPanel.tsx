@@ -1,5 +1,6 @@
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
+import { allergenList } from "./allergenNames";
 import { getFirebaseFunctions } from "./firebase";
 
 interface TableRow {
@@ -13,12 +14,13 @@ interface TableRow {
   openOrderCount: number;
   activeTaskCount: number;
   currency: string;
+  alerts?: string[];
 }
 
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
   orders: Array<{ orderId: string; status: string; lines: Array<{ name: string; quantity: number }> }>;
-  tasks: Array<{ taskId: string; approvalPending?: boolean; name: string; quantity: number; status: string; stationName: string }>;
+  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; guestName?: string; name: string; quantity: number; status: string; stationName: string }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{ paymentId: string; method: string; billAmountMinor: number; tipAmountMinor: number; totalCollectedMinor: number }>;
   requests: Array<{ intentId: string; billAmountMinor: number; tipAmountMinor: number }>;
@@ -62,7 +64,19 @@ function statusTone(status: string): string {
   return "is-wait";
 }
 
-export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId: string; branchId: string; role: string; he: boolean }) {
+function alertLabel(kind: string, he: boolean, ru: boolean): string {
+  const labels: Record<string, [string, string, string]> = {
+    allergy: ["אלרגיה", "Allergy", "Аллергия"],
+    alcohol: ["אלכוהול", "Alcohol", "Алкоголь"],
+    quantity: ["כמות", "Quantity", "Количество"],
+    cash: ["מזומן", "Cash", "Наличные"],
+  };
+  const row = labels[kind];
+  if (!row) return kind;
+  return ru ? row[2] : he ? row[0] : row[1];
+}
+
+export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he" : "en" }: { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string }) {
   const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string; note?: string }[]>([]);
   const [tables, setTables] = useState<TableRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -70,6 +84,7 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
 
   async function refresh(sessionId = selected) {
     const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
@@ -102,6 +117,7 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
   }
 
   const currency = detail?.session.currency ?? "ILS";
+  const ru = locale === "ru";
 
   return (
     <section className="floor-board">
@@ -137,7 +153,12 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
             aria-pressed={selected === table.sessionId}
             onClick={() => { setSelected(table.sessionId); void refresh(table.sessionId); }}
           >
-            <span className="floor-table-id">{he ? "שולחן" : "Table"} {table.tableLabel}</span>
+            <span className="floor-table-id">{he ? "שולחן" : ru ? "Стол" : "Table"} {table.tableLabel}</span>
+            {(table.alerts ?? []).length > 0 ? (
+              <span className="floor-alerts">
+                {(table.alerts ?? []).map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{alertLabel(kind, he, ru)}</span>)}
+              </span>
+            ) : null}
             <span className="floor-due">
               <em>{he ? "נשאר" : "Left"}</em>
               <strong>{money(table.outstandingMinor, table.currency, he)}</strong>
@@ -183,16 +204,40 @@ export function FloorPanel({ restaurantId, branchId, role, he }: { restaurantId:
                 {detail.tasks.map((task) => (
                   <li key={task.taskId}>
                     <span className={`floor-status ${statusTone(task.status)}`}>{statusLabel(task.status, he)}</span>
-                    <span><strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small></span>
+                    <span>
+                      {task.guestName ? <strong>{task.guestName}: </strong> : null}
+                      <strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small>
+                    </span>
                     {task.approvalPending && ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role) ? (
-                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
-                        httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId })
-                      )}>{he ? "אישור מנהל" : "Approve item"}</button>
-                    ) : null}
-                    {task.approvalPending && ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role) ? (
-                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
-                        httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "REJECT" })
-                      )}>{he ? "דחייה" : "Reject item"}</button>
+                      <span className="floor-inline-actions">
+                        {task.alcoholApproval ? <strong>{he ? "אלכוהול" : ru ? "Алкоголь" : "Alcohol"}</strong> : null}
+                        {task.quantityApproval ? <strong>{he ? "כמות" : ru ? "Количество" : "Quantity"}</strong> : null}
+                        {task.allergyFlag ? (
+                          <strong className="floor-allergy-label">
+                            {he ? "אלרגיה" : "Allergy"}
+                            {task.guestAllergens?.length ? ` (${allergenList(he ? "he" : "en", task.guestAllergens)})` : ""}
+                          </strong>
+                        ) : null}
+                        <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
+                          httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "APPROVE" })
+                        )}>{he ? "אישור מנהל" : "Approve item"}</button>
+                        <input
+                          className="floor-reject-reason"
+                          value={rejectReasons[task.taskId] ?? ""}
+                          maxLength={200}
+                          aria-label={he ? "סיבת דחייה" : "Rejection reason"}
+                          placeholder={he ? "סיבת דחייה" : "Rejection reason"}
+                          onChange={(event) => setRejectReasons((current) => ({ ...current, [task.taskId]: event.target.value }))}
+                        />
+                        <button type="button" className="secondary-action" disabled={busy || !(rejectReasons[task.taskId] ?? "").trim()} onClick={() => void run(() =>
+                          httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({
+                            sessionId: selected,
+                            taskId: task.taskId,
+                            decision: "REJECT",
+                            reason: (rejectReasons[task.taskId] ?? "").trim(),
+                          })
+                        )}>{he ? "דחייה" : "Reject item"}</button>
+                      </span>
                     ) : null}
                     {task.status !== "HELD" && task.status !== "SERVED" && task.status !== "CANCELLED" ? (
                       <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: task.taskId, status: "SERVED" }))}>{he ? "סמן כהוגש" : "Mark served"}</button>

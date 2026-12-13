@@ -21,7 +21,31 @@ function cartSignature(line) {
   const modifiers = Array.isArray(line?.modifierOptionIds)
     ? line.modifierOptionIds.map((id) => String(id ?? "").trim()).filter(Boolean).sort()
     : [];
-  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}`;
+  const allergy = line?.allergyFlag === true ? "1" : "0";
+  const allergens = Array.isArray(line?.guestAllergens)
+    ? line.guestAllergens.map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean).sort()
+    : [];
+  const notes = String(line?.notes ?? "").trim();
+  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}`;
+}
+
+export function quoteCartLine(item, line, groups = []) {
+  const quantity = Number(line?.quantity ?? 0);
+  const unitPrice = Number(item?.price ?? 0);
+  const safeUnit = Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : 0;
+  const ids = new Set((Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds : []).map((id) => String(id)));
+  let delta = 0;
+  for (const group of groups) {
+    for (const option of Array.isArray(group?.options) ? group.options : []) {
+      if (!ids.has(String(option?.id ?? ""))) continue;
+      const priceDelta = Number(option?.priceDelta ?? 0);
+      if (Number.isFinite(priceDelta)) delta += priceDelta;
+    }
+  }
+  return {
+    unitPrice: safeUnit,
+    lineTotal: Math.round((safeUnit + delta) * quantity * 100) / 100,
+  };
 }
 
 export function mergeGuestCartLine(lines, incoming) {
@@ -87,19 +111,22 @@ async function describeLines(db, lines) {
   const stationIds = [...new Set([...items.values()].map((item) => String(item.preparationStationId ?? "")).filter(Boolean))];
   const stationSnaps = await Promise.all(stationIds.map((id) => db.collection("preparationStations").doc(id).get()));
   const stationNames = new Map(stationSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, String(snap.data().name ?? "").trim()]));
+  const groupSnaps = await Promise.all(itemIds.map((id) => db.collection("modifierGroups").where("menuItemId", "==", id).get()));
+  const groupsByItem = new Map(itemIds.map((id, index) => [id, groupSnaps[index].docs.map((doc) => doc.data())]));
   const described = lines.map((line) => {
     const item = items.get(String(line.menuItemId ?? ""));
-    const unitPrice = Number(item?.price ?? 0) || 0;
+    const menuItemId = String(line.menuItemId ?? "");
+    const quoted = quoteCartLine(item, line, groupsByItem.get(menuItemId) ?? []);
     const quantity = Number(line.quantity ?? 0);
     return {
       lineId: String(line.lineId ?? ""),
-      menuItemId: String(line.menuItemId ?? ""),
+      menuItemId,
       name: String(item?.name ?? line.menuItemId ?? ""),
       stationName: stationNames.get(String(item?.preparationStationId ?? "")) || "",
       quantity,
       modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
-      unitPrice,
-      lineTotal: unitPrice * quantity,
+      unitPrice: quoted.unitPrice,
+      lineTotal: quoted.lineTotal,
     };
   });
   return {
@@ -148,6 +175,8 @@ export async function readGuestCartLines(db, scope) {
     quantity: Number(line.quantity ?? 0),
     modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
     notes: String(line.notes ?? ""),
+    allergyFlag: line.allergyFlag === true,
+    guestAllergens: Array.isArray(line.guestAllergens) ? line.guestAllergens.map((id) => String(id)) : [],
   }));
 }
 

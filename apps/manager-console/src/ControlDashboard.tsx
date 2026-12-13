@@ -28,10 +28,11 @@ import { RestaurantOperations } from "./RestaurantOperations";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
 import { SeatingBoard } from "./SeatingBoard";
+import { AdminSettings } from "./AdminSettings";
 import { ThemeSettings } from "./ThemeSettings";
 import { useRestaurantThemeId } from "./useRestaurantTheme";
 
-type Section = "overview" | "profile" | "menu" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team";
+type Section = "overview" | "profile" | "menu" | "settings" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team";
 type FormKind = "restaurant" | "branch" | "table" | "user" | null;
 
 interface Props {
@@ -222,6 +223,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const navigation: Array<{ id: Section; label: string; count?: number }> = [
     { id: "overview", label: labels.restaurants, count: restaurants.length },
     { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : "Restaurant profile" },
+    ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "settings" as const, label: locale === "ru" ? "Настройки" : locale === "he" ? "הגדרות" : "Settings" }]),
     { id: "menu", label: locale === "he" ? "תפריטים ומנות" : "Menus & dishes" },
     ...(canEditRestaurantTheme(profile.role) ? [{ id: "theme" as const, label: t.themeSection }] : []),
     { id: "conversations", label: locale === "he" ? "שיחות" : "Conversations" },
@@ -332,6 +334,10 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                 branches={branches}
                 locale={locale}
               />
+            )}
+
+            {section === "settings" && selected && profile.role !== "SHIFT_MANAGER" && (
+              <AdminSettings restaurant={selected} locale={locale} dir={dir} />
             )}
 
             {section === "theme" && selected && canEditRestaurantTheme(profile.role) && (

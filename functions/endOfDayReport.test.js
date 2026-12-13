@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { Timestamp, getFirestore } from "firebase-admin/firestore";
+import { getEndOfDayReport, recordEndOfDayCashCount } from "./endOfDayReport.js";
+import { recordStaffPayment } from "./phoneFloor.js";
+import { saveGuestDraftCart, submitGuestOrder } from "./phoneOrdering.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
+
+const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+if (EMULATOR && getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
+
+function emulatorTest(name, fn) {
+  test(name, { skip: EMULATOR ? false : "FIRESTORE_EMULATOR_HOST is not set" }, fn);
+}
+
+function anonymous(uid) {
+  return { uid, token: { firebase: { sign_in_provider: "anonymous" } } };
+}
+
+function id(prefix) {
+  return `${prefix}-${randomBytes(4).toString("hex")}`;
+}
+
+function key(name) {
+  return `${name}-${randomBytes(8).toString("hex")}`.slice(0, 40);
+}
+
+async function place(db) {
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const otherBranchId = id("branch");
+  const tableId = id("table");
+  const stationId = id("station");
+  const itemId = id("item");
+  const guest = anonymous(id("guest"));
+  const waiterUid = id("waiter");
+  const managerUid = id("manager");
+  const ownerUid = id("owner");
+  const otherOwnerUid = id("owner");
+  const token = generateTableEntryToken();
+  await db.collection("restaurants").doc(restaurantId).set({ name: "Harbor", active: true, currency: "ILS" });
+  await db.collection("branches").doc(branchId).set({ restaurantId, name: "Port", active: true, orderingEnabled: true, kitchenStatus: "OPEN" });
+  await db.collection("branches").doc(otherBranchId).set({ restaurantId, name: "Other", active: true, orderingEnabled: true, kitchenStatus: "OPEN" });
+  await db.collection("tables").doc(tableId).set({
+    restaurantId, branchId, label: "7", active: true, publicToken: token, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Grill", status: "ACTIVE" });
+  await db.collection("menus").doc(id("menu")).set({ restaurantId, name: "Dinner", branchIds: [branchId], active: true });
+  const menuId = (await db.collection("menus").where("restaurantId", "==", restaurantId).limit(1).get()).docs[0].id;
+  await db.collection("menuItems").doc(itemId).set({
+    restaurantId, branchId, menuId, name: "Sea bass", price: 20, currency: "ILS", available: true, preparationStationId: stationId,
+  });
+  await db.collection("users").doc(waiterUid).set({ active: true, role: "WAITER", restaurantId, branchId });
+  await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId, displayName: "Noa" });
+  await db.collection("users").doc(ownerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId], displayName: "Owner" });
+  await db.collection("users").doc(otherOwnerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [id("restaurant")] });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 4 });
+  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  return { restaurantId, branchId, otherBranchId, tableId, itemId, guest, waiterUid, managerUid, ownerUid, otherOwnerUid, sessionId: joined.session.id };
+}
+
+emulatorTest("the end-of-day report sums this branch and records the cash count", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  await saveGuestDraftCart(db, table.guest, {
+    sessionId: table.sessionId,
+    lines: [{ lineId: id("line"), menuItemId: table.itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
+  });
+  await submitGuestOrder(db, table.guest, { sessionId: table.sessionId, idempotencyKey: key("submit") });
+  await recordStaffPayment(db, table.waiterUid, {
+    sessionId: table.sessionId,
+    idempotencyKey: key("cash"),
+    method: "CASH",
+    billAmountMinor: 2000,
+    tipAmountMinor: 0,
+  });
+  const date = new Date().toISOString().slice(0, 10);
+  await db.collection("payments").doc(id("old")).set({
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    tableSessionId: table.sessionId,
+    method: "CASH",
+    status: "RECORDED",
+    billAmountMinor: 9000,
+    createdAt: Timestamp.fromMillis(Date.parse(`${date}T00:00:00.000Z`) - 1000),
+  });
+  await db.collection("payments").doc(id("other")).set({
+    restaurantId: table.restaurantId,
+    branchId: table.otherBranchId,
+    tableSessionId: "other-session",
+    method: "CASH",
+    status: "RECORDED",
+    billAmountMinor: 7000,
+    createdAt: Timestamp.fromMillis(Date.now()),
+  });
+
+  const report = await getEndOfDayReport(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL" });
+  assert.equal(report.cashMinor, 2000);
+  assert.equal(report.salesMinor, 2000);
+  assert.equal(report.vatMinor, Math.round((2000 * 18) / 118));
+  assert.equal(report.tableCount, 1);
+  assert.equal(report.guestCount, 1);
+  assert.equal(report.averagePerGuestMinor, 2000);
+  assert.equal(report.dishes[0].name, "Sea bass");
+  assert.equal(report.dishes[0].quantity, 1);
+  assert.equal(report.timeZone, "UTC");
+  assert.equal(report.shiftHoursConfigured, false);
+  assert.equal(report.outOfStockRecorded, false);
+  assert.deepEqual(report.adjustments, []);
+
+  const empty = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2020-01-01", shift: "ALL" });
+  assert.equal(empty.salesMinor, 0);
+  assert.equal(empty.averagePerGuestMinor, null);
+  assert.deepEqual(empty.dishes, []);
+
+  await assert.rejects(
+    () => getEndOfDayReport(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "MORNING" }),
+    (error) => error instanceof TableSessionError && error.code === "failed-precondition",
+  );
+  await assert.rejects(
+    () => getEndOfDayReport(db, table.waiterUid, { restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL" }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+  await assert.rejects(
+    () => getEndOfDayReport(db, table.otherOwnerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL" }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+  await assert.rejects(
+    () => getEndOfDayReport(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.otherBranchId, date, shift: "ALL" }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+
+  const counted = await recordEndOfDayCashCount(db, table.managerUid, {
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    date,
+    shift: "ALL",
+    countedMinor: 1500,
+    note: "drawer short",
+  });
+  assert.equal(counted.countedMinor, 1500);
+  assert.equal(counted.varianceMinor, -500);
+  assert.equal(counted.cashCount.managerName, "Noa");
+  assert.equal(counted.cashCount.note, "drawer short");
+
+  await db.collection("restaurants").doc(table.restaurantId).set({
+    timezone: "Asia/Jerusalem",
+    shiftHours: { morningStart: "06:00", morningEnd: "16:00", dinnerStart: "16:00", dinnerEnd: "23:00" },
+  }, { merge: true });
+  await db.collection("payments").doc(id("morning")).set({
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    tableSessionId: table.sessionId,
+    method: "CASH",
+    status: "RECORDED",
+    billAmountMinor: 1100,
+    createdAt: Timestamp.fromMillis(Date.parse("2026-06-15T10:00:00.000Z")),
+  });
+  await db.collection("payments").doc(id("dinner")).set({
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    tableSessionId: table.sessionId,
+    method: "DEMO_CARD",
+    status: "RECORDED",
+    billAmountMinor: 2200,
+    createdAt: Timestamp.fromMillis(Date.parse("2026-06-15T18:00:00.000Z")),
+  });
+  await db.collection("payments").doc(id("boundary")).set({
+    restaurantId: table.restaurantId,
+    branchId: table.branchId,
+    tableSessionId: table.sessionId,
+    method: "CASH",
+    status: "RECORDED",
+    billAmountMinor: 3300,
+    createdAt: Timestamp.fromMillis(Date.parse("2026-06-14T21:30:00.000Z")),
+  });
+  const morning = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2026-06-15", shift: "MORNING" });
+  const dinner = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2026-06-15", shift: "DINNER" });
+  const localDay = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2026-06-15", shift: "ALL" });
+  assert.equal(morning.timeZone, "Asia/Jerusalem");
+  assert.equal(morning.shiftHoursConfigured, true);
+  assert.equal(morning.cashMinor, 1100);
+  assert.equal(morning.gaiaMinor, 0);
+  assert.equal(dinner.gaiaMinor, 2200);
+  assert.equal(dinner.cashMinor, 0);
+  assert.equal(localDay.cashMinor, 1100 + 3300);
+  assert.equal(localDay.gaiaMinor, 2200);
+  assert.equal(localDay.dayCutoff, null);
+  await db.collection("restaurants").doc(table.restaurantId).set({ dayCutoff: "04:00" }, { merge: true });
+  const cutDay = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2026-06-15", shift: "ALL" });
+  assert.equal(cutDay.dayCutoff, "04:00");
+  assert.equal(cutDay.cashMinor, 1100);
+  assert.equal(cutDay.gaiaMinor, 2200);
+  await assert.rejects(
+    () => recordEndOfDayCashCount(db, table.waiterUid, {
+      restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL", countedMinor: 1, note: "",
+    }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+});

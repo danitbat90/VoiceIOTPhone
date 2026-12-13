@@ -32,6 +32,7 @@ export function App() {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
   const [liveQueue, setLiveQueue] = useState<{ restaurantId: string; branchId: string; tab?: "kitchen" } | null>(null);
+  const [stationMode, setStationMode] = useState<"kitchen" | "bar">("kitchen");
 
   useEffect(() => {
     initFirebase();
@@ -147,7 +148,7 @@ export function App() {
             <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
             <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
           </header>
-          <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} he={locale === "he"} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} />
+          <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode={stationMode} onModeChange={setStationMode} />
         </div>
       </NavigationGuardProvider>
     );

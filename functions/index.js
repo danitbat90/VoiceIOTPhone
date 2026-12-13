@@ -79,7 +79,9 @@ import {
   closeTableSession as finishTableSession,
   completeGuestCheckout as settleGuestCheckout,
   completeGuestServiceRequest,
+  recallGuestServiceRequest,
   createGuestPaymentRequest as askGuestPayment,
+  cancelGuestPaymentRequest as releaseGuestPaymentRequest,
   createItemPaymentAccount as reserveItemPaymentAccount,
   getBranchFloor as readBranchFloor,
   getTableFloor as readTableFloor,
@@ -87,6 +89,7 @@ import {
   recordStaffPayment as writeStaffPayment,
   releaseGuestMains,
 } from "./phoneFloor.js";
+import { getEndOfDayReport as readEndOfDayReport, recordEndOfDayCashCount as writeEndOfDayCashCount } from "./endOfDayReport.js";
 
 initializeApp();
 const db = getFirestore();
@@ -1216,6 +1219,17 @@ export const completeTableServiceRequest = onCall(
   },
 );
 
+export const recallTableServiceRequest = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await recallGuestServiceRequest(db, request.auth?.uid, request.data);
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
 /** Anonymous participant: branch menu for the session joined by this uid. Client branch ids are ignored. */
 export const getGuestBranchMenu = onCall(
   { region: "europe-west1", enforceAppCheck },
@@ -1575,6 +1589,28 @@ export const advancePreparationTask = onCall(
   },
 );
 
+export const getEndOfDayReport = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await readEndOfDayReport(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const recordEndOfDayCashCount = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeEndOfDayCashCount(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
 export const getBranchFloor = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
@@ -1602,6 +1638,18 @@ export const createItemPaymentAccount = onCall(
   async (request) => {
     try {
       return await reserveItemPaymentAccount(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const cancelGuestPaymentRequest = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      const guest = request.auth?.token?.firebase?.sign_in_provider === "anonymous";
+      return await releaseGuestPaymentRequest(db, guest ? { auth: request.auth } : { uid: request.auth?.uid }, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

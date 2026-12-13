@@ -1,3 +1,5 @@
+import type { RestaurantInfoSettings, ServiceButtonSettings, ShiftHours, StationTimers } from "./gaiaSettings";
+
 export type UserRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER" | "HOSTESS" | "WAITER" | "KITCHEN_EMPLOYEE";
 
 export interface UserProfile {
@@ -41,6 +43,16 @@ export interface RestaurantProfile {
   paymentProviderId: "none" | "demo";
   storeTranscripts: boolean;
   transcriptRetentionDays: number;
+  timezoneConfigured: boolean;
+  cashPaymentsEnabled: boolean;
+  guestMemoryEnabled: boolean;
+  autoOpenOnScan: boolean;
+  approvalReminderMinutes: number;
+  shiftHours: ShiftHours | null;
+  dayCutoff: string | null;
+  stationTimers: StationTimers;
+  serviceButtons: ServiceButtonSettings;
+  restaurantInfo: RestaurantInfoSettings;
 }
 
 export interface Menu {

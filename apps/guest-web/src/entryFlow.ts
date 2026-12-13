@@ -117,6 +117,8 @@ export interface GuestCartLine {
   quantity: number;
   modifierOptionIds: string[];
   notes: string;
+  allergyFlag?: boolean;
+  guestAllergens?: string[];
 }
 
 export type GuestDrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
@@ -135,6 +137,8 @@ export interface GuestTableDish {
   unitPriceMinor?: number;
   alcohol?: boolean;
   allergens?: string[];
+  allergyFlag?: boolean;
+  guestAllergens?: string[];
   approvalPending: boolean;
   approvalRejected: boolean;
   orderedByName: string | null;
@@ -160,6 +164,9 @@ export interface GuestTableSharedItem {
   locked: boolean;
   paidQuantity: number;
   status: string;
+  allergyFlag?: boolean;
+  guestAllergens?: string[];
+  notes?: string;
 }
 
 export interface GuestTableView {
@@ -171,6 +178,8 @@ export interface GuestTableView {
     phase: string;
     startersFired: boolean;
     mainsReady: boolean;
+    orderingGuests?: number;
+    confirmedGuests?: number;
   };
   participants: GuestTableParticipant[];
   sharedItems: GuestTableSharedItem[];
@@ -182,6 +191,9 @@ export interface GuestSharedDishInput {
   quantity: number;
   modifierOptionIds: string[];
   idempotencyKey: string;
+  notes?: string;
+  allergyFlag?: boolean;
+  guestAllergens?: string[];
 }
 
 export interface GuestTableBill {
@@ -195,10 +207,16 @@ export interface GuestTableBill {
   outstandingMinor: number;
   sharedPayableMinor?: number;
   checkout?: { providerId: string; mode: "demo_card" | "none" };
+  cashEnabled?: boolean;
+  serviceButtons?: Partial<Record<"WATER" | "NAPKINS" | "CUTLERY" | "HIGH_CHAIR" | "TAKEAWAY" | "STAFF", boolean>>;
   orders: Array<{
     orderId: string;
     status: string;
     subtotalMinor: number;
+    guestId?: string;
+    guestName?: string;
+    orderedByName?: string;
+    shared?: boolean;
     lines: Array<{
       lineId?: string;
       name: string;
@@ -207,8 +225,10 @@ export interface GuestTableBill {
       unitPriceMinor?: number;
       extrasMinor?: number;
       modifiers: string[];
+      lock?: "open" | "reserved" | "paid" | "waiting_for_runner";
     }>;
   }>;
+  cashRequests?: Array<{ intentId: string; billAmountMinor: number; accountId: string | null }>;
   tasks?: Array<{ taskId: string; orderId: string; name: string; quantity: number; status: string; stationName: string }>;
   accounts?: Array<{
     accountId: string;
@@ -417,7 +437,14 @@ export interface GuestServices {
     idempotencyKey: string,
   ) => Promise<void>;
   cancelReservation?: (accountId: string) => Promise<void>;
-  requestPayment?: (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string) => Promise<void>;
+  requestPayment?: (
+    sessionId: string,
+    billAmountMinor: number,
+    tipAmountMinor: number,
+    idempotencyKey: string,
+    selections?: Array<{ orderId: string; lineId: string; quantity: number }>,
+  ) => Promise<void>;
+  cancelCashRequest?: (intentId: string) => Promise<void>;
   completeCheckout?: (
     sessionId: string,
     payment: {

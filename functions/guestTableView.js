@@ -89,6 +89,13 @@ export function courseProgress(tasks, session) {
   };
 }
 
+/** Guests who joined before starters fired, and how many of them have a server-accepted personal order. */
+export function orderingConfirmation(participants, orders) {
+  const ordering = asArray(participants).filter((participant) => participant.joinedAfterStarters !== true);
+  const confirmed = ordering.filter((participant) => personalOrders(participant, orders).length > 0);
+  return { orderingGuests: ordering.length, confirmedGuests: confirmed.length };
+}
+
 function allocationLocked(order, accounts) {
   const paidOnOrder = asArray(order.lines).some((line) => Number(line.quantityPaid ?? 0) > 0
     || asArray(line.modifiers).some((modifier) => Number(modifier.quantityPaid ?? 0) > 0));
@@ -109,7 +116,7 @@ function textName(value) {
 function unsentRows(participant, draft, orderDrafts, names) {
   const rows = [];
   const seen = new Set();
-  const push = (lineId, menuItemId, name, quantity) => {
+  const push = (lineId, menuItemId, name, quantity, allergyFlag = false, guestAllergens = []) => {
     const id = String(lineId || menuItemId || "");
     const item = names.get(menuItemId);
     const label = textName(name) || textName(item?.name);
@@ -127,13 +134,15 @@ function unsentRows(participant, draft, orderDrafts, names) {
       unitPriceMinor: Number(item?.priceMinor ?? 0),
       alcohol: item?.alcohol === true,
       allergens: asArray(item?.allergens),
+      guestAllergens: asArray(guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean),
       approvalPending: false,
       approvalRejected: false,
       orderedByName: null,
+      allergyFlag: allergyFlag === true,
     });
   };
   for (const line of asArray(draft?.lines)) {
-    push(line.lineId, line.menuItemId, line.name, line.quantity);
+    push(line.lineId, line.menuItemId, line.name, line.quantity, line.allergyFlag === true, line.guestAllergens);
   }
   for (const order of asArray(orderDrafts)) {
     if (String(order.status ?? "DRAFT") !== "DRAFT") continue;
@@ -166,9 +175,11 @@ function dishRows(order, tasks, participants, names) {
       stationName: String(task?.preparationStationNameSnapshot ?? "").trim() || null,
       imageUrl: httpsUrl(line.imageUrl) ?? item?.imageUrl ?? null,
       description: textName(item?.description),
-      unitPriceMinor: Number(line.unitPriceMinor ?? item?.priceMinor ?? 0),
+      unitPriceMinor: Number(line.unitPriceMinor ?? item?.priceMinor ?? 0) + asArray(line.modifiers).reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0),
       alcohol: line.alcohol === true || task?.alcoholApproval === true || item?.alcohol === true,
       allergens: asArray(item?.allergens),
+      guestAllergens: asArray(line.guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean),
+      allergyFlag: line.allergyFlag === true,
       approvalPending: task?.approvalPending === true,
       approvalRejected: task?.approvalRejected === true,
       orderedByName,
@@ -188,6 +199,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
   const visitTasks = asArray(tasks).filter((task) => sameVisit(task, session));
   const visitAccounts = asArray(accounts).filter((account) => sameVisit(account, session));
   const progress = courseProgress(visitTasks, session);
+  const confirmation = orderingConfirmation(people, visitOrders);
   const participantRows = people.map((participant) => {
     const own = personalOrders(participant, visitOrders);
     const draft = asArray(drafts).find((cart) => cart.authUid === participant.id);
@@ -219,13 +231,16 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       locked: allocationLocked(order, visitAccounts),
       paidQuantity: lines.reduce((sum, line) => sum + Number(line.quantityPaid ?? 0), 0),
       status: String(task?.status ?? order.status ?? ""),
+      allergyFlag: lines.some((line) => line.allergyFlag === true),
+      guestAllergens: [...new Set(lines.flatMap((line) => asArray(line.guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean)))],
+      notes: lines.map((line) => String(line.notes ?? "").trim()).filter(Boolean).join(" · "),
     };
   });
   return {
     sessionId,
     tableLabel: String(session.tableLabel ?? ""),
     currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
-    course: progress,
+    course: { ...progress, ...confirmation },
     participants: participantRows,
     sharedItems,
   };

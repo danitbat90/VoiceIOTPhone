@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { buildStationTickets, readyTables, type StationTask } from "./stationTickets";
+
+const now = 1_000_000;
+
+function task(overrides: Partial<StationTask> & Pick<StationTask, "id">): StationTask {
+  return {
+    status: "PENDING",
+    tableSessionId: "s1",
+    tableLabel: "7",
+    course: "main",
+    nameSnapshot: "סטייק",
+    quantity: 1,
+    createdAtSeconds: now - 60,
+    ...overrides,
+  };
+}
+
+describe("kitchen and bar tickets", () => {
+  it("groups food by table and course and leaves drinks off the kitchen", () => {
+    const tickets = buildStationTickets([
+      task({ id: "steak", course: "main", createdAtSeconds: now - 15 * 60 }),
+      task({ id: "salt", course: "main", notes: "no salt", createdAtSeconds: now - 30 }),
+      task({ id: "shak", tableSessionId: "s2", tableLabel: "12", course: "starter", nameSnapshot: "שקשוקה", allergyFlag: true, guestAllergens: ["gluten", "egg"], guestDisplayName: "Dana", approvedByName: "Noa", createdAtSeconds: now - 10 * 60 }),
+      task({ id: "held", status: "HELD", course: "main", allergyFlag: true, guestAllergens: ["fish"] }),
+      task({ id: "beer", course: "drink", preparationStationNameSnapshot: "Bar", nameSnapshot: "בירה" }),
+      task({ id: "ready", status: "READY", course: "main", nameSnapshot: "חומוס" }),
+    ], "kitchen", now);
+    expect(tickets.map((ticket) => ticket.id)).toEqual(["s1:main", "s2:starter"]);
+    expect(tickets[0].tone).toBe("red");
+    expect(tickets[0].items.map((item) => item.taskId)).toEqual(["steak", "salt"]);
+    expect(tickets[0].items.map((item) => item.name)).toEqual(["סטייק", "סטייק"]);
+    expect(tickets[0].items[1].notes).toBe("no salt");
+    expect(tickets[1].tone).toBe("orange");
+    expect(tickets[1].allergy).toBe(true);
+    expect(tickets[1].allergyAllergens).toEqual(["gluten", "egg"]);
+    expect(tickets[1].items[0]?.guestAllergens).toEqual(["gluten", "egg"]);
+    expect(tickets.flatMap((ticket) => ticket.items).some((item) => item.taskId === "held")).toBe(false);
+    expect(tickets[1].guestName).toBe("Dana");
+    expect(tickets[1].approvedByName).toBe("Noa");
+    expect(readyTables([task({ id: "ready", status: "READY", priorStatus: "PENDING" })], "kitchen")).toEqual([
+      { id: "s1", tableLabel: "7", tasks: [{ taskId: "ready", priorStatus: "PENDING" }] },
+    ]);
+  });
+
+  it("groups bar drinks by the original timing and uses the bar timer", () => {
+    const tickets = buildStationTickets([
+      task({ id: "now", course: "drink", serviceTiming: "NOW", preparationStationNameSnapshot: "Bar", createdAtSeconds: now - 3 * 60 }),
+      task({ id: "wine", course: "drink", serviceTiming: "NOW", preparationStationNameSnapshot: "Bar", createdAtSeconds: now - 30 }),
+      task({ id: "later", course: "drink", serviceTiming: "WITH_MAINS", preparationStationNameSnapshot: "Bar", tableLabel: "7", createdAtSeconds: now - 7 * 60 }),
+      task({ id: "held-drink", status: "HELD", course: "drink", serviceTiming: "WITH_STARTERS", preparationStationNameSnapshot: "Bar" }),
+      task({ id: "steak", course: "main", preparationStationNameSnapshot: "Grill" }),
+    ], "bar", now);
+    expect(tickets.map((ticket) => ticket.heading)).toEqual(["WITH_MAINS", "NOW"]);
+    expect(tickets[0].tone).toBe("red");
+    expect(tickets[1].tone).toBe("normal");
+    expect(tickets[1].items.map((item) => item.taskId)).toEqual(["now", "wine"]);
+    expect(readyTables([
+      task({ id: "food", status: "READY", course: "main" }),
+      task({ id: "cola", status: "READY", course: "drink", preparationStationNameSnapshot: "Bar", priorStatus: "IN_PROGRESS" }),
+    ], "bar")).toEqual([
+      { id: "s1", tableLabel: "7", tasks: [{ taskId: "cola", priorStatus: "IN_PROGRESS" }] },
+    ]);
+  });
+});

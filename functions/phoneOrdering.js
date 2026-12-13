@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
+import { guestAllergenSelection } from "./guestAllergens.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { TableSessionError } from "./tableSession.js";
@@ -67,7 +68,25 @@ function cartLines(rawLines) {
     const modifierOptionIds = asArray(line?.modifierOptionIds).map((id) => String(id ?? "").trim()).filter(Boolean).slice(0, 30);
     if (!lineId || !menuItemId) fail("invalid-argument", "Each cart line needs a lineId and menuItemId.");
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) fail("invalid-argument", "Cart quantity must be an integer from 1 to 20.");
-    return { lineId, menuItemId, quantity, modifierOptionIds, notes };
+    if (line?.allergyFlag !== undefined && typeof line.allergyFlag !== "boolean") {
+      fail("invalid-argument", "allergyFlag must be a boolean.");
+    }
+    let allergens;
+    try {
+      allergens = guestAllergenSelection(line?.guestAllergens, line?.allergyFlag === true);
+    } catch (error) {
+      if (error?.code === "invalid-argument") fail("invalid-argument", error.message);
+      throw error;
+    }
+    return {
+      lineId,
+      menuItemId,
+      quantity,
+      modifierOptionIds,
+      notes,
+      allergyFlag: allergens.allergyFlag,
+      guestAllergens: allergens.guestAllergens,
+    };
   });
 }
 
@@ -136,6 +155,23 @@ function remainingQuantity(component) {
     - Number(component?.quantityPaid ?? 0));
 }
 
+export function guestBillIdentity(order, names = new Map()) {
+  const nameOf = (id) => {
+    const named = names.get(id);
+    return typeof named === "string" ? named.trim() : "";
+  };
+  const beneficiary = String(order?.beneficiaryParticipantId ?? "").trim();
+  const owner = String(order?.participantAuthUid ?? "").trim();
+  const guestId = beneficiary || owner;
+  const stored = String(order?.participantDisplayName ?? "").trim();
+  return {
+    guestId,
+    guestName: nameOf(guestId) || stored,
+    orderedByName: beneficiary && beneficiary !== owner ? (nameOf(owner) || stored) : "",
+    shared: order?.shared === true,
+  };
+}
+
 function publicBill(session, orders) {
   return {
     currency: session.currency || "ILS",
@@ -174,12 +210,13 @@ export async function getGuestTableBill(db, auth, data) {
   const sessionId = String(data?.sessionId ?? "").trim();
   if (!sessionId) fail("invalid-argument", "sessionId is required.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
-  const [sessionSnap, participantSnap, ordersSnap, tasksSnap, accountsSnap] = await Promise.all([
+  const [sessionSnap, participantSnap, ordersSnap, tasksSnap, accountsSnap, intentsSnap] = await Promise.all([
     sessionRef.get(),
     sessionRef.collection("participants").doc(auth.uid).get(),
     db.collection("orders").where("tableSessionId", "==", sessionId).get(),
     db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
     db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
+    db.collection("paymentIntents").where("tableSessionId", "==", sessionId).get(),
   ]);
   if (!sessionSnap.exists) fail("failed-precondition", "This table session is not open.");
   if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
@@ -196,7 +233,17 @@ export async function getGuestTableBill(db, auth, data) {
   const starters = visitTasks.filter((task) => task.course === "starter");
   bill.canStartMains = starters.length > 0 && starters.every((task) => ["SERVED", "CANCELLED"].includes(task.status))
     && visitTasks.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS" && ownOrders.has(task.orderId));
+  const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
   bill.checkout = { providerId: provider.id, mode: provider.checkout };
+  bill.cashEnabled = restaurant.cashPaymentsEnabled !== false;
+  bill.serviceButtons = {
+    WATER: restaurant.serviceButtons?.WATER !== false,
+    NAPKINS: restaurant.serviceButtons?.NAPKINS !== false,
+    CUTLERY: restaurant.serviceButtons?.CUTLERY !== false,
+    HIGH_CHAIR: restaurant.serviceButtons?.HIGH_CHAIR !== false,
+    TAKEAWAY: restaurant.serviceButtons?.TAKEAWAY !== false,
+    STAFF: restaurant.serviceButtons?.STAFF !== false,
+  };
   bill.tasks = tasksSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((task) => ({
     taskId: task.id,
     orderId: String(task.orderId ?? ""),
@@ -204,6 +251,41 @@ export async function getGuestTableBill(db, auth, data) {
     quantity: Number(task.quantity ?? 0),
     status: String(task.status ?? ""),
     stationName: String(task.preparationStationNameSnapshot ?? ""),
+  }));
+  const openIntents = intentsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter((intent) => sameVisit(intent) && intent.status === "OPEN");
+  const rawAccounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit);
+  const cashKeys = new Set();
+  for (const intent of openIntents) {
+    if (!intent.accountId) continue;
+    const account = rawAccounts.find((entry) => entry.id === intent.accountId && entry.status === "RESERVED");
+    for (const selected of asArray(account?.lines)) cashKeys.add(`${selected.orderId}:${selected.lineId}`);
+  }
+  const amountHold = openIntents.some((intent) => Number(intent.holdMinor ?? 0) > 0 && !intent.accountId);
+  const participantsSnap = await sessionRef.collection("participants").get();
+  const guestNames = new Map(participantsSnap.docs.map((doc) => [doc.id, String(doc.data().displayName ?? "").trim()]));
+  const ordersById = new Map(orders.map((order) => [order.id, order]));
+  for (const ticket of bill.orders) {
+    Object.assign(ticket, guestBillIdentity(ordersById.get(ticket.orderId), guestNames));
+  }
+  for (const ticket of bill.orders) {
+    const sourceOrder = ordersById.get(ticket.orderId);
+    for (const line of ticket.lines) {
+      const source = asArray(sourceOrder?.lines).find((entry) => String(entry.lineId ?? "") === line.lineId);
+      const reserved = Number(source?.quantityReserved ?? 0);
+      const paid = Number(source?.quantityPaid ?? 0);
+      const open = source ? remainingQuantity(source) : line.availableQuantity;
+      const key = `${ticket.orderId}:${line.lineId}`;
+      line.lock = open === 0 && cashKeys.has(key) && reserved > 0 ? "waiting_for_runner"
+        : open === 0 && reserved > 0 ? "reserved"
+          : open === 0 && paid > 0 ? "paid"
+            : amountHold && open > 0 ? "waiting_for_runner"
+              : "open";
+    }
+  }
+  bill.cashRequests = openIntents.map((intent) => ({
+    intentId: intent.id,
+    billAmountMinor: Number(intent.billAmountMinor ?? 0),
+    accountId: intent.accountId ? String(intent.accountId) : null,
   }));
   bill.accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((account) => ({
     accountId: account.id,
@@ -359,7 +441,9 @@ export async function submitGuestOrder(db, auth, data) {
         course: String(item.courseType ?? "").toLowerCase().trim(),
         ...(shared && /^https:\/\//i.test(String(item.imageUrl ?? "")) ? { imageUrl: String(item.imageUrl) } : {}),
         alcohol: item.isAlcohol === true || item.alcoholic === true,
-        allergenReview: item.requiresManagerApproval === true || /allerg|אלרג/i.test(line.notes),
+        allergyFlag: line.allergyFlag === true,
+        guestAllergens: line.guestAllergens ?? [],
+        allergenReview: item.requiresManagerApproval === true,
         preparationStationId: itemStationId,
         modifiers,
       });
@@ -420,7 +504,8 @@ export async function submitGuestOrder(db, auth, data) {
     const quantityByItem = new Map();
     for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
     const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
-      || line.allergenReview || quantityByItem.get(line.menuItemId) > 3;
+      || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
+    const guestDisplayName = String(participantSnap.data().displayName ?? "").trim() || null;
     const waitForStarterApproval = !priorOrders.some((prior) => asArray(prior.lines).some((line) => line.course === "starter"))
       && built.some((line) => line.course === "starter")
       && !built.some((line) => line.course === "starter" && !needsApproval(line));
@@ -433,7 +518,17 @@ export async function submitGuestOrder(db, auth, data) {
         : drink && drinkTiming === "WITH_STARTERS" && waitForStarterApproval ? "WITH_STARTERS" : "NOW";
       const alcoholApproval = line.alcohol && session.alcoholApproved !== true;
       const approvalPending = needsApproval(line);
-      const release = { course: line.course, releaseAt, alcoholApproval, approvalPending };
+      const release = {
+        course: line.course,
+        releaseAt,
+        serviceTiming: releaseAt,
+        alcoholApproval,
+        approvalPending,
+        allergyFlag: line.allergyFlag === true,
+        guestAllergens: line.guestAllergens ?? [],
+        quantityApproval: quantityByItem.get(line.menuItemId) > 3,
+        guestDisplayName,
+      };
       taskWrites.push({
         ...release,
         primaryComponent: true,
@@ -599,10 +694,15 @@ export async function setMenuItemPreparationStation(db, uid, data) {
   const station = stationSnap.data();
   if (item.restaurantId !== station.restaurantId) fail("failed-precondition", "The station belongs to another restaurant.");
   const profile = await requireStaff(db, uid, station.restaurantId, station.branchId);
+  if (profile.role !== "PLATFORM_ADMIN" && profile.role !== "RESTAURANT_OWNER") {
+    fail("permission-denied", "Only a restaurant owner can assign a preparation station.");
+  }
+  if (item.branchId && item.branchId !== station.branchId) {
+    fail("failed-precondition", "The menu item belongs to another branch.");
+  }
   await db.runTransaction(async (tx) => {
     tx.update(itemSnap.ref, {
       preparationStationId: stationId,
-      branchId: station.branchId,
       updatedAt: FieldValue.serverTimestamp(),
     });
     audit(tx, db, {

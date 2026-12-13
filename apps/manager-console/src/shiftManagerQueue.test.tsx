@@ -1,0 +1,133 @@
+import type { UserProfile } from "@voice-iot-waiter/firebase-data";
+import { I18nProvider, ThemeProvider } from "@voice-iot-waiter/i18n";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ManagerQueue } from "./ManagerQueue";
+import { NavigationGuardProvider } from "./navigationGuard";
+
+const calls: string[] = [];
+
+vi.mock("./firebase", () => ({
+  getDb: () => ({}),
+  getFirebaseFunctions: () => ({}),
+}));
+
+vi.mock("firebase/functions", () => ({
+  httpsCallable: (_functions: unknown, name: string) => async (data?: { stationId?: string; status?: string }) => {
+    calls.push(name);
+    if (name === "listPreparationStations") {
+      return { data: { stations: [{ id: "station-1", name: "Grill", status: data?.status === "PAUSED" ? "PAUSED" : "ACTIVE" }] } };
+    }
+    if (name === "setPreparationStationStatus") {
+      return { data: { stationId: data?.stationId, status: data?.status } };
+    }
+    return { data: {} };
+  },
+}));
+
+vi.mock("./FloorPanel", () => ({ FloorPanel: () => <div>Floor panel</div> }));
+vi.mock("./KitchenBoard", () => ({ KitchenBoard: ({ mode }: { mode: string }) => <div>{mode} panel</div> }));
+vi.mock("./ApprovalsBoard", () => ({ ApprovalsBoard: () => <div>Approvals panel</div> }));
+vi.mock("./RunnersBoard", () => ({ RunnersBoard: () => <div>Runners panel</div> }));
+vi.mock("./ConversationsPanel", () => ({ ConversationsPanel: () => <div>Conversations panel</div> }));
+vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <div>Seating panel</div> }));
+vi.mock("./EndOfDayReport", () => ({ EndOfDayReport: () => <div>Report panel</div> }));
+vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeSource: () => undefined }));
+
+vi.mock("@voice-iot-waiter/firebase-data", async () => {
+  const actual = await vi.importActual<typeof import("@voice-iot-waiter/firebase-data")>("@voice-iot-waiter/firebase-data");
+  return {
+    ...actual,
+    subscribeBranchResources: (_db: unknown, _restaurantId: string, _branchId: string, onChange: (data: { branch: { id: string; orderingEnabled: boolean; kitchenStatus: string; estimatedWaitMinutes: number }; tables: [] }) => void) => {
+      onChange({
+        branch: { id: "branch-a", orderingEnabled: true, kitchenStatus: "OPEN", estimatedWaitMinutes: 0 },
+        tables: [],
+      });
+      return () => undefined;
+    },
+    subscribeMenuData: (_db: unknown, _restaurantId: string, onChange: (data: { menus: []; categories: []; items: []; branchSettings: [] }) => void) => {
+      onChange({ menus: [], categories: [], items: [], branchSettings: [] });
+      return () => undefined;
+    },
+  };
+});
+
+const manager: UserProfile = {
+  uid: "manager-1",
+  role: "SHIFT_MANAGER",
+  displayName: "Noa",
+  email: "noa@example.com",
+  active: true,
+  restaurantIds: [],
+  restaurantId: "restaurant-a",
+  branchId: "branch-a",
+};
+
+describe("shift manager console", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    calls.length = 0;
+    localStorage.clear();
+    localStorage.setItem("voice-iot-locale", "en");
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  async function render() {
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <ThemeProvider>
+            <NavigationGuardProvider>
+              <ManagerQueue profile={manager} restaurantId="restaurant-a" branchId="branch-a" />
+            </NavigationGuardProvider>
+          </ThemeProvider>
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+  }
+
+  it("uses the five spec tabs and opens a station from the stations list", async () => {
+    await render();
+    const tabs = [...host.querySelectorAll(".tabs-shift .tab")].map((button) => button.textContent);
+    expect(tabs).toEqual(["Tables", "Menu", "Approvals", "Stations", "Report"]);
+    expect(host.textContent).toContain("Floor panel");
+    expect(host.textContent).toContain("Seating");
+    expect(host.textContent).toContain("Conversations");
+
+    const stations = [...host.querySelectorAll("button")].find((button) => button.textContent === "Stations");
+    await act(async () => { stations?.click(); await Promise.resolve(); });
+    expect(host.textContent).toContain("Grill");
+    expect(host.textContent).toContain("Active");
+    expect(calls).toContain("listPreparationStations");
+
+    const kitchen = [...host.querySelectorAll("button")].find((button) => button.textContent === "Open kitchen");
+    await act(async () => { kitchen?.click(); });
+    expect(host.textContent).toContain("kitchen panel");
+    const back = [...host.querySelectorAll("button")].find((button) => button.textContent === "Back to stations");
+    await act(async () => { back?.click(); await Promise.resolve(); });
+    expect(host.textContent).toContain("Open kitchen");
+
+    const pause = [...host.querySelectorAll("button")].find((button) => button.textContent === "Pause");
+    await act(async () => { pause?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls).toContain("setPreparationStationStatus");
+  });
+
+  it("keeps Hebrew RTL on the console", async () => {
+    localStorage.setItem("voice-iot-locale", "he");
+    await render();
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(host.textContent).toContain("שולחנות");
+    expect(host.textContent).toContain("עמדות");
+  });
+});

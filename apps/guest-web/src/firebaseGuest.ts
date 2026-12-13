@@ -88,6 +88,8 @@ function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartL
     quantity: Number(line?.quantity ?? 1) || 1,
     modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],
     notes: text(line?.notes),
+    allergyFlag: line?.allergyFlag === true,
+    guestAllergens: Array.isArray(line?.guestAllergens) ? line.guestAllergens.map((id) => text(id)).filter(Boolean) : [],
   };
 }
 
@@ -257,7 +259,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
           menuItemId: input.menuItemId,
           quantity: input.quantity,
           modifierOptionIds: input.modifierOptionIds,
-          notes: "",
+          notes: input.notes ?? "",
+          allergyFlag: input.allergyFlag === true,
+          guestAllergens: input.guestAllergens ?? [],
         }],
       });
     },
@@ -269,9 +273,13 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount");
       await callable({ accountId });
     },
-    requestPayment: async (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string) => {
+    requestPayment: async (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string, selections) => {
       const callable = httpsCallable(getFirebaseFunctions(), "createGuestPaymentRequest");
-      await callable({ sessionId, billAmountMinor, tipAmountMinor, idempotencyKey });
+      await callable({ sessionId, billAmountMinor, tipAmountMinor, idempotencyKey, ...(selections?.length ? { selections } : {}) });
+    },
+    cancelCashRequest: async (intentId: string) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "cancelGuestPaymentRequest");
+      await callable({ intentId });
     },
     completeCheckout: async (sessionId, payment, idempotencyKey) => {
       const callable = httpsCallable(getFirebaseFunctions(), "completeGuestCheckout");

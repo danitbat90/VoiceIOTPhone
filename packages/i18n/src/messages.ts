@@ -93,6 +93,18 @@ export interface Messages {
     submitOrder: string;
     submittingOrder: string;
     tableBill: string;
+    billFigureTotal: (amount: string) => string;
+    billFigurePaid: (amount: string) => string;
+    billFigureLeft: (amount: string) => string;
+    payMyShare: string;
+    payForOthers: string;
+    payRemainingBalance: (amount: string) => string;
+    payChosen: (amount: string) => string;
+    payHeading: (amount: string, scope: string) => string;
+    payScopeMine: string;
+    payScopeSelection: string;
+    payScopeRemainder: string;
+    callRunnerCash: (amount: string) => string;
     preparation: string;
     payThis: string;
     selectToSplit: string;
@@ -109,9 +121,21 @@ export interface Messages {
     cardName: string;
     cardInvalid: string;
     demoPaid: string;
+    receiptTitle: string;
+    receiptMethod: (last4: string) => string;
+    receiptOthers: string;
+    receiptOpenBill: string;
+    receiptTablePaid: string;
     cancelHold: string;
     askWaiter: string;
+    billOpen: string;
+    billReserved: string;
+    billWaiting: string;
+    billPaid: string;
+    cashWaiting: string;
+    cancelCash: string;
     orderFailed: string;
+    billUnavailable: string;
     voiceFailed: string;
     voiceInsecure: string;
     voicePhone: (url: string) => string;
@@ -141,6 +165,8 @@ export interface Messages {
     serviceMissing: string;
     serviceReturn: string;
     serviceOther: string;
+    serviceSomethingElse: string;
+    serviceMineEmpty: string;
     serviceOtherNote: string;
     serviceSendNote: string;
     serviceNoteLabel: string;
@@ -172,6 +198,34 @@ export interface Messages {
     noDishesMatch: string;
     decreaseQuantity: string;
     increaseQuantity: string;
+    allergyFlag: string;
+    allergyFlagNotice: string;
+    dishDetails: string;
+    requiredChoice: (count: number) => string;
+    requiredChoiceRange: (min: number, max: number) => string;
+    optionalChoice: string;
+    askGaia: string;
+    askGaiaPrompt: (name: string) => string;
+    forTheTable: string;
+    kitchenNote: string;
+    kitchenNoteLabel: string;
+    addToOrderPriced: (price: string) => string;
+    updateDish: string;
+    updateDishPriced: (price: string) => string;
+    chooseRequired: string;
+    optionLimit: string;
+    dishOutOfStock: string;
+    editDish: string;
+    removeDish: string;
+    allergyFlagDetail: string;
+    allergyFlagAuto: string;
+    allergyAllergens: string;
+    addedDish: (name: string) => string;
+    addedForTable: (name: string) => string;
+    drinkTiming: string;
+    drinkNow: string;
+    drinkWithStarters: string;
+    drinkWithMains: string;
     filters: string;
     allergenLabels: {
       sesame: string;
@@ -212,6 +266,8 @@ export interface Messages {
       waitingConfirm: string;
       sentToStation: (station: string) => string;
       startersKitchen: string;
+      startersConfirm: string;
+      startersConfirmNote: string;
       mainsPrompt: string;
       mainsKitchen: string;
       dessertKitchen: string;
@@ -238,6 +294,8 @@ export interface Messages {
       alcoholHold: string;
       allergy: (names: string) => string;
       allergyReview: (names: string) => string;
+      allergyFlag: string;
+      allergyFlagHold: string;
       alcoholReview: string;
       orderOf: (name: string) => string;
       myOrder: string;
@@ -372,6 +430,18 @@ const en: Messages = {
     submitOrder: "Confirm and send",
     submittingOrder: "Sending",
     tableBill: "Table bill",
+    billFigureTotal: (amount) => `Total ${amount}`,
+    billFigurePaid: (amount) => `Paid ${amount}`,
+    billFigureLeft: (amount) => `Left ${amount}`,
+    payMyShare: "Pay my share",
+    payForOthers: "Pay for others",
+    payRemainingBalance: (amount) => `Pay remaining balance (${amount})`,
+    payChosen: (amount) => `Pay ${amount}`,
+    payHeading: (amount, scope) => `Pay ${amount} (${scope})`,
+    payScopeMine: "my share",
+    payScopeSelection: "selected items",
+    payScopeRemainder: "remaining balance",
+    callRunnerCash: (amount) => `Call runner for Cash (${amount})`,
     preparation: "Preparation",
     payThis: "Pay this separately",
     selectToSplit: "Choose the items for a separate bill",
@@ -388,9 +458,21 @@ const en: Messages = {
     cardName: "Name on card",
     cardInvalid: "Those card details are not valid.",
     demoPaid: "Payment received. The bill was updated.",
+    receiptTitle: "Thank you",
+    receiptMethod: (last4) => `Demo card ···· ${last4}`,
+    receiptOthers: "Others at the table still have a balance. The bill stays open.",
+    receiptOpenBill: "Back to the bill",
+    receiptTablePaid: "This table is paid. Staff will clear it.",
     cancelHold: "Cancel this hold",
-    askWaiter: "Ask the waiter to record payment",
+    askWaiter: "Cash",
+    billOpen: "Open",
+    billReserved: "Reserved",
+    billWaiting: "Waiting for runner",
+    billPaid: "Paid",
+    cashWaiting: "Cash requested. A runner will collect it.",
+    cancelCash: "Cancel cash request",
     orderFailed: "The item could not be added.",
+    billUnavailable: "The bill could not be refreshed. Payment stays off until it loads.",
     voiceFailed: "Voice could not start. Allow the microphone and try again.",
     voiceInsecure: "This browser blocks the microphone on an http address. On this computer open http://127.0.0.1:5174. A phone needs HTTPS before live voice can connect.",
     voicePhone: (url) => `This phone cannot open 127.0.0.1. Open ${url} and accept the certificate warning. Live voice can connect after that.`,
@@ -420,6 +502,8 @@ const en: Messages = {
     serviceMissing: "Missing item",
     serviceReturn: "Return the dish",
     serviceOther: "Other",
+    serviceSomethingElse: "Something else",
+    serviceMineEmpty: "You have no requests yet.",
     serviceOtherNote: "Write a note for the team",
     serviceSendNote: "Send",
     serviceNoteLabel: "Note for the team",
@@ -451,6 +535,34 @@ const en: Messages = {
     noDishesMatch: "No dishes match.",
     decreaseQuantity: "Decrease quantity",
     increaseQuantity: "Increase quantity",
+    allergyFlag: "Allergy flag",
+    allergyFlagNotice: "Allergy items go to the manager for approval",
+    dishDetails: "Dish details",
+    requiredChoice: (count) => `Required · choose ${count}`,
+    requiredChoiceRange: (min, max) => `Required · choose ${min}–${max}`,
+    optionalChoice: "Optional",
+    askGaia: "Ask Gaia",
+    askGaiaPrompt: (name) => `Tell me about ${name}`,
+    forTheTable: "For the table",
+    kitchenNote: "Note for the kitchen (for example: no salt)",
+    kitchenNoteLabel: "Note for the kitchen",
+    addToOrderPriced: (price) => `Add to order · ${price}`,
+    updateDish: "Update dish",
+    updateDishPriced: (price) => `Update dish · ${price}`,
+    chooseRequired: "Choose the required options.",
+    optionLimit: "You can't choose more options in that group.",
+    dishOutOfStock: "This dish is out of stock.",
+    editDish: "Edit",
+    removeDish: "Remove",
+    allergyFlagDetail: "Allergy flag for this dish",
+    allergyFlagAuto: "This goes to the shift manager for approval.",
+    allergyAllergens: "Which allergens?",
+    addedDish: (name) => `${name} was added to your order.`,
+    addedForTable: (name) => `${name} was added for the table.`,
+    drinkTiming: "When should the drinks arrive?",
+    drinkNow: "Now",
+    drinkWithStarters: "With starters",
+    drinkWithMains: "With mains",
     filters: "Filters",
     allergenLabels: {
       sesame: "Sesame",
@@ -491,6 +603,8 @@ const en: Messages = {
       waitingConfirm: "Nothing has been sent yet",
       sentToStation: (station) => `Sent to ${station}`,
       startersKitchen: "Starters are being prepared",
+      startersConfirm: "Starters fire once ordering guests confirm",
+      startersConfirmNote: "Gaia asks the table when it is ready for the mains.",
       mainsPrompt: "Starters are done. The table can send the mains",
       mainsKitchen: "Mains are being prepared",
       dessertKitchen: "Dessert is being prepared",
@@ -517,6 +631,8 @@ const en: Messages = {
       alcoholHold: "Alcohol is waiting for a manager",
       allergy: (names) => `Allergy: ${names}`,
       allergyReview: (names) => `Allergy: ${names} (goes to a manager)`,
+      allergyFlag: "Allergy flag",
+      allergyFlagHold: "Allergy flag — waiting for a manager",
       alcoholReview: "Alcohol (goes to a manager)",
       orderOf: (name) => `${name}'s order`,
       myOrder: "My order",
@@ -651,6 +767,18 @@ const he: Messages = {
     submitOrder: "אישור ושליחה",
     submittingOrder: "שולחת",
     tableBill: "חשבון השולחן",
+    billFigureTotal: (amount) => `סה״כ ${amount}`,
+    billFigurePaid: (amount) => `שולם ${amount}`,
+    billFigureLeft: (amount) => `נותר ${amount}`,
+    payMyShare: "תשלום על החלק שלי",
+    payForOthers: "תשלום עבור אחרים",
+    payRemainingBalance: (amount) => `תשלום על היתרה (${amount})`,
+    payChosen: (amount) => `תשלום ${amount}`,
+    payHeading: (amount, scope) => `תשלום ${amount} (${scope})`,
+    payScopeMine: "החלק שלי",
+    payScopeSelection: "פריטים שנבחרו",
+    payScopeRemainder: "היתרה",
+    callRunnerCash: (amount) => `קריאה לרץ למזומן (${amount})`,
     preparation: "הכנה",
     payThis: "לשלם על זה בנפרד",
     selectToSplit: "סמנו את הפריטים לחשבון נפרד",
@@ -667,9 +795,21 @@ const he: Messages = {
     cardName: "שם על הכרטיס",
     cardInvalid: "פרטי הכרטיס לא תקינים.",
     demoPaid: "התשלום נקלט והחשבון עודכן.",
+    receiptTitle: "תודה",
+    receiptMethod: (last4) => `כרטיס הדגמה ···· ${last4}`,
+    receiptOthers: "לאורחים אחרים נשארה יתרה. החשבון נשאר פתוח.",
+    receiptOpenBill: "חזרה לחשבון",
+    receiptTablePaid: "השולחן שולם. הצוות יפנה אותו.",
     cancelHold: "לבטל את השמירה",
-    askWaiter: "לבקש מהמלצר לרשום תשלום",
+    askWaiter: "מזומן",
+    billOpen: "פתוח",
+    billReserved: "שמור",
+    billWaiting: "ממתין לרץ",
+    billPaid: "שולם",
+    cashWaiting: "בקשת המזומן נשלחה. רץ יאסוף אותה.",
+    cancelCash: "לבטל את בקשת המזומן",
     orderFailed: "לא הצלחנו להוסיף את המנה.",
+    billUnavailable: "לא הצלחנו לרענן את החשבון. התשלום כבוי עד שייטען.",
     voiceFailed: "השיחה הקולית לא התחברה. אשרו את המיקרופון ונסו שוב.",
     voiceInsecure: "הדפדפן חוסם את המיקרופון בכתובת http. במחשב פתחו http://127.0.0.1:5174. בטלפון השיחה הקולית נפתחת רק בכתובת מאובטחת.",
     voicePhone: (url) => `הטלפון לא יכול לפתוח את 127.0.0.1. פתחו בטלפון את ${url} ואשרו את אזהרת האישור. אחר כך השיחה הקולית יכולה להתחבר.`,
@@ -699,6 +839,8 @@ const he: Messages = {
     serviceMissing: "פריט חסר",
     serviceReturn: "להחזיר מנה",
     serviceOther: "בקשה אחרת",
+    serviceSomethingElse: "משהו אחר",
+    serviceMineEmpty: "אין בקשות עדיין.",
     serviceOtherNote: "כתבו הערה לצוות",
     serviceSendNote: "שליחה",
     serviceNoteLabel: "הערה לצוות",
@@ -730,6 +872,34 @@ const he: Messages = {
     noDishesMatch: "אין מנות תואמות.",
     decreaseQuantity: "הפחתת כמות",
     increaseQuantity: "הגדלת כמות",
+    allergyFlag: "סימון אלרגיה",
+    allergyFlagNotice: "פריטים עם סימון אלרגיה עוברים לאישור המנהל",
+    dishDetails: "פרטי המנה",
+    requiredChoice: (count) => `חובה · בחירה ${count}`,
+    requiredChoiceRange: (min, max) => `חובה · בחירה ${min}–${max}`,
+    optionalChoice: "רשות",
+    askGaia: "שאלו את גאיה",
+    askGaiaPrompt: (name) => `ספרו לי על ${name}`,
+    forTheTable: "לשולחן",
+    kitchenNote: "הערה למטבח (למשל: בלי מלח)",
+    kitchenNoteLabel: "הערה למטבח",
+    addToOrderPriced: (price) => `הוספה להזמנה · ${price}`,
+    updateDish: "עדכון המנה",
+    updateDishPriced: (price) => `עדכון המנה · ${price}`,
+    chooseRequired: "בחרו את האפשרויות החובה.",
+    optionLimit: "אי אפשר לבחור עוד אפשרויות בקבוצה הזו.",
+    dishOutOfStock: "המנה אזלה.",
+    editDish: "עריכה",
+    removeDish: "הסרה",
+    allergyFlagDetail: "סימון אלרגיה למנה זו",
+    allergyFlagAuto: "יעבור אוטומטית לאישור מנהל המשמרת.",
+    allergyAllergens: "אילו אלרגנים?",
+    addedDish: (name) => `${name} נוסף להזמנה.`,
+    addedForTable: (name) => `${name} נוסף לשולחן.`,
+    drinkTiming: "מתי להביא את השתייה?",
+    drinkNow: "עכשיו",
+    drinkWithStarters: "עם המנות הראשונות",
+    drinkWithMains: "עם המנות העיקריות",
     filters: "סינון",
     allergenLabels: {
       sesame: "שומשום",
@@ -770,6 +940,8 @@ const he: Messages = {
       waitingConfirm: "עדיין לא נשלח כלום",
       sentToStation: (station) => `נשלח ל${station}`,
       startersKitchen: "המנות הראשונות בהכנה",
+      startersConfirm: "הראשונות יישלחו כשכל המזמינים יאשרו",
+      startersConfirmNote: "גאיה תשאל את השולחן כשמוכנים לעיקרים",
       mainsPrompt: "המנות הראשונות הסתיימו. אפשר לשלוח את המנות העיקריות",
       mainsKitchen: "המנות העיקריות בהכנה",
       dessertKitchen: "הקינוח בהכנה",
@@ -796,6 +968,8 @@ const he: Messages = {
       alcoholHold: "אלכוהול ממתין לאישור מנהל",
       allergy: (names) => `אלרגיה: ${names}`,
       allergyReview: (names) => `אלרגיה: ${names} (יעבור לאישור מנהל)`,
+      allergyFlag: "סימון אלרגיה",
+      allergyFlagHold: "סימון אלרגיה — ממתין לאישור מנהל",
       alcoholReview: "אלכוהול (יעבור לאישור מנהל)",
       orderOf: (name) => `ההזמנה של ${name}`,
       myOrder: "ההזמנה שלי",
@@ -930,6 +1104,18 @@ const ru: Messages = {
     submitOrder: "Подтвердить и отправить",
     submittingOrder: "Отправка",
     tableBill: "Счёт стола",
+    billFigureTotal: (amount) => `Итого ${amount}`,
+    billFigurePaid: (amount) => `Оплачено ${amount}`,
+    billFigureLeft: (amount) => `Осталось ${amount}`,
+    payMyShare: "Оплатить мою долю",
+    payForOthers: "Оплатить за других",
+    payRemainingBalance: (amount) => `Оплатить остаток (${amount})`,
+    payChosen: (amount) => `Оплатить ${amount}`,
+    payHeading: (amount, scope) => `Оплатить ${amount} (${scope})`,
+    payScopeMine: "моя доля",
+    payScopeSelection: "выбранные блюда",
+    payScopeRemainder: "остаток",
+    callRunnerCash: (amount) => `Вызвать раннера за наличными (${amount})`,
     preparation: "Готовка",
     payThis: "Оплатить отдельно",
     selectToSplit: "Отметьте блюда для отдельного счёта",
@@ -946,9 +1132,21 @@ const ru: Messages = {
     cardName: "Имя на карте",
     cardInvalid: "Данные карты неверны.",
     demoPaid: "Оплата принята, счёт обновлён.",
+    receiptTitle: "Спасибо",
+    receiptMethod: (last4) => `Демо-карта ···· ${last4}`,
+    receiptOthers: "У других гостей ещё есть остаток. Счёт остаётся открытым.",
+    receiptOpenBill: "К счёту",
+    receiptTablePaid: "Стол оплачен. Персонал его освободит.",
     cancelHold: "Отменить резерв",
-    askWaiter: "Попросить официанта записать оплату",
+    askWaiter: "Наличные",
+    billOpen: "Открыто",
+    billReserved: "Зарезервировано",
+    billWaiting: "Ожидает раннера",
+    billPaid: "Оплачено",
+    cashWaiting: "Запрос наличных отправлен. Раннер заберёт их.",
+    cancelCash: "Отменить запрос наличных",
     orderFailed: "Не удалось добавить блюдо.",
+    billUnavailable: "Не удалось обновить счёт. Оплата отключена, пока счёт не загрузится.",
     voiceFailed: "Голосовой разговор не подключился. Разрешите микрофон и попробуйте снова.",
     voiceInsecure: "Браузер блокирует микрофон на адресе http. На компьютере откройте http://127.0.0.1:5174. На телефоне для живого голоса нужен HTTPS.",
     voicePhone: (url) => `Телефон не открывает 127.0.0.1. Откройте на телефоне ${url} и подтвердите предупреждение о сертификате. После этого живой голос сможет подключиться.`,
@@ -978,6 +1176,8 @@ const ru: Messages = {
     serviceMissing: "Не хватает блюда",
     serviceReturn: "Вернуть блюдо",
     serviceOther: "Другое",
+    serviceSomethingElse: "Что-то другое",
+    serviceMineEmpty: "Запросов пока нет.",
     serviceOtherNote: "Напишите заметку команде",
     serviceSendNote: "Отправить",
     serviceNoteLabel: "Заметка команде",
@@ -1018,6 +1218,34 @@ const ru: Messages = {
     noDishesMatch: "Нет подходящих блюд.",
     decreaseQuantity: "Уменьшить количество",
     increaseQuantity: "Увеличить количество",
+    allergyFlag: "Отметка об аллергии",
+    allergyFlagNotice: "Блюда с отметкой об аллергии уходят на подтверждение менеджера",
+    dishDetails: "Состав блюда",
+    requiredChoice: (count) => `Обязательно · выбрать ${count}`,
+    requiredChoiceRange: (min, max) => `Обязательно · выбрать ${min}–${max}`,
+    optionalChoice: "Необязательно",
+    askGaia: "Спросить Гайю",
+    askGaiaPrompt: (name) => `Расскажите о ${name}`,
+    forTheTable: "На стол",
+    kitchenNote: "Заметка для кухни (например: без соли)",
+    kitchenNoteLabel: "Заметка для кухни",
+    addToOrderPriced: (price) => `Добавить в заказ · ${price}`,
+    updateDish: "Обновить блюдо",
+    updateDishPriced: (price) => `Обновить блюдо · ${price}`,
+    chooseRequired: "Выберите обязательные варианты.",
+    optionLimit: "В этой группе больше выбрать нельзя.",
+    dishOutOfStock: "Этого блюда нет в наличии.",
+    editDish: "Изменить",
+    removeDish: "Удалить",
+    allergyFlagDetail: "Отметка об аллергии для этого блюда",
+    allergyFlagAuto: "Блюдо уйдёт на подтверждение менеджера смены.",
+    allergyAllergens: "Какие аллергены?",
+    addedDish: (name) => `${name} добавлено в заказ.`,
+    addedForTable: (name) => `${name} добавлено на стол.`,
+    drinkTiming: "Когда принести напитки?",
+    drinkNow: "Сейчас",
+    drinkWithStarters: "С закусками",
+    drinkWithMains: "С основными блюдами",
     filters: "Фильтры",
     allergenLabels: {
       sesame: "Кунжут",
@@ -1058,6 +1286,8 @@ const ru: Messages = {
       waitingConfirm: "Пока ничего не отправлено",
       sentToStation: (station) => `Отправлено: ${station}`,
       startersKitchen: "Закуски готовятся",
+      startersConfirm: "Закуски уйдут на кухню, когда подтвердят все, кто заказывает",
+      startersConfirmNote: "Гая спросит стол, когда будут готовы к основным блюдам.",
       mainsPrompt: "Закуски поданы. Стол может отправить основные блюда",
       mainsKitchen: "Основные блюда готовятся",
       dessertKitchen: "Десерт готовится",
@@ -1084,6 +1314,8 @@ const ru: Messages = {
       alcoholHold: "Алкоголь ждёт подтверждения менеджера",
       allergy: (names) => `Аллергия: ${names}`,
       allergyReview: (names) => `Аллергия: ${names} (нужно подтверждение менеджера)`,
+      allergyFlag: "Отметка об аллергии",
+      allergyFlagHold: "Отметка об аллергии — ждёт подтверждения менеджера",
       alcoholReview: "Алкоголь (нужно подтверждение менеджера)",
       orderOf: (name) => `Заказ ${name}`,
       myOrder: "Мой заказ",
@@ -1152,7 +1384,46 @@ const ar: Messages = {
     menuTitle: "القائمة",
     retry: "حاول مرة أخرى",
     closeChat: "إغلاق",
+    allergyFlag: "تنبيه حساسية",
+    askWaiter: "نقد",
+    billUnavailable: "تعذر تحديث الفاتورة. الدفع متوقف حتى يتم تحميلها.",
+    allergyFlagNotice: "الأصناف المعلَّمة بحساسية تذهب إلى المدير للموافقة",
+    dishDetails: "تفاصيل الطبق",
+    requiredChoice: (count) => `مطلوب · اختيار ${count}`,
+    requiredChoiceRange: (min, max) => `مطلوب · اختيار ${min}–${max}`,
+    optionalChoice: "اختياري",
+    askGaia: "اسألوا غايا",
+    askGaiaPrompt: (name) => `أخبروني عن ${name}`,
+    forTheTable: "للطاولة",
+    kitchenNote: "ملاحظة للمطبخ (مثلاً: بدون ملح)",
+    kitchenNoteLabel: "ملاحظة للمطبخ",
+    addToOrderPriced: (price) => `إضافة إلى الطلب · ${price}`,
+    updateDish: "تحديث الطبق",
+    updateDishPriced: (price) => `تحديث الطبق · ${price}`,
+    chooseRequired: "اختاروا الخيارات المطلوبة.",
+    optionLimit: "لا يمكن اختيار المزيد في هذه المجموعة.",
+    dishOutOfStock: "هذا الطبق غير متوفر.",
+    editDish: "تعديل",
+    removeDish: "إزالة",
+    allergyFlagDetail: "تنبيه حساسية لهذا الطبق",
+    allergyFlagAuto: "سيذهب تلقائيًا لموافقة مدير الوردية.",
+    allergyAllergens: "ما هي مسببات الحساسية؟",
+    addedDish: (name) => `أُضيف ${name} إلى طلبك.`,
+    addedForTable: (name) => `أُضيف ${name} للطاولة.`,
+    drinkTiming: "متى تصل المشروبات؟",
+    drinkNow: "الآن",
+    drinkWithStarters: "مع المقبلات",
+    drinkWithMains: "مع الأطباق الرئيسية",
+    receiptTitle: "شكرًا",
+    receiptMethod: (last4) => `بطاقة تجريبية ···· ${last4}`,
+    receiptOthers: "لا يزال على الضيوف الآخرين مبلغ. الحساب يبقى مفتوحًا.",
+    receiptTablePaid: "تم دفع الطاولة. سيخليها الفريق.",
     sessionClosed: "انتهت جلسة هذه الطاولة، لذلك لم تُحفظ الرسالة.",
+    tableView: {
+      ...en.guest.tableView,
+      allergyFlag: "تنبيه حساسية",
+      allergyFlagHold: "تنبيه حساسية — بانتظار موافقة المدير",
+    },
     voicePhone: (url) => `لا يمكن لهذا الهاتف فتح 127.0.0.1. افتح ${url} واقبل تحذير الشهادة.`,
   },
 };

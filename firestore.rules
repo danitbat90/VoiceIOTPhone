@@ -190,6 +190,16 @@ service cloud.firestore {
         && data.get('defaultLanguage', 'he') in data.get('supportedLanguages', ['he'])
         && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he'))
           in data.get('supportedLanguages', ['he'])
+        && (!data.keys().hasAny(['cashPaymentsEnabled']) || data.cashPaymentsEnabled is bool)
+        && (!data.keys().hasAny(['guestMemoryEnabled']) || data.guestMemoryEnabled is bool)
+        && (!data.keys().hasAny(['autoOpenOnScan']) || data.autoOpenOnScan is bool)
+        && (!data.keys().hasAny(['approvalReminderMinutes']) || (data.approvalReminderMinutes is int && data.approvalReminderMinutes >= 1 && data.approvalReminderMinutes <= 180))
+        && (!data.keys().hasAny(['shiftHours']) || validShiftHours(data.shiftHours))
+        && (!data.keys().hasAny(['dayCutoff']) || validClock(data.dayCutoff))
+        && (!data.keys().hasAny(['stationTimers']) || validStationTimers(data.stationTimers))
+        && (!data.keys().hasAny(['serviceButtons']) || validServiceButtons(data.serviceButtons))
+        && (!data.keys().hasAny(['restaurantInfo']) || validRestaurantInfo(data.restaurantInfo))
+        && (!data.keys().hasAny(['timezone']) || (data.timezone is string && data.timezone.size() > 0 && data.timezone.size() < 80 && data.timezone.matches('^[A-Za-z0-9_/+-]{1,64}$')))
         && data.get('themeId', 'gaia-bronze') in [
           'gaia-bronze',
           'navy-champagne',
@@ -209,6 +219,44 @@ service cloud.firestore {
           'blue-mist',
           'champagne-blush'
         ];
+    }
+
+    function validClock(value) {
+      return value is string && (value == '' || value.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'));
+    }
+
+    function validShiftHours(hours) {
+      return hours.keys().hasOnly(['morningStart', 'morningEnd', 'dinnerStart', 'dinnerEnd'])
+        && validClock(hours.morningStart)
+        && validClock(hours.morningEnd)
+        && validClock(hours.dinnerStart)
+        && validClock(hours.dinnerEnd);
+    }
+
+    function validMinute(value) {
+      return value is int && value >= 1 && value <= 180;
+    }
+
+    function validStationTimers(timers) {
+      return timers.keys().hasOnly(['kitchenOrange', 'kitchenRed', 'barOrange', 'barRed', 'runnersOrange', 'runnersRed'])
+        && validMinute(timers.kitchenOrange) && validMinute(timers.kitchenRed) && timers.kitchenOrange < timers.kitchenRed
+        && validMinute(timers.barOrange) && validMinute(timers.barRed) && timers.barOrange < timers.barRed
+        && validMinute(timers.runnersOrange) && validMinute(timers.runnersRed) && timers.runnersOrange < timers.runnersRed;
+    }
+
+    function validServiceButtons(buttons) {
+      return buttons.keys().hasOnly(['WATER', 'NAPKINS', 'CUTLERY', 'HIGH_CHAIR', 'TAKEAWAY', 'STAFF'])
+        && buttons.WATER is bool && buttons.NAPKINS is bool && buttons.CUTLERY is bool
+        && buttons.HIGH_CHAIR is bool && buttons.TAKEAWAY is bool && buttons.STAFF is bool;
+    }
+
+    function validRestaurantInfo(info) {
+      return info.keys().hasOnly(['wifi', 'toilets', 'openingHours', 'kosher', 'parking'])
+        && info.wifi is string && info.wifi.size() <= 200
+        && info.toilets is string && info.toilets.size() <= 200
+        && info.openingHours is string && info.openingHours.size() <= 200
+        && info.kosher is string && info.kosher.size() <= 200
+        && info.parking is string && info.parking.size() <= 200;
     }
 
     function authoritativeStaffLanguage(restaurantId) {
@@ -280,7 +328,9 @@ service cloud.firestore {
                 'cuisineTypes', 'serviceStyle', 'priceLevel', 'targetAudience', 'atmosphereTags',
                 'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'voiceStartLanguage',
                 'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
-                'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'updatedAt'])));
+                'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
+                'guestMemoryEnabled', 'autoOpenOnScan', 'approvalReminderMinutes', 'shiftHours', 'dayCutoff',
+                'stationTimers', 'serviceButtons', 'restaurantInfo', 'updatedAt'])));
       allow delete: if isAdmin();
     }
 
@@ -1248,16 +1298,17 @@ service cloud.firestore {
     function draftLineOk(line) {
       return line is map
         && line.keys().hasAll(['lineId', 'menuItemId', 'quantity', 'modifierOptionIds', 'notes'])
-        && line.keys().hasOnly(['lineId', 'menuItemId', 'quantity', 'modifierOptionIds', 'notes'])
+        && line.keys().hasOnly(['lineId', 'menuItemId', 'quantity', 'modifierOptionIds', 'notes', 'allergyFlag'])
         && line.lineId is string
         && line.menuItemId is string
         && line.quantity is int
         && line.quantity > 0
         && line.modifierOptionIds is list
-        && line.notes is string;
+        && line.notes is string
+        && (!line.keys().hasAny(['allergyFlag']) || line.allergyFlag is bool);
     }
 
-    // Draft lines carry ids, quantities, and notes. Prices inside a line are not a bill.
+    // Draft lines carry ids, quantities, notes, and an optional allergy flag. Prices inside a line are not a bill.
     function draftLinesOk(lines) {
       return lines is list
         && lines.size() <= 20

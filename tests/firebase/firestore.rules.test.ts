@@ -623,6 +623,30 @@ describe("voice transcript privacy rules", () => {
       themeId: "sage-sand",
       updatedAt: serverTimestamp(),
     }));
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      timezone: "Asia/Jerusalem",
+      shiftHours: { morningStart: "06:00", morningEnd: "16:00", dinnerStart: "16:00", dinnerEnd: "23:00" },
+      stationTimers: { kitchenOrange: 10, kitchenRed: 15, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+      cashPaymentsEnabled: false,
+      dayCutoff: "04:00",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      dayCutoff: "25:99",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      stationTimers: { kitchenOrange: 20, kitchenRed: 10, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      timezone: "Asia/Jerusalem",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "restaurants/restaurant-a"), {
+      cashPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
     const saved = await getDoc(doc(owner, "restaurants/restaurant-a"));
     expect(saved.data()?.themeId).toBe(RESTAURANT_THEME_IDS[RESTAURANT_THEME_IDS.length - 1]);
     const other = await getDoc(doc(otherOwner, "restaurants/restaurant-b"));
@@ -897,6 +921,9 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, branchId: "branch-b" }));
     await assertFails(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, tableId: "table-b" }));
     await assertFails(setDoc(doc(guest, "draftCarts/guest-c-cart"), cart));
+    await assertSucceeds(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, lines: [{ ...line, allergyFlag: true }] }));
+    await assertSucceeds(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, lines: [{ ...line, allergyFlag: false }] }));
+    await assertFails(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, lines: [{ ...line, allergyFlag: "yes" }] }));
     await assertFails(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, lines: [{ ...line, price: 4000 }] }));
     await assertFails(setDoc(doc(guest, "draftCarts/session-a_guest-c"), { ...cart, subtotal: 4000, billAmountMinor: 4000 }));
     await assertSucceeds(setDoc(doc(guest, "draftCarts/session-a_guest-c"), cart));
@@ -910,6 +937,9 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { tableId: "table-b" }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { tableSessionId: "session-b" }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { authUid: "guest-c" }));
+    await assertSucceeds(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { lines: [{ ...line, allergyFlag: true }] }));
+    await assertSucceeds(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { lines: [{ ...line, allergyFlag: false }] }));
+    await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { lines: [{ ...line, allergyFlag: "yes" }] }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { lines: [{ ...line, price: 4000 }] }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { subtotal: 4000 }));
     await assertFails(updateDoc(doc(guest, "draftCarts/session-a_guest-a"), { totalCollectedMinor: 4000 }));

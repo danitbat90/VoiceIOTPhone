@@ -3,9 +3,11 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { readGuestCartLines } from "./guestLiveCart.js";
 import { advancePreparationTask, approveGuestOrderLine, releaseGuestMains } from "./phoneFloor.js";
 import {
   getGuestTableBill,
+  guestBillIdentity,
   saveGuestDraftCart,
   setPreparationStationStatus,
   submitGuestOrder,
@@ -16,6 +18,21 @@ const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
   initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
 }
+
+test("a friend's bill row keeps the beneficiary and who ordered it", () => {
+  const names = new Map([["grandma", "Grandma"], ["dana", "Dana"]]);
+  assert.deepEqual(guestBillIdentity({
+    beneficiaryParticipantId: "grandma",
+    participantAuthUid: "dana",
+    participantDisplayName: "Dana",
+  }, names), {
+    guestId: "grandma",
+    guestName: "Grandma",
+    orderedByName: "Dana",
+    shared: false,
+  });
+  assert.equal(guestBillIdentity({ participantAuthUid: "dana", shared: true, participantDisplayName: "Dana" }, names).shared, true);
+});
 
 function emulatorTest(name, fn) {
   test(name, { skip: EMULATOR ? false : "FIRESTORE_EMULATOR_HOST is not set" }, fn);
@@ -201,8 +218,8 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   assert.equal(await status("Main"), "HELD");
   assert.equal(await status("Wine"), "HELD");
   await assert.rejects(releaseGuestMains(db, guest, { sessionId }), { code: "failed-precondition" });
-  await assert.rejects(approveGuestOrderLine(db, guest.uid, { sessionId, taskId: task("Wine").id }), { code: "permission-denied" });
-  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id });
+  await assert.rejects(approveGuestOrderLine(db, guest.uid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" }), { code: "permission-denied" });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" });
   assert.equal(await status("Wine"), "HELD");
   await advancePreparationTask(db, managerUid, { taskId: task("Starter").id, status: "SERVED" });
   await releaseGuestMains(db, guest, { sessionId });
@@ -263,7 +280,7 @@ emulatorTest("course release then manager approval both unlock a held drink, and
   await releaseGuestMains(db, guest, { sessionId });
   assert.equal(await status("Main"), "PENDING");
   assert.equal(await status("Wine"), "HELD");
-  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" });
   assert.equal(await status("Wine"), "PENDING");
 
   // After alcohol is approved on the visit, use manager-approval metadata so rejection still holds.
@@ -279,8 +296,203 @@ emulatorTest("course release then manager approval both unlock a held drink, and
   const rejectTask = rejectTasks.docs.find((doc) => doc.data().primaryComponent === true);
   assert.equal(rejectTask.data().status, "HELD");
   assert.equal(rejectTask.data().approvalPending, true);
-  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "REJECT" });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "REJECT", reason: "Not for this table" });
   assert.equal((await rejectTask.ref.get()).data().status, "CANCELLED");
   const afterReject = await getGuestTableBill(db, guest, { sessionId });
   assert.equal(afterReject.grossTotalMinor, 9000);
+});
+
+emulatorTest("a guest allergy flag is held until an explicit decision, then keeps the flag through course release", async () => {
+  const db = getFirestore();
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const otherBranchId = id("branch");
+  const tableId = id("table");
+  const stationId = id("station");
+  const menuId = id("menu");
+  const categoryId = id("category");
+  const token = generateTableEntryToken();
+  const guest = anonymous(id("guest"));
+  const managerUid = id("manager");
+  const waiterUid = id("waiter");
+  const otherManagerUid = id("manager");
+
+  await db.collection("restaurants").doc(restaurantId).set({ name: "Harbor House", active: true, currency: "ILS", defaultLanguage: "he" });
+  await db.collection("branches").doc(branchId).set({
+    restaurantId, name: "Port Branch", active: true, orderingEnabled: true, kitchenStatus: "OPEN",
+    serviceCharge: { enabled: false, rateBps: 0, basis: "ITEMS_SUBTOTAL" },
+  });
+  await db.collection("branches").doc(otherBranchId).set({
+    restaurantId, name: "Other Branch", active: true, orderingEnabled: true, kitchenStatus: "OPEN",
+  });
+  await db.collection("tables").doc(tableId).set({
+    restaurantId, branchId, label: "4", active: true, publicToken: token, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Hot line", status: "ACTIVE" });
+  await db.collection("menus").doc(menuId).set({ restaurantId, name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
+  await db.collection("menuCategories").doc(categoryId).set({ restaurantId, menuId, name: "Mains", sortOrder: 1, active: true });
+  await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId, displayName: "Noa" });
+  await db.collection("users").doc(waiterUid).set({ active: true, role: "WAITER", restaurantId, branchId, displayName: "Dan" });
+  await db.collection("users").doc(otherManagerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId: otherBranchId, displayName: "Lia" });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
+  const joined = await performGuestJoin(db, guest, { publicToken: token, displayName: "Ada" });
+  const sessionId = joined.session.id;
+
+  const salad = { id: id("salad"), name: "Salad", courseType: "starter", price: 10 };
+  const shakshuka = { id: id("shakshuka"), name: "Shakshuka", courseType: "main", price: 20 };
+  const flatbread = { id: id("flatbread"), name: "Flatbread", courseType: "dessert", price: 8 };
+  const water = { id: id("water"), name: "Water", courseType: "dessert", price: 4 };
+  const pasta = { id: id("pasta"), name: "Pasta", courseType: "dessert", price: 15 };
+  for (const dish of [salad, shakshuka, flatbread, water, pasta]) {
+    await db.collection("menuItems").doc(dish.id).set({
+      restaurantId, branchId, menuId, categoryId, currency: "ILS", available: true, preparationStationId: stationId, ...dish,
+    });
+  }
+  await db.collection("modifierGroups").doc(id("group")).set({
+    restaurantId, menuItemId: shakshuka.id, name: "Extra", required: false, minSelections: 0, maxSelections: 1,
+    options: [{ id: "cheese", name: "Cheese", priceDelta: 5, available: true }],
+  });
+  await db.collection("modifierGroups").doc(id("group")).set({
+    restaurantId, menuItemId: pasta.id, name: "Sauce", required: false, minSelections: 0, maxSelections: 1,
+    options: [{ id: "pesto", name: "Pesto", priceDelta: 4, available: true }],
+  });
+
+  const cartLine = (dish, extra = {}) => ({
+    lineId: dish.id,
+    menuItemId: dish.id,
+    quantity: extra.quantity ?? 1,
+    modifierOptionIds: extra.modifierOptionIds ?? [],
+    notes: extra.notes ?? "",
+    allergyFlag: extra.allergyFlag === true,
+    ...(extra.guestAllergens ? { guestAllergens: extra.guestAllergens } : {}),
+  });
+  const scope = { sessionId, authUid: guest.uid };
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(shakshuka, { allergyFlag: true, modifierOptionIds: ["cheese"] })] });
+  assert.equal((await readGuestCartLines(db, scope))[0].allergyFlag, true);
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(shakshuka, { modifierOptionIds: ["cheese"] })] });
+  assert.equal((await readGuestCartLines(db, scope))[0].allergyFlag, false);
+  await assert.rejects(
+    saveGuestDraftCart(db, guest, { sessionId, lines: [{ ...cartLine(shakshuka), allergyFlag: "yes" }] }),
+    { code: "invalid-argument" },
+  );
+  await assert.rejects(
+    saveGuestDraftCart(db, guest, { sessionId, lines: [{ ...cartLine(shakshuka), allergyFlag: true, guestAllergens: ["not-an-allergen"] }] }),
+    { code: "invalid-argument" },
+  );
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(shakshuka, { guestAllergens: ["egg", "gluten"] })] });
+  const named = (await readGuestCartLines(db, scope))[0];
+  assert.equal(named.allergyFlag, true);
+  assert.deepEqual(named.guestAllergens, ["gluten", "egg"]);
+
+  await saveGuestDraftCart(db, guest, {
+    sessionId,
+    lines: [
+      cartLine(salad, { notes: "allergy-free" }),
+      cartLine(shakshuka, { allergyFlag: true, modifierOptionIds: ["cheese"], guestAllergens: ["egg", "gluten"] }),
+    ],
+  });
+  const paced = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-allergy-course-01", drinkTiming: "NOW" });
+  const pacedTasks = await db.collection("preparationTasks").where("orderId", "==", paced.orderId).get();
+  const taskDoc = (name) => pacedTasks.docs.find((doc) => doc.data().primaryComponent === true && doc.data().nameSnapshot === name);
+  const saladTask = taskDoc("Salad");
+  const mainTask = taskDoc("Shakshuka");
+  assert.equal(saladTask.data().status, "PENDING");
+  assert.equal(saladTask.data().allergyFlag, false);
+  assert.equal(mainTask.data().status, "HELD");
+  assert.equal(mainTask.data().approvalPending, true);
+  assert.equal(mainTask.data().allergyFlag, true);
+  assert.deepEqual(mainTask.data().guestAllergens, ["gluten", "egg"]);
+  assert.equal(mainTask.data().quantityApproval, false);
+  assert.equal(mainTask.data().guestDisplayName, "Ada");
+  assert.equal(mainTask.data().releaseAt, "WITH_MAINS");
+  const order = await db.collection("orders").doc(paced.orderId).get();
+  const mainLine = order.data().lines.find((line) => line.nameSnapshot === "Shakshuka");
+  assert.equal(mainLine.allergyFlag, true);
+  assert.deepEqual(mainLine.guestAllergens, ["gluten", "egg"]);
+  assert.equal(mainLine.modifiers[0].nameSnapshot, "Cheese");
+  const beforeDecision = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(beforeDecision.grossTotalMinor, 3500);
+  await assert.rejects(advancePreparationTask(db, managerUid, { taskId: mainTask.id, status: "IN_PROGRESS" }), { code: "failed-precondition" });
+  await assert.rejects(approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id }), { code: "invalid-argument" });
+  await assert.rejects(approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "MAYBE" }), { code: "invalid-argument" });
+  await assert.rejects(approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "REJECT", reason: "   " }), { code: "invalid-argument" });
+  assert.equal((await mainTask.ref.get()).data().status, "HELD");
+  assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 3500);
+
+  await assert.rejects(approveGuestOrderLine(db, guest.uid, { sessionId, taskId: mainTask.id, decision: "APPROVE" }), { code: "permission-denied" });
+  await assert.rejects(approveGuestOrderLine(db, waiterUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" }), { code: "permission-denied" });
+  await assert.rejects(approveGuestOrderLine(db, otherManagerUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" }), { code: "permission-denied" });
+
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" });
+  let approvedMain = (await mainTask.ref.get()).data();
+  assert.equal(approvedMain.status, "HELD");
+  assert.equal(approvedMain.approvalPending, false);
+  assert.equal(approvedMain.approvalGranted, true);
+  assert.equal(approvedMain.allergyFlag, true);
+  assert.deepEqual(approvedMain.guestAllergens, ["gluten", "egg"]);
+  assert.equal(approvedMain.approvedByName, "Noa");
+  assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 3500);
+  await assert.rejects(
+    approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "REJECT", reason: "Too late" }),
+    { code: "failed-precondition" },
+  );
+  assert.equal((await mainTask.ref.get()).data().status, "HELD");
+
+  await advancePreparationTask(db, managerUid, { taskId: saladTask.id, status: "SERVED" });
+  await releaseGuestMains(db, guest, { sessionId });
+  approvedMain = (await mainTask.ref.get()).data();
+  assert.equal(approvedMain.status, "PENDING");
+  assert.equal(approvedMain.allergyFlag, true);
+  assert.deepEqual(approvedMain.guestAllergens, ["gluten", "egg"]);
+  assert.equal(approvedMain.approvedByName, "Noa");
+  assert.equal(approvedMain.guestDisplayName, "Ada");
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(flatbread, { quantity: 4 })] });
+  const quantityHold = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-quantity-four-01", drinkTiming: "NOW" });
+  const heldQuantity = (await db.collection("preparationTasks").where("orderId", "==", quantityHold.orderId).get()).docs
+    .find((doc) => doc.data().primaryComponent === true);
+  assert.equal(heldQuantity.data().status, "HELD");
+  assert.equal(heldQuantity.data().approvalPending, true);
+  assert.equal(heldQuantity.data().allergyFlag, false);
+  assert.equal(heldQuantity.data().quantityApproval, true);
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(water, { quantity: 3 })] });
+  const quantityPass = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-quantity-three-01", drinkTiming: "NOW" });
+  const passedQuantity = (await db.collection("preparationTasks").where("orderId", "==", quantityPass.orderId).get()).docs
+    .find((doc) => doc.data().primaryComponent === true);
+  assert.equal(passedQuantity.data().status, "PENDING");
+  assert.equal(passedQuantity.data().allergyFlag, false);
+  assert.equal(passedQuantity.data().quantityApproval, false);
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(pasta, { allergyFlag: true, modifierOptionIds: ["pesto"] })] });
+  const rejectOrder = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-allergy-reject-01", drinkTiming: "NOW" });
+  const beforeReject = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(beforeReject.grossTotalMinor, 9800);
+  const rejectTask = (await db.collection("preparationTasks").where("orderId", "==", rejectOrder.orderId).get()).docs
+    .find((doc) => doc.data().primaryComponent === true);
+  assert.equal(rejectTask.data().status, "HELD");
+  assert.equal(rejectTask.data().allergyFlag, true);
+  const reason = "Contains pesto";
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "REJECT", reason });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "REJECT", reason: "A different reason" });
+  const rejectedTask = (await rejectTask.ref.get()).data();
+  assert.equal(rejectedTask.status, "CANCELLED");
+  assert.equal(rejectedTask.rejectedReason, reason);
+  assert.equal(rejectedTask.allergyFlag, true);
+  const rejectedOrder = await db.collection("orders").doc(rejectOrder.orderId).get();
+  const rejectedLine = rejectedOrder.data().lines[0];
+  assert.equal(rejectedLine.rejectedReason, reason);
+  assert.equal(rejectedLine.quantityCancelled, 1);
+  assert.equal(rejectedLine.modifiers[0].quantityCancelled, 1);
+  assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
+  const audits = await db.collection("auditLogs").where("restaurantId", "==", restaurantId).get();
+  const rejection = audits.docs.map((doc) => doc.data()).find((entry) => entry.action === "ORDER_LINE_REJECTED" && entry.detail?.taskId === rejectTask.id);
+  assert.equal(rejection.detail.decision, "REJECT");
+  assert.equal(rejection.detail.reason, reason);
+  await assert.rejects(
+    approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "APPROVE" }),
+    { code: "failed-precondition" },
+  );
+  assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
 });

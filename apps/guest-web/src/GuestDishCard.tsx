@@ -22,32 +22,28 @@ export function GuestDishCard({
   currency,
   locale,
   cart,
-  choices,
   addingId,
-  optionPromptId,
   canOrder,
   usingDraftCart,
   t,
   formatPrice,
-  onAdd,
+  onOpen,
+  onQuickAdd,
   onAdjust,
-  onOption,
 }: {
   item: GuestMenuItem;
   visit: GuestJoinResult;
   currency: string;
   locale: string;
   cart: GuestCartLine[];
-  choices: Record<string, { quantity: number; options: Record<string, string> }>;
   addingId: string | null;
-  optionPromptId: string | null;
   canOrder: boolean;
   usingDraftCart: boolean;
   t: Messages;
   formatPrice: (price: number | null, currency: string, locale: string) => string | null;
-  onAdd: (visit: GuestJoinResult, item: GuestMenuItem) => void;
+  onOpen: (item: GuestMenuItem) => void;
+  onQuickAdd: (visit: GuestJoinResult, item: GuestMenuItem) => void;
   onAdjust: (visit: GuestJoinResult, item: GuestMenuItem, delta: number) => void;
-  onOption: (itemId: string, groupId: string, optionId: string) => void;
 }) {
   const stock = dishStockState(item);
   if (stock === "hidden") return null;
@@ -55,22 +51,20 @@ export function GuestDishCard({
   const price = formatPrice(item.price, item.currency || currency, locale);
   const draftQty = itemCartQuantity(cart, item.id);
   const inCart = usingDraftCart && draftQty > 0;
-  const shownQty = inCart ? draftQty : (choices[item.id]?.quantity ?? 1);
   const cap = quantityCap(item);
   const notice = allergenNotice(item);
   const diets = dietaryTagIds(item);
   const allergens = displayedAllergenTags(item);
   const title = menuDisplayName(item.name, item.localizedNames, locale);
-  const showOptions = optionPromptId === item.id && (item.modifierGroups?.length ?? 0) > 0;
   return (
     <li className={out ? "guest-item is-unavailable" : "guest-item"} data-stock={stock}>
       <FoodImage src={item.imageUrl} alt={title} />
       <div className="guest-item-body">
         <button
           type="button"
-          className={optionPromptId === item.id ? "guest-item-main needs-options" : "guest-item-main"}
-          disabled={out || addingId === item.id}
-          onClick={() => onAdd(visit, item)}
+          className="guest-item-main"
+          disabled={addingId === item.id}
+          onClick={() => onOpen(item)}
         >
           <span className="guest-item-copy">
             <span className="guest-item-name">{title}</span>
@@ -91,20 +85,6 @@ export function GuestDishCard({
         ) : null}
         {!out && canOrder ? (
           <div className="guest-item-actions">
-            {showOptions ? (item.modifierGroups ?? []).map((group) => (
-              <label key={group.id}>
-                {group.name || t.guest.options}
-                <select
-                  value={choices[item.id]?.options?.[group.id] ?? ""}
-                  onChange={(event) => onOption(item.id, group.id, event.target.value)}
-                >
-                  <option value="">{t.guest.options}</option>
-                  {group.options.map((option) => (
-                    <option key={option.id} value={option.id}>{option.name}</option>
-                  ))}
-                </select>
-              </label>
-            )) : null}
             {inCart ? (
               <div className="guest-stepper" role="group" aria-label={t.guest.quantity}>
                 <button
@@ -115,18 +95,18 @@ export function GuestDishCard({
                 >
                   −
                 </button>
-                <span>{shownQty}</span>
+                <span>{draftQty}</span>
                 <button
                   type="button"
                   aria-label={t.guest.increaseQuantity}
-                  disabled={addingId === item.id || shownQty >= cap}
+                  disabled={addingId === item.id || draftQty >= cap}
                   onClick={() => onAdjust(visit, item, 1)}
                 >
                   +
                 </button>
               </div>
             ) : (
-              <button type="button" className="guest-add" disabled={addingId === item.id} onClick={() => onAdd(visit, item)}>
+              <button type="button" className="guest-add" disabled={addingId === item.id} onClick={() => onQuickAdd(visit, item)}>
                 {addingId === item.id ? t.guest.adding : t.guest.add}
               </button>
             )}
