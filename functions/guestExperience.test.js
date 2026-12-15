@@ -1065,7 +1065,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
     status: "ACTIVE",
   });
   await seedItem(db, { id: pepsiId, restaurantId, branchId, menuId, categoryId, name: "פפסי", price: 15 });
-  await db.collection("menuItems").doc(pepsiId).set({ preparationStationId: stationId }, { merge: true });
+  await db.collection("menuItems").doc(pepsiId).set({ preparationStationId: stationId, courseType: "drink" }, { merge: true });
   await db.collection("menuItems").doc(tartareId).set({
     restaurantId,
     menuId,
@@ -1076,6 +1076,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
     currency: "ILS",
     available: true,
     preparationStationId: stationId,
+    courseType: "main",
   });
   const joined = await performGuestJoin(db, guest, { publicToken });
   const sessionId = joined.session.id;
@@ -1104,7 +1105,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
 
   const review = await call("get_order_draft", {});
   assert.equal(review.cart.lines.length, 2);
-  assert.match(review.instruction, /Do not say the kitchen has the order/);
+  assert.deepEqual(review.drinkTimingOptions, ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
 
   const tooSoon = await call("submit_order", { guestConfirmed: true, guestUtterance: "אני רוצה עוד מנה" });
   assert.equal(tooSoon.ok, false);
@@ -1112,12 +1113,45 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   const stillDraft = await db.collection("orders").where("tableSessionId", "==", sessionId).get();
   assert.equal(stillDraft.size, 0);
 
-  const sent = await call("submit_order", { guestConfirmed: true, guestUtterance: "כן, תשלח למטבח" });
+  const missingTiming = await call("submit_order", { guestConfirmed: true, guestUtterance: "yes, send the order" });
+  assert.equal(missingTiming.ok, false);
+  assert.deepEqual(missingTiming.drinkTimingOptions, review.drinkTimingOptions);
+  const sent = await call("submit_order", { guestConfirmed: true, drinkTiming: "WITH_MAINS", guestUtterance: "כן, תשלח למטבח" });
   assert.equal(sent.ok, true);
   assert.equal(sent.sentToKitchen, true);
+  assert.equal(sent.drinkTiming, "WITH_MAINS");
   const after = await db.collection("orders").where("tableSessionId", "==", sessionId).get();
   assert.equal(after.size, 1);
+  assert.equal(after.docs[0].data().drinkTiming, "WITH_MAINS");
+  const tasks = await db.collection("preparationTasks").where("orderId", "==", after.docs[0].id).get();
+  const drink = tasks.docs.map((doc) => doc.data()).find((task) => task.course === "drink");
+  assert.equal(drink.serviceTiming, "WITH_MAINS");
+  assert.equal(drink.status, "PENDING");
   assert.deepEqual(after.docs[0].data().lines.map((line) => line.nameSnapshot), ["פפסי", "טרטר דג ים"]);
   const cart = await db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
   assert.deepEqual(cart.data().lines, []);
+
+  await db.collection("restaurantAiConfigs").doc(restaurantId).set({ enabled: true, provider: "GEMINI" });
+  const nextDrink = await call("add_order_item", {
+    menuItemId: pepsiId, quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "yes, add it",
+  });
+  assert.equal(nextDrink.ok, true);
+  const confirmInChat = (drinkTiming) => askGuestMenuAssistant(db, guest, {
+    sessionId, language: "en", message: "Yes, send the order", drinkTiming,
+  }, {
+    runAgent: async () => ({
+      ...grounded("The order is in."),
+      actions: [{ type: "CONFIRM_ORDER" }],
+    }),
+  });
+  const askTiming = await confirmInChat();
+  assert.equal(askTiming.orderSubmitted, false);
+  assert.equal(askTiming.orderConfirmationRequested, true);
+  assert.match(askTiming.reply, /When should the drinks arrive/);
+  const confirmedInChat = await confirmInChat("WITH_MAINS");
+  assert.equal(confirmedInChat.orderSubmitted, true);
+  const laterOrders = await db.collection("orders").where("tableSessionId", "==", sessionId).get();
+  assert.equal(laterOrders.size, 2);
+  const laterOrder = laterOrders.docs.find((doc) => doc.id !== after.docs[0].id);
+  assert.equal(laterOrder.data().drinkTiming, "WITH_MAINS");
 });

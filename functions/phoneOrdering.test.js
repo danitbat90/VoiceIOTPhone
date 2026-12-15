@@ -210,6 +210,8 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
     });
   }
   await saveGuestDraftCart(db, guest, { sessionId, lines: paced.map((dish) => ({ ...line, lineId: dish.id, menuItemId: dish.id })) });
+  const secondGuest = anonymous(id("secondGuest-guest"));
+  await performGuestJoin(db, secondGuest, { publicToken: token, displayName: "Second guest" });
   const pacedOrder = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-key-paced-01", drinkTiming: "WITH_MAINS" });
   const pacedTasks = await db.collection("preparationTasks").where("orderId", "==", pacedOrder.orderId).get();
   const task = (name) => pacedTasks.docs.find((doc) => doc.data().nameSnapshot === name).ref;
@@ -221,10 +223,32 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   await assert.rejects(approveGuestOrderLine(db, guest.uid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" }), { code: "permission-denied" });
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" });
   assert.equal(await status("Wine"), "HELD");
+  const softDrink = id("soft-drink");
+  await db.collection("menuItems").doc(softDrink).set({
+    restaurantId, branchId, menuId, categoryId, price: 10, currency: "ILS",
+    available: true, preparationStationId: stationId, name: "Sparkling water", courseType: "drink",
+  });
+  const drinkLine = { ...line, lineId: softDrink, menuItemId: softDrink };
+  const waterTask = async (orderId) => (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0].data();
+  assert.deepEqual((await getGuestTableBill(db, secondGuest, { sessionId })).activeFoodCourses, []);
+  await saveGuestDraftCart(db, secondGuest, { sessionId, lines: [drinkLine] });
+  const now = await submitGuestOrder(db, secondGuest, { sessionId, idempotencyKey: "secondGuest-drinks-only" });
+  assert.equal((await waterTask(now.orderId)).status, "PENDING");
+  assert.equal((await waterTask(now.orderId)).serviceTiming, "NOW");
+  await saveGuestDraftCart(db, secondGuest, { sessionId, lines: [{ ...line, menuItemId: paced[0].id }] });
+  await submitGuestOrder(db, secondGuest, { sessionId, idempotencyKey: "secondGuest-starter-now" });
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [drinkLine] });
+  const later = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "later-drinks-with-mains", drinkTiming: "WITH_MAINS" });
+  assert.equal((await waterTask(later.orderId)).status, "HELD");
+  assert.equal((await waterTask(later.orderId)).serviceTiming, "WITH_MAINS");
   await advancePreparationTask(db, managerUid, { taskId: task("Starter").id, status: "SERVED" });
+  assert.deepEqual((await getGuestTableBill(db, guest, { sessionId })).activeFoodCourses, ["main"]);
   await releaseGuestMains(db, guest, { sessionId });
   assert.equal(await status("Main"), "PENDING");
   assert.equal(await status("Wine"), "PENDING");
+  assert.equal((await waterTask(later.orderId)).status, "PENDING");
+  assert.equal((await waterTask(later.orderId)).serviceTiming, "WITH_MAINS");
 });
 
 emulatorTest("course release then manager approval both unlock a held drink, and unpaid rejection updates the bill", async () => {
@@ -495,4 +519,77 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
     { code: "failed-precondition" },
   );
   assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
+});
+
+emulatorTest("unflagged wine waits for a waiter or manager, and cola and a later drink do not", async () => {
+  const db = getFirestore();
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const tableId = id("table");
+  const stationId = id("station");
+  const menuId = id("menu");
+  const alcoholCategoryId = id("category");
+  const wineCategoryId = id("category");
+  const softCategoryId = id("category");
+  const token = generateTableEntryToken();
+  const guest = anonymous(id("guest"));
+  const managerUid = id("manager");
+  const waiterUid = id("waiter");
+
+  await db.collection("restaurants").doc(restaurantId).set({ name: "Harbor House", active: true, currency: "ILS", defaultLanguage: "he" });
+  await db.collection("branches").doc(branchId).set({
+    restaurantId, name: "Port Branch", active: true, orderingEnabled: true, kitchenStatus: "OPEN",
+    serviceCharge: { enabled: false, rateBps: 0, basis: "ITEMS_SUBTOTAL" },
+  });
+  await db.collection("tables").doc(tableId).set({
+    restaurantId, branchId, label: "4", active: true, publicToken: token, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Bar", status: "ACTIVE" });
+  await db.collection("menus").doc(menuId).set({ restaurantId, name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
+  await db.collection("menuCategories").doc(alcoholCategoryId).set({ restaurantId, menuId, name: "אלכוהול", parentCategoryId: null, active: true });
+  await db.collection("menuCategories").doc(wineCategoryId).set({ restaurantId, menuId, name: "יינות אדומים", parentCategoryId: alcoholCategoryId, active: true });
+  await db.collection("menuCategories").doc(softCategoryId).set({ restaurantId, menuId, name: "שתיה קלה", parentCategoryId: null, active: true });
+  await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId, displayName: "Noa" });
+  await db.collection("users").doc(waiterUid).set({ active: true, role: "WAITER", restaurantId, branchId, displayName: "Dan" });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 4 });
+  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const sessionId = joined.session.id;
+
+  const wineId = id("wine");
+  const vodkaId = id("vodka");
+  const colaId = id("cola");
+  await db.collection("menuItems").doc(wineId).set({
+    restaurantId, menuId, categoryId: wineCategoryId, name: "קיאנטי", price: 46, currency: "ILS",
+    available: true, preparationStationId: stationId, courseType: "wine", portionDescription: "יין",
+  });
+  await db.collection("menuItems").doc(vodkaId).set({
+    restaurantId, menuId, categoryId: alcoholCategoryId, name: "וודקה", price: 42, currency: "ILS",
+    available: true, preparationStationId: stationId, courseType: "drink", portionDescription: "אלכוהול",
+  });
+  await db.collection("menuItems").doc(colaId).set({
+    restaurantId, menuId, categoryId: softCategoryId, name: "פפסי", price: 14, currency: "ILS",
+    available: true, preparationStationId: stationId, courseType: "drink", portionDescription: "שתיה קלה",
+  });
+
+  const line = (menuItemId) => ({ lineId: menuItemId, menuItemId, quantity: 1, modifierOptionIds: [], notes: "" });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(wineId), line(colaId)] });
+  const first = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-key-wine-hold1" });
+  const firstTasks = await db.collection("preparationTasks").where("orderId", "==", first.orderId).get();
+  const named = (docs, name) => docs.find((doc) => doc.data().primaryComponent === true && doc.data().nameSnapshot === name);
+  const wineTask = named(firstTasks.docs, "קיאנטי");
+  const colaTask = named(firstTasks.docs, "פפסי");
+  assert.equal(wineTask.data().status, "HELD");
+  assert.equal(wineTask.data().approvalPending, true);
+  assert.equal(wineTask.data().alcoholApproval, true);
+  assert.equal(colaTask.data().status, "PENDING");
+  assert.equal(colaTask.data().alcoholApproval, false);
+  await approveGuestOrderLine(db, waiterUid, { sessionId, taskId: wineTask.id, decision: "APPROVE" });
+  assert.equal((await wineTask.ref.get()).data().status, "PENDING");
+  assert.equal((await wineTask.ref.get()).data().approvalPending, false);
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(vodkaId)] });
+  const followUp = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-key-vodka-next" });
+  const vodkaTask = named((await db.collection("preparationTasks").where("orderId", "==", followUp.orderId).get()).docs, "וודקה");
+  assert.equal(vodkaTask.data().status, "PENDING");
+  assert.equal(vodkaTask.data().alcoholApproval, false);
 });

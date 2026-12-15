@@ -588,10 +588,11 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
   };
 }
 
-async function applyGuestChatOrderActions(db, auth, scope, result) {
+async function applyGuestChatOrderActions(db, auth, scope, result, drinkTiming) {
   const actions = Array.isArray(result?.actions) ? result.actions : [];
   let orderSubmitted = false;
   let orderConfirmationRequested = false;
+  let needsDrinkTiming = false;
   const validateLine = (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine);
   for (const action of actions) {
     if (!action || typeof action !== "object") continue;
@@ -620,14 +621,18 @@ async function applyGuestChatOrderActions(db, auth, scope, result) {
       const submitted = await submitGuestLiveCart(db, scope, auth, {
         guestConfirmed: true,
         guestUtterance: "כן",
+        drinkTiming,
       }, submitGuestOrder);
       orderSubmitted = submitted?.sentToKitchen === true || submitted?.ok === true;
+      needsDrinkTiming = !orderSubmitted && Array.isArray(submitted?.drinkTimingOptions);
+      if (needsDrinkTiming) orderConfirmationRequested = true;
     }
   }
   const unsentCart = await readGuestCartLines(db, scope);
   return {
     unsentCart,
     orderSubmitted,
+    needsDrinkTiming,
     orderConfirmationRequested: orderConfirmationRequested && !orderSubmitted && unsentCart.length > 0,
   };
 }
@@ -714,7 +719,18 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
     CART_MUTATING_ACTIONS.has(action.type) || action.type === "REQUEST_ORDER_CONFIRMATION"
   ))) {
     try {
-      applied = await applyGuestChatOrderActions(db, auth, scope, result);
+      applied = await applyGuestChatOrderActions(db, auth, scope, result, data?.drinkTiming);
+      if (applied.needsDrinkTiming) {
+        const prompts = {
+          he: "מתי תרצו לקבל את המשקאות? בחרו תזמון ואשרו את ההזמנה.",
+          en: "When should the drinks arrive? Choose a timing and confirm the order.",
+          ru: "Когда подать напитки? Выберите время и подтвердите заказ.",
+          ar: "متى تريد تقديم المشروبات؟ اختر التوقيت وأكّد الطلب.",
+          fr: "Quand servir les boissons ? Choisissez le moment et confirmez la commande.",
+          es: "¿Cuándo servimos las bebidas? Elige el momento y confirma el pedido.",
+        };
+        result = { ...result, reply: prompts[language] ?? prompts.en };
+      }
     } catch (error) {
       if (error?.modifierResult) {
         const answer = presentGuestMenuAnswer({

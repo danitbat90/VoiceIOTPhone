@@ -231,7 +231,7 @@ export function GuestExperience({
   const [cart, setCart] = useState<GuestCartLine[]>([]);
   const [bill, setBill] = useState<GuestTableBill | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [drinkTiming, setDrinkTiming] = useState<GuestDrinkTiming>("NOW");
+  const [drinkTiming, setDrinkTiming] = useState<GuestDrinkTiming | null>(null);
   const [orderOpen, setOrderOpen] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const [billUnavailable, setBillUnavailable] = useState(false);
@@ -621,6 +621,14 @@ export function GuestExperience({
   async function sendQuestion(visit: GuestJoinResult) {
     const text = draft.trim();
     if (!text || chatBusy) return;
+    const typedTiming = confirmInChat && drinkTimingChoices.length > 1
+      ? drinkTimingChoices.find(([, label]) => label.toLocaleLowerCase() === text.toLocaleLowerCase().replace(/[.!?]+$/, ""))?.[0]
+      : undefined;
+    if (typedTiming) {
+      setDrinkTiming(typedTiming);
+      setDraft("");
+      return;
+    }
     // A typed turn uses the menu assistant and its read-aloud. An accidental mic
     // press leaves mode on "voice", which would skip that speech until reload.
     if (mode === "voice") {
@@ -639,10 +647,14 @@ export function GuestExperience({
       assistantUnavailable: false,
     }]);
     try {
-      const answer: GuestAnswer = await services.ask(visit.session.id, text, locale);
+      const explicitTiming = drinkTimingChoices.some(([timing]) => timing === drinkTiming) ? drinkTiming ?? undefined : undefined;
+      const answer: GuestAnswer = await services.ask(visit.session.id, text, locale, explicitTiming);
       if (Array.isArray(answer.unsentCart)) setCart(answer.unsentCart);
       setConfirmInChat(answer.orderConfirmationRequested === true);
-      if (answer.orderSubmitted) setSubmittedInChat(true);
+      if (answer.orderSubmitted) {
+        setSubmittedInChat(true);
+        setDrinkTiming(null);
+      }
       if (answer.orderSubmitted && services.loadBill) {
         try {
           setBill(await services.loadBill(visit.session.id));
@@ -670,9 +682,33 @@ export function GuestExperience({
 
   const visit = flow.step === "ready" || flow.step === "menu" || flow.step === "menu-error" ? flow.visit : null;
   const menu = flow.step === "ready" ? flow.menu : null;
-  const drinkTimingForCart = menu && cart.some((line) => menu.items.some((item) => item.id === line.menuItemId && item.isDrink === true))
-    ? drinkTiming
+  const cartItems = cart.map((line) => menu?.items.find((item) => item.id === line.menuItemId));
+  const hasDrinks = cartItems.some((item) => item?.isDrink === true);
+  const mixedOrder = cartItems.some((item) => item && item.isDrink !== true);
+  const timingLabels = [
+    ["NOW", t.guest.drinkNow],
+    ["WITH_STARTERS", t.guest.drinkWithStarters],
+    ["WITH_MAINS", t.guest.drinkWithMains],
+  ] as const;
+  const drinkTimingChoices = hasDrinks ? timingLabels.filter(([timing]) => timing === "NOW" || mixedOrder
+    || bill?.activeFoodCourses?.includes(timing === "WITH_STARTERS" ? "starter" : "main")) : [];
+  const drinkTimingForCart = hasDrinks
+    ? drinkTimingChoices.find(([timing]) => timing === drinkTiming)?.[0] ?? "NOW"
     : undefined;
+  const drinkTimingControls = drinkTimingChoices.length > 1 ? (
+    <div className="guest-drink-timing" role="group" aria-label={t.guest.drinkTiming}>
+      <p>{t.guest.drinkTiming}</p>
+      {drinkTimingChoices.map(([timing, label]) => (
+        <button key={timing} type="button" className="guest-chip"
+          aria-pressed={drinkTimingForCart === timing} onClick={() => setDrinkTiming(timing)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  useEffect(() => {
+    if (!hasDrinks) setDrinkTiming(null);
+  }, [hasDrinks]);
   const payBlocked = submitting || billUnavailable;
   const order = orderOverride ?? menu?.order ?? null;
   const visitId = flow.step === "ready" || flow.step === "menu" ? flow.visit.session.id : null;
@@ -702,7 +738,7 @@ export function GuestExperience({
   }, [visitId, services]);
 
   useEffect(() => {
-    if (!chatOpen || !visitId || !services.loadBill) return;
+    if ((!chatOpen && !orderOpen && !tableOpen) || !visitId || !services.loadBill) return;
     let active = true;
     let loading = false;
     const timer = window.setInterval(async () => {
@@ -721,7 +757,7 @@ export function GuestExperience({
       }
     }, 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [chatOpen, visitId, services]);
+  }, [chatOpen, orderOpen, tableOpen, visitId, services]);
 
   async function submitCart(sessionId: string, timing?: GuestDrinkTiming) {
     if (!services.submitOrder || submitting || cart.length === 0) return;
@@ -731,6 +767,7 @@ export function GuestExperience({
       await services.submitOrder(sessionId, crypto.randomUUID(), timing);
       setSubmittedInChat(true);
       setConfirmInChat(false);
+      setDrinkTiming(null);
       setCart([]);
       if (services.loadBill) setBill(await services.loadBill(sessionId));
     } catch (error) {
@@ -873,11 +910,12 @@ export function GuestExperience({
           t={t}
           busy={submitting}
           onRetry={() => setTableReload((current) => current + 1)}
-          onStartMains={tableState.view?.course.mainsReady && services.startMains ? () => {
+          onStartMains={(bill ? bill.canStartMains : tableState.view?.course.mainsReady) && services.startMains ? () => {
             setSubmitting(true);
             setOrderError(null);
-            void services.startMains?.(visit.session.id).then(() => {
+            void services.startMains?.(visit.session.id).then(async () => {
               setTableReload((current) => current + 1);
+              if (services.loadBill) setBill(await services.loadBill(visit.session.id));
             }).catch(() => {
               setOrderError(t.guest.orderFailed);
             }).finally(() => setSubmitting(false));
@@ -1133,26 +1171,7 @@ export function GuestExperience({
                     })}
                   </ul>
                   {cart.some((line) => line.allergyFlag) ? <p className="guest-allergy-notice" role="note">{t.guest.allergyFlagNotice}</p> : null}
-                  {cart.some((line) => menu.items.some((item) => item.id === line.menuItemId && item.isDrink === true)) ? (
-                    <div className="guest-drink-timing" role="group" aria-label={t.guest.drinkTiming}>
-                      <p>{t.guest.drinkTiming}</p>
-                      {([
-                        ["NOW", t.guest.drinkNow],
-                        ["WITH_STARTERS", t.guest.drinkWithStarters],
-                        ["WITH_MAINS", t.guest.drinkWithMains],
-                      ] as const).map(([timing, label]) => (
-                        <button
-                          key={timing}
-                          type="button"
-                          className="guest-chip"
-                          aria-pressed={drinkTiming === timing}
-                          onClick={() => setDrinkTiming(timing)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
+                  {drinkTimingControls}
                   {flow.step === "ready" ? (
                     <button type="button" disabled={submitting} onClick={() => void submitCart(flow.visit.session.id, drinkTimingForCart)}>
                       {submitting ? t.guest.submittingOrder : t.guest.submitOrder}
@@ -1529,6 +1548,7 @@ export function GuestExperience({
             }
           } : undefined}
           orderError={orderError}
+          drinkTimingControls={drinkTimingControls}
           onConfirm={confirmInChat && services.submitOrder && cart.length ? () => void submitCart(visit.session.id, drinkTimingForCart) : undefined}
           confirming={submitting}
           onHold={services.startVoice ? () => {

@@ -380,7 +380,7 @@ export function GuestCourseBanner({
   onStartMains?: () => void;
 }) {
   if (loading || error || !view) return null;
-  const banner = courseBannerState(view, t);
+  const banner = onStartMains ? { state: "prompt" as const, title: t.guest.tableView.mainsPrompt } : courseBannerState(view, t);
   if (!banner) return null;
   const counted = banner.state === "pending" || (banner.state === "success" && banner.showCount)
     ? banner.confirmed != null && banner.ordering != null && banner.ordering > 0

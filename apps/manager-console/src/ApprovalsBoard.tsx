@@ -2,7 +2,7 @@ import { collection, onSnapshot, query, where, type Timestamp } from "firebase/f
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
 import { allergenList } from "./allergenNames";
-import { pendingApprovals, type ApprovalKind, type ApprovalTask, type PendingApproval } from "./approvalQueue";
+import { pendingApprovals, staffCanDecideApproval, type ApprovalKind, type ApprovalTask, type PendingApproval } from "./approvalQueue";
 import { getDb, getFirebaseFunctions } from "./firebase";
 
 interface Station { id: string; name: string }
@@ -24,12 +24,14 @@ export function ApprovalsBoard({
   branchId,
   he,
   locale,
+  role = "SHIFT_MANAGER",
   onCount,
 }: {
   restaurantId: string;
   branchId: string;
   he: boolean;
   locale?: string;
+  role?: string;
   onCount?: (count: number) => void;
 }) {
   const language = locale ?? (he ? "he" : "en");
@@ -86,8 +88,12 @@ export function ApprovalsBoard({
   }, [stations, restaurantId, branchId]);
 
   const queue = useMemo(
-    () => pendingApprovals(Object.values(tasksByStation).flat(), nowSeconds),
-    [tasksByStation, nowSeconds],
+    () => pendingApprovals(Object.values(tasksByStation).flat(), nowSeconds).filter((item) => staffCanDecideApproval(role, {
+      alcoholApproval: item.kinds.includes("alcohol"),
+      allergyFlag: item.kinds.includes("allergy"),
+      quantityApproval: item.kinds.includes("quantity"),
+    })),
+    [tasksByStation, nowSeconds, role],
   );
 
   useEffect(() => {

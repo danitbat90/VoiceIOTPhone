@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pendingApprovals } from "./approvalQueue";
+import { pendingApprovals, staffCanDecideApproval } from "./approvalQueue";
 
 const now = 1_700_000_000;
 
@@ -36,5 +36,14 @@ describe("pending approvals", () => {
       },
     ], now);
     expect(queue[0]?.kinds).toEqual(["allergy", "alcohol"]);
+  });
+
+  it("lets a waiter decide first alcohol, and keeps allergy and quantity with the manager", () => {
+    expect(staffCanDecideApproval("WAITER", { alcoholApproval: true })).toBe(true);
+    expect(staffCanDecideApproval("WAITER", { alcoholApproval: true, allergyFlag: true })).toBe(false);
+    expect(staffCanDecideApproval("WAITER", { quantityApproval: true })).toBe(false);
+    expect(staffCanDecideApproval("WAITER", {})).toBe(false);
+    expect(staffCanDecideApproval("HOSTESS", { alcoholApproval: true })).toBe(false);
+    expect(staffCanDecideApproval("SHIFT_MANAGER", { allergyFlag: true })).toBe(true);
   });
 });

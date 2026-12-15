@@ -199,6 +199,7 @@ export interface GuestSharedDishInput {
 export interface GuestTableBill {
   heldItems?: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
   canStartMains?: boolean;
+  activeFoodCourses?: Array<"starter" | "main">;
   currency: string;
   grossItemsMinor: number;
   serviceChargeMinor: number;
@@ -414,7 +415,7 @@ export interface GuestServices {
   ensureAnonymous: () => Promise<unknown>;
   join: (publicToken: string, displayName?: string) => Promise<GuestJoinResult>;
   loadMenu: (sessionId: string) => Promise<GuestMenuResult>;
-  ask: (sessionId: string, message: string, language: string) => Promise<GuestAnswer>;
+  ask: (sessionId: string, message: string, language: string, drinkTiming?: GuestDrinkTiming) => Promise<GuestAnswer>;
   addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
   saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;

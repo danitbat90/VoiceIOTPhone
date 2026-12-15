@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import type { GuestChatMessage, GuestNotice, GuestServiceKind } from "./entryFlow";
 import { noticeText } from "./guestNotice";
@@ -66,7 +66,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, onOpenService, requestService, heldItems, onStartMains, onConfirm, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, onOpenService, requestService, heldItems, onStartMains, onConfirm, drinkTimingControls, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -86,6 +86,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   heldItems: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
   onStartMains?: () => Promise<void>;
   onConfirm?: () => void;
+  drinkTimingControls?: ReactNode;
   confirming: boolean;
   orderError: string | null;
 }) {
@@ -184,6 +185,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
                   {line.priceLabel ? <bdi className="guest-chat-price">{line.priceLabel}</bdi> : null}
                 </li>
               ))}</ul>
+              {onConfirm ? drinkTimingControls : null}
               {onConfirm ? <button type="button" className="guest-chat-confirm" disabled={confirming || busy} onClick={onConfirm}>{confirm}</button> : null}
             </section>
           ) : null}

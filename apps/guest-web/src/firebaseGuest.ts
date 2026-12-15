@@ -173,9 +173,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable(menuPayload(sessionId));
       return toMenuResult(result.data);
     },
-    ask: async (sessionId: string, message: string, language: string) => {
-      const callable = httpsCallable<ReturnType<typeof assistantPayload>, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
-      const result = await callable(assistantPayload(sessionId, message, language));
+    ask: async (sessionId, message, language, drinkTiming) => {
+      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming }, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
+      const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}) });
       return toAnswer(result.data);
     },
     speakReply: async (sessionId: string) => {

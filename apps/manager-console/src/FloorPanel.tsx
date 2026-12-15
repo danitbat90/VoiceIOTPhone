@@ -1,6 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
 import { allergenList } from "./allergenNames";
+import { staffCanDecideApproval } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
 
 interface TableRow {
@@ -208,7 +209,7 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                       {task.guestName ? <strong>{task.guestName}: </strong> : null}
                       <strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small>
                     </span>
-                    {task.approvalPending && ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role) ? (
+                    {task.approvalPending && staffCanDecideApproval(role, task) ? (
                       <span className="floor-inline-actions">
                         {task.alcoholApproval ? <strong>{he ? "אלכוהול" : ru ? "Алкоголь" : "Alcohol"}</strong> : null}
                         {task.quantityApproval ? <strong>{he ? "כמות" : ru ? "Количество" : "Quantity"}</strong> : null}
@@ -220,7 +221,7 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                         ) : null}
                         <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "APPROVE" })
-                        )}>{he ? "אישור מנהל" : "Approve item"}</button>
+                        )}>{role === "WAITER" ? (he ? "אישור" : ru ? "Подтвердить" : "Approve") : (he ? "אישור מנהל" : "Approve item")}</button>
                         <input
                           className="floor-reject-reason"
                           value={rejectReasons[task.taskId] ?? ""}

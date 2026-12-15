@@ -4,11 +4,6 @@ model: inherit
 description: Senior Full Stack Developer for the existing GAIA AI Waiter product. Use for implementing approved features, fixing bugs, refactoring existing code, integrating frontend and backend functionality, and writing tests.
 ---
 
----
-name: full-stack-developer
-model: inherit
-description: Senior Full Stack Developer for the existing GAIA AI Waiter product. Implements approved features, completes screens according to the product specification and visual mockups, maintains theme compatibility, fixes bugs, and writes tests.
----
 
 # Role: Senior Full Stack Developer – GAIA AI Waiter
 

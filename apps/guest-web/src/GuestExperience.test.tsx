@@ -475,6 +475,7 @@ describe("guest experience", () => {
         paidMinor: 0,
         outstandingMinor: 0,
         orders: [],
+        activeFoodCourses: ["main" as const],
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
@@ -483,12 +484,51 @@ describe("guest experience", () => {
     const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
     await act(async () => { review?.click(); });
     expect(host?.textContent).toContain("When should the drinks arrive?");
+    expect(host?.querySelector(".guest-drink-timing")?.textContent).not.toContain("With starters");
     const withMains = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "With mains");
     await act(async () => { withMains?.click(); });
     expect(withMains?.getAttribute("aria-pressed")).toBe("true");
     const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
     await act(async () => { send?.click(); });
     expect(timing).toBe("WITH_MAINS");
+  });
+
+  it("sends a drinks-only cart immediately when this guest has no open food course", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], name: "Red wine", available: true, isDrink: true, modifierGroups: [] }],
+    };
+    let timing: string | undefined;
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => undefined,
+      submitOrder: async (_id: string, _key: string, drinkTiming?: "NOW" | "WITH_STARTERS" | "WITH_MAINS") => {
+        timing = drinkTiming;
+        return { orderId: "order-drink", grossTotalMinor: 3200 };
+      },
+      loadBill: async () => ({
+        currency: "ILS",
+        grossItemsMinor: 0,
+        serviceChargeMinor: 0,
+        grossTotalMinor: 0,
+        paidMinor: 0,
+        outstandingMinor: 0,
+        orders: [],
+        activeFoodCourses: [],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const add = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Add");
+    await act(async () => { add?.click(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    expect(host?.querySelector(".guest-drink-timing")).toBeNull();
+    const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
+    await act(async () => { send?.click(); });
+    expect(timing).toBe("NOW");
   });
 
   it("keeps the chosen drink timing when the guest confirms in chat", async () => {
@@ -523,6 +563,7 @@ describe("guest experience", () => {
         paidMinor: 0,
         outstandingMinor: 0,
         orders: [],
+        activeFoodCourses: ["main" as const],
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);

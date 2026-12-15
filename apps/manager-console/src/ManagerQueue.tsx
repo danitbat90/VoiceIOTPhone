@@ -54,7 +54,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
   const [approvalCount, setApprovalCount] = useState(0);
-  const canApprove = profile.role === "SHIFT_MANAGER" || profile.role === "RESTAURANT_OWNER" || profile.role === "PLATFORM_ADMIN";
+  const canApprove = profile.role === "SHIFT_MANAGER" || profile.role === "RESTAURANT_OWNER" || profile.role === "PLATFORM_ADMIN" || profile.role === "WAITER";
   const shiftConsole = profile.role === "SHIFT_MANAGER";
   const copy = shiftCopy(locale);
 
@@ -196,7 +196,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} />
         </>
       ) : tab === "approvals" && canApprove ? (
-        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} onCount={setApprovalCount} />
+        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} onCount={setApprovalCount} />
       ) : tab === "kitchen" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode="kitchen" />
       ) : tab === "bar" ? (

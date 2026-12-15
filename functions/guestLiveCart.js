@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
+import { activeFoodCourses, drinkTimingOptions, guestCourseTasks } from "./drinkTiming.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import {
@@ -107,7 +109,8 @@ async function writeGuestCart(db, scope, mutate, extras = {}) {
 async function describeLines(db, lines) {
   const itemIds = [...new Set(lines.map((line) => String(line.menuItemId ?? "")).filter(Boolean))];
   const snaps = await Promise.all(itemIds.map((id) => db.collection("menuItems").doc(id).get()));
-  const items = new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
+  const items = new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, { id: snap.id, ...snap.data() }]));
+  const categories = await loadMenuCategories((id) => db.collection("menuCategories").doc(id).get(), [...items.values()]);
   const stationIds = [...new Set([...items.values()].map((item) => String(item.preparationStationId ?? "")).filter(Boolean))];
   const stationSnaps = await Promise.all(stationIds.map((id) => db.collection("preparationStations").doc(id).get()));
   const stationNames = new Map(stationSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, String(snap.data().name ?? "").trim()]));
@@ -123,6 +126,8 @@ async function describeLines(db, lines) {
       menuItemId,
       name: String(item?.name ?? line.menuItemId ?? ""),
       stationName: stationNames.get(String(item?.preparationStationId ?? "")) || "",
+      course: String(item?.courseType ?? ""),
+      alcohol: menuItemIsAlcohol(item, categories),
       quantity,
       modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
       unitPrice: quoted.unitPrice,
@@ -262,7 +267,13 @@ export async function setGuestCartPendingConfirmation(db, scope, pending) {
 export async function readGuestLiveCart(db, scope) {
   const snap = await cartRefFor(db, scope).get();
   const cart = await describeLines(db, storedLines(snap));
-  return cartResult(cart, cart.lines.length ? "review" : "empty");
+  const drinkTimingOptions = await timingOptionsForCart(db, scope, cart);
+  return cartResult(cart, cart.lines.length ? "review" : "empty", {
+    drinkTimingOptions,
+    ...(drinkTimingOptions.length > 1 ? {
+      instruction: "Read back the cart and ask the guest to choose only from drinkTimingOptions. Use their language. After they explicitly confirm the order, pass the chosen drinkTiming to submit_order.",
+    } : {}),
+  });
 }
 
 export async function addGuestLiveCartItem(db, scope, rawArgs, validateLine) {
@@ -322,6 +333,15 @@ export async function updateGuestLiveCartQuantity(db, scope, rawArgs) {
   });
 }
 
+async function timingOptionsForCart(db, scope, cart) {
+  if (!drinkTimingOptions(cart.lines, []).length) return [];
+  const [orders, tasks] = await Promise.all(["orders", "preparationTasks"].map((collection) =>
+    db.collection(collection).where("tableSessionId", "==", scope.sessionId).get()));
+  const read = (snapshot) => snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
+    .filter((row) => row.restaurantId === scope.restaurant.id && row.branchId === scope.branch.id);
+  return drinkTimingOptions(cart.lines, activeFoodCourses(guestCourseTasks(read(orders), read(tasks), scope.authUid)));
+}
+
 export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder) {
   parseLiveVoiceSubmitOrderArgs(rawArgs);
   const snap = await cartRefFor(db, scope).get();
@@ -334,9 +354,20 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
     };
   }
   const described = await describeLines(db, lines);
+  const drinkTimingOptions = await timingOptionsForCart(db, scope, described);
+  const drinkTiming = rawArgs.drinkTiming ?? (drinkTimingOptions.length <= 1 ? "NOW" : null);
+  if (drinkTimingOptions.length && !drinkTimingOptions.includes(drinkTiming)) {
+    return {
+      ok: false,
+      sentToKitchen: false,
+      drinkTimingOptions,
+      instruction: "Nothing has been sent. Ask the guest to choose only from drinkTimingOptions, using their language. Then confirm the reviewed order and call submit_order with the selected drinkTiming.",
+    };
+  }
   const submitted = await submitOrder(db, auth, {
     sessionId: scope.sessionId,
     idempotencyKey: `live${randomBytes(12).toString("hex")}`,
+    ...(drinkTimingOptions.length ? { drinkTiming } : {}),
   });
   return {
     ok: true,
@@ -345,6 +376,9 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
     orderId: submitted.orderId,
     grossTotalMinor: submitted.grossTotalMinor,
     cart: described,
-    instruction: "The cart was sent to each line's preparation station. Tell the guest the order is in, name the station on each line, and read only the lines in this tool result. A bar station is not the kitchen. Do not add dishes that are not listed.",
+    ...(drinkTimingOptions.length ? { drinkTiming } : {}),
+    instruction: described.lines.some((line) => line.alcohol)
+      ? "The order is in. Alcohol stays held until a manager or a waiter approves it. Do not say those drinks are already being prepared. Confirm any selected drink timing, and name only the stations and dishes listed here."
+      : "The order is in. Confirm the selected drink timing if present. Items may wait for their course or an approval. Name only the stations and dishes listed here, and do not claim held items are already being prepared.",
   };
 }

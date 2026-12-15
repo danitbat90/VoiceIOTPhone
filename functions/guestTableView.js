@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { TableSessionError } from "./tableSession.js";
 
 function fail(code, message) {
@@ -302,13 +303,15 @@ async function loadGuestTableRecords(db, sessionId) {
     ...orders.flatMap((order) => asArray(order.lines).map((line) => String(line.menuItemId ?? ""))),
   ].filter(Boolean))];
   const menuSnaps = await Promise.all(menuIds.map((id) => db.collection("menuItems").doc(id).get()));
-  const menuItems = menuSnaps.filter((snap) => snap.exists && snap.data().restaurantId === session.restaurantId).map((snap) => ({
+  const menuDocs = menuSnaps.filter((snap) => snap.exists && snap.data().restaurantId === session.restaurantId);
+  const categories = await loadMenuCategories((id) => db.collection("menuCategories").doc(id).get(), menuDocs.map((snap) => snap.data()));
+  const menuItems = menuDocs.map((snap) => ({
     id: snap.id,
     name: String(snap.data().name ?? ""),
     imageUrl: httpsUrl(snap.data().imageUrl),
     description: textName(snap.data().description),
     priceMinor: Math.round(Math.max(0, Number(snap.data().price ?? 0)) * 100) || 0,
-    alcohol: snap.data().isAlcohol === true || snap.data().alcoholic === true,
+    alcohol: menuItemIsAlcohol(snap.data(), categories),
     allergens: asArray(snap.data().allergens).map((value) => textName(value)).filter(Boolean),
   }));
   return buildGuestTableView({ sessionId, session, participants, drafts, orders, tasks, accounts, menuItems, orderDrafts });

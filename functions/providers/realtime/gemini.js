@@ -122,6 +122,7 @@ export const GEMINI_LIVE_VOICE_TOOLS = [{
         properties: {
           guestConfirmed: { type: "BOOLEAN", description: "Must be true only after the guest confirms the reviewed cart." },
           guestUtterance: { type: "STRING", description: "Short quote of the guest's confirmation that the reviewed order should be sent." },
+          drinkTiming: { type: "STRING", enum: ["NOW", "WITH_STARTERS", "WITH_MAINS"], description: "Guest's explicitly selected drink timing. Ask using the options from get_order_draft if more than one is available. Leave unset when there is no choice to make." },
         },
         required: ["guestConfirmed", "guestUtterance"],
       },

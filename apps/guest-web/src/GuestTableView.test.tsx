@@ -140,7 +140,7 @@ describe("guest table view", () => {
     expect(host?.textContent).toContain("Hummus • Salad");
     expect(host?.textContent).toContain("Allergy: Gluten");
     expect(host?.querySelector(".guest-person-order")?.textContent).not.toContain("Allergy");
-    expect(host?.textContent).toContain("Alcohol is waiting for a manager");
+    expect(host?.textContent).toContain("Alcohol is waiting for a manager or waiter");
     expect(host?.textContent).toContain("Soup");
     expect(host?.textContent).toContain("Sent to bar");
     expect(host?.textContent).toContain("Confirmed");
@@ -201,7 +201,7 @@ describe("guest table view", () => {
     expect(order?.textContent).toContain("Not sent");
     expect(order?.textContent).toContain("Not sent yet");
     expect(order?.textContent).toContain("Allergy: Gluten (goes to a manager)");
-    expect(order?.textContent).toContain("Alcohol is waiting for a manager");
+    expect(order?.textContent).toContain("Alcohol is waiting for a manager or waiter");
     expect(order?.textContent).toContain("Waiting for manager");
     expect(order?.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/hummus.jpg");
     expect(host?.textContent).not.toContain("Add a dish for the table");
@@ -362,9 +362,9 @@ describe("guest table view", () => {
     );
     const banner = host?.querySelector(".guest-course-banner");
     expect(banner?.getAttribute("data-state")).toBe("pending");
-    expect(banner?.textContent).toContain("Starters fire once ordering guests confirm");
+    expect(banner?.textContent).toContain("Each guest confirms their own order");
     expect(banner?.textContent).toContain("1/2");
-    expect(banner?.textContent).toContain("Gaia asks the table when it is ready for the mains.");
+    expect(banner?.textContent).toContain("Orders are sent as each guest confirms.");
     expect(banner?.querySelector("[role='progressbar']")?.getAttribute("aria-valuenow")).toBe("1");
     expect(banner?.querySelector("[role='progressbar']")?.getAttribute("aria-valuemax")).toBe("2");
     expect(banner?.textContent).not.toContain("Starters are being prepared");
@@ -411,7 +411,7 @@ describe("guest table view", () => {
     expect(banner?.getAttribute("data-state")).toBe("success");
     expect(banner?.textContent).toContain("Starters are being prepared");
     expect(banner?.textContent).toContain("1/2");
-    expect(banner?.textContent).not.toContain("Starters fire once ordering guests confirm");
+    expect(banner?.textContent).not.toContain("Each guest confirms their own order");
   });
 
   it("hides the confirmation banner while loading and after a failed load", async () => {
@@ -498,8 +498,8 @@ describe("guest table view", () => {
       </div>,
     );
     const hebrew = host?.querySelector(".guest-course-banner");
-    expect(hebrew?.textContent).toContain("הראשונות יישלחו כשכל המזמינים יאשרו");
-    expect(hebrew?.textContent).toContain("גאיה תשאל את השולחן כשמוכנים לעיקרים");
+    expect(hebrew?.textContent).toContain("כל אורח מאשר את ההזמנה שלו");
+    expect(hebrew?.textContent).toContain("ההזמנה נשלחת עם אישור האורח.");
     expect(hebrew?.textContent).toContain("1/2");
     expect(hebrew?.closest("[dir]")?.getAttribute("dir")).toBe("rtl");
 
@@ -521,7 +521,7 @@ describe("guest table view", () => {
       </div>,
     );
     const russian = host?.querySelector(".guest-course-banner");
-    expect(russian?.textContent).toContain("Закуски уйдут на кухню, когда подтвердят все, кто заказывает");
+    expect(russian?.textContent).toContain("Каждый гость подтверждает свой заказ");
     expect(russian?.textContent).toContain("1/2");
     expect(russian?.closest("[dir]")?.getAttribute("dir")).toBe("ltr");
   });

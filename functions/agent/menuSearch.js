@@ -156,7 +156,7 @@ const NON_FOOD_QUERY_TOKENS = new Set([
   "להזמין", "אוכל", "מנה", "מנת", "מנות", "בבקשה",
   "want", "like", "order", "food", "dish", "please",
   // Negation particles left after "לא שתייה" must not block food browse.
-  "לא", "ולא", "בלי", "ללא", "no", "not", "without",
+  "לא", "ולא", "בלי", "ללא", "אין", "עוד", "no", "not", "without",
 ]);
 
 function hebrewVariants(token) {
@@ -313,10 +313,51 @@ export function askedForDrinks(text) {
   return drinks.triggers.some((term) => textContainsCategoryTrigger(value, term));
 }
 
+function isDrinkLane(group) {
+  return DRINK_LANE_IDS.has(group.id);
+}
+
+/** Wine / beer / cocktail asks are not food browses, so the drink exclusion must not drop them. */
+function isDrinkLaneQuery(text) {
+  const directed = directedCategoryGroups(text);
+  return directed.length > 0 && directed.every(isDrinkLane);
+}
+
+function mentionsColor(text, stem, extras = []) {
+  if (textContainsCategoryTrigger(text, stem)) return true;
+  return extras.some((extra) => textContainsCategoryTrigger(text, extra));
+}
+
+/** Final letters (ן ם) become medial (נ מ) so "לבנים" still matches the stem "לבן". */
+function unfoldHebrewFinals(value) {
+  return String(value ?? "").replace(/[םןץףך]/g, (letter) => ({
+    "ם": "מ", "ן": "נ", "ץ": "צ", "ף": "פ", "ך": "כ",
+  }[letter]));
+}
+
+/** "יינות לבנים" / "יינות אדומים" — null when the guest did not pick a color, or named both. */
+function askedWineColor(text) {
+  const value = unfoldHebrewFinals(normalizeMenuText(text));
+  const white = value.includes("לבנ") || mentionsColor(value, "white") || mentionsColor(value, "bianco");
+  const red = value.includes("אדומ") || mentionsColor(value, "rosso") || textContainsCategoryTrigger(value, "red");
+  if (white === red) return null;
+  return white ? "white" : "red";
+}
+
+function itemMatchesWineColor(item, color) {
+  const text = unfoldHebrewFinals(normalizeMenuText([
+    item?.categoryName,
+    item?.name,
+    ...asArray(item?.aliases),
+  ].filter(Boolean).join(" ")));
+  if (color === "white") return text.includes("לבנ") || mentionsColor(text, "white") || mentionsColor(text, "bianco");
+  return text.includes("אדומ") || mentionsColor(text, "rosso") || textContainsCategoryTrigger(text, "red");
+}
+
 function isFoodOrientedQuery(text) {
   const value = normalizeMenuText(text);
   if (!value) return false;
-  if (askedForDrinks(value)) return false;
+  if (askedForDrinks(value) || isDrinkLaneQuery(value)) return false;
   if (directedCategoryGroups(value).length) return true;
   if (isRecommendationRequest(value)) return true;
   return /(?:מנה|מנות|מאכל|אוכל|המלצ|תמליץ|recommend|dish|food|meal)/u.test(value);
@@ -333,9 +374,17 @@ export function itemMatchesDirectedQuery(item, query) {
     if (correction.excludeTokens.some((token) => haystackHasToken(haystack, token))) return false;
   }
   // Sodas/coffee are often tagged vegan/vegetarian — never mix them into food recommendations.
-  if (isDrinkMenuItem(item) && isFoodOrientedQuery(query)) return false;
+  // A wine/beer/cocktail question is the opposite: keep the drinks and drop food that only
+  // mentions them in a sauce ("יין לבן" in a pasta).
   const directed = directedCategoryGroups(query);
+  const drinkQuery = directed.length > 0 && directed.every(isDrinkLane);
+  if (isDrinkMenuItem(item) && isFoodOrientedQuery(query)) return false;
   if (!directed.length) return true;
+  if (drinkQuery && !isDrinkMenuItem(item)) return false;
+  if (drinkQuery && directed.some((group) => group.id === "wine")) {
+    const color = askedWineColor(query);
+    if (color && !itemMatchesWineColor(item, color)) return false;
+  }
   return directed.some((group) => itemMatchesCategoryGroup(item, group));
 }
 

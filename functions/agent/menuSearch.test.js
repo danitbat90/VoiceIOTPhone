@@ -301,6 +301,32 @@ test("vegetarian dish questions do not list wine, gin, or ouzo", () => {
   assert.deepEqual(ranked.map(({ item }) => item.id).sort(), ["agnolotti", "hawaiian"]);
 });
 
+test("asking for more white wines lists white wines, not dishes cooked with wine", () => {
+  const query = "אין עוד יינות לבנים?";
+  const dish = (id, name, ingredients) => ({
+    id, name, aliases: [], description: ingredients.join(" "),
+    categoryName: "פסטות", menuName: "Main", ingredients, dietaryTags: ["vegetarian"],
+    flavorTags: [], recommendationTags: [], available: true, courseType: "pasta",
+  });
+  const wine = (id, name, categoryName) => ({
+    id, name, aliases: [], description: "",
+    categoryName, menuName: "Main", ingredients: [], dietaryTags: ["vegetarian"],
+    flavorTags: [], recommendationTags: [], available: true, courseType: "wine",
+  });
+  const catalog = [
+    dish("agnolotti", "אנילוטי סלק ומסקרפונה", ["יין לבן"]),
+    dish("salmon-pasta", "לינגוויני סלמון", ["יין לבן"]),
+    dish("gnocchi", "ניוקי פילה עגל", ["יין אדום"]),
+    wine("bianco", "VIVINO BIANCO יין הבית", "יינות לבנים"),
+    wine("sancerre", "סאנסר, לאון וטאן", "יינות לבנים"),
+    wine("chablis", "שאבלי, גסטון אנדרה", "יינות לבנים"),
+    wine("rosso", "VIVINO ROSSO יין הבית", "יינות אדומים"),
+    wine("bordeaux", "בורדו סופריור קרוז", "יינות אדומים"),
+  ];
+  const ranked = rankMenuItems(query, catalog, { maxResults: 8 });
+  assert.deepEqual(ranked.map(({ item }) => item.id), ["bianco", "sancerre", "chablis"]);
+});
+
 
 test("fish questions in Russian rank tagged fish dishes and skip meat", () => {
   const tartare = {
