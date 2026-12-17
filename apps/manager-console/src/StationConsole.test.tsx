@@ -1,3 +1,4 @@
+import { offlineStationGroups } from "./StationPairing";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -67,6 +68,13 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     expect(h.redeemed).toHaveBeenCalledWith({ secret: "test-token" });
     expect(location.hash).toBe("#station");
     expect(host.textContent).toContain("Station bar r1 b1");
+    const board = Array.from(host.querySelectorAll("p")).find((node) => node.textContent === "Station bar r1 b1");
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Station offline");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(board?.isConnected).toBe(false);
+    expect(host.textContent).toContain("Station bar r1 b1");
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
     expect(host.textContent).toContain("Open a new station link from your manager");
     expect(host.textContent).not.toContain("Station bar r1 b1");
@@ -75,4 +83,12 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     host.remove();
     history.replaceState(null, "", "/");
   }
+});
+
+it("alerts for a multi-tablet station only when all its tablets are offline", () => {
+  const active = { id: "one", mode: "RUNNERS" as const, online: true, stationId: null, lastSeenMs: 50 };
+  const offline = { ...active, id: "two", online: false, lastSeenMs: 10 };
+  expect(offlineStationGroups([active, offline])).toEqual([]);
+  expect(offlineStationGroups([{ ...active, online: false }, offline]).map(([key, state]) => [key, state.lastSeenMs]))
+    .toEqual([["RUNNERS:", 50]]);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
@@ -29,6 +29,25 @@ export function StationConsole() {
   const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [resync, setResync] = useState(0);
+  const connectionLost = useRef(false);
+  const audio = useRef<AudioContext | null>(null);
+  const [sound, setSound] = useState(false);
+  const chime = useCallback(() => {
+    const context = audio.current;
+    if (!context || context.state !== "running") return;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = 780;
+    gain.gain.setValueAtTime(0.09, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.24);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.24);
+  }, []);
+  useEffect(() => () => { void audio.current?.close(); }, []);
   useRestaurantThemeId(theme);
 
   useEffect(() => {
@@ -48,15 +67,74 @@ export function StationConsole() {
   useEffect(() => {
     if (!device?.active) return;
     let alive = true;
-    const loadAppearance = () => void httpsCallable<Record<string, never>, { themeId: string | null; stationTimers: StationTimers | null }>(
-      getFirebaseFunctions(), "getStationAppearance",
+    let syncing = false;
+    const lostConnection = () => {
+      if (!alive) return;
+      connectionLost.current = true;
+      setOffline(true);
+    };
+    const loadAppearance = () => {
+      if (!navigator.onLine) { lostConnection(); return; }
+      if (syncing) return;
+      syncing = true;
+      void httpsCallable<Record<string, never>, { themeId: string | null; stationTimers: StationTimers | null }>(
+      getFirebaseFunctions(), "getStationAppearance", { timeout: 10000 },
     )({}).then(({ data }) => {
-      if (alive) { setTheme(data.themeId); setTimers(data.stationTimers ?? DEFAULT_STATION_TIMERS); }
-    }).catch(() => undefined);
+      if (!alive) return;
+      setTheme(data.themeId);
+      setTimers(data.stationTimers ?? DEFAULT_STATION_TIMERS);
+      if (connectionLost.current) {
+        connectionLost.current = false;
+        setOffline(false);
+        setResync((version) => version + 1);
+      }
+    }).catch(lostConnection).finally(() => { syncing = false; });
+    };
     loadAppearance();
     const timer = window.setInterval(loadAppearance, 15000);
-    return () => { alive = false; window.clearInterval(timer); };
+    window.addEventListener("online", loadAppearance);
+    window.addEventListener("offline", lostConnection);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener("online", loadAppearance);
+      window.removeEventListener("offline", lostConnection);
+    };
   }, [device?.active, device?.restaurantId, device?.branchId]);
+
+  useEffect(() => {
+    if (!device?.active || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | undefined;
+    let stopped = false;
+    async function keepScreenOn() {
+      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
+      try {
+        const requested = await navigator.wakeLock.request("screen");
+        if (stopped) await requested.release();
+        else lock = requested;
+      } catch {
+        // Visibility changes allow another attempt when the platform releases the lock.
+      }
+    }
+    void keepScreenOn();
+    document.addEventListener("visibilitychange", keepScreenOn);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", keepScreenOn);
+      void lock?.release();
+    };
+  }, [device?.active]);
+
+  async function enableSound() {
+    try {
+      audio.current ??= new AudioContext();
+      await audio.current.resume();
+      setSound(true);
+      chime();
+    } catch {
+      setSound(false);
+    }
+  }
 
   async function pair() {
     setBusy(true);
@@ -96,15 +174,32 @@ export function StationConsole() {
   return (
     <NavigationGuardProvider>
       <div className="app" dir={dir}>
-        <header className="platform-topbar"><h1 className="brand">Gaia</h1><LanguageSwitcher /></header>
+        <header className="platform-topbar">
+          <h1 className="brand">Gaia</h1>
+          <div className="topbar-actions">
+            {document.fullscreenEnabled ? <button type="button" className="secondary-action"
+              onClick={() => void document.documentElement.requestFullscreen().catch(() => undefined)}>
+              {tr("מסך מלא", "Full screen", "Полный экран")}
+            </button> : null}
+            {!sound && typeof AudioContext !== "undefined" ? <button type="button" className="secondary-action" onClick={() => void enableSound()}>
+              {tr("הפעל צלילים", "Enable sounds", "Включить звуки")}
+            </button> : null}
+            <LanguageSwitcher />
+          </div>
+        </header>
+        {offline ? <p className="login-error" role="alert">
+          {tr("התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "Station offline. The display will refresh on reconnect.", "Станция вне сети. Экран обновится при подключении.")}
+        </p> : null}
+        <div key={resync} ref={(element) => { if (element) element.inert = offline; }}>
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
-          <KitchenBoard {...scope} locale={locale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} />
+          <KitchenBoard {...scope} locale={locale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} />
         ) : device.mode === "RUNNERS" ? (
-          <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} />
+          <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} onChime={chime} />
         ) : (
           <SeatingBoard {...scope} profile={{ ...scope, uid: "", role: "HOSTESS", displayName: "", email: "", active: true, restaurantIds: [] }}
             locale={locale} dir={dir} labels={platformLabels(locale)} tokenTables={[]} />
         )}
+        </div>
       </div>
     </NavigationGuardProvider>
   );

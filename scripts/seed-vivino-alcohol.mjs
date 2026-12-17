@@ -20,7 +20,6 @@ function sizeOptions(prices, labels) {
     name: `${labels[index]} (${price} ₪)`,
     priceDelta: price - base,
     available: true,
-    externalMappings: { tabitOptionId: null },
   }));
 }
 

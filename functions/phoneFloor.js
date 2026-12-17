@@ -843,6 +843,7 @@ export async function createGuestPaymentRequest(db, auth, data) {
     ]);
     const prior = idempotent(tx, idemSnap, auth.uid);
     if (prior?.intentId) return { intentId: prior.intentId, alreadyCreated: true };
+    if (tipAmountMinor !== 0) fail("invalid-argument", "Tips are not supported in GAIA.");
     if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const session = sessionSnap.data();
@@ -1030,7 +1031,8 @@ export async function recordStaffPayment(db, uid, data) {
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     visit.session.id = sessionId;
     let billAmountMinor = money(data?.billAmountMinor, "billAmountMinor");
-    let tipAmountMinor = money(data?.tipAmountMinor, "tipAmountMinor");
+    let tipAmountMinor = 0;
+    if (!intentId && money(data?.tipAmountMinor, "tipAmountMinor") !== 0) fail("invalid-argument", "Tips are not supported in GAIA.");
     let participantAuthUid = null;
     let initiatedBy = "STAFF";
     let settledAccountId = accountId;
@@ -1056,7 +1058,6 @@ export async function recordStaffPayment(db, uid, data) {
       const account = visit.accounts.find((entry) => entry.id === settledAccountId);
       if (!account || account.status !== "RESERVED") fail("failed-precondition", "The item account is not waiting for payment.");
       billAmountMinor = Number(account.billAmountMinor ?? 0);
-      if (!intentId) tipAmountMinor = money(data?.tipAmountMinor, "tipAmountMinor");
       for (const selected of asArray(account.lines)) {
         const order = visit.orders.find((entry) => entry.id === selected.orderId);
         const component = order ? componentOf(order, selected.lineId, selected.optionId || "") : null;

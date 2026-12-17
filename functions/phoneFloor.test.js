@@ -112,7 +112,7 @@ async function send(db, place, quantity = 1) {
   return submitGuestOrder(db, place.guest, { sessionId: place.sessionId, idempotencyKey: key("submit") });
 }
 
-emulatorTest("shared payment, item cap, tips, and closure stay on one visit", async () => {
+emulatorTest("shared payment, item cap, no new tips, and closure stay on one visit", async () => {
   const db = getFirestore();
   const table = await place(db);
   const first = await send(db, table);
@@ -148,28 +148,34 @@ emulatorTest("shared payment, item cap, tips, and closure stay on one visit", as
     (error) => error instanceof TableSessionError,
   );
 
+  await assert.rejects(() => createGuestPaymentRequest(db, table.guest, {
+    sessionId: table.sessionId, idempotencyKey: key("guest-tip"), billAmountMinor: 100, tipAmountMinor: 1,
+  }), { code: "invalid-argument" });
+  await assert.rejects(() => recordStaffPayment(db, table.waiterUid, {
+    sessionId: table.sessionId, idempotencyKey: key("staff-tip"), method: "CASH", billAmountMinor: 100, tipAmountMinor: 1,
+  }), { code: "invalid-argument" });
   const sharedKey = key("shared");
   const shared = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: sharedKey,
     method: "CASH",
     billAmountMinor: 10000,
-    tipAmountMinor: 500,
+    tipAmountMinor: 0,
   });
   const replay = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: sharedKey,
     method: "CASH",
     billAmountMinor: 10000,
-    tipAmountMinor: 500,
+    tipAmountMinor: 0,
   });
   assert.equal(replay.paymentId, shared.paymentId);
   assert.equal(replay.alreadyRecorded, true);
   const afterShared = (await db.collection("tableSessions").doc(table.sessionId).get()).data();
   assert.equal(afterShared.paidMinor, 10000);
   assert.equal(afterShared.outstandingMinor, 10000);
-  assert.equal(afterShared.tipTotalMinor, 500);
-  assert.equal(afterShared.paymentsWithTipsCount, 1);
+  assert.equal(afterShared.tipTotalMinor, 0);
+  assert.equal(afterShared.paymentsWithTipsCount, 0);
   assert.equal(afterShared.sharedPayableMinor, 0);
   await assert.rejects(
     () => recordStaffPayment(db, table.waiterUid, {
@@ -188,19 +194,19 @@ emulatorTest("shared payment, item cap, tips, and closure stay on one visit", as
     method: "EXTERNAL_CARD_TERMINAL",
     accountId: account.accountId,
     billAmountMinor: 1,
-    tipAmountMinor: 200,
+    tipAmountMinor: 0,
   });
   const payment = (await db.collection("payments").doc(paid.paymentId).get()).data();
   assert.equal(payment.recordingSource, "STAFF_RECORDED");
   assert.equal(payment.billAmountMinor, 10000);
-  assert.equal(payment.tipAmountMinor, 200);
-  assert.equal(payment.totalCollectedMinor, 10200);
+  assert.equal(payment.tipAmountMinor, 0);
+  assert.equal(payment.totalCollectedMinor, 10000);
   const accountDoc = (await db.collection("itemPaymentAccounts").doc(account.accountId).get()).data();
   assert.equal(accountDoc.status, "PAID");
   const settled = (await db.collection("tableSessions").doc(table.sessionId).get()).data();
   assert.equal(settled.outstandingMinor, 0);
   assert.equal(settled.paidMinor, 20000);
-  assert.equal(settled.tipTotalMinor, 700);
+  assert.equal(settled.tipTotalMinor, 0);
 
   await assert.rejects(
     () => closeTableSession(db, table.waiterUid, { sessionId: table.sessionId, mode: "NORMAL" }),
@@ -215,7 +221,7 @@ emulatorTest("shared payment, item cap, tips, and closure stay on one visit", as
   assert.equal(closed.status, "CLOSED");
   const storedPayment = (await db.collection("payments").doc(paid.paymentId).get()).data();
   assert.equal(storedPayment.billAmountMinor, 10000);
-  assert.equal(storedPayment.tipAmountMinor, 200);
+  assert.equal(storedPayment.tipAmountMinor, 0);
   assert.equal((await db.collection("tables").doc(table.tableId).get()).data().activeTableSessionId, null);
   const audits = await db.collection("auditLogs").where("branchId", "==", table.branchId).get();
   const actions = audits.docs.map((doc) => doc.data().action);
@@ -519,6 +525,7 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
   const cash = floor.cashRequests.find((row) => row.intentId === intent.intentId);
   assert.equal(cash.guestName, "Mia");
   assert.equal(cash.billAmountMinor, 2000);
+  await db.collection("paymentIntents").doc(intent.intentId).update({ tipAmountMinor: 150 });
   const recorded = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("paycash"),
@@ -533,7 +540,9 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
   });
   assert.equal(replay.paymentId, recorded.paymentId);
   assert.equal(replay.alreadyRecorded, true);
-  assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 1);
+  const cashPayments = await db.collection("payments").where("tableSessionId", "==", table.sessionId).get();
+  assert.equal(cashPayments.size, 1);
+  assert.equal(cashPayments.docs[0].data().tipAmountMinor, 150);
   const after = await getBranchFloor(db, table.waiterUid, { restaurantId: table.restaurantId, branchId: table.branchId });
   assert.equal(after.cashRequests.some((row) => row.intentId === intent.intentId), false);
   assert.equal((await db.collection("tableSessions").doc(table.sessionId).get()).data().paidMinor, 2000);

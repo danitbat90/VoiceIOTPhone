@@ -294,11 +294,10 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                 idempotencyKey: crypto.randomUUID(),
                 method: String(data.get("method") ?? "CASH"),
                 billAmountMinor: Math.round(Number(data.get("amount") ?? 0) * 100),
-                tipAmountMinor: Math.round(Number(data.get("tip") ?? 0) * 100),
+                tipAmountMinor: 0,
               }));
             }}>
               <label>{he ? "סכום לחשבון" : "Bill amount"}<input name="amount" type="number" min="0" step="0.01" required /></label>
-              <label>{he ? "טיפ" : "Tip"}<input name="tip" type="number" min="0" step="0.01" defaultValue="0" /></label>
               <label>{he ? "אמצעי" : "Method"}
                 <select name="method">
                   <option value="CASH">{he ? "מזומן" : "Cash"}</option>

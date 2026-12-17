@@ -4,6 +4,7 @@ import { TableSessionError } from "./tableSession.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 
 function fail(code, message) { throw new TableSessionError(code, message); }
+export const STATION_OFFLINE_MS = 60_000;
 const MODES = ["KITCHEN", "BAR", "RUNNERS", "HOSTESS"];
 const digest = (secret) => createHash("sha256").update(secret).digest("hex");
 const cleanId = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,180}$/.test(value) ? value : "";
@@ -69,7 +70,7 @@ export async function redeemStationInvite(db, auth, data) {
     if (!invite || invite.expiresAt.toMillis() <= Date.now()) fail("failed-precondition", "This station link has expired or was used.");
     if (activeDevice(deviceSnap)) fail("failed-precondition", "This browser is already assigned to a station.");
     const { restaurantId, branchId, mode, stationId } = invite;
-    tx.set(deviceRef, { restaurantId, branchId, mode, stationId, active: true, pairedAt: FieldValue.serverTimestamp() });
+    tx.set(deviceRef, { restaurantId, branchId, mode, stationId, active: true, pairedAt: FieldValue.serverTimestamp(), lastSeenAt: FieldValue.serverTimestamp() });
     tx.delete(inviteRef);
     return { ok: true };
   });
@@ -83,9 +84,13 @@ export async function listStationDevices(db, auth, data) {
   const profile = await db.collection("users").doc(uid).get();
   assertManager(auth, profile.data(), restaurantId, branchId);
   const devices = await db.collection("stationDevices").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).get();
-  return { devices: devices.docs.filter((doc) => doc.data().active === true).map((doc) => ({
-    id: doc.id, mode: doc.data().mode, stationId: doc.data().stationId,
-  })) };
+  const now = Date.now();
+  return { devices: devices.docs.filter((doc) => doc.data().active === true).map((doc) => {
+    const device = doc.data();
+    const lastSeenMs = (device.lastSeenAt ?? device.pairedAt)?.toMillis?.() ?? null;
+    return { id: doc.id, mode: device.mode, stationId: device.stationId,
+      lastSeenMs, online: lastSeenMs !== null && now - lastSeenMs < STATION_OFFLINE_MS };
+  }) };
 }
 
 export async function revokeStationDevice(db, auth, data) {
@@ -107,8 +112,12 @@ export async function revokeStationDevice(db, auth, data) {
 export async function getStationAppearance(db, auth) {
   const uid = cleanId(auth?.uid);
   if (!uid || auth.token?.firebase?.sign_in_provider !== "anonymous") fail("permission-denied", "Device sign-in is required.");
-  const device = activeDevice(await db.collection("stationDevices").doc(uid).get());
-  if (!device) fail("permission-denied", "This station device is not active.");
-  const restaurant = (await db.collection("restaurants").doc(device.restaurantId).get()).data() ?? {};
-  return { themeId: restaurant.themeId ?? null, stationTimers: restaurant.stationTimers ?? null };
+  const ref = db.collection("stationDevices").doc(uid);
+  return db.runTransaction(async (tx) => {
+    const device = activeDevice(await tx.get(ref));
+    if (!device) fail("permission-denied", "This station device is not active.");
+    const restaurant = (await tx.get(db.collection("restaurants").doc(device.restaurantId))).data() ?? {};
+    tx.update(ref, { lastSeenAt: FieldValue.serverTimestamp() });
+    return { themeId: restaurant.themeId ?? null, stationTimers: restaurant.stationTimers ?? null };
+  });
 }

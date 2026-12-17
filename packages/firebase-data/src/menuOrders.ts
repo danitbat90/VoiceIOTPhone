@@ -97,9 +97,7 @@ function mapItem(id: string, data: Record<string, unknown>): MenuItem {
     courseType: String(data.courseType ?? ""),
     quickPreparation: data.quickPreparation === true,
     available: data.available !== false,
-    externalMappings: {
-      tabitItemId: (data.externalMappings as { tabitItemId?: string | null } | undefined)?.tabitItemId ?? null,
-    },
+
   };
 }
 
@@ -160,9 +158,7 @@ function mapOrder(id: string, data: Record<string, unknown>): OrderDraft {
     lastTransitionId: String(data.lastTransitionId ?? ""),
     createdAt: iso(data.createdAt),
     updatedAt: iso(data.updatedAt),
-    externalMappings: {
-      tabitOrderId: (data.externalMappings as { tabitOrderId?: string | null } | undefined)?.tabitOrderId ?? null,
-    },
+
   };
 }
 

@@ -113,7 +113,6 @@ export interface MenuItem {
   courseType: string;
   quickPreparation: boolean;
   available: boolean;
-  externalMappings: { tabitItemId: string | null };
 }
 
 export interface ModifierOption {
@@ -121,7 +120,6 @@ export interface ModifierOption {
   name: string;
   priceDelta: number;
   available: boolean;
-  externalMappings: { tabitOptionId: string | null };
 }
 
 export interface ModifierGroup {
@@ -492,7 +490,6 @@ export interface OrderDraft {
   lastTransitionId: string;
   createdAt: string;
   updatedAt: string;
-  externalMappings: { tabitOrderId: string | null };
 }
 
 /** `BUSY` remains for the existing console. Phone ordering treats only `OPEN` as accepting new orders. */

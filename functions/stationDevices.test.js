@@ -3,7 +3,7 @@ import { randomUUID, createHash } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { createStationInvite, deviceMatches, listStationDevices, redeemStationInvite, revokeStationDevice } from "./stationDevices.js";
+import { createStationInvite, deviceMatches, getStationAppearance, listStationDevices, redeemStationInvite, revokeStationDevice } from "./stationDevices.js";
 
 const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (emulator && !getApps().length) initializeApp({ projectId: "demo-voice-iot-waiter" });
@@ -33,11 +33,17 @@ test("station invitations are branch-scoped, expire, can only be redeemed once, 
   const [{ id, mode }] = (await listStationDevices(db, manager, scope)).devices;
   assert.equal(mode, "KITCHEN");
   assert.equal(id, first.uid);
+  assert.equal((await listStationDevices(db, manager, scope)).devices[0].online, true);
+  await db.collection("stationDevices").doc(id).update({ lastSeenAt: Timestamp.fromMillis(1) });
+  assert.equal((await listStationDevices(db, manager, scope)).devices[0].online, false);
+  await getStationAppearance(db, first);
+  assert.equal((await listStationDevices(db, manager, scope)).devices[0].online, true);
   const readDevice = async () => (await db.collection("stationDevices").doc(first.uid).get()).data();
   assert.equal(deviceMatches(await readDevice(), "KITCHEN", restaurantId, branchId), true);
   assert.equal(deviceMatches(await readDevice(), "BAR", restaurantId, branchId), false);
   await assert.rejects(revokeStationDevice(db, first, { deviceId: id }), { code: "permission-denied" });
   await revokeStationDevice(db, manager, { deviceId: id });
+  await assert.rejects(getStationAppearance(db, first), { code: "permission-denied" });
   assert.equal(deviceMatches(await readDevice(), "KITCHEN", restaurantId, branchId), false);
   assert.deepEqual((await listStationDevices(db, manager, scope)).devices, []);
 

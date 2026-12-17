@@ -345,7 +345,6 @@ function buildMenuDocs(now, imageOverrides) {
       courseType: item.courseType ?? "main",
       quickPreparation: item.quickPreparation ?? false,
       available: true,
-      externalMappings: { tabitItemId: null },
       createdAt: now,
       updatedAt: now,
     }),

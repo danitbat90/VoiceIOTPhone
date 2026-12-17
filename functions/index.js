@@ -967,7 +967,7 @@ export const mutateCanonicalOrderDraft = onCall(
             conversationSessionId,
             status: "DRAFT", currency: String(restaurant.currency ?? "ILS"), ...patch,
             guestConfirmed: false, confirmedAt: null, statusUpdatedAt: now,
-            lastTransitionId: historyRef.id, externalMappings: { tabitOrderId: null }, createdAt: now,
+            lastTransitionId: historyRef.id, createdAt: now,
           });
           tx.set(historyRef, {
             restaurantId, branchId, fromStatus: null, toStatus: "DRAFT",

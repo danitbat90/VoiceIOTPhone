@@ -4,7 +4,24 @@ import { getFirebaseFunctions } from "./firebase";
 import type { DeviceMode } from "./StationConsole";
 
 interface Station { id: string; name: string }
-interface Device { id: string; mode: DeviceMode; stationId: string | null }
+export interface StationDeviceStatus {
+  id: string;
+  mode: DeviceMode;
+  stationId: string | null;
+  online: boolean;
+  lastSeenMs: number | null;
+}
+
+export function offlineStationGroups(devices: readonly StationDeviceStatus[]) {
+  const groups = new Map<string, { mode: DeviceMode; stationId: string | null; online: boolean; lastSeenMs: number | null }>();
+  for (const device of devices) {
+    const key = `${device.mode}:${device.stationId ?? ""}`;
+    const group = groups.get(key);
+    groups.set(key, { mode: device.mode, stationId: device.stationId,
+      online: device.online || group?.online === true, lastSeenMs: Math.max(device.lastSeenMs ?? 0, group?.lastSeenMs ?? 0) || null });
+  }
+  return [...groups.entries()].filter(([, group]) => !group.online);
+}
 
 export function StationPairing({ restaurantId, branchId, locale }: {
   restaurantId: string;
@@ -16,7 +33,7 @@ export function StationPairing({ restaurantId, branchId, locale }: {
   const [mode, setMode] = useState<DeviceMode>("KITCHEN");
   const [stationId, setStationId] = useState("");
   const [stations, setStations] = useState<Station[]>([]);
-  const [devices, setDevices] = useState<Device[]>([]);
+  const [devices, setDevices] = useState<StationDeviceStatus[]>([]);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -34,7 +51,7 @@ export function StationPairing({ restaurantId, branchId, locale }: {
     void getStations({ restaurantId, branchId }).then(({ data }) => {
       if (active) setStations(data.stations);
     }).catch((cause: unknown) => { if (active) setError(String(cause)); });
-    const getDevices = httpsCallable<{ restaurantId: string; branchId: string }, { devices: Device[] }>(getFirebaseFunctions(), "listStationDevices");
+    const getDevices = httpsCallable<{ restaurantId: string; branchId: string }, { devices: StationDeviceStatus[] }>(getFirebaseFunctions(), "listStationDevices");
     const reload = () => void getDevices({ restaurantId, branchId }).then(({ data }) => {
       if (active) setDevices(data.devices);
     }).catch((cause: unknown) => { if (active) setError(String(cause)); });
@@ -103,7 +120,7 @@ export function StationPairing({ restaurantId, branchId, locale }: {
         {devices.length ? <ul className="floor-lines">
           {devices.map((device) => <li key={device.id}>
             <span>{modes.find(([value]) => value === device.mode)?.[1]} {stations.find((station) => station.id === device.stationId)?.name}</span>
-            <small>{device.id.slice(-6)}</small>
+            <small>{device.id.slice(-6)} · {device.online ? tr("מחובר", "Online", "В сети") : tr("מנותק", "Offline", "Не в сети")}</small>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void revoke(device.id)}>
               {tr("נתק טאבלט", "Disconnect tablet", "Отключить планшет")}
             </button>

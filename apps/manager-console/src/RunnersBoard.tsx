@@ -1,6 +1,7 @@
 import { type StationTimers, clearTable, DEFAULT_STATION_TIMERS, getSeatingBoard, subscribeRestaurantProfile } from "@voice-iot-waiter/firebase-data";
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { useStationChime } from "./useStationChime";
 import { useEffect, useMemo, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { allergenList } from "./allergenNames";
@@ -30,7 +31,7 @@ function minutes(ageSeconds: number): string {
   return `${Math.floor(ageSeconds / 60)}m`;
 }
 
-export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers }: { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers }) {
+export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers, onChime }: { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }) {
   const language = locale ?? (he ? "he" : "en");
   const [stations, setStations] = useState<Station[]>([]);
   const [tasksByStation, setTasksByStation] = useState<Record<string, RunnerTask[]>>({});
@@ -138,6 +139,7 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers 
     redMinutes: runnerMinutes.red,
   }), [tasks, requests, cashRequests, clearing, nowSeconds, runnerMinutes]);
   const done = useMemo(() => recentRunnerPickups(tasks, nowSeconds), [tasks, nowSeconds]);
+  useStationChime(jobs.flatMap((job) => [job.id, ...(job.tone === "red" ? [`red:${job.id}`] : [])]), onChime);
   const doneRequests = useMemo(() => recentDoneServices(doneServices, nowSeconds), [doneServices, nowSeconds]);
 
   async function complete(job: RunnerJob) {

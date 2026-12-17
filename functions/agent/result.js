@@ -249,7 +249,6 @@ export async function applyAgentTurnResult(db, context, triggerId, result, provi
         lastTransitionId: historyRef.id,
         createdAt: now,
         updatedAt: now,
-        externalMappings: { tabitOrderId: null },
       });
       tx.set(historyRef, {
         restaurantId: context.restaurant.id,

@@ -1037,7 +1037,6 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           courseType: dish.course,
           quickPreparation: dish.prepMax <= 12,
           available: true,
-          externalMappings: { tabitItemId: null },
         });
       }
       createdItems.push({ id: itemId, dish });
@@ -1095,7 +1094,6 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
         options: group.options.map((option) => ({
           ...option,
           available: true,
-          externalMappings: { tabitOptionId: null },
         })),
       });
     }
@@ -1706,7 +1704,6 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
           courseType: String(data.get("course")),
           quickPreparation: data.get("quick") === "on",
           available: true,
-          externalMappings: { tabitItemId: null },
         }), he ? "המנה נוצרה" : "Dish created");
       }}
     >
@@ -1770,7 +1767,6 @@ function ModifierForm({ restaurantId, items, busy, he, run }: {
             name: name.trim(),
             priceDelta: Number(delta.replace("+", "")) || 0,
             available: true,
-            externalMappings: { tabitOptionId: null },
           };
         });
         void run(() => createModifierGroup(getDb(), {

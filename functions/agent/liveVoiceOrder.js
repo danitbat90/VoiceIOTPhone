@@ -282,7 +282,6 @@ async function applyLiveVoiceOrderAction(db, context, {
         lastTransitionId: historyRef.id,
         createdAt: now,
         updatedAt: now,
-        externalMappings: { tabitOrderId: null },
       });
       tx.set(historyRef, {
         restaurantId: context.restaurant.id,

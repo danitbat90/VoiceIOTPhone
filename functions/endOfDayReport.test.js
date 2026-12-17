@@ -4,9 +4,11 @@ import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getEndOfDayReport, recordEndOfDayCashCount } from "./endOfDayReport.js";
-import { recordStaffPayment } from "./phoneFloor.js";
-import { saveGuestDraftCart, submitGuestOrder } from "./phoneOrdering.js";
+import { advancePreparationTask, approveGuestOrderLine, closeTableSession, recordStaffPayment } from "./phoneFloor.js";
+import { saveGuestDraftCart, submitGuestOrder, submitStaffOrder } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
+
+import { performClearTable } from "./seating.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
@@ -199,4 +201,38 @@ emulatorTest("the end-of-day report sums this branch and records the cash count"
     }),
     (error) => error instanceof TableSessionError && error.code === "permission-denied",
   );
+});
+
+emulatorTest("pilot service runs from an open table through allergy approval, cash, clearing and reporting", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const guestLine = { lineId: id("line"), menuItemId: table.itemId, quantity: 1, modifierOptionIds: [], notes: "", allergyText: "Free text allergy" };
+  await saveGuestDraftCart(db, table.guest, { sessionId: table.sessionId, lines: [guestLine] });
+  const guestOrder = await submitGuestOrder(db, table.guest, { sessionId: table.sessionId, idempotencyKey: key("guest") });
+  const managerAuth = { uid: table.managerUid, token: { firebase: { sign_in_provider: "password" } } };
+  const staffOrder = await submitStaffOrder(db, managerAuth, {
+    sessionId: table.sessionId, displayName: "Diner without a phone", idempotencyKey: key("staff"),
+    lines: [{ ...guestLine, lineId: id("line"), allergyText: "" }],
+  });
+  const taskFor = async (orderId) => (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0];
+  const held = await taskFor(guestOrder.orderId);
+  assert.equal(held.data().status, "HELD");
+  await approveGuestOrderLine(db, table.managerUid, { sessionId: table.sessionId, taskId: held.id, decision: "APPROVE" });
+  await advancePreparationTask(db, table.managerUid, { taskId: held.id, status: "SERVED" });
+  const staffTask = await taskFor(staffOrder.orderId);
+  await advancePreparationTask(db, table.managerUid, { taskId: staffTask.id, status: "SERVED" });
+  await recordStaffPayment(db, table.managerUid, {
+    sessionId: table.sessionId, idempotencyKey: key("cash"), method: "CASH", billAmountMinor: 4000, tipAmountMinor: 0,
+  });
+  const closed = await closeTableSession(db, table.managerUid, { sessionId: table.sessionId, mode: "NORMAL" });
+  assert.equal(closed.status, "CLOSED");
+  await performClearTable(db, table.managerUid, { tableId: table.tableId });
+  const cleared = (await db.collection("tables").doc(table.tableId).get()).data();
+  assert.equal(cleared.activeTableSessionId, null);
+  const report = await getEndOfDayReport(db, table.managerUid, {
+    restaurantId: table.restaurantId, branchId: table.branchId, date: new Date().toISOString().slice(0, 10), shift: "ALL",
+  });
+  assert.equal(report.cashMinor, 4000);
+  assert.equal(report.vatMinor, Math.round((4000 * 18) / 118));
+  assert.equal(report.dishes[0].quantity, 2);
 });

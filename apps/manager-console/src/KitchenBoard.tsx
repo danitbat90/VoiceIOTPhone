@@ -1,6 +1,7 @@
 import { subscribeRestaurantProfile, DEFAULT_STATION_TIMERS, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
+import { useStationChime } from "./useStationChime";
 import { useEffect, useMemo, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { getDb, getFirebaseFunctions } from "./firebase";
@@ -94,12 +95,14 @@ export function KitchenBoard({
   mode,
   onModeChange,
   deviceTimers,
+  onChime,
 }: {
   restaurantId: string;
   branchId: string;
   locale: string;
   canCook: boolean;
   deviceTimers?: StationTimers;
+  onChime?: () => void;
   mode: StationMode;
   onModeChange?: (mode: StationMode) => void;
 }) {
@@ -169,6 +172,10 @@ export function KitchenBoard({
 
   const tasks = useMemo(() => Object.values(tasksByStation).flat(), [tasksByStation]);
   const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers, Boolean(deviceTimers)), [tasks, mode, nowSeconds, timers, deviceTimers]);
+  useStationChime(tickets.flatMap((ticket) => [
+    ...ticket.items.map((item) => item.taskId),
+    ...(ticket.tone === "red" ? [`red:${ticket.id}`] : []),
+  ]), onChime);
   const done = useMemo(() => readyTables(tasks, mode, Boolean(deviceTimers)), [tasks, mode, deviceTimers]);
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 

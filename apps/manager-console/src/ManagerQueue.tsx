@@ -1,3 +1,4 @@
+import { StationRecoveryAlerts } from "./StationRecoveryAlerts";
 import { StationPairing } from "./StationPairing";
 import {
   resolveMenuItemForBranch,
@@ -180,6 +181,7 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           </>
         )}
       </nav>
+      {shiftConsole ? <StationRecoveryAlerts key={branchId} restaurantId={restaurantId} branchId={branchId} locale={locale} /> : null}
       {shiftConsole && (tab === "kitchen" || tab === "bar" || tab === "runners") ? (
         <button type="button" className="text-button" onClick={() => openTab("stations")}>{copy.backStations}</button>
       ) : null}

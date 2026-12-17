@@ -50,10 +50,10 @@ const MIGRATION_VERSION = 1;
 const migrationRef = db.doc("meta/ensure-steak-doneness");
 
 const DONENESS_OPTIONS = [
-  { id: "medium-rare", name: "מדיום-רייר", priceDelta: 0, available: true, externalMappings: { tabitOptionId: null } },
-  { id: "medium", name: "מדיום", priceDelta: 0, available: true, externalMappings: { tabitOptionId: null } },
-  { id: "medium-well", name: "מדיום-וול", priceDelta: 0, available: true, externalMappings: { tabitOptionId: null } },
-  { id: "well-done", name: "וול דאן", priceDelta: 0, available: true, externalMappings: { tabitOptionId: null } },
+  { id: "medium-rare", name: "מדיום-רייר", priceDelta: 0, available: true },
+  { id: "medium", name: "מדיום", priceDelta: 0, available: true },
+  { id: "medium-well", name: "מדיום-וול", priceDelta: 0, available: true },
+  { id: "well-done", name: "וול דאן", priceDelta: 0, available: true },
 ];
 
 function looksLikeSteak(item) {
