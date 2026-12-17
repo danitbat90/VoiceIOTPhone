@@ -22,6 +22,7 @@ import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, s
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+if (EMULATOR) process.env.GAIA_DEMO_CHECKOUT = "true";
 if (EMULATOR && getApps().length === 0) {
   initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
 }
@@ -328,6 +329,18 @@ emulatorTest("demo checkout settles the selected amount and never stores a card 
     (error) => error instanceof TableSessionError && error.message.includes("Card details"),
   );
   assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 0);
+  const demoFlag = process.env.GAIA_DEMO_CHECKOUT;
+  const emulatorFlag = process.env.FUNCTIONS_EMULATOR;
+  delete process.env.GAIA_DEMO_CHECKOUT;
+  delete process.env.FUNCTIONS_EMULATOR;
+  try {
+    assert.equal((await getGuestTableBill(db, table.guest, { sessionId: table.sessionId })).checkout.mode, "none");
+    await assert.rejects(() => completeGuestCheckout(db, table.guest, { ...payload, idempotencyKey: key("live") }), { code: "failed-precondition" });
+    assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 0);
+  } finally {
+    if (demoFlag !== undefined) process.env.GAIA_DEMO_CHECKOUT = demoFlag;
+    if (emulatorFlag !== undefined) process.env.FUNCTIONS_EMULATOR = emulatorFlag;
+  }
   const paid = await completeGuestCheckout(db, table.guest, { ...payload, idempotencyKey: key("demo") });
   assert.equal(paid.billAmountMinor, 10000);
   assert.equal(paid.outstandingMinor, 0);
@@ -452,6 +465,37 @@ emulatorTest("a kitchen tap marks ready and undo returns the previous state", as
   assert.notEqual((await task.ref.get()).data().status, "READY");
 });
 
+emulatorTest("station devices can only act on their assigned operational scope", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 20 });
+  const { orderId } = await send(db, table);
+  const task = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0];
+  const stationId = task.data().preparationStationId;
+  const cookUid = id("device");
+  const runnerUid = id("device");
+  const otherUid = id("device");
+  const scope = { restaurantId: table.restaurantId, branchId: table.branchId, active: true };
+  await Promise.all([
+    db.collection("stationDevices").doc(cookUid).set({ ...scope, stationId, mode: "KITCHEN" }),
+    db.collection("stationDevices").doc(runnerUid).set({ ...scope, mode: "RUNNERS" }),
+    db.collection("stationDevices").doc(otherUid).set({ ...scope, stationId: id("other-station"), mode: "BAR" }),
+  ]);
+  assert.deepEqual((await listKitchenStations(db, cookUid, scope)).stations.map((station) => station.id), [stationId]);
+  await assert.rejects(advancePreparationTask(db, otherUid, { taskId: task.id, status: "READY" }), { code: "permission-denied" });
+  await assert.rejects(advancePreparationTask(db, runnerUid, { taskId: task.id, status: "SERVED" }), { code: "permission-denied" });
+  await assert.rejects(advancePreparationTask(db, cookUid, { taskId: task.id, status: "CANCELLED" }), { code: "permission-denied" });
+  await advancePreparationTask(db, cookUid, { taskId: task.id, status: "READY" });
+  await assert.rejects(advancePreparationTask(db, cookUid, { taskId: task.id, status: "SERVED" }), { code: "permission-denied" });
+  await advancePreparationTask(db, runnerUid, { taskId: task.id, status: "SERVED" });
+  assert.deepEqual((await getBranchFloor(db, runnerUid, scope)).tables, []);
+  await assert.rejects(recordStaffPayment(db, runnerUid, {
+    sessionId: table.sessionId, method: "CASH", idempotencyKey: key("device-cash"),
+    billAmountMinor: 2000, tipAmountMinor: 0,
+  }), { code: "permission-denied" });
+  await db.collection("stationDevices").doc(runnerUid).update({ active: false });
+  await assert.rejects(getBranchFloor(db, runnerUid, scope), { code: "permission-denied" });
+});
+
 emulatorTest("a runner recalls a served dish and collects an open cash request", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 20 });
@@ -475,7 +519,7 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
   const cash = floor.cashRequests.find((row) => row.intentId === intent.intentId);
   assert.equal(cash.guestName, "Mia");
   assert.equal(cash.billAmountMinor, 2000);
-  await recordStaffPayment(db, table.waiterUid, {
+  const recorded = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("paycash"),
     method: "CASH",
@@ -483,6 +527,13 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
     billAmountMinor: 2000,
     tipAmountMinor: 0,
   });
+  const replay = await recordStaffPayment(db, table.managerUid, {
+    sessionId: table.sessionId, idempotencyKey: key("cash-retry"), method: "CASH", intentId: intent.intentId,
+    billAmountMinor: 2000, tipAmountMinor: 0,
+  });
+  assert.equal(replay.paymentId, recorded.paymentId);
+  assert.equal(replay.alreadyRecorded, true);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 1);
   const after = await getBranchFloor(db, table.waiterUid, { restaurantId: table.restaurantId, branchId: table.branchId });
   assert.equal(after.cashRequests.some((row) => row.intentId === intent.intentId), false);
   assert.equal((await db.collection("tableSessions").doc(table.sessionId).get()).data().paidMinor, 2000);

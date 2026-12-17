@@ -36,3 +36,13 @@ test("allergens are dropped when the line is not flagged", () => {
   assert.equal(selected.allergyFlag, false);
   assert.deepEqual(selected.guestAllergens, []);
 });
+
+test("free text alone is unverified and always requires review", () => {
+  assert.deepEqual(guestAllergenSelection([], false, "  Blue poppy <seed>  "), {
+    allergyFlag: true, guestAllergens: [], allergyText: "Blue poppy <seed>",
+  });
+  assert.deepEqual(guestAllergenSelection(["egg"], false, ""), { allergyFlag: true, guestAllergens: ["egg"] });
+  for (const malformed of [42, "a".repeat(161), "one\u0000two"]) {
+    assert.throws(() => guestAllergenSelection([], false, malformed), { code: "invalid-argument" });
+  }
+});

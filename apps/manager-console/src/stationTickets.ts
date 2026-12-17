@@ -16,6 +16,7 @@ export interface StationTask {
   notes?: string;
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
   guestDisplayName?: string | null;
   approvedByName?: string | null;
   preparationStationNameSnapshot?: string;
@@ -29,6 +30,7 @@ export interface StationTicketItem {
   name: string;
   notes: string;
   guestAllergens: string[];
+  allergyText?: string;
 }
 
 export interface StationTicket {
@@ -93,8 +95,9 @@ export function buildStationTickets(
     barOrange: BAR_ORANGE_MINUTES,
     barRed: BAR_RED_MINUTES,
   },
+  assignedStation = false,
 ): StationTicket[] {
-  const active = tasks.filter((task) => (task.status === "PENDING" || task.status === "IN_PROGRESS") && onThisScreen(task, mode));
+  const active = tasks.filter((task) => (task.status === "PENDING" || task.status === "IN_PROGRESS") && (assignedStation || onThisScreen(task, mode)));
   const groups = new Map<string, StationTask[]>();
   for (const task of active) {
     const heading = mode === "bar" ? timingHeading(task) : courseHeading(task);
@@ -123,13 +126,14 @@ export function buildStationTickets(
         name: String(item.nameSnapshot ?? ""),
         notes: String(item.notes ?? ""),
         guestAllergens: item.allergyFlag === true ? [...(item.guestAllergens ?? [])] : [],
+        ...(item.allergyFlag && item.allergyText ? { allergyText: item.allergyText } : {}),
       })),
     };
   }).sort((left, right) => right.ageSeconds - left.ageSeconds || left.tableLabel.localeCompare(right.tableLabel));
 }
 
-export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable[] {
-  const ready = tasks.filter((task) => task.status === "READY" && onThisScreen(task, mode));
+export function readyTables(tasks: StationTask[], mode: StationMode, assignedStation = false): ReadyTable[] {
+  const ready = tasks.filter((task) => task.status === "READY" && (assignedStation || onThisScreen(task, mode)));
   const groups = new Map<string, StationTask[]>();
   for (const task of ready) groups.set(task.tableSessionId, [...(groups.get(task.tableSessionId) ?? []), task]);
   return [...groups.entries()].map(([id, items]) => ({

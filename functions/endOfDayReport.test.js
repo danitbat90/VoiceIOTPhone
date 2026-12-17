@@ -183,16 +183,16 @@ emulatorTest("the end-of-day report sums this branch and records the cash count"
   assert.equal(morning.shiftHoursConfigured, true);
   assert.equal(morning.cashMinor, 1100);
   assert.equal(morning.gaiaMinor, 0);
-  assert.equal(dinner.gaiaMinor, 2200);
+  assert.equal(dinner.gaiaMinor, 0);
   assert.equal(dinner.cashMinor, 0);
   assert.equal(localDay.cashMinor, 1100 + 3300);
-  assert.equal(localDay.gaiaMinor, 2200);
+  assert.equal(localDay.gaiaMinor, 0);
   assert.equal(localDay.dayCutoff, null);
   await db.collection("restaurants").doc(table.restaurantId).set({ dayCutoff: "04:00" }, { merge: true });
   const cutDay = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2026-06-15", shift: "ALL" });
   assert.equal(cutDay.dayCutoff, "04:00");
   assert.equal(cutDay.cashMinor, 1100);
-  assert.equal(cutDay.gaiaMinor, 2200);
+  assert.equal(cutDay.gaiaMinor, 0);
   await assert.rejects(
     () => recordEndOfDayCashCount(db, table.waiterUid, {
       restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL", countedMinor: 1, note: "",

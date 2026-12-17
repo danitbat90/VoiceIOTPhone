@@ -220,6 +220,8 @@ export interface Messages {
     allergyFlagDetail: string;
     allergyFlagAuto: string;
     allergyAllergens: string;
+    allergyTextLabel: string;
+    allergyTextHint: string;
     addedDish: (name: string) => string;
     addedForTable: (name: string) => string;
     drinkTiming: string;
@@ -450,7 +452,7 @@ const en: Messages = {
     savedSplitBill: "Separate bill saved for the waiter",
     demoPay: "Pay by card",
     demoPayTitle: "Sample card payment",
-    demoPayNote: "This is a demo. The card number stays on this phone and is not saved.",
+    demoPayNote: "Demo only. No money is transferred.",
     demoPayRemaining: "Pay the remaining bill",
     cardNumber: "Card number",
     cardExpiry: "Expiry",
@@ -557,6 +559,8 @@ const en: Messages = {
     allergyFlagDetail: "Allergy flag for this dish",
     allergyFlagAuto: "This goes to the shift manager for approval.",
     allergyAllergens: "Which allergens?",
+    allergyTextLabel: "Other allergy (unverified)",
+    allergyTextHint: "Describe the allergy for staff review. It is not matched automatically.",
     addedDish: (name) => `${name} was added to your order.`,
     addedForTable: (name) => `${name} was added for the table.`,
     drinkTiming: "When should the drinks arrive?",
@@ -787,7 +791,7 @@ const he: Messages = {
     savedSplitBill: "החשבון הנפרד שמור למלצר",
     demoPay: "תשלום בכרטיס",
     demoPayTitle: "תשלום לדוגמה",
-    demoPayNote: "זה מסך הדגמה. מספר הכרטיס נשאר בטלפון ולא נשמר.",
+    demoPayNote: "הדגמה בלבד. לא מתבצע חיוב אמיתי.",
     demoPayRemaining: "תשלום על יתרת החשבון",
     cardNumber: "מספר כרטיס",
     cardExpiry: "תוקף",
@@ -894,6 +898,8 @@ const he: Messages = {
     allergyFlagDetail: "סימון אלרגיה למנה זו",
     allergyFlagAuto: "יעבור אוטומטית לאישור מנהל המשמרת.",
     allergyAllergens: "אילו אלרגנים?",
+    allergyTextLabel: "אלרגיה נוספת (לא מאומתת)",
+    allergyTextHint: "יש לתאר את האלרגיה לצוות. הטקסט אינו נבדק אוטומטית מול המנה.",
     addedDish: (name) => `${name} נוסף להזמנה.`,
     addedForTable: (name) => `${name} נוסף לשולחן.`,
     drinkTiming: "מתי להביא את השתייה?",
@@ -1124,7 +1130,7 @@ const ru: Messages = {
     savedSplitBill: "Отдельный счёт сохранён для официанта",
     demoPay: "Оплатить картой",
     demoPayTitle: "Пробная оплата картой",
-    demoPayNote: "Это демонстрация. Номер карты остаётся на телефоне и не сохраняется.",
+    demoPayNote: "Только демонстрация. Деньги не списываются.",
     demoPayRemaining: "Оплатить остаток счёта",
     cardNumber: "Номер карты",
     cardExpiry: "Срок",
@@ -1240,6 +1246,8 @@ const ru: Messages = {
     allergyFlagDetail: "Отметка об аллергии для этого блюда",
     allergyFlagAuto: "Блюдо уйдёт на подтверждение менеджера смены.",
     allergyAllergens: "Какие аллергены?",
+    allergyTextLabel: "Другая аллергия (не проверено)",
+    allergyTextHint: "Опишите аллергию для персонала. Автоматическая проверка не выполняется.",
     addedDish: (name) => `${name} добавлено в заказ.`,
     addedForTable: (name) => `${name} добавлено на стол.`,
     drinkTiming: "Когда принести напитки?",
@@ -1408,6 +1416,8 @@ const ar: Messages = {
     allergyFlagDetail: "تنبيه حساسية لهذا الطبق",
     allergyFlagAuto: "سيذهب تلقائيًا لموافقة مدير الوردية.",
     allergyAllergens: "ما هي مسببات الحساسية؟",
+    allergyTextLabel: "حساسية أخرى (غير مؤكدة)",
+    allergyTextHint: "صف الحساسية للطاقم. لا تتم مطابقتها آليًا.",
     addedDish: (name) => `أُضيف ${name} إلى طلبك.`,
     addedForTable: (name) => `أُضيف ${name} للطاولة.`,
     drinkTiming: "متى تصل المشروبات؟",

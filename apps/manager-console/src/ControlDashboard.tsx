@@ -1,3 +1,4 @@
+import { StationPairing } from "./StationPairing";
 import {
   createBranch,
   createRestaurant,
@@ -387,6 +388,9 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                         </button>
                       </div>
                     </div>
+                    {profile.role === "RESTAURANT_OWNER" && selected ? (
+                      <StationPairing restaurantId={selected.id} branchId={branch.id} locale={locale} />
+                    ) : null}
                     <BranchOperationsForm
                       key={`${branch.id}-${branch.orderingEnabled}-${branch.kitchenStatus}-${branch.estimatedWaitMinutes}-${JSON.stringify(branch.weeklyHours)}`}
                       branch={branch}
@@ -571,9 +575,6 @@ function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: Basic
         <select name="role" value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
           {profile.role === "PLATFORM_ADMIN" ? <option value="RESTAURANT_OWNER">{labels.owner}</option> : null}
           <option value="SHIFT_MANAGER">{labels.manager}</option>
-          <option value="HOSTESS">{labels.hostess}</option>
-          <option value="WAITER">{labels.waiter}</option>
-          <option value="KITCHEN_EMPLOYEE">{labels.kitchenEmployee}</option>
         </select>
       </Field>
       <Field label={labels.displayName}><input name="displayName" required /></Field>

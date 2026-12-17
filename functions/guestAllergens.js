@@ -26,7 +26,14 @@ export const GUEST_ALLERGEN_IDS = [
 
 const ALLOWED = new Set(GUEST_ALLERGEN_IDS);
 
-export function guestAllergenSelection(raw, allergyFlag) {
+export function guestAllergenSelection(raw, allergyFlag, rawText) {
+  const allergyText = typeof rawText === "string" ? rawText.trim() : "";
+  if ((rawText !== undefined && typeof rawText !== "string") || allergyText.length > 160
+    || /[\p{Cc}\p{Cf}]/u.test(allergyText)) {
+    const error = new Error("The unverified allergy note must be plain text, up to 160 characters.");
+    error.code = "invalid-argument";
+    throw error;
+  }
   const seen = new Set();
   const tags = [];
   for (const entry of Array.isArray(raw) ? raw : []) {
@@ -41,6 +48,6 @@ export function guestAllergenSelection(raw, allergyFlag) {
     tags.push(tag);
   }
   const ordered = GUEST_ALLERGEN_IDS.filter((id) => seen.has(id));
-  const flagged = allergyFlag === true || ordered.length > 0;
-  return { allergyFlag: flagged, guestAllergens: flagged ? ordered : [] };
+  const flagged = allergyFlag === true || ordered.length > 0 || allergyText.length > 0;
+  return { allergyFlag: flagged, guestAllergens: flagged ? ordered : [], ...(allergyText ? { allergyText } : {}) };
 }

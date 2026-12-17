@@ -199,8 +199,8 @@ function chatDraftLines(
   });
 }
 
-function cartLineSignature(menuItemId: string, modifierOptionIds: string[], allergyFlag: boolean, notes: string, guestAllergens: readonly string[]): string {
-  return `${menuItemId}\0${[...modifierOptionIds].sort().join("\0")}\0${allergyFlag ? "1" : "0"}\0${notes.trim()}\0${orderedGuestAllergens(guestAllergens).join("\0")}`;
+function cartLineSignature(menuItemId: string, modifierOptionIds: string[], allergyFlag: boolean, notes: string, guestAllergens: readonly string[], allergyText = ""): string {
+  return `${menuItemId}\0${[...modifierOptionIds].sort().join("\0")}\0${allergyFlag ? "1" : "0"}\0${notes.trim()}\0${orderedGuestAllergens(guestAllergens).join("\0")}\0${allergyText}`;
 }
 
 export function GuestExperience({
@@ -453,7 +453,8 @@ export function GuestExperience({
     }
     const modifierOptionIds = draftOptionIds(item, draft);
     const notes = clampDishNote(draft.notes);
-    const allergyFlag = draft.allergyFlag === true || draft.guestAllergens.length > 0;
+    const allergyText = draft.allergyText.trim();
+    const allergyFlag = draft.allergyFlag === true || draft.guestAllergens.length > 0 || Boolean(allergyText);
     const guestAllergens = allergyFlag ? orderedGuestAllergens(draft.guestAllergens) : [];
     const cap = quantityCap(item);
     const quantity = Math.max(1, Math.min(cap, draft.quantity || 1));
@@ -463,7 +464,7 @@ export function GuestExperience({
     try {
       if (editingLineId && services.saveDraftCart) {
         const next = cart.map((line) => (
-          line.lineId === editingLineId ? { ...line, modifierOptionIds, notes, allergyFlag, guestAllergens } : line
+          line.lineId === editingLineId ? { ...line, modifierOptionIds, notes, allergyFlag, guestAllergens, allergyText } : line
         ));
         await services.saveDraftCart(visit.session.id, next);
         setCart(next);
@@ -478,6 +479,7 @@ export function GuestExperience({
           notes,
           allergyFlag,
           guestAllergens,
+          ...(allergyText ? { allergyText } : {}),
           idempotencyKey: crypto.randomUUID(),
         });
         setSharingDish(false);
@@ -487,9 +489,9 @@ export function GuestExperience({
         return true;
       }
       if (services.saveDraftCart) {
-        const signature = cartLineSignature(item.id, modifierOptionIds, allergyFlag, notes, guestAllergens);
+        const signature = cartLineSignature(item.id, modifierOptionIds, allergyFlag, notes, guestAllergens, allergyText);
         const existing = cart.find((line) => (
-          cartLineSignature(line.menuItemId, line.modifierOptionIds, line.allergyFlag === true, line.notes, line.guestAllergens ?? []) === signature
+          cartLineSignature(line.menuItemId, line.modifierOptionIds, line.allergyFlag === true, line.notes, line.guestAllergens ?? [], line.allergyText) === signature
         ));
         const currentQty = itemCartQuantity(cart, item.id);
         if (currentQty >= cap) {
@@ -507,6 +509,7 @@ export function GuestExperience({
             notes,
             allergyFlag,
             guestAllergens,
+          ...(allergyText ? { allergyText } : {}),
           };
         const next = existing
           ? cart.map((row) => (row.lineId === existing.lineId ? line : row))
@@ -605,6 +608,7 @@ export function GuestExperience({
       ...line,
       allergyFlag,
       guestAllergens: allergyFlag ? orderedGuestAllergens(line.guestAllergens ?? []) : [],
+      allergyText: allergyFlag ? line.allergyText : "",
     } : line));
     setAddingId(lineId);
     setOrderError(null);
@@ -1103,7 +1107,8 @@ export function GuestExperience({
                             {line.quantity} × {unsentLineName(line, menu.items, order, locale)}
                             {optionNames.length ? ` (${optionNames.join(", ")})` : ""}
                             {line.notes.trim() ? <em className="guest-line-note">{line.notes}</em> : null}
-                            {line.guestAllergens?.length ? (
+                            {line.allergyText ? <em className="guest-line-note">{t.guest.allergyTextLabel}: {line.allergyText}</em> : null}
+                      {line.guestAllergens?.length ? (
                               <em className="guest-line-note">{orderedGuestAllergens(line.guestAllergens).map((id) => t.guest.allergenLabels[id]).join(", ")}</em>
                             ) : null}
                           </span>

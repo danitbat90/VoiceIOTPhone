@@ -1,3 +1,4 @@
+import { StationPairing } from "./StationPairing";
 import {
   resolveMenuItemForBranch,
   subscribeBranchResources,
@@ -224,7 +225,10 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
       ) : tab === "report" && canApprove ? (
         <EndOfDayReport restaurantId={restaurantId} branchId={branchId} locale={locale} />
       ) : tab === "stations" && shiftConsole ? (
+        <>
         <ShiftStations restaurantId={restaurantId} branchId={branchId} locale={locale} copy={copy} onOpen={openTab} onError={(message) => setFlash(message)} />
+          <StationPairing key={branchId} restaurantId={restaurantId} branchId={branchId} locale={locale} />
+        </>
       ) : tab === "operations" ? (
         <div className="manager-operations">
           {shiftConsole ? <p className="shift-note">{copy.menuLimit}</p> : null}

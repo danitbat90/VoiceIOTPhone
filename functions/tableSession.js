@@ -1,3 +1,4 @@
+import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
@@ -399,12 +400,14 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
   const tableId = normalizeDocId(data?.tableId, "tableId");
   const tableRef = db.collection("tables").doc(tableId);
   const userRef = db.collection("users").doc(staffUid);
-  const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
-    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
+  const [userSnap, tableSnap, deviceSnap] = await Promise.all([
+    tx.get(userRef), tx.get(tableRef), tx.get(db.collection("stationDevices").doc(staffUid)),
+  ]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
-    const profile = userSnap.data();
-    if (!staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot open this table.");
+    const device = activeDevice(deviceSnap, "HOSTESS");
+    const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
+    if (!deviceMatches(device, "HOSTESS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot open this table.");
     if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
     const restaurantId = typeof table.restaurantId === "string" ? table.restaurantId : "";
     const branchId = typeof table.branchId === "string" ? table.branchId : "";

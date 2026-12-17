@@ -3,14 +3,16 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { loadStaffOrderEntry } from "./guestExperience.js";
 import { readGuestCartLines } from "./guestLiveCart.js";
-import { advancePreparationTask, approveGuestOrderLine, releaseGuestMains } from "./phoneFloor.js";
+import { advancePreparationTask, approveGuestOrderLine, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
   getGuestTableBill,
   guestBillIdentity,
   saveGuestDraftCart,
   setPreparationStationStatus,
   submitGuestOrder,
+  submitStaffOrder,
 } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
@@ -249,6 +251,47 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   assert.equal(await status("Wine"), "PENDING");
   assert.equal((await waterTask(later.orderId)).status, "PENDING");
   assert.equal((await waterTask(later.orderId)).serviceTiming, "WITH_MAINS");
+
+  const staff = { uid: managerUid, token: { firebase: { sign_in_provider: "password" } } };
+  const staffData = {
+    sessionId, displayName: "No phone", idempotencyKey: "staff-create-diner-1",
+    lines: paced.slice(0, 2).map((dish, index) => ({ ...line, lineId: dish.id, menuItemId: dish.id, allergyFlag: index === 1 })),
+  };
+  const outsider = { ...staff, uid: id("outsider") };
+  await db.collection("users").doc(outsider.uid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId: id("other-branch") });
+  await assert.rejects(() => loadStaffOrderEntry(db, outsider, { sessionId }), { code: "permission-denied" });
+  await assert.rejects(() => submitStaffOrder(db, outsider, staffData), { code: "permission-denied" });
+  await assert.rejects(() => submitStaffOrder(db, guest, staffData), { code: "permission-denied" });
+
+  const staffOrder = await submitStaffOrder(db, staff, staffData);
+  const staffReplay = await submitStaffOrder(db, staff, staffData);
+  assert.equal(staffReplay.orderId, staffOrder.orderId);
+  assert.equal(staffReplay.participantId, staffOrder.participantId);
+  assert.equal(staffReplay.alreadySubmitted, true);
+  const context = await loadStaffOrderEntry(db, staff, { sessionId });
+  assert.equal(context.participants.length, 1);
+  assert.equal(context.participants[0].displayName, "No phone");
+  assert.equal(context.participants[0].id, staffOrder.participantId);
+  assert.equal(context.participants[0].canStartMains, false);
+  const staffTasks = await db.collection("preparationTasks").where("orderId", "==", staffOrder.orderId).get();
+  const staffStarter = staffTasks.docs.find((doc) => doc.data().course === "starter");
+  const staffMain = staffTasks.docs.find((doc) => doc.data().course === "main");
+  assert.equal(staffStarter.data().status, "PENDING");
+  assert.equal(staffMain.data().status, "HELD");
+  assert.equal(staffMain.data().approvalPending, true);
+  await advancePreparationTask(db, managerUid, { taskId: staffStarter.id, status: "SERVED" });
+  await releaseStaffMains(db, staff, { sessionId, participantId: staffOrder.participantId });
+  assert.equal((await staffMain.ref.get()).data().status, "HELD");
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: staffMain.id, decision: "APPROVE" });
+  assert.equal((await staffMain.ref.get()).data().status, "PENDING");
+
+  const staffLater = await submitStaffOrder(db, staff, {
+    sessionId, idempotencyKey: "staff-add-round-01", participantId: staffOrder.participantId, lines: [drinkLine],
+  });
+  assert.equal(staffLater.participantId, staffOrder.participantId);
+  assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).participants.length, 1);
+  const staffBill = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(staffBill.orders.filter((order) => order.guestName === "No phone").length, 2);
 });
 
 emulatorTest("course release then manager approval both unlock a held drink, and unpaid rejection updates the bill", async () => {
@@ -389,6 +432,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
     notes: extra.notes ?? "",
     allergyFlag: extra.allergyFlag === true,
     ...(extra.guestAllergens ? { guestAllergens: extra.guestAllergens } : {}),
+    ...(extra.allergyText ? { allergyText: extra.allergyText } : {}),
   });
   const scope = { sessionId, authUid: guest.uid };
   await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(shakshuka, { allergyFlag: true, modifierOptionIds: ["cheese"] })] });
@@ -412,7 +456,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
     sessionId,
     lines: [
       cartLine(salad, { notes: "allergy-free" }),
-      cartLine(shakshuka, { allergyFlag: true, modifierOptionIds: ["cheese"], guestAllergens: ["egg", "gluten"] }),
+      cartLine(shakshuka, { allergyFlag: true, modifierOptionIds: ["cheese"], guestAllergens: ["egg", "gluten"], allergyText: "Unlisted poppy seed" }),
     ],
   });
   const paced = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-allergy-course-01", drinkTiming: "NOW" });
@@ -425,6 +469,9 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal(mainTask.data().status, "HELD");
   assert.equal(mainTask.data().approvalPending, true);
   assert.equal(mainTask.data().allergyFlag, true);
+  assert.equal(mainTask.data().allergyText, undefined);
+  const floor = await getTableFloor(db, managerUid, { sessionId });
+  assert.equal(floor.tasks.find((task) => task.taskId === mainTask.id).allergyText, "Unlisted poppy seed");
   assert.deepEqual(mainTask.data().guestAllergens, ["gluten", "egg"]);
   assert.equal(mainTask.data().quantityApproval, false);
   assert.equal(mainTask.data().guestDisplayName, "Ada");
@@ -432,6 +479,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   const order = await db.collection("orders").doc(paced.orderId).get();
   const mainLine = order.data().lines.find((line) => line.nameSnapshot === "Shakshuka");
   assert.equal(mainLine.allergyFlag, true);
+  assert.equal(mainLine.allergyText, undefined);
   assert.deepEqual(mainLine.guestAllergens, ["gluten", "egg"]);
   assert.equal(mainLine.modifiers[0].nameSnapshot, "Cheese");
   const beforeDecision = await getGuestTableBill(db, guest, { sessionId });
@@ -453,6 +501,8 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal(approvedMain.status, "HELD");
   assert.equal(approvedMain.approvalPending, false);
   assert.equal(approvedMain.approvalGranted, true);
+  assert.equal(approvedMain.allergyText, "Unlisted poppy seed");
+  assert.equal((await db.collection("allergyDisclosures").doc(mainTask.id).get()).exists, false);
   assert.equal(approvedMain.allergyFlag, true);
   assert.deepEqual(approvedMain.guestAllergens, ["gluten", "egg"]);
   assert.equal(approvedMain.approvedByName, "Noa");

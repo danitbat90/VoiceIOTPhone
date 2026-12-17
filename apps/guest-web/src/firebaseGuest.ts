@@ -89,6 +89,7 @@ function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartL
     modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],
     notes: text(line?.notes),
     allergyFlag: line?.allergyFlag === true,
+    ...(line?.allergyText ? { allergyText: line.allergyText } : {}),
     guestAllergens: Array.isArray(line?.guestAllergens) ? line.guestAllergens.map((id) => text(id)).filter(Boolean) : [],
   };
 }
@@ -262,6 +263,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
           notes: input.notes ?? "",
           allergyFlag: input.allergyFlag === true,
           guestAllergens: input.guestAllergens ?? [],
+        ...(input.allergyText ? { allergyText: input.allergyText } : {}),
         }],
       });
     },

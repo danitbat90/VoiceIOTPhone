@@ -13,7 +13,7 @@
     "voice-iot-waiter": "file:.."
   },
   "scripts": {
-    "test": "node --test appCheck.test.js agent/*.test.js providers/*.test.js payments/*.test.js restaurantTheme.test.js tableSession.test.js guestAllergens.test.js alcohol.test.js guestExperience.test.js guestTableView.test.js phoneOrdering.test.js phoneFloor.test.js seating.test.js endOfDayMath.test.js endOfDayReport.test.js",
+    "test": "node --test appCheck.test.js agent/*.test.js providers/*.test.js payments/*.test.js restaurantTheme.test.js tableSession.test.js guestAllergens.test.js alcohol.test.js guestExperience.test.js guestTableView.test.js phoneOrdering.test.js phoneFloor.test.js seating.test.js stationDevices.test.js endOfDayMath.test.js endOfDayReport.test.js",
     "test:table-sessions": "node --test tableSession.test.js guestExperience.test.js seating.test.js"
   }
 }

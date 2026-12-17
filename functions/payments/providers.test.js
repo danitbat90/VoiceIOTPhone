@@ -8,8 +8,12 @@ test("only an explicit demo provider opens demo checkout", () => {
   assert.equal(resolvePaymentProvider(undefined).checkout, "none");
   assert.equal(resolvePaymentProvider(null).id, "none");
   assert.equal(resolvePaymentProvider("").checkout, "none");
-  assert.equal(resolvePaymentProvider("demo").id, "demo");
-  assert.equal(resolvePaymentProvider("demo").checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("demo", {}).id, "none");
+  assert.equal(resolvePaymentProvider("demo", {}).checkout, "none");
+  assert.equal(resolvePaymentProvider("demo", { NODE_ENV: "test" }).checkout, "none");
+  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true" }).checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("demo", { FUNCTIONS_EMULATOR: "true" }).checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("none", { FUNCTIONS_EMULATOR: "true" }).checkout, "none");
   assert.equal(resolvePaymentProvider("none").id, "none");
   assert.equal(resolvePaymentProvider("none").checkout, "none");
   assert.equal(resolvePaymentProvider("bit").id, "none");

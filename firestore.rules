@@ -1483,10 +1483,36 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    function stationDeviceData() {
+      return get(/databases/$(database)/documents/stationDevices/$(request.auth.uid)).data;
+    }
+
+    function canReadStationTask(task) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/stationDevices/$(request.auth.uid))
+        && stationDeviceData().active == true
+        && stationDeviceData().restaurantId == task.restaurantId
+        && stationDeviceData().branchId == task.branchId
+        && (stationDeviceData().mode == 'RUNNERS'
+          || ((stationDeviceData().mode == 'KITCHEN' || stationDeviceData().mode == 'BAR')
+            && stationDeviceData().stationId == task.preparationStationId));
+    }
+
+    match /stationDevices/{deviceId} {
+      allow get: if signedIn() && request.auth.uid == deviceId;
+      allow list, create, update, delete: if false;
+    }
+
     match /preparationTasks/{taskId} {
       allow get: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId)
-        || isSessionParticipant(resource.data.tableSessionId);
-      allow list: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId);
+        || canReadStationTask(resource.data)
+        || (!resource.data.keys().hasAny(['allergyText']) && isSessionParticipant(resource.data.tableSessionId));
+      allow list: if canReadBranchKitchen(resource.data.restaurantId, resource.data.branchId) || canReadStationTask(resource.data);
+      allow create, update, delete: if false;
+    }
+
+    match /allergyDisclosures/{taskId} {
+      allow get, list: if canReadBranchAudit(resource.data.restaurantId, resource.data.branchId);
       allow create, update, delete: if false;
     }
 

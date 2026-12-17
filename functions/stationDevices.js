@@ -1,0 +1,114 @@
+import { createHash, randomBytes } from "node:crypto";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { TableSessionError } from "./tableSession.js";
+import { callerCanOperate } from "./agent/canonicalOrder.js";
+
+function fail(code, message) { throw new TableSessionError(code, message); }
+const MODES = ["KITCHEN", "BAR", "RUNNERS", "HOSTESS"];
+const digest = (secret) => createHash("sha256").update(secret).digest("hex");
+const cleanId = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,180}$/.test(value) ? value : "";
+
+export function activeDevice(snapshot, mode) {
+  const device = snapshot?.data();
+  return device?.active === true && (!mode || device.mode === mode) ? device : null;
+}
+
+export function deviceMatches(device, mode, restaurantId, branchId) {
+  return Boolean(device && device.active === true && device.mode === mode
+    && device.restaurantId === restaurantId && device.branchId === branchId);
+}
+
+function assertManager(auth, profile, restaurantId, branchId) {
+  if (!auth?.uid || auth.token?.firebase?.sign_in_provider === "anonymous"
+    || !["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(profile?.role)
+    || !callerCanOperate(profile, restaurantId, branchId)) {
+    fail("permission-denied", "A manager for this branch is required.");
+  }
+}
+
+export async function createStationInvite(db, auth, data) {
+  const uid = cleanId(auth?.uid);
+  const restaurantId = cleanId(data?.restaurantId);
+  const branchId = cleanId(data?.branchId);
+  const mode = data?.mode;
+  const stationId = cleanId(data?.stationId);
+  const preparation = mode === "KITCHEN" || mode === "BAR";
+  if (!uid || !restaurantId || !branchId || !MODES.includes(mode) || (preparation && !stationId)) {
+    fail("invalid-argument", "Select a branch and station.");
+  }
+  const secret = randomBytes(32).toString("hex");
+  await db.runTransaction(async (tx) => {
+    const [profile, branch, station] = await Promise.all([
+      tx.get(db.collection("users").doc(uid)),
+      tx.get(db.collection("branches").doc(branchId)),
+      preparation ? tx.get(db.collection("preparationStations").doc(stationId)) : null,
+    ]);
+    assertManager(auth, profile.data(), restaurantId, branchId);
+    if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false || (preparation
+      && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
+      fail("failed-precondition", "This station is unavailable.");
+    }
+    tx.create(db.collection("stationInvites").doc(digest(secret)), {
+      restaurantId, branchId, mode, stationId: preparation ? stationId : null,
+      expiresAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
+    });
+  });
+  return { secret };
+}
+
+export async function redeemStationInvite(db, auth, data) {
+  const uid = cleanId(auth?.uid);
+  const secret = data?.secret;
+  if (!uid || auth.token?.firebase?.sign_in_provider !== "anonymous") fail("permission-denied", "Device sign-in is required.");
+  if (typeof secret !== "string" || !/^[a-f0-9]{64}$/.test(secret)) fail("invalid-argument", "Invalid station link.");
+  return db.runTransaction(async (tx) => {
+    const inviteRef = db.collection("stationInvites").doc(digest(secret));
+    const deviceRef = db.collection("stationDevices").doc(uid);
+    const [snap, deviceSnap] = await Promise.all([tx.get(inviteRef), tx.get(deviceRef)]);
+    const invite = snap.data();
+    if (!invite || invite.expiresAt.toMillis() <= Date.now()) fail("failed-precondition", "This station link has expired or was used.");
+    if (activeDevice(deviceSnap)) fail("failed-precondition", "This browser is already assigned to a station.");
+    const { restaurantId, branchId, mode, stationId } = invite;
+    tx.set(deviceRef, { restaurantId, branchId, mode, stationId, active: true, pairedAt: FieldValue.serverTimestamp() });
+    tx.delete(inviteRef);
+    return { ok: true };
+  });
+}
+
+export async function listStationDevices(db, auth, data) {
+  const uid = cleanId(auth?.uid);
+  const restaurantId = cleanId(data?.restaurantId);
+  const branchId = cleanId(data?.branchId);
+  if (!uid || !restaurantId || !branchId) fail("invalid-argument", "Select a branch.");
+  const profile = await db.collection("users").doc(uid).get();
+  assertManager(auth, profile.data(), restaurantId, branchId);
+  const devices = await db.collection("stationDevices").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).get();
+  return { devices: devices.docs.filter((doc) => doc.data().active === true).map((doc) => ({
+    id: doc.id, mode: doc.data().mode, stationId: doc.data().stationId,
+  })) };
+}
+
+export async function revokeStationDevice(db, auth, data) {
+  const deviceId = cleanId(data?.deviceId);
+  const uid = cleanId(auth?.uid);
+  if (!deviceId || !uid) fail("invalid-argument", "Select a station device.");
+  return db.runTransaction(async (tx) => {
+    const ref = db.collection("stationDevices").doc(deviceId);
+    const [device, profile] = await Promise.all([tx.get(ref), tx.get(db.collection("users").doc(uid))]);
+    const station = device.data();
+    if (!station) fail("not-found", "Station device was not found.");
+    assertManager(auth, profile.data(), station.restaurantId, station.branchId);
+    tx.update(ref, { active: false, revokedAt: FieldValue.serverTimestamp() });
+    return { ok: true };
+  });
+}
+
+
+export async function getStationAppearance(db, auth) {
+  const uid = cleanId(auth?.uid);
+  if (!uid || auth.token?.firebase?.sign_in_provider !== "anonymous") fail("permission-denied", "Device sign-in is required.");
+  const device = activeDevice(await db.collection("stationDevices").doc(uid).get());
+  if (!device) fail("permission-denied", "This station device is not active.");
+  const restaurant = (await db.collection("restaurants").doc(device.restaurantId).get()).data() ?? {};
+  return { themeId: restaurant.themeId ?? null, stationTimers: restaurant.stationTimers ?? null };
+}

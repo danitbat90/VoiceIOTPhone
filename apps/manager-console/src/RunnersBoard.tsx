@@ -1,4 +1,4 @@
-import { clearTable, DEFAULT_STATION_TIMERS, getSeatingBoard, subscribeRestaurantProfile } from "@voice-iot-waiter/firebase-data";
+import { type StationTimers, clearTable, DEFAULT_STATION_TIMERS, getSeatingBoard, subscribeRestaurantProfile } from "@voice-iot-waiter/firebase-data";
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
@@ -30,7 +30,7 @@ function minutes(ageSeconds: number): string {
   return `${Math.floor(ageSeconds / 60)}m`;
 }
 
-export function RunnersBoard({ restaurantId, branchId, he, locale }: { restaurantId: string; branchId: string; he: boolean; locale?: string }) {
+export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers }: { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers }) {
   const language = locale ?? (he ? "he" : "en");
   const [stations, setStations] = useState<Station[]>([]);
   const [tasksByStation, setTasksByStation] = useState<Record<string, RunnerTask[]>>({});
@@ -43,10 +43,13 @@ export function RunnersBoard({ restaurantId, branchId, he, locale }: { restauran
   const [busyId, setBusyId] = useState<string | null>(null);
   const [runnerMinutes, setRunnerMinutes] = useState({ orange: DEFAULT_STATION_TIMERS.runnersOrange, red: DEFAULT_STATION_TIMERS.runnersRed });
 
-  useEffect(() => subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
-    const timers = restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS;
-    setRunnerMinutes({ orange: timers.runnersOrange, red: timers.runnersRed });
-  }), [restaurantId]);
+  useEffect(() => {
+    if (deviceTimers) { setRunnerMinutes({ orange: deviceTimers.runnersOrange, red: deviceTimers.runnersRed }); return; }
+    return subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
+      const timers = restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS;
+      setRunnerMinutes({ orange: timers.runnersOrange, red: timers.runnersRed });
+    });
+  }, [restaurantId, deviceTimers]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 15000);
@@ -157,12 +160,12 @@ export function RunnersBoard({ restaurantId, branchId, he, locale }: { restauran
         case "service":
           await httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({ sessionId: job.sessionId, requestId: job.requestId });
           setRequests((current) => current.filter((request) => request.id !== job.requestId || request.sessionId !== job.sessionId));
-          setDoneServices((current) => [...current, { id: job.requestId, sessionId: job.sessionId, tableLabel: job.tableLabel, kind: job.requestKind, completedAtMs: Date.now() }]);
+          setDoneServices((current) => [...current.filter((request) => request.id !== job.requestId || request.sessionId !== job.sessionId), { id: job.requestId, sessionId: job.sessionId, tableLabel: job.tableLabel, kind: job.requestKind, completedAtMs: Date.now() }]);
           break;
         case "cash":
           await httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({
             sessionId: job.sessionId,
-            idempotencyKey: crypto.randomUUID(),
+            idempotencyKey: `runner-cash-${job.intentId}`,
             method: "CASH",
             intentId: job.intentId,
             billAmountMinor: job.billAmountMinor,

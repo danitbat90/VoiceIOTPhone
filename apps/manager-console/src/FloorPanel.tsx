@@ -1,8 +1,9 @@
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
-import { allergenList } from "./allergenNames";
+import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { staffCanDecideApproval } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
+import { StaffOrderEntry } from "./StaffOrderEntry";
 
 interface TableRow {
   sessionId: string;
@@ -21,7 +22,7 @@ interface TableRow {
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
   orders: Array<{ orderId: string; status: string; lines: Array<{ name: string; quantity: number }> }>;
-  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; guestName?: string; name: string; quantity: number; status: string; stationName: string }>;
+  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{ paymentId: string; method: string; billAmountMinor: number; tipAmountMinor: number; totalCollectedMinor: number }>;
   requests: Array<{ intentId: string; billAmountMinor: number; tipAmountMinor: number }>;
@@ -184,6 +185,10 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
             </p>
           </header>
 
+          {detail.session.status === "OPEN" && detail.session.sessionId === selected && ["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(role) ? (
+            <StaffOrderEntry key={selected} sessionId={selected} locale={locale} onSubmitted={() => refresh(selected)} />
+          ) : null}
+
           <section className="floor-section">
             <h4>{he ? "הזמנות" : "Orders"}</h4>
             {detail.orders.length === 0 ? <p>{he ? "עדיין אין הזמנה בשולחן הזה." : "This table has no order yet."}</p> : (
@@ -216,7 +221,8 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                         {task.allergyFlag ? (
                           <strong className="floor-allergy-label">
                             {he ? "אלרגיה" : "Allergy"}
-                            {task.guestAllergens?.length ? ` (${allergenList(he ? "he" : "en", task.guestAllergens)})` : ""}
+                            {task.guestAllergens?.length ? ` (${allergenList(locale, task.guestAllergens)})` : ""}
+                      {task.allergyText ? ` (${unverifiedAllergy(locale, task.allergyText)})` : ""}
                           </strong>
                         ) : null}
                         <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>

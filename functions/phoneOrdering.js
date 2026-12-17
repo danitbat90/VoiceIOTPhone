@@ -75,7 +75,7 @@ function cartLines(rawLines) {
     }
     let allergens;
     try {
-      allergens = guestAllergenSelection(line?.guestAllergens, line?.allergyFlag === true);
+      allergens = guestAllergenSelection(line?.guestAllergens, line?.allergyFlag === true, line?.allergyText);
     } catch (error) {
       if (error?.code === "invalid-argument") fail("invalid-argument", error.message);
       throw error;
@@ -88,6 +88,7 @@ function cartLines(rawLines) {
       notes,
       allergyFlag: allergens.allergyFlag,
       guestAllergens: allergens.guestAllergens,
+      ...(allergens.allergyText ? { allergyText: allergens.allergyText } : {}),
     };
   });
 }
@@ -328,6 +329,30 @@ function selectedModifiers(groups, selectedIds, itemName) {
 
 export async function submitGuestOrder(db, auth, data) {
   assertAnonymous(auth);
+  return submitOrder(db, auth.uid, data);
+}
+
+export function assertStaffOrderRole(profile, session) {
+  if (!["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(profile?.role)
+    || !callerCanOperate(profile, session.restaurantId, session.branchId)) {
+    fail("permission-denied", "Caller cannot enter orders for this branch.");
+  }
+}
+
+export async function submitStaffOrder(db, auth, data) {
+  if (!auth?.uid || auth.uid.includes("/")) fail("unauthenticated", "Staff authentication is required.");
+  if (auth.token?.firebase?.sign_in_provider === "anonymous") fail("permission-denied", "Staff authentication is required.");
+  const participantId = String(data?.participantId ?? "").trim();
+  const displayName = String(data?.displayName ?? "").trim();
+  if (participantId && !/^staff-[a-z0-9_-]{8,100}$/i.test(participantId)) fail("invalid-argument", "Select a staff-entered diner.");
+  if (!participantId && (!displayName || displayName.length > 60)) fail("invalid-argument", "Enter a diner name of up to 60 characters.");
+  const idempotencyKey = String(data?.idempotencyKey ?? "").trim();
+  const dinerId = participantId || `staff-${idempotencyKey}`;
+  const submitted = await submitOrder(db, dinerId, data, { uid: auth.uid, createParticipant: !participantId, displayName });
+  return { ...submitted, participantId: dinerId };
+}
+
+async function submitOrder(db, participantId, data, staff = null) {
   const drinkTiming = data?.drinkTiming ?? "NOW";
   if (!DRINK_TIMINGS.includes(drinkTiming)) fail("invalid-argument", "Drink timing is invalid.");
   const sessionId = String(data?.sessionId ?? "").trim();
@@ -335,30 +360,52 @@ export async function submitGuestOrder(db, auth, data) {
   if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
   if (!IDEMPOTENCY_KEY.test(idempotencyKey)) fail("invalid-argument", "idempotencyKey is required.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
-  const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
+  const cartRef = db.collection("draftCarts").doc(`${sessionId}_${participantId}`);
   const idemRef = sessionRef.collection("idempotency").doc(idempotencyKey);
 
   const submitted = await db.runTransaction(async (tx) => {
     const [sessionSnap, participantSnap, cartSnap, idemSnap] = await Promise.all([
       tx.get(sessionRef),
-      tx.get(sessionRef.collection("participants").doc(auth.uid)),
+      tx.get(sessionRef.collection("participants").doc(participantId)),
       tx.get(cartRef),
       tx.get(idemRef),
     ]);
     if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-    if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const session = sessionSnap.data();
+    let staffProfile;
+    if (staff) {
+      const [profile, table] = await Promise.all([
+        tx.get(db.collection("users").doc(staff.uid)),
+        tx.get(db.collection("tables").doc(session.tableId)),
+      ]);
+      staffProfile = profile.data();
+      assertStaffOrderRole(staffProfile, session);
+      if (!table.exists || table.data().activeTableSessionId !== sessionId
+        || table.data().restaurantId !== session.restaurantId || table.data().branchId !== session.branchId) {
+        fail("failed-precondition", "This table session is no longer active.");
+      }
+    }
+    const participant = participantSnap.data();
+    if (staff ? (participant ? participant.source !== "STAFF_ENTRY" : !staff.createParticipant)
+      : (!participant || participant.source === "STAFF_ENTRY")) {
+      fail("permission-denied", "This diner is not available for this order.");
+    }
     if (idemSnap.exists) {
       const prior = idemSnap.data();
-      if (prior.authUid !== auth.uid) fail("permission-denied", "This order update does not belong to this guest.");
+      if (prior.authUid !== participantId || (staff ? prior.staffUid !== staff.uid : prior.staffUid)) fail("permission-denied", "This order update does not belong to this guest.");
       const existing = await tx.get(db.collection("orders").doc(String(prior.orderId)));
       if (!existing.exists) fail("failed-precondition", "The submitted order could not be reloaded.");
       return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
     }
-    const shared = data?.shared === true;
-    const lines = cartLines(shared ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
+    const shared = !staff && data?.shared === true;
+    const lines = cartLines(staff || shared ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
+    if (staff?.createParticipant && participant) fail("already-exists", "This diner already exists.");
+    if (staff?.createParticipant && Number.isInteger(session.guestLimit) && session.guestLimit > 0) {
+      const members = await tx.get(sessionRef.collection("participants"));
+      if (members.size >= session.guestLimit) fail("resource-exhausted", "This table has reached its guest limit.");
+    }
     if (!lines.length) fail("failed-precondition", shared ? "The shared dish is missing." : "The cart is empty.");
-    if (!shared && cartSnap.exists && cartSnap.data().authUid !== auth.uid) fail("permission-denied", "This cart belongs to another guest.");
+    if (!staff && !shared && cartSnap.exists && cartSnap.data().authUid !== participantId) fail("permission-denied", "This cart belongs to another guest.");
 
     const branchSnap = await tx.get(db.collection("branches").doc(session.branchId));
     if (!branchSnap.exists || branchSnap.data().restaurantId !== session.restaurantId) {
@@ -451,6 +498,7 @@ export async function submitGuestOrder(db, auth, data) {
         alcohol: menuItemIsAlcohol(item, categories),
         allergyFlag: line.allergyFlag === true,
         guestAllergens: line.guestAllergens ?? [],
+        ...(line.allergyText ? { allergyText: line.allergyText } : {}),
         allergenReview: item.requiresManagerApproval === true,
         preparationStationId: itemStationId,
         modifiers,
@@ -483,7 +531,7 @@ export async function submitGuestOrder(db, auth, data) {
       .map((doc) => ({ id: doc.id, ...doc.data() }))
       .filter((order) => order.restaurantId === session.restaurantId && order.branchId === session.branchId && order.status !== "CANCELLED");
     const ownCourses = guestCourseTasks(priorOrders, tasksSnap.docs.map((doc) => doc.data())
-      .filter((task) => task.restaurantId === session.restaurantId && task.branchId === session.branchId), auth.uid);
+      .filter((task) => task.restaurantId === session.restaurantId && task.branchId === session.branchId), participantId);
     const activeCourses = shared ? [] : activeFoodCourses(ownCourses);
     const timingOptions = drinkTimingOptions(built, activeCourses);
     if (timingOptions.length && !timingOptions.includes(drinkTiming)) {
@@ -496,14 +544,14 @@ export async function submitGuestOrder(db, auth, data) {
       tableSessionId: sessionId,
       tableId: session.tableId,
       tableLabel: session.tableLabel ?? "",
-      participantAuthUid: auth.uid,
-      participantDisplayName: participantSnap.data().displayName ?? null,
+      participantAuthUid: participantId,
+      participantDisplayName: (participant?.displayName ?? staff?.displayName) ?? null,
       status: "SUBMITTED",
       idempotencyKey,
       submittedAt: FieldValue.serverTimestamp(),
       currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
       subtotalMinor,
-      lines: built,
+      lines: built.map(({ allergyText, ...line }) => line),
       ...(timingOptions.length ? { drinkTiming } : {}),
       ...(shared ? { shared: true, allocationMode: "ALL", allocationParticipantIds: [] } : {}),
     };
@@ -521,7 +569,7 @@ export async function submitGuestOrder(db, auth, data) {
     for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
     const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
       || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
-    const guestDisplayName = String(participantSnap.data().displayName ?? "").trim() || null;
+    const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
     const courseIsHeld = (course) => {
       const prior = shared ? [] : ownCourses.filter((task) => courseOf(task.course) === course
         && !["SERVED", "CANCELLED"].includes(task.status));
@@ -551,6 +599,7 @@ export async function submitGuestOrder(db, auth, data) {
         approvalPending,
         allergyFlag: line.allergyFlag === true,
         guestAllergens: line.guestAllergens ?? [],
+        ...(line.allergyText ? { allergyText: line.allergyText } : {}),
         quantityApproval: quantityByItem.get(line.menuItemId) > 3,
         guestDisplayName,
       };
@@ -581,9 +630,33 @@ export async function submitGuestOrder(db, auth, data) {
     const fireStarters = session.startersFired !== true
       && taskWrites.some((task) => task.primaryComponent && task.course === "starter" && !task.approvalPending);
 
+    if (staff) {
+      if (staff.createParticipant) {
+        tx.create(participantSnap.ref, {
+          restaurantId: session.restaurantId,
+          branchId: session.branchId,
+          tableSessionId: sessionId,
+          tableId: session.tableId,
+          authUid: participantId,
+          displayName: staff.displayName,
+          source: "STAFF_ENTRY",
+          joinedAfterStarters: session.startersFired === true,
+          joinedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId: staff.uid,
+        role: staffProfile.role, action: "STAFF_ORDER_SUBMITTED", detail: { sessionId, orderId: orderRef.id, participantId } });
+    }
     tx.set(orderRef, order);
-    for (const task of taskWrites) {
-      tx.set(db.collection("preparationTasks").doc(), {
+    for (const { allergyText, ...task } of taskWrites) {
+      const taskRef = db.collection("preparationTasks").doc();
+      if (task.primaryComponent && allergyText) {
+        tx.set(db.collection("allergyDisclosures").doc(taskRef.id), {
+          restaurantId: session.restaurantId, branchId: session.branchId, tableSessionId: sessionId, allergyText,
+        });
+      }
+      tx.set(taskRef, {
+        ...(task.primaryComponent && allergyText ? { hasAllergyDisclosure: true } : {}),
         restaurantId: session.restaurantId,
         branchId: session.branchId,
         tableSessionId: sessionId,
@@ -601,11 +674,12 @@ export async function submitGuestOrder(db, auth, data) {
       ...(fireStarters ? { startersFired: true } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
-    if (!shared) {
+    if (!staff && !shared) {
       tx.set(cartRef, { lines: [], pendingConfirmation: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
     tx.set(idemRef, {
-      authUid: auth.uid,
+      authUid: participantId,
+      ...(staff ? { staffUid: staff.uid } : {}),
       orderId: orderRef.id,
       tableSessionId: sessionId,
       createdAt: FieldValue.serverTimestamp(),

@@ -51,12 +51,13 @@ test("totals recorded payments, ignores other statuses, and ranks dishes", () =>
     cashCount: { countedMinor: 1500 },
   });
   assert.equal(summary.cashMinor, 2000);
-  assert.equal(summary.gaiaMinor, 3500);
-  assert.equal(summary.salesMinor, 5500);
-  assert.equal(summary.vatMinor, includedVatMinor(5500));
+  assert.equal(summary.gaiaMinor, 500);
+  assert.equal(summary.salesMinor, 2500);
+  assert.equal(summary.unclassifiedMinor, 0);
+  assert.equal(summary.vatMinor, includedVatMinor(2500));
   assert.equal(summary.tableCount, 2);
   assert.equal(summary.guestCount, 3);
-  assert.equal(summary.averagePerGuestMinor, Math.round(5500 / 3));
+  assert.equal(summary.averagePerGuestMinor, Math.round(2500 / 3));
   assert.deepEqual(summary.dishes, [{ name: "Sea bass", quantity: 1, amountMinor: 1200 }]);
   assert.equal(summary.varianceMinor, 1500 - 2000);
   assert.deepEqual(summary.adjustments, []);

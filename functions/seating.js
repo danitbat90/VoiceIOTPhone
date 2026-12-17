@@ -1,3 +1,4 @@
+import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { Timestamp } from "firebase-admin/firestore";
 import { JOIN_ATTEMPTS, openTableSessionWithinTransaction, parseGuestLimit, staffMaySeat, TableSessionError } from "./tableSession.js";
 
@@ -34,8 +35,10 @@ async function staffProfile(db, uid) {
     fail("unauthenticated", "Staff authentication is required.");
   }
   const snap = await db.collection("users").doc(uid).get();
-  if (!snap.exists || snap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
-  return snap.data();
+  if (snap.data()?.active === true) return snap.data();
+  const device = activeDevice(await db.collection("stationDevices").doc(uid).get());
+  if (device && ["HOSTESS", "RUNNERS"].includes(device.mode)) return { ...device, role: "STATION_DEVICE" };
+  fail("permission-denied", "An active staff profile is required.");
 }
 
 function sameBranch(profile, restaurantId, branchId) {
@@ -45,7 +48,8 @@ function sameBranch(profile, restaurantId, branchId) {
 function mayManageWaitlist(profile, restaurantId, branchId) {
   if (!profile || profile.active !== true) return false;
   if (profile.role === "PLATFORM_ADMIN") return true;
-  return profile.role === "HOSTESS" && sameBranch(profile, restaurantId, branchId);
+  return (profile.role === "HOSTESS" && sameBranch(profile, restaurantId, branchId))
+    || deviceMatches(profile, "HOSTESS", restaurantId, branchId);
 }
 
 function areaOf(table) {
@@ -85,12 +89,15 @@ export async function performUpdateGuestLimit(db, staffUid, data) {
   }
 
   return db.runTransaction(async (tx) => {
-    const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
-    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
+    const [userSnap, tableSnap, deviceSnap] = await Promise.all([
+      tx.get(userRef), tx.get(tableRef), tx.get(db.collection("stationDevices").doc(staffUid)),
+    ]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
-    const profile = userSnap.data();
-    if (!staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot update this table.");
+    const device = activeDevice(deviceSnap, "HOSTESS");
+    const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
+    if (!deviceMatches(device, "HOSTESS", table.restaurantId, table.branchId)
+      && !deviceMatches(device, "RUNNERS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot update this table.");
     const sessionId = typeof table.activeTableSessionId === "string" ? table.activeTableSessionId : "";
     if (!sessionId) fail("failed-precondition", "This table does not have an open session.");
     const sessionRef = db.collection("tableSessions").doc(sessionId);
@@ -128,19 +135,22 @@ export async function performClearTable(db, staffUid, data) {
   }
 
   return db.runTransaction(async (tx) => {
-    const [userSnap, tableSnap] = await Promise.all([tx.get(userRef), tx.get(tableRef)]);
-    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
+    const [userSnap, tableSnap, deviceSnap] = await Promise.all([
+      tx.get(userRef), tx.get(tableRef), tx.get(db.collection("stationDevices").doc(staffUid)),
+    ]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
-    const profile = userSnap.data();
-    if (!staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot clear this table.");
+    const device = activeDevice(deviceSnap, null);
+    const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
+    if (!deviceMatches(device, "HOSTESS", table.restaurantId, table.branchId)
+      && !deviceMatches(device, "RUNNERS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot clear this table.");
     if (table.seatingStatus !== "NEEDS_CLEARING") {
       fail("failed-precondition", "Only a table that needs clearing can be marked free.");
     }
     const open = await tx.get(db.collection("tableSessions").where("tableId", "==", tableId).where("status", "==", "OPEN").limit(1));
     if (!open.empty) fail("failed-precondition", "Close the table session before clearing the table.");
     const outstanding = Number(table.clearingOutstandingMinor ?? 0);
-    if (outstanding > 0 && !acknowledgeUnpaid) {
+    if (outstanding > 0 && (!acknowledgeUnpaid || profile?.role === "STATION_DEVICE")) {
       fail("failed-precondition", "This table still has an unpaid balance. It was not cleared or settled.");
     }
     tx.update(tableRef, {
@@ -251,16 +261,17 @@ export async function performSeatWaitlistParty(db, staffUid, data) {
   const entryRef = db.collection("waitlistEntries").doc(entryId);
 
   return db.runTransaction(async (tx) => {
-    const [entrySnap, userSnap, tableSnap] = await Promise.all([
+    const [entrySnap, userSnap, tableSnap, deviceSnap] = await Promise.all([
       tx.get(entryRef),
       tx.get(db.collection("users").doc(staffUid)),
       tx.get(db.collection("tables").doc(tableId)),
+      tx.get(db.collection("stationDevices").doc(staffUid)),
     ]);
     if (!entrySnap.exists) fail("failed-precondition", "This party is already being seated.");
-    if (!userSnap.exists || userSnap.data().active !== true) fail("permission-denied", "An active staff profile is required.");
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const entry = entrySnap.data();
-    const profile = userSnap.data();
+    const device = activeDevice(deviceSnap, "HOSTESS");
+    const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
     const table = tableSnap.data();
     if (!mayManageWaitlist(profile, entry.restaurantId, entry.branchId)) {
       fail("permission-denied", "Only a hostess can change the waitlist.");
@@ -326,7 +337,15 @@ export async function performGetSeatingBoard(db, staffUid, data) {
   const restaurantId = normalizeDocId(data?.restaurantId, "restaurantId");
   const branchId = normalizeDocId(data?.branchId, "branchId");
   const scopeTable = { restaurantId, branchId };
-  if (!staffMaySeat(profile, scopeTable)) fail("permission-denied", "Caller cannot view this seating board.");
+  if (deviceMatches(profile, "RUNNERS", restaurantId, branchId)) {
+    const clearing = await db.collection("tables").where("restaurantId", "==", restaurantId)
+      .where("branchId", "==", branchId).get();
+    return { restaurantId, branchId, canManageWaitlist: false, waitlist: [], tables: clearing.docs
+      .filter((doc) => doc.data().seatingStatus === "NEEDS_CLEARING")
+      .map((doc) => ({ id: doc.id, label: doc.data().label, seatingStatus: "NEEDS_CLEARING",
+        clearingOutstandingMinor: Number(doc.data().clearingOutstandingMinor ?? 0) })) };
+  }
+  if (!deviceMatches(profile, "HOSTESS", restaurantId, branchId) && !staffMaySeat(profile, scopeTable)) fail("permission-denied", "Caller cannot view this seating board.");
   await assertBranch(db, restaurantId, branchId);
 
   const [tablesSnap, sessionsSnap] = await Promise.all([

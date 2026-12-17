@@ -1,3 +1,4 @@
+import { StationConsole } from "./StationConsole";
 import { getUserProfile, type UserProfile } from "@voice-iot-waiter/firebase-data";
 import { LanguageSwitcher, ThemeToggle, useI18n } from "@voice-iot-waiter/i18n";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
@@ -20,6 +21,10 @@ function GuardedSignOut({ label }: { label: string }) {
 }
 
 export function App() {
+  return /^#station(?:=|$)/.test(window.location.hash) ? <StationConsole /> : <PersonalApp />;
+}
+
+function PersonalApp() {
   const { t, locale } = useI18n();
   const labels = platformLabels(locale);
   const tRef = useRef(t);

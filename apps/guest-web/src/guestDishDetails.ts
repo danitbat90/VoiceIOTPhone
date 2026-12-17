@@ -16,6 +16,7 @@ export interface DishDraft {
   notes: string;
   allergyFlag: boolean;
   guestAllergens: string[];
+  allergyText: string;
   forTheTable: boolean;
 }
 
@@ -30,7 +31,7 @@ export interface ModifierGroupRule {
 export type DishDraftIssue = "required" | "limit" | "unavailable" | "stock";
 
 export function blankDraft(forTheTable: boolean): DishDraft {
-  return { quantity: 1, optionsByGroup: {}, notes: "", allergyFlag: false, guestAllergens: [], forTheTable };
+  return { quantity: 1, optionsByGroup: {}, notes: "", allergyFlag: false, guestAllergens: [], allergyText: "", forTheTable };
 }
 
 export function groupRule(group: GuestMenuModifierGroup): ModifierGroupRule {
@@ -59,6 +60,7 @@ export function selectionFromCart(item: GuestMenuItem, line: GuestCartLine): Dis
     optionsByGroup,
     notes: (line.notes ?? "").slice(0, DISH_NOTE_LIMIT),
     ...allergenDraft(line.allergyFlag === true, line.guestAllergens ?? []),
+    allergyText: line.allergyText ?? "",
     forTheTable: false,
   };
 }

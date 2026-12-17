@@ -2159,3 +2159,17 @@ button.station-job:disabled { opacity: 0.55; cursor: not-allowed; }
 .theme-status.is-paid { color: var(--color-status-info); border-color: var(--color-status-info); }
 .theme-actions { flex-wrap: wrap; }
 .theme-live .notice { margin: 0; }
+
+.staff-order-entry { display: grid; gap: 0.75rem; margin-block-start: 0.75rem; }
+.staff-order-entry > label { display: grid; gap: 0.25rem; }
+.staff-order-entry fieldset { display: grid; gap: 0.3rem; min-inline-size: 0; }
+.staff-order-entry select, .staff-order-entry input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding-inline: 0.5rem;
+  color: var(--ink);
+  background: var(--color-input-bg, var(--pane));
+  border: 1px solid var(--color-input-border, var(--line));
+  border-radius: var(--radius-sm);
+}

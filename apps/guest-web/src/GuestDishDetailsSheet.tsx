@@ -175,6 +175,7 @@ export function GuestDishDetailsSheet({
             ...current,
             allergyFlag: !current.allergyFlag,
             guestAllergens: current.allergyFlag ? [] : current.guestAllergens,
+            allergyText: current.allergyFlag ? "" : current.allergyText,
           }))}
         >
           <ShieldMark />
@@ -203,6 +204,16 @@ export function GuestDishDetailsSheet({
                 {t.guest.allergenLabels[id]}
               </button>
             ))}
+          </div>
+        ) : null}
+        {draft.allergyFlag ? (
+          <div className="guest-dish-note-row">
+            <label>
+              {t.guest.allergyTextLabel}
+              <input value={draft.allergyText} maxLength={160} disabled={out}
+                onChange={(event) => setDraft((current) => ({ ...current, allergyText: event.target.value }))} />
+            </label>
+            <small>{t.guest.allergyTextHint}</small>
           </div>
         ) : null}
         <div className="guest-dish-note-row">

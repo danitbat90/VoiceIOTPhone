@@ -7,6 +7,8 @@ export interface ApprovalTask {
   status?: string;
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
+  hasAllergyDisclosure?: boolean;
   alcoholApproval?: boolean;
   quantityApproval?: boolean;
   nameSnapshot?: string;
@@ -25,6 +27,8 @@ export interface PendingApproval {
   quantity: number;
   guestName: string | null;
   guestAllergens: string[];
+  allergyText?: string;
+  hasAllergyDisclosure?: boolean;
   kinds: ApprovalKind[];
   ageSeconds: number;
 }
@@ -59,6 +63,7 @@ export function pendingApprovals(tasks: ApprovalTask[], nowSeconds: number): Pen
       quantity: Number(task.quantity ?? 0),
       guestName: task.guestDisplayName ? String(task.guestDisplayName) : null,
       guestAllergens: task.allergyFlag === true ? [...(task.guestAllergens ?? [])] : [],
+        ...(task.hasAllergyDisclosure ? { hasAllergyDisclosure: true } : {}),
       kinds: approvalKinds(task),
       ageSeconds: task.createdAtSeconds ? Math.max(0, nowSeconds - task.createdAtSeconds) : 0,
     }))

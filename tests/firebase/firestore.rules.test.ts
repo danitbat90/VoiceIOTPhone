@@ -802,6 +802,26 @@ describe("phone waiter phase 1 access", () => {
         setDoc(doc(db, "preparationTasks/task-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", preparationStationId: "station-a", status: "PENDING",
         }),
+        setDoc(doc(db, "stationDevices/kitchen-device"), {
+          active: true, mode: "KITCHEN", restaurantId: "restaurant-a", branchId: "branch-a", stationId: "station-a",
+        }),
+        setDoc(doc(db, "stationDevices/revoked-device"), {
+          active: false, mode: "KITCHEN", restaurantId: "restaurant-a", branchId: "branch-a", stationId: "station-a",
+        }),
+        setDoc(doc(db, "stationDevices/runner-device"), {
+          active: true, mode: "RUNNERS", restaurantId: "restaurant-a", branchId: "branch-a", stationId: null,
+        }),
+        setDoc(doc(db, "preparationTasks/task-bar-a"), {
+          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a",
+          preparationStationId: "station-bar", status: "PENDING",
+        }),
+        setDoc(doc(db, "preparationTasks/task-allergy-a"), {
+          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a",
+          preparationStationId: "station-a", status: "PENDING", allergyText: "Free text allergy",
+        }),
+        setDoc(doc(db, "allergyDisclosures/task-a"), {
+          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", allergyText: "Pending review",
+        }),
         setDoc(doc(db, "auditLogs/audit-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", action: "PAYMENT_RECORDED", at: "2026-11-11T00:00:00.000Z",
         }),
@@ -863,6 +883,12 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(kitchen, "tableSessions/session-a")));
     await assertFails(getDoc(doc(kitchen, "auditLogs/audit-a")));
     await assertSucceeds(getDoc(doc(kitchen, "preparationTasks/task-a")));
+    await assertSucceeds(getDoc(doc(guest, "preparationTasks/task-a")));
+    await assertSucceeds(getDoc(doc(kitchen, "preparationTasks/task-allergy-a")));
+    await assertFails(getDoc(doc(guest, "preparationTasks/task-allergy-a")));
+    await assertFails(getDoc(doc(guest, "allergyDisclosures/task-a")));
+    await assertFails(getDoc(doc(kitchen, "allergyDisclosures/task-a")));
+    await assertSucceeds(getDocs(query(collection(manager, "allergyDisclosures"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
     await assertSucceeds(getDocs(query(collection(kitchen, "preparationTasks"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
     await assertFails(getDocs(query(collection(kitchen, "preparationTasks"), where("restaurantId", "==", "restaurant-b"), where("branchId", "==", "branch-b"))));
     await assertFails(getDocs(query(collection(kitchen, "payments"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
@@ -871,6 +897,25 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(stranger, "orders/order-a")));
     await assertSucceeds(getDoc(doc(manager, "auditLogs/audit-a")));
     await assertFails(getDoc(doc(waiter, "auditLogs/audit-a")));
+  });
+
+  test("limits a station tablet to its own task scope and denies revoked devices", async () => {
+    const device = environment.authenticatedContext("kitchen-device").firestore();
+    const revoked = environment.authenticatedContext("revoked-device").firestore();
+    const runner = environment.authenticatedContext("runner-device").firestore();
+    await assertSucceeds(getDoc(doc(device, "stationDevices/kitchen-device")));
+    await assertFails(getDoc(doc(device, "stationDevices/runner-device")));
+    await assertFails(getDocs(collection(device, "stationDevices")));
+    await assertFails(updateDoc(doc(device, "stationDevices/kitchen-device"), { stationId: "station-bar" }));
+    await assertSucceeds(getDoc(doc(device, "preparationTasks/task-a")));
+    await assertFails(getDoc(doc(device, "preparationTasks/task-bar-a")));
+    await assertSucceeds(getDoc(doc(runner, "preparationTasks/task-bar-a")));
+    await assertFails(getDoc(doc(runner, "payments/payment-a")));
+    await assertFails(getDoc(doc(revoked, "preparationTasks/task-a")));
+    await assertSucceeds(getDocs(query(collection(device, "preparationTasks"),
+      where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"), where("preparationStationId", "==", "station-a"))));
+    await assertFails(getDocs(query(collection(device, "preparationTasks"),
+      where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
   });
 
   test("rejects client writes of payments, orders, and audit logs", async () => {

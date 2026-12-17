@@ -29,7 +29,8 @@ import {
   updateGuestChatCartQuantity,
   updateGuestLiveCartQuantity,
 } from "./guestLiveCart.js";
-import { submitGuestOrder } from "./phoneOrdering.js";
+import { assertStaffOrderRole, submitGuestOrder } from "./phoneOrdering.js";
+import { activeFoodCourses, guestCourseTasks } from "./drinkTiming.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
@@ -424,6 +425,53 @@ export function presentGuestMenuAnswer(result, language, extras = {}) {
     orderSubmitted: extras.orderSubmitted === true,
     orderConfirmationRequested: extras.orderConfirmationRequested === true,
   });
+}
+
+export async function loadStaffOrderEntry(db, auth, data) {
+  if (!auth?.uid || auth.uid.includes("/")) fail("unauthenticated", "Staff authentication is required.");
+  if (auth.token?.firebase?.sign_in_provider === "anonymous") fail("permission-denied", "Staff authentication is required.");
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  const [sessionSnap, profile] = await Promise.all([sessionRef.get(), db.collection("users").doc(auth.uid).get()]);
+  const session = sessionSnap.data();
+  if (!session || session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+  assertStaffOrderRole(profile.data(), session);
+  const [table, restaurant, branch] = await Promise.all([
+    db.collection("tables").doc(session.tableId).get(),
+    db.collection("restaurants").doc(session.restaurantId).get(),
+    db.collection("branches").doc(session.branchId).get(),
+  ]);
+  if (table.data()?.activeTableSessionId !== sessionId || table.data()?.restaurantId !== session.restaurantId
+    || table.data()?.branchId !== session.branchId || !restaurant.exists || branch.data()?.restaurantId !== session.restaurantId) {
+    fail("failed-precondition", "This table session is no longer active.");
+  }
+  const [menus, categories, items, branchSettings, modifierGroups, participants, ordersSnap, tasksSnap] = await Promise.all([
+    ...["menus", "menuCategories", "menuItems", "menuItemBranchSettings", "modifierGroups"].map((kind) => readRows(db, kind, session.restaurantId)),
+    sessionRef.collection("participants").where("source", "==", "STAFF_ENTRY").get(),
+    db.collection("orders").where("tableSessionId", "==", sessionId).get(),
+    db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
+  ]);
+  const rows = (snapshot) => snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }))
+    .filter((row) => row.restaurantId === session.restaurantId && row.branchId === session.branchId);
+  const orders = rows(ordersSnap);
+  const tasks = rows(tasksSnap);
+  return {
+    ...projectGuestBranchMenu({
+      session, table: table.data(),
+      restaurant: { ...restaurant.data(), id: restaurant.id },
+      branch: { ...branch.data(), id: branch.id },
+    }, menus, categories, items, branchSettings, modifierGroups),
+    participants: rows(participants).map((person) => {
+      const courses = guestCourseTasks(orders, tasks, person.id);
+      const starters = courses.filter((task) => ["starter", "starters"].includes(task.course));
+      return {
+        id: person.id, displayName: person.displayName, activeFoodCourses: activeFoodCourses(courses),
+        canStartMains: starters.length > 0 && starters.every((task) => ["SERVED", "CANCELLED"].includes(task.status))
+          && courses.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS"),
+      };
+    }),
+  };
 }
 
 export async function loadGuestBranchMenu(db, auth, data) {

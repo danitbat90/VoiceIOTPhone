@@ -119,6 +119,7 @@ export interface GuestCartLine {
   notes: string;
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
 }
 
 export type GuestDrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
@@ -139,6 +140,7 @@ export interface GuestTableDish {
   allergens?: string[];
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
   approvalPending: boolean;
   approvalRejected: boolean;
   orderedByName: string | null;
@@ -166,6 +168,7 @@ export interface GuestTableSharedItem {
   status: string;
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
   notes?: string;
 }
 
@@ -194,6 +197,7 @@ export interface GuestSharedDishInput {
   notes?: string;
   allergyFlag?: boolean;
   guestAllergens?: string[];
+  allergyText?: string;
 }
 
 export interface GuestTableBill {

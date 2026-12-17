@@ -33,7 +33,7 @@ export function endOfDayCsv(report: EndOfDayNumbers): string {
     ["timeZone", report.timeZone],
     ["sales", shekels(report.salesMinor)],
     ["vatIncluded", shekels(report.vatMinor)],
-    ["cardWalletBit", shekels(report.gaiaMinor)],
+    ["externalCardTerminal", shekels(report.gaiaMinor)],
     ["cash", shekels(report.cashMinor)],
     ["otherRecorded", shekels(report.unclassifiedMinor)],
     ["refunds", shekels(report.refundMinor)],

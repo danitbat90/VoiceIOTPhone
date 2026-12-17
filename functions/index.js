@@ -1,8 +1,10 @@
+import * as stationDevices from "./stationDevices.js";
 import { initializeApp } from "firebase-admin/app";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
+import { demoCheckoutEnabled } from "./payments/providers.js";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { loadAgentTurnContext } from "./agent/context.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
@@ -52,6 +54,7 @@ import {
   setMenuItemPreparationStation as assignMenuItemStation,
   setPreparationStationStatus as writePreparationStationStatus,
   submitGuestOrder as commitGuestOrder,
+  submitStaffOrder as commitStaffOrder,
   upsertPreparationStation as writePreparationStation,
 } from "./phoneOrdering.js";
 import {
@@ -65,6 +68,7 @@ import {
   speakGuestMenuReply as readGuestMenuReply,
   executeGuestLiveVoiceTool as runGuestLiveVoiceTool,
   loadGuestBranchMenu,
+  loadStaffOrderEntry,
   loadGuestTableOrder,
   removeGuestOrderLine as commitGuestOrderRemoval,
   sendGuestServiceRequest,
@@ -88,6 +92,7 @@ import {
   listKitchenStations as readKitchenStations,
   recordStaffPayment as writeStaffPayment,
   releaseGuestMains,
+  releaseStaffMains,
 } from "./phoneFloor.js";
 import { getEndOfDayReport as readEndOfDayReport, recordEndOfDayCashCount as writeEndOfDayCashCount } from "./endOfDayReport.js";
 
@@ -1340,6 +1345,53 @@ export const submitGuestOrder = onCall(
     }
   },
 );
+
+export const getStaffOrderEntry = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await loadStaffOrderEntry(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const startStaffMains = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await releaseStaffMains(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const submitStaffOrder = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await commitStaffOrder(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+function stationDeviceCallable(handler) {
+  return onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+    try { return await handler(db, request.auth, request.data); }
+    catch (error) { mapTableSessionError(error); }
+  });
+}
+
+export const createStationInvite = stationDeviceCallable(stationDevices.createStationInvite);
+export const redeemStationInvite = stationDeviceCallable(stationDevices.redeemStationInvite);
+export const listStationDevices = stationDeviceCallable(stationDevices.listStationDevices);
+export const revokeStationDevice = stationDeviceCallable(stationDevices.revokeStationDevice);
+export const getStationAppearance = stationDeviceCallable(stationDevices.getStationAppearance);
+
+export const getPaymentCapabilities = onCall({ region: "europe-west1", enforceAppCheck }, (request) => {
+  if (!request.auth?.uid || request.auth.token?.firebase?.sign_in_provider === "anonymous") {
+    throw new HttpsError("permission-denied", "Staff authentication is required.");
+  }
+  return { demoCheckout: demoCheckoutEnabled() };
+});
 
 /** Anonymous participant: every submitted ticket on this visit, plus the shared bill. */
 export const getGuestTableBill = onCall(

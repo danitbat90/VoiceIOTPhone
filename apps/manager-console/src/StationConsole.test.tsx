@@ -1,0 +1,78 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { StationConsole } from "./StationConsole";
+
+const h = vi.hoisted(() => {
+  const anonymous = { uid: "station-a", isAnonymous: true };
+  return {
+    auth: { currentUser: null as typeof anonymous | null }, anonymous,
+    authChanged: null as ((value: typeof anonymous | null) => void) | null,
+    deviceChanged: null as ((snapshot: { data: () => unknown }) => void) | null,
+    redeemed: vi.fn(),
+  };
+});
+vi.mock("./firebase", () => ({
+  getDb: () => ({}), getFirebaseAuth: () => h.auth, getFirebaseFunctions: () => ({}), initFirebase: vi.fn(),
+}));
+vi.mock("firebase/auth", () => ({
+  onAuthStateChanged: (_auth: unknown, callback: typeof h.authChanged) => {
+    h.authChanged = callback;
+    callback?.(h.auth.currentUser);
+    return () => { h.authChanged = null; };
+  },
+  signInAnonymously: async () => {
+    h.auth.currentUser = h.anonymous;
+    h.authChanged?.(h.anonymous);
+  },
+}));
+vi.mock("firebase/firestore", () => ({
+  doc: (_db: unknown, name: string, id: string) => ({ name, id }),
+  onSnapshot: (ref: { name: string; id: string }, callback: typeof h.deviceChanged) => {
+    expect(ref).toEqual({ name: "stationDevices", id: "station-a" });
+    h.deviceChanged = callback;
+    callback?.({ data: () => undefined });
+    return () => { h.deviceChanged = null; };
+  },
+}));
+vi.mock("firebase/functions", () => ({
+  httpsCallable: (_functions: unknown, name: string) => async (payload: unknown) => {
+    if (name === "redeemStationInvite") {
+      h.redeemed(payload);
+      h.deviceChanged?.({ data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }) });
+    }
+    return { data: { themeId: null, stationTimers: null } };
+  },
+}));
+vi.mock("@voice-iot-waiter/i18n", () => ({
+  useI18n: () => ({ locale: "en", dir: "ltr" }), LanguageSwitcher: () => null,
+}));
+vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeId: vi.fn() }));
+vi.mock("./KitchenBoard", () => ({
+  KitchenBoard: ({ mode, restaurantId, branchId }: { mode: string; restaurantId: string; branchId: string }) =>
+    <p>Station {mode} {restaurantId} {branchId}</p>,
+}));
+vi.mock("./RunnersBoard", () => ({ RunnersBoard: () => <p>Runner station</p> }));
+vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <p>Hostess station</p> }));
+
+it("redeems the invitation for this tablet, removes the token from its URL and locks the screen on revocation", async () => {
+  history.replaceState(null, "", "#station=test-token");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<StationConsole />); });
+    expect(host.textContent).toContain("Connect this tablet");
+    await act(async () => { host.querySelector("button")?.click(); });
+    expect(h.redeemed).toHaveBeenCalledWith({ secret: "test-token" });
+    expect(location.hash).toBe("#station");
+    expect(host.textContent).toContain("Station bar r1 b1");
+    await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
+    expect(host.textContent).toContain("Open a new station link from your manager");
+    expect(host.textContent).not.toContain("Station bar r1 b1");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    history.replaceState(null, "", "/");
+  }
+});

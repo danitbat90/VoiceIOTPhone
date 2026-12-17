@@ -28,7 +28,7 @@ function cartSignature(line) {
     ? line.guestAllergens.map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean).sort()
     : [];
   const notes = String(line?.notes ?? "").trim();
-  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}`;
+  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}|${String(line?.allergyText ?? "").trim()}`;
 }
 
 export function quoteCartLine(item, line, groups = []) {
@@ -181,6 +181,7 @@ export async function readGuestCartLines(db, scope) {
     modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
     notes: String(line.notes ?? ""),
     allergyFlag: line.allergyFlag === true,
+    ...(line.allergyText ? { allergyText: line.allergyText } : {}),
     guestAllergens: Array.isArray(line.guestAllergens) ? line.guestAllergens.map((id) => String(id)) : [],
   }));
 }

@@ -629,14 +629,14 @@ describe("guest experience", () => {
       ...menu,
       items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
     };
-    let saved: Array<{ allergyFlag?: boolean; guestAllergens?: string[] }> = [];
+    let saved: Array<{ allergyFlag?: boolean; guestAllergens?: string[]; allergyText?: string }> = [];
     let submitted = false;
     const services = {
       ensureAnonymous: async () => "existing" as const,
       join: async () => visit,
       loadMenu: async () => available,
       ask: async () => { throw new Error("no"); },
-      saveDraftCart: async (_id: string, lines: Array<{ allergyFlag?: boolean; guestAllergens?: string[] }>) => {
+      saveDraftCart: async (_id: string, lines: Array<{ allergyFlag?: boolean; guestAllergens?: string[]; allergyText?: string }>) => {
         saved = lines;
       },
       submitOrder: async () => {
@@ -659,12 +659,20 @@ describe("guest experience", () => {
     await act(async () => { sheet?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Egg")?.click(); });
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Gluten")?.click(); });
+    const allergyText = Array.from(sheet?.querySelectorAll("label") ?? []).find((label) => label.textContent?.includes("Other allergy (unverified)"))?.querySelector("input");
+    expect(allergyText).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(allergyText, "Poppy <seed>");
+      allergyText?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"))?.click(); });
     expect(saved[0]?.allergyFlag).toBe(true);
     expect(saved[0]?.guestAllergens).toEqual(["gluten", "egg"]);
+    expect(saved[0]?.allergyText).toBe("Poppy <seed>");
     const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
     await act(async () => { review?.click(); });
     expect(host?.querySelector("#guest-order")?.textContent).toContain("Gluten, Egg");
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("Other allergy (unverified): Poppy <seed>");
     const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
     await act(async () => { send?.click(); });
     expect(submitted).toBe(true);
@@ -1064,16 +1072,7 @@ describe("guest experience", () => {
     await act(async () => { openPay?.click(); });
     const form = host?.querySelector<HTMLFormElement>("form.guest-card-form");
     expect(form?.textContent).toContain("Sample card payment");
-    const fill = (name: string, value: string) => {
-      const input = form?.querySelector<HTMLInputElement>(`input[name="${name}"]`);
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, value);
-      input?.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    fill("number", "4242424242424242");
-    fill("expiry", "12/30");
-    fill("cvv", "123");
-    fill("name", "Dana");
+    expect(form?.querySelectorAll("input")).toHaveLength(0);
     await act(async () => { form?.requestSubmit(); });
     expect(payments).toEqual([{
       providerId: "demo",
@@ -1533,7 +1532,7 @@ describe("guest experience", () => {
     expect(buttons().find((button) => button.textContent?.includes("Pepper sauce"))?.getAttribute("aria-checked")).toBe("true");
     await act(async () => { buttons().find((button) => button.textContent?.includes("No salt"))?.click(); });
     await act(async () => { buttons().find((button) => button.textContent?.includes("Medium rare"))?.click(); });
-    const note = sheet()?.querySelector("input");
+    const note = sheet()?.querySelector(".guest-dish-note-row > input");
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(note, "no salt");
@@ -1603,7 +1602,7 @@ describe("guest experience", () => {
     expect(sheet?.textContent).toContain("Medium rare");
     const medium = [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Medium") && !button.textContent?.includes("rare"));
     await act(async () => { medium?.click(); });
-    const note = sheet?.querySelector("input");
+    const note = sheet?.querySelector(".guest-dish-note-row > input");
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(note, "well done side");
@@ -1689,7 +1688,7 @@ describe("guest experience", () => {
     await act(async () => { sheet?.querySelector<HTMLButtonElement>('[role="switch"]')?.click(); });
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("For the table"))?.click(); });
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Medium rare"))?.click(); });
-    const note = sheet?.querySelector("input");
+    const note = sheet?.querySelector(".guest-dish-note-row > input");
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
       setter?.call(note, "for the table");

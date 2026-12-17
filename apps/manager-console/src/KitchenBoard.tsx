@@ -2,7 +2,7 @@ import { subscribeRestaurantProfile, DEFAULT_STATION_TIMERS, type StationTimers 
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
-import { allergenList } from "./allergenNames";
+import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { buildStationTickets, readyTables, type StationMode, type StationTask, type StationTicket } from "./stationTickets";
 
@@ -93,11 +93,13 @@ export function KitchenBoard({
   canCook,
   mode,
   onModeChange,
+  deviceTimers,
 }: {
   restaurantId: string;
   branchId: string;
   locale: string;
   canCook: boolean;
+  deviceTimers?: StationTimers;
   mode: StationMode;
   onModeChange?: (mode: StationMode) => void;
 }) {
@@ -109,9 +111,12 @@ export function KitchenBoard({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
 
-  useEffect(() => subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
-    setTimers(restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS);
-  }), [restaurantId]);
+  useEffect(() => {
+    if (deviceTimers) { setTimers(deviceTimers); return; }
+    return subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
+      setTimers(restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS);
+    });
+  }, [restaurantId, deviceTimers]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 15000);
@@ -149,6 +154,7 @@ export function KitchenBoard({
             notes: String(data.notes ?? ""),
             allergyFlag: data.allergyFlag === true,
             guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map((id) => String(id)) : [],
+            allergyText: typeof data.allergyText === "string" ? data.allergyText : undefined,
             guestDisplayName: typeof data.guestDisplayName === "string" ? data.guestDisplayName : null,
             approvedByName: typeof data.approvedByName === "string" ? data.approvedByName : null,
             preparationStationNameSnapshot: String(data.preparationStationNameSnapshot ?? station.name),
@@ -162,8 +168,8 @@ export function KitchenBoard({
   }, [stations, restaurantId, branchId]);
 
   const tasks = useMemo(() => Object.values(tasksByStation).flat(), [tasksByStation]);
-  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers), [tasks, mode, nowSeconds, timers]);
-  const done = useMemo(() => readyTables(tasks, mode), [tasks, mode]);
+  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers, Boolean(deviceTimers)), [tasks, mode, nowSeconds, timers, deviceTimers]);
+  const done = useMemo(() => readyTables(tasks, mode, Boolean(deviceTimers)), [tasks, mode, deviceTimers]);
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
   async function markReady(ticket: StationTicket) {
@@ -226,6 +232,7 @@ export function KitchenBoard({
                 {ticket.items.map((item) => (
                   <span key={item.taskId}>
                     {item.quantity}× {item.name}
+                    {item.allergyText ? <strong> {unverifiedAllergy(locale, item.allergyText)}</strong> : null}
                     {item.notes ? ` · ${copy.note}: ${item.notes}` : ""}
                   </span>
                 ))}

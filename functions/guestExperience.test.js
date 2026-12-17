@@ -756,6 +756,10 @@ emulatorTest("a joined guest sends a deduplicated service request that floor sta
   assert.equal(request.kind, "WATER");
   await assert.rejects(completeGuestServiceRequest(db, guest.uid, { sessionId: session.id, requestId: request.id }), { code: "permission-denied" });
   await completeGuestServiceRequest(db, staff, { sessionId: session.id, requestId: request.id });
+  const requestRef = db.collection("tableSessions").doc(session.id).collection("serviceRequests").doc(request.id);
+  const firstCompletedAt = (await requestRef.get()).data().completedAt;
+  await completeGuestServiceRequest(db, staff, { sessionId: session.id, requestId: request.id });
+  assert.ok((await requestRef.get()).data().completedAt.isEqual(firstCompletedAt));
   assert.deepEqual((await getBranchFloor(db, staff, place)).serviceRequests, []);
 });
 

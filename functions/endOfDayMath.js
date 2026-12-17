@@ -1,6 +1,6 @@
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CLOCK = /^(\d{2}):(\d{2})$/;
-const GAIA_METHODS = new Set(["DEMO_CARD", "EXTERNAL_CARD_TERMINAL"]);
+const GAIA_METHODS = new Set(["EXTERNAL_CARD_TERMINAL"]);
 
 export function includedVatMinor(grossMinor) {
   const gross = Number(grossMinor);
@@ -64,7 +64,7 @@ export function shiftBounds(day, shift, hours) {
 
 export function summarizeEndOfDay({ payments = [], orders = [], sessions = [], cashCount = null, startMs, endMs }) {
   const inWindow = (ms) => Number.isFinite(ms) && ms >= startMs && ms < endMs;
-  const recorded = payments.filter((payment) => payment.status === "RECORDED" && inWindow(payment.createdAtMs));
+  const recorded = payments.filter((payment) => payment.status === "RECORDED" && payment.method !== "DEMO_CARD" && inWindow(payment.createdAtMs));
   let cashMinor = 0;
   let gaiaMinor = 0;
   let unclassifiedMinor = 0;

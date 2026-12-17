@@ -1,13 +1,14 @@
 import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
-import { useState, type FormEvent } from "react";
-import { getDb } from "./firebase";
+import { httpsCallable } from "firebase/functions";
+import { useEffect, useState, type FormEvent } from "react";
+import { getDb, getFirebaseFunctions } from "./firebase";
 
 const COPY = {
   en: {
     title: "Settings",
     name: "Restaurant name",
     logo: "Logo address",
-    gaia: "GAIA payments",
+    gaia: "Demo Card (test only)",
     cash: "Cash",
     voice: "Gaia voice",
     language: "Staff screen language",
@@ -43,7 +44,7 @@ const COPY = {
     title: "הגדרות",
     name: "שם המסעדה",
     logo: "כתובת הלוגו",
-    gaia: "תשלומי GAIA",
+    gaia: "כרטיס הדגמה (לבדיקות בלבד)",
     cash: "מזומן",
     voice: "קול של גאיה",
     language: "שפת מסכי הצוות",
@@ -79,7 +80,7 @@ const COPY = {
     title: "Настройки",
     name: "Название ресторана",
     logo: "Адрес логотипа",
-    gaia: "Платежи GAIA",
+    gaia: "Демо-карта (только для тестов)",
     cash: "Наличные",
     voice: "Голос Gaia",
     language: "Язык экранов персонала",
@@ -125,6 +126,18 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demoCheckout, setDemoCheckout] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const callable = httpsCallable<Record<string, never>, { demoCheckout: boolean }>(getFirebaseFunctions(), "getPaymentCapabilities");
+    void callable({}).then(({ data }) => {
+      if (active) setDemoCheckout(data.demoCheckout === true);
+    }).catch(() => {
+      if (active) setDemoCheckout(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -145,7 +158,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
       await updateRestaurantProfile(getDb(), restaurant.id, {
         name: String(data.get("name") ?? "").trim(),
         logoUrl: String(data.get("logoUrl") ?? "").trim(),
-        paymentProviderId: data.get("gaiaPayments") === "on" ? "demo" : "none",
+        ...(demoCheckout ? { paymentProviderId: data.get("gaiaPayments") === "on" ? "demo" : "none" } : {}),
         cashPaymentsEnabled: data.get("cash") === "on",
         voiceEnabled: data.get("voice") === "on",
         defaultLanguage: language,
@@ -196,7 +209,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
       <form className="profile-form" onSubmit={(event) => void save(event)}>
         <label className="field"><span>{copy.name}</span><input name="name" defaultValue={restaurant.name} required /></label>
         <label className="field"><span>{copy.logo}</span><input name="logoUrl" defaultValue={restaurant.logoUrl} /></label>
-        <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label>
+        {demoCheckout ? <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label> : null}
         <label className="checkbox-field"><input name="cash" type="checkbox" defaultChecked={restaurant.cashPaymentsEnabled} />{copy.cash}</label>
         <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{copy.voice}</label>
         <label className="field"><span>{copy.language}</span>

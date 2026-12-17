@@ -452,7 +452,7 @@ describe("floor plan navigation guard", () => {
     expect(harness.saveFloorPlan).toHaveBeenCalledTimes(1);
   });
 
-  it("creates a branch-scoped waiter or kitchen profile and does not edit role", async () => {
+  it("creates a branch-scoped shift manager and still lets the owner disable a legacy profile", async () => {
     harness.staff.push({
       uid: "waiter-1",
       role: "WAITER",
@@ -481,27 +481,25 @@ describe("floor plan navigation guard", () => {
     if (!dialog) throw new Error("user form missing");
     const role = dialog.querySelector("select[name='role']");
     if (!(role instanceof HTMLSelectElement)) throw new Error("role select missing");
-    expect([...role.options].map((option) => option.value)).toEqual(["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]);
+    expect([...role.options].map((option) => option.value)).toEqual(["SHIFT_MANAGER"]);
     expect(dialog.querySelector("select[name='branchId']")).not.toBeNull();
 
-    await chooseOption(role, "WAITER");
     const branch = dialog.querySelector("select[name='branchId']");
     if (!(branch instanceof HTMLSelectElement)) throw new Error("branch select missing");
     expect([...branch.options].map((option) => option.value)).toEqual(["branch-a", "branch-b"]);
     expect([...branch.options].map((option) => option.textContent)).toEqual(["Port", "Ridge"]);
 
-    await chooseOption(role, "KITCHEN_EMPLOYEE");
     expect(dialog.querySelector("select[name='branchId']")).not.toBeNull();
-    await fill(dialog, "displayName", "New Cook");
-    await fill(dialog, "email", "cook@example.com");
+    await fill(dialog, "displayName", "New Manager");
+    await fill(dialog, "email", "manager-new@example.com");
     await fill(dialog, "password", "temporary-pass");
     await click(buttonNamed(dialog, "Create"));
     await settle();
     expect(harness.createUserProfile).toHaveBeenCalledWith(expect.anything(), {
       uid: "staff-new",
-      role: "KITCHEN_EMPLOYEE",
-      displayName: "New Cook",
-      email: "cook@example.com",
+      role: "SHIFT_MANAGER",
+      displayName: "New Manager",
+      email: "manager-new@example.com",
       restaurantIds: [],
       restaurantId: "restaurant-a",
       branchId: "branch-a",

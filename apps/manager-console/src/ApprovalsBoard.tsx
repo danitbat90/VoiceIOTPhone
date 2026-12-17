@@ -1,7 +1,7 @@
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
-import { allergenList } from "./allergenNames";
+import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { pendingApprovals, staffCanDecideApproval, type ApprovalKind, type ApprovalTask, type PendingApproval } from "./approvalQueue";
 import { getDb, getFirebaseFunctions } from "./firebase";
 
@@ -35,6 +35,7 @@ export function ApprovalsBoard({
   onCount?: (count: number) => void;
 }) {
   const language = locale ?? (he ? "he" : "en");
+  const [allergyNotes, setAllergyNotes] = useState<Record<string, string>>({});
   const [stations, setStations] = useState<Station[]>([]);
   const [tasksByStation, setTasksByStation] = useState<Record<string, ApprovalTask[]>>({});
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
@@ -72,6 +73,7 @@ export function ApprovalsBoard({
             status: String(data.status ?? ""),
             allergyFlag: data.allergyFlag === true,
             guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map((id) => String(id)) : [],
+            hasAllergyDisclosure: data.hasAllergyDisclosure === true,
             alcoholApproval: data.alcoholApproval === true,
             quantityApproval: data.quantityApproval === true,
             nameSnapshot: String(data.nameSnapshot ?? ""),
@@ -86,6 +88,15 @@ export function ApprovalsBoard({
     }, (cause) => setError(cause.message)));
     return () => stops.forEach((stop) => stop());
   }, [stations, restaurantId, branchId]);
+
+  useEffect(() => {
+    setAllergyNotes({});
+    if (!["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role)) return;
+    return onSnapshot(query(collection(getDb(), "allergyDisclosures"),
+      where("restaurantId", "==", restaurantId), where("branchId", "==", branchId)), (snapshot) => {
+      setAllergyNotes(Object.fromEntries(snapshot.docs.map((doc) => [doc.id, String(doc.data().allergyText ?? "")])));
+    }, (cause) => setError(cause.message));
+  }, [restaurantId, branchId, role]);
 
   const queue = useMemo(
     () => pendingApprovals(Object.values(tasksByStation).flat(), nowSeconds).filter((item) => staffCanDecideApproval(role, {
@@ -137,13 +148,13 @@ export function ApprovalsBoard({
               <span>{item.kinds.map((kind) => {
                 const label = language === "he" ? KIND_LABEL[kind].he : language === "ru" ? KIND_LABEL[kind].ru : KIND_LABEL[kind].en;
                 if (kind !== "allergy") return label;
-                const names = allergenList(language, item.guestAllergens);
+                const names = [allergenList(language, item.guestAllergens), allergyNotes[item.taskId] ? unverifiedAllergy(language, allergyNotes[item.taskId]) : ""].filter(Boolean).join(", ");
                 return names ? `${label}: ${item.name} (${names})` : label;
               }).join(" · ")}</span>
             </span>
             <span className="station-job-meta">{Math.floor(item.ageSeconds / 60)}m</span>
             <div className="floor-inline-actions">
-              <button type="button" className="primary-action" disabled={busyId !== null} onClick={() => void decide(item, "APPROVE")}>{he ? "אישור" : "Approve"}</button>
+              <button type="button" className="primary-action" disabled={busyId !== null || (item.hasAllergyDisclosure && !allergyNotes[item.taskId])} onClick={() => void decide(item, "APPROVE")}>{he ? "אישור" : "Approve"}</button>
               <input
                 className="floor-reject-reason"
                 value={reasons[item.taskId] ?? ""}

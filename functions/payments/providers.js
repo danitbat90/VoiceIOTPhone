@@ -17,8 +17,12 @@ const CARD_SECRET_KEYS = new Set([
   "track",
 ]);
 
-export function resolvePaymentProvider(id) {
-  if (id === "demo") return PAYMENT_PROVIDERS.demo;
+export function demoCheckoutEnabled(env = process.env) {
+  return env.GAIA_DEMO_CHECKOUT === "true" || env.FUNCTIONS_EMULATOR === "true";
+}
+
+export function resolvePaymentProvider(id, env = process.env) {
+  if (id === "demo" && demoCheckoutEnabled(env)) return PAYMENT_PROVIDERS.demo;
   return PAYMENT_PROVIDERS.none;
 }
 
@@ -33,8 +37,8 @@ export function assertNoCardSecrets(data) {
 }
 
 export function approveDemoCharge({ last4, amountMinor }) {
-  if (!/^\d{4}$/.test(String(last4 ?? ""))) {
-    throw new TableSessionError("invalid-argument", "A demo charge needs the last four digits only.");
+  if (last4 !== "4242") {
+    throw new TableSessionError("invalid-argument", "Demo Card uses the fixed demo card ending 4242.");
   }
   if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
     throw new TableSessionError("invalid-argument", "A demo charge needs a positive amount.");
