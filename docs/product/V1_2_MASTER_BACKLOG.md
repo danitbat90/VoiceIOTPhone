@@ -1,0 +1,25 @@
+# GAIA V1.2 master backlog
+
+Each package inherits the user stories, dependencies, success/failure criteria and evidence of its [matrix](V1_2_REQUIREMENTS_MATRIX.md) IDs. The matrix freezes individual baseline status. Full-stack developer owns implementation, QA owns independent tests, designer owns rendered acceptance, PM owns business acceptance. Baseline: PARTIALLY_IMPLEMENTED unless indicated, QA and visual pending unless specified. Risk is the described gap until accepted. Estimates include testing; 200 remaining points, milestone at 100 independently accepted points. Each package counts once; cross-cutting checks never double count work.
+
+| ID | Priority | Points | Requirements | Scope and acceptance risk | Evidence / initial exceptions |
+|---|---|---:|---|---|---|
+| A | P0 | 10 | R01–04,26,69 | Owner setup, tenant isolation, roles, invitation lifecycle, last owner, named audit, QR authority and first alcohol | QA FAILED owner list and waiter approval; rules, phoneFloor |
+| B | P0 | 10 | R05–09,12 | Staff opening, read-only scan, identity, locale and retention | QA two phones passed, browser default FAILED; guestExperience |
+| C | P0 | 10 | R17,25,28,53–54 | Per-line allergy attribution to guest and approver; reject held items with reason | stationTickets aggregates distinct disclosures |
+| D | P0 | 15 | R19–24,27,30,32–33 | Independent submission, duplicate guard, staff cart isolation, quantity check and per-order timing across channels | QA FAILED mains held; phoneOrdering, StaffOrderEntry |
+| E | P0 | 15 | R31,38–40 | Reviewable shared drafts, exact shares, payer attribution, locks and held-item exclusion | guestBillSummary excludes shared, phoneFloor selects held |
+| F | P0 | 10 | R41,44–46,80 | Gated Demo Card, fail/retry, receipts and removal of obsolete actions | AdminSettings auto-open, FloorPanel terminal/tips; QA saw method step only |
+| G | P0 | 15 | R42–43,47,57 | Atomic cash, compensating undo, settlement, visit-bound clear and reopen | RunnersBoard lacks cash correction; manual closure |
+| H | P0 | 10 | R48,51–52,55–56 | Station identity, heartbeat, age, atomic Ready/Done and targeted recall | paired four modes; sequential calls and merged Ready history |
+| I | P0 | 15 | R15,18,65–66 | Catalog editor, automatic localization, transactional stock and live availability | binary inventory, no save-time cache |
+| J | P0 | 10 | R35–37 | Escalate complaints, prioritize remakes and audit pricing | remake flow MISSING |
+| K | P0 | 15 | R58–60,63–64 | Seat/move, preserve tickets, edit/void/comp and close unpaid seat | seating move MISSING; phoneFloor whole-table exception |
+| L | P0 | 10 | R75–78 | Cutoff-aware bounded reports, real-only metrics, reconciliation history and exception export | endOfDayMath empty adjustments |
+| M | P0 | 10 | R13,74 | Grounding, idempotent retries, stale-state recovery, subscription cleanup | generated keys, suppressed projection failures |
+| N | P1 | 10 | R10–11,14,16,34 | Chat shortcuts, voice, FAQ, dialog focus and repeat service | QA saw generic shortcut; guest chat, service-kind reuse |
+| O | P1 | 10 | R29,49–50,61–62,67 | Station language/kiosk, routing, reminders and phone alerts | foreground notifications only |
+| P | P1 | 10 | R68,70–73 | Owner floor/settings, themes, contrast, keyboard, responsive states across all surfaces | bronze contrast, partial exports; designer pending |
+| Q | P1 | 15 | R01–78,80 | Build, lint and 46-scenario independent automation, visual and accessibility regression; QA owns automation | FAILED baseline TypeScript Element.click, six lint errors, four warnings; two browser passes, two failures |
+
+R79 is excluded; active cleanup remains in F. Work package evidence updates below supersede baseline. No credit for compilation alone.

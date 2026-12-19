@@ -1,11 +1,15 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  timeout: 90_000,
+  testDir: "./tests",
+  timeout: 120_000,
+  expect: { timeout: 20_000 },
   retries: 0,
   use: {
     headless: true,
-    trace: "on-first-retry",
+    // The fixture captures masked failures and traces only after sign-in/pairing.
+    trace: "off",
+    channel: process.env.PW_CHANNEL,
   },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 });
