@@ -23,3 +23,21 @@ Each package inherits the user stories, dependencies, success/failure criteria a
 | Q | P1 | 15 | R01–78,80 | Build, lint and 46-scenario independent automation, visual and accessibility regression; QA owns automation | FAILED baseline TypeScript Element.click, six lint errors, four warnings; two browser passes, two failures |
 
 R79 is excluded; active cleanup remains in F. Work package evidence updates below supersede baseline. No credit for compilation alone.
+
+## Wave evidence — 2026-12-19, uncommitted
+
+No package is independently accepted. Points below stay remaining until QA, visual, and PM acceptance.
+
+| ID | Implementation evidence | Still open |
+|---|---|---|
+| E | Shared draft fields persist; bill exposes `sharedDraftsEnabled`; write-off reduces gross | Independent QA and visual of split/allocation |
+| F | Demo Card remains gated; no card fields | Live-pilot exclusion already required |
+| G | Clearing requires `clearingSessionId` | Cash undo and reopen acceptance |
+| I | Four-state stock, save-time translation cache, guest category/dish caches | Owner translation retry and live catalog acceptance |
+| J | Complaint, remake, remake pricing, unified approvals | Independent remake journey |
+| K | `MOVE_TABLE`, void/comp/close unpaid seat | Independent seating and correction QA |
+| N | Chat shortcuts visible without waiting for bill; voice default on | Live speech, mute, fallback |
+| P | Join theme, 12-viewport visual recapture, localized menus, 320 Add reachability | Designer accepted guest suite; manager dark theme and desktop column remain P2 |
+| Q | Catalog rules port guard; independent integration 51+401; visual 12/12 | Playwright not re-run in latest independent QA cycle |
+
+50% milestone is not reached.

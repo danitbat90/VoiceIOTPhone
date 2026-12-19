@@ -36,6 +36,9 @@ vi.mock("firebase/firestore", () => ({
     h.deviceChanged({ data: () => undefined });
     return () => { h.deviceChanged = null; };
   },
+  getDocFromServer: async () => ({
+    data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }),
+  }),
 }));
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async (payload: unknown) => {
@@ -80,6 +83,9 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     await act(async () => { h.deviceChanged?.({ metadata: { fromCache: true }, data: () => ({ active: true, mode: "KITCHEN" }) }); });
     expect(host.textContent).toContain("Station offline");
     expect(host.textContent).not.toContain("Station kitchen");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Station bar r1 b1");
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
     expect(host.textContent).toContain("Open a new station link from your manager");
     expect(host.textContent).not.toContain("Station bar r1 b1");
@@ -87,6 +93,33 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     act(() => root.unmount());
     host.remove();
     history.replaceState(null, "", "/");
+  }
+});
+
+it("recovers a revoked tablet from a new station hash and retries a lost connection", async () => {
+  history.replaceState(null, "", "#station");
+  h.auth.currentUser = h.anonymous;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<StationConsole />); });
+    await act(async () => { h.deviceChanged?.({ data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }) }); });
+    expect(host.textContent).toContain("Station bar r1 b1");
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    expect(host.textContent).toContain("Retry connection");
+    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry connection");
+    await act(async () => { retry?.click(); });
+    await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
+    expect(host.textContent).toContain("Open a new station link from your manager");
+    history.replaceState(null, "", "#station=fresh-token");
+    await act(async () => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    expect(host.textContent).toContain("Connect this tablet");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    history.replaceState(null, "", "/");
+    h.auth.currentUser = null;
   }
 });
 

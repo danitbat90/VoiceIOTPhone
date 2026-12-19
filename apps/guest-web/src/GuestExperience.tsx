@@ -228,7 +228,7 @@ export function GuestExperience({
   const [chatNotice, setChatNotice] = useState<GuestNotice | null>(null);
   const [mode, setMode] = useState<"text" | "voice">("text");
   const [orderOverride, setOrderOverride] = useState<GuestOrder | null>(null);
-  const [cart, setCart] = useState<GuestCartLine[]>([]);
+  const [cart, setCart] = useState<GuestCartLine[]>(() => joinedVisit.menu?.order?.unsentCart ?? []);
   const [submitting, setSubmitting] = useState(false);
   const [checkedCart, setCheckedCart] = useState<string | null>(null);
   const [savingTiming, setSavingTiming] = useState(false);
@@ -415,15 +415,18 @@ export function GuestExperience({
   useEffect(() => {
     if (joinedVisit.menu) return;
     let cancelled = false;
-    services.loadMenu(joinedVisit.session.id).then((menu) => {
+    services.loadMenu(joinedVisit.session.id, locale).then((menu) => {
       if (cancelled) return;
       setMessages(menu.messages);
       setFlow({ step: "ready", visit: joinedVisit, menu });
+      if (Array.isArray(menu.order?.unsentCart)) {
+        setCart((current) => current.length ? current : menu.order!.unsentCart!);
+      }
     }).catch((error: unknown) => {
       if (!cancelled) setFlow({ step: "menu-error", visit: joinedVisit, notice: classifyGuestError(error, "menu") });
     });
     return () => { cancelled = true; };
-  }, [joinedVisit, services]);
+  }, [joinedVisit, locale, services]);
 
   const restaurantThemeId = flow.step === "ready"
     ? (flow.menu.themeId ?? flow.visit.session.themeId ?? null)
@@ -434,6 +437,32 @@ export function GuestExperience({
   useEffect(() => {
     syncSavedPalette(restaurantThemeReady ? restaurantThemeId : null);
   }, [restaurantThemeId, restaurantThemeReady, syncSavedPalette]);
+
+  const readySessionId = flow.step === "ready" ? flow.visit.session.id : null;
+  useEffect(() => {
+    if (!readySessionId) return undefined;
+    const sessionId = readySessionId;
+    let cancelled = false;
+    const refreshAvailability = () => {
+      if (cancelled || document.hidden) return;
+      void services.loadMenu(sessionId, locale).then((menu) => {
+        if (cancelled) return;
+        setFlow((current) => {
+          if (current.step !== "ready" || current.visit.session.id !== sessionId) return current;
+          return { ...current, menu: { ...menu, messages: current.menu.messages } };
+        });
+      }).catch(() => undefined);
+    };
+    const timer = window.setInterval(refreshAvailability, 5000);
+    document.addEventListener("visibilitychange", refreshAvailability);
+    window.addEventListener("online", refreshAvailability);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshAvailability);
+      window.removeEventListener("online", refreshAvailability);
+    };
+  }, [locale, readySessionId, services]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -478,7 +507,7 @@ export function GuestExperience({
   async function reloadMenu(visit: GuestJoinResult) {
     setFlow({ step: "menu", visit });
     try {
-      const menu = await services.loadMenu(visit.session.id);
+      const menu = await services.loadMenu(visit.session.id, locale);
       setMessages(menu.messages);
       setFlow({ step: "ready", visit, menu });
     } catch (error) {
@@ -1113,6 +1142,8 @@ export function GuestExperience({
           sessionId={visit.session.id}
           services={services}
           t={t}
+          locale={locale}
+          bill={bill}
           enabledButtons={bill?.serviceButtons}
           onBack={() => { setServiceOpen(false); setChatOpen(serviceFromChat); }}
           onOpenChat={() => {
@@ -1174,51 +1205,56 @@ export function GuestExperience({
                 <button type="button" onClick={() => setMenuQuery("")}>{t.guest.clearSearch}</button>
               ) : null}
             </div>
-            <div className="guest-chip-row" role="group" aria-label={t.guest.menuTitle}>
-              {foodChoices.map((category) => (
-                <button
-                  key={category.id}
-                  type="button"
-                  className="guest-chip"
-                  aria-pressed={activeTopId === category.id}
-                  onClick={() => setSelectedCategoryId(category.id)}
-                >
-                  {category.name}
-                </button>
-              ))}
-            </div>
-            <div className="guest-chip-row is-service-row" role="group" aria-label={t.guest.serviceRequests}>
-              <button
-                type="button"
-                className="guest-chip is-service"
-                aria-pressed={serviceOpen}
-                onClick={() => {
-                  setServiceFromChat(false);
-                  setServiceOpen(true);
-                  setChatOpen(false);
-                  setTableOpen(false);
-                  setOrderOpen(false);
-                  setSharingDish(false);
-                }}
-              >
-                {t.guest.serviceRequests}
-              </button>
-            </div>
-            {childChoices.length > 0 ? (
-              <div className="guest-chip-row is-child" role="group" aria-label={menu.categories.find((category) => category.id === activeTopId)?.name ?? t.guest.menuTitle}>
-                {childChoices.map((category) => (
+            <div className="guest-menu-chip-stack">
+              <div className="guest-chip-row" role="group" aria-label={t.guest.menuTitle}>
+                {foodChoices.map((category) => (
                   <button
                     key={category.id}
                     type="button"
                     className="guest-chip"
-                    aria-pressed={selectedCategoryId === category.id}
+                    aria-pressed={activeTopId === category.id}
                     onClick={() => setSelectedCategoryId(category.id)}
                   >
-                    {category.name}
+                    {menuDisplayName(category.name, category.localizedNames, locale)}
                   </button>
                 ))}
               </div>
-            ) : null}
+              <div className="guest-chip-row is-service-row" role="group" aria-label={t.guest.serviceRequests}>
+                <button
+                  type="button"
+                  className="guest-chip is-service"
+                  aria-pressed={serviceOpen}
+                  onClick={() => {
+                    setServiceFromChat(false);
+                    setServiceOpen(true);
+                    setChatOpen(false);
+                    setTableOpen(false);
+                    setOrderOpen(false);
+                    setSharingDish(false);
+                  }}
+                >
+                  {t.guest.serviceRequests}
+                </button>
+              </div>
+              {childChoices.length > 0 ? (
+                <div className="guest-chip-row is-child" role="group" aria-label={(() => {
+                  const parent = menu.categories.find((category) => category.id === activeTopId);
+                  return parent ? menuDisplayName(parent.name, parent.localizedNames, locale) : t.guest.menuTitle;
+                })()}>
+                  {childChoices.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      className="guest-chip"
+                      aria-pressed={selectedCategoryId === category.id}
+                      onClick={() => setSelectedCategoryId(category.id)}
+                    >
+                      {menuDisplayName(category.name, category.localizedNames, locale)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <div className="guest-chip-row guest-filter-row" role="group" aria-label={t.guest.filters}>
               <button type="button" className="guest-chip is-veg" aria-pressed={vegOnly} onClick={() => setVegOnly((current) => !current)}>
                 <LeafMark className="is-inline" />
@@ -1776,7 +1812,7 @@ export function GuestExperience({
           } : undefined}
           onRelease={() => setHolding(false)}
           enabledButtons={bill?.serviceButtons}
-          requestService={services.requestService && (!services.loadBill || (bill && !billUnavailable))
+          requestService={services.requestService && !billUnavailable
             ? (kind) => services.requestService!(visit.session.id, kind)
             : undefined}
           onOpenService={() => {

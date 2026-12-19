@@ -11,6 +11,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   startAfter,
   updateDoc,
   where,
@@ -30,6 +31,8 @@ import type {
   AccountRole,
   BranchProfile,
   KitchenStatus,
+  MenuCategory,
+  MenuStockStatus,
   RestaurantProfile,
   TableProfile,
   UserProfile,
@@ -114,7 +117,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     supportedLanguages: Array.isArray(data.supportedLanguages) ? data.supportedLanguages.map(String) : ["he"],
     currency: String(data.currency ?? "ILS"),
     orderingEnabled: data.orderingEnabled !== false,
-    voiceEnabled: data.voiceEnabled === true,
+    voiceEnabled: data.voiceEnabled !== false,
     operatingMode: (data.operatingMode as RestaurantProfile["operatingMode"]) ?? "PILOT",
     paymentProviderId: paymentProviderIdFromDocument(data.paymentProviderId),
     storeTranscripts: data.storeTranscripts !== false,
@@ -376,7 +379,7 @@ export async function createRestaurant(
     supportedLanguages: ["he", "en"],
     currency: "ILS",
     orderingEnabled: true,
-    voiceEnabled: false,
+    voiceEnabled: true,
     operatingMode: "PILOT",
     paymentProviderId: "none",
     storeTranscripts: true,
@@ -614,4 +617,228 @@ export async function getApprovalHistory(
     };
   });
   return { rows, next: rows.length === pageSize ? rows.at(-1)?.id : undefined };
+}
+
+const MENU_STOCK_STATUSES: readonly MenuStockStatus[] = ["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"];
+
+export interface MenuStockSnapshot {
+  stockStatus: MenuStockStatus;
+  stockLeft: number | null;
+  available: boolean;
+  hidden: boolean;
+}
+
+export interface MenuStockMaps {
+  items: Record<string, { stockStatus?: unknown; stockLeft?: unknown; available?: unknown }>;
+  branchSettings: Record<string, { stockStatus?: unknown; stockLeft?: unknown; available?: unknown; branchId: string; menuItemId: string }>;
+}
+
+function isMenuStockStatus(value: unknown): value is MenuStockStatus {
+  return typeof value === "string" && (MENU_STOCK_STATUSES as readonly string[]).includes(value);
+}
+
+function publicStockLeft(value: unknown): number | null {
+  const count = Number(value);
+  if (!Number.isFinite(count) || count < 1) return null;
+  return Math.min(9999, Math.floor(count));
+}
+
+function readStockRecord(row: { stockStatus?: unknown; stockLeft?: unknown; available?: unknown } | null | undefined): MenuStockSnapshot {
+  const explicit = isMenuStockStatus(row?.stockStatus) ? row.stockStatus : null;
+  if (explicit === "HIDDEN") return { stockStatus: "HIDDEN", stockLeft: null, available: false, hidden: true };
+  if (explicit === "OUT_OF_STOCK" || row?.available === false) {
+    return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+  }
+  if (explicit === "LIMITED") {
+    const stockLeft = publicStockLeft(row?.stockLeft);
+    if (stockLeft == null) return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+    return { stockStatus: "LIMITED", stockLeft, available: true, hidden: false };
+  }
+  return { stockStatus: "AVAILABLE", stockLeft: null, available: true, hidden: false };
+}
+
+/** Branch stock overrides the restaurant dish when the branch recorded a status. */
+export function resolveMenuStock(
+  item: { stockStatus?: unknown; stockLeft?: unknown; available?: unknown },
+  setting?: { stockStatus?: unknown; stockLeft?: unknown; available?: unknown } | null,
+): MenuStockSnapshot {
+  const itemStock = readStockRecord(item);
+  if (!setting) return itemStock;
+  const branchStock = readStockRecord(setting);
+  if (itemStock.hidden || branchStock.hidden) {
+    return { stockStatus: "HIDDEN", stockLeft: null, available: false, hidden: true };
+  }
+  if (!itemStock.available || !branchStock.available) {
+    return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+  }
+  if (isMenuStockStatus(setting.stockStatus)) return branchStock;
+  return itemStock;
+}
+
+function stockWrite(input: { stockStatus: MenuStockStatus; stockLeft?: number | null }) {
+  if (!isMenuStockStatus(input.stockStatus)) throw new Error("Stock status must be Available, Limited, Out of stock, or Hidden.");
+  if (input.stockStatus === "LIMITED") {
+    const stockLeft = publicStockLeft(input.stockLeft);
+    if (stockLeft == null) throw new Error("Limited stock needs a remaining count of at least 1.");
+    return { stockStatus: "LIMITED" as const, stockLeft, available: true };
+  }
+  return {
+    stockStatus: input.stockStatus,
+    stockLeft: null,
+    available: input.stockStatus === "AVAILABLE",
+  };
+}
+
+export async function setMenuItemStock(
+  db: Firestore,
+  itemId: string,
+  input: { stockStatus: MenuStockStatus; stockLeft?: number | null },
+): Promise<void> {
+  await updateDoc(doc(db, "menuItems", itemId), { ...stockWrite(input), updatedAt: serverTimestamp() });
+}
+
+export async function setMenuItemBranchStock(
+  db: Firestore,
+  input: {
+    restaurantId: string;
+    branchId: string;
+    menuItemId: string;
+    stockStatus: MenuStockStatus;
+    stockLeft?: number | null;
+    preparationTimeMin: number;
+    preparationTimeMax: number;
+    additionalDelayMinutes: number;
+  },
+): Promise<void> {
+  if (input.preparationTimeMin < 0 || input.preparationTimeMax < input.preparationTimeMin) {
+    throw new Error("Maximum preparation time must be greater than or equal to the minimum.");
+  }
+  if (input.additionalDelayMinutes < 0) throw new Error("Additional delay cannot be negative.");
+  await setDoc(
+    doc(db, "menuItemBranchSettings", `${input.branchId}_${input.menuItemId}`),
+    { ...input, ...stockWrite(input), updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+}
+
+export function subscribeMenuStock(
+  db: Firestore,
+  restaurantId: string,
+  onChange: (data: MenuStockMaps) => void,
+  onError?: (error: Error) => void,
+  branchId?: string,
+): Unsubscribe {
+  let items: MenuStockMaps["items"] = {};
+  let branchSettings: MenuStockMaps["branchSettings"] = {};
+  const emit = () => onChange({ items, branchSettings });
+  const settingsQuery = branchId
+    ? query(collection(db, "menuItemBranchSettings"), where("restaurantId", "==", restaurantId), where("branchId", "==", branchId))
+    : query(collection(db, "menuItemBranchSettings"), where("restaurantId", "==", restaurantId));
+  const unsubs = [
+    onSnapshot(
+      query(collection(db, "menuItems"), where("restaurantId", "==", restaurantId)),
+      (snap) => {
+        items = Object.fromEntries(snap.docs.map((row) => [row.id, {
+          stockStatus: row.data().stockStatus,
+          stockLeft: row.data().stockLeft,
+          available: row.data().available,
+        }]));
+        emit();
+      },
+      (error) => onError?.(error),
+    ),
+    onSnapshot(
+      settingsQuery,
+      (snap) => {
+        branchSettings = Object.fromEntries(snap.docs.map((row) => [row.id, {
+          stockStatus: row.data().stockStatus,
+          stockLeft: row.data().stockLeft,
+          available: row.data().available,
+          branchId: String(row.data().branchId ?? ""),
+          menuItemId: String(row.data().menuItemId ?? ""),
+        }]));
+        emit();
+      },
+      (error) => onError?.(error),
+    ),
+  ];
+  return () => unsubs.forEach((unsub) => unsub());
+}
+
+export function siblingCategoryOrder(
+  categories: Array<Pick<MenuCategory, "id" | "menuId" | "parentCategoryId" | "sortOrder" | "name">>,
+  menuId: string,
+  categoryId: string,
+  direction: -1 | 1,
+): string[] {
+  const current = categories.find((category) => category.id === categoryId);
+  if (!current || current.menuId !== menuId) throw new Error("Category was not found on this menu.");
+  const parentId = current.parentCategoryId ?? null;
+  const siblings = categories
+    .filter((category) => category.menuId === menuId && (category.parentCategoryId ?? null) === parentId)
+    .slice()
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  const index = siblings.findIndex((category) => category.id === categoryId);
+  const nextIndex = index + direction;
+  if (index < 0 || nextIndex < 0 || nextIndex >= siblings.length) {
+    return siblings.map((category) => category.id);
+  }
+  const ordered = siblings.map((category) => category.id);
+  const swap = ordered[index];
+  ordered[index] = ordered[nextIndex];
+  ordered[nextIndex] = swap;
+  return ordered;
+}
+
+export async function reorderMenuCategories(
+  db: Firestore,
+  restaurantId: string,
+  menuId: string,
+  orderedIds: string[],
+): Promise<void> {
+  if (!restaurantId || !menuId) throw new Error("Restaurant and menu are required.");
+  if (!orderedIds.length) throw new Error("Category order cannot be empty.");
+  if (new Set(orderedIds).size !== orderedIds.length) throw new Error("Category order cannot repeat an id.");
+  const snaps = await Promise.all(orderedIds.map((categoryId) => getDoc(doc(db, "menuCategories", categoryId))));
+  const rows = snaps.map((snap, index) => {
+    if (!snap.exists()) throw new Error("Category was not found on this menu.");
+    const data = snap.data();
+    if (data.restaurantId !== restaurantId || data.menuId !== menuId) {
+      throw new Error("Categories must belong to this restaurant menu.");
+    }
+    return { id: orderedIds[index], parentCategoryId: String(data.parentCategoryId ?? "").trim() || null };
+  });
+  const parentId = rows[0]?.parentCategoryId ?? null;
+  if (rows.some((row) => row.parentCategoryId !== parentId)) {
+    throw new Error("Only sibling categories can be reordered together.");
+  }
+  const batch = writeBatch(db);
+  rows.forEach((row, sortOrder) => {
+    batch.update(doc(db, "menuCategories", row.id), { sortOrder, updatedAt: serverTimestamp() });
+  });
+  await batch.commit();
+}
+
+export async function updateMenuCategoryHebrewName(
+  db: Firestore,
+  categoryId: string,
+  name: string,
+): Promise<void> {
+  const hebrew = String(name ?? "").trim();
+  if (!hebrew) throw new Error("Category name is required.");
+  await updateDoc(doc(db, "menuCategories", categoryId), { name: hebrew, updatedAt: serverTimestamp() });
+}
+
+export async function updateMenuItemHebrewSource(
+  db: Firestore,
+  itemId: string,
+  input: { name: string; description: string },
+): Promise<void> {
+  const name = String(input.name ?? "").trim();
+  if (!name) throw new Error("Dish name is required.");
+  await updateDoc(doc(db, "menuItems", itemId), {
+    name,
+    description: String(input.description ?? "").trim(),
+    updatedAt: serverTimestamp(),
+  });
 }

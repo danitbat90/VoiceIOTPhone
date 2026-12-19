@@ -289,6 +289,7 @@ export async function performGuestTablePreview(db, auth, data) {
         : null,
       branchName: displayNameOrNull(branch.name),
       themeId: publicRestaurantThemeId(restaurant.themeId),
+      voiceEnabled: restaurant.voiceEnabled !== false,
       status: sessionRef ? "OPEN" : "CLOSED",
       joinedGuests: joined?.docs.flatMap((doc) => {
         const name = displayNameOrNull(doc.data().displayName);

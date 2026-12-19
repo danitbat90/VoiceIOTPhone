@@ -32,6 +32,10 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
     approvedByName: text("approvedByName"), approvalPending: data.approvalPending === true,
     approvalRejected: data.approvalRejected === true, priorStatus: text("priorStatus"),
     preparationStationNameSnapshot: text("preparationStationNameSnapshot") || station,
+    movedFromTableId: text("movedFromTableId"),
+    movedFromTableLabel: text("movedFromTableLabel"),
+    remakeFlag: data.remakeFlag === true || data.isRemake === true || data.remake === true,
+    remakeReason: text("remakeReason"),
     createdAtSeconds: seconds(data.createdAt),
     eligibleAtSeconds: seconds(data.eligibleAt) ?? seconds(data.releasedAt)
       ?? (status === "PENDING" && (data.approvalGranted || text("serviceTiming").startsWith("WITH_")) ? updated : undefined),

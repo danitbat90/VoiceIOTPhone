@@ -894,7 +894,18 @@ button.station-job[aria-busy="true"] { cursor: progress; }
   color: var(--color-text-secondary);
 }
 .station-job-meta { display: grid; text-align: end; }
+.station-job-meta bdi { font-size: 1.2em; letter-spacing: 0.02em; }
 .station-job-meta em { font-style: normal; font-size: 0.9em; }
+.station-moved, .station-remake {
+  display: inline-block;
+  margin-block-start: 0.15rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.station-moved { color: var(--color-text-primary); }
+.station-remake { color: var(--color-on-allergy); background: var(--color-allergy); border-radius: 0.4rem; padding: 0.1rem 0.4rem; }
+.station-job.is-remake { border-width: 3px; border-color: var(--color-allergy); }
+.station-recovery { display: grid; gap: 0.4rem; }
 .station-job.is-orange .station-job-meta { color: var(--color-text-primary); border-bottom: 0.22rem solid var(--color-status-warning); }
 .station-job.is-red .station-job-meta { color: var(--color-on-allergy); background: var(--color-allergy); border-radius: 0.5rem; padding: 0.25rem 0.4rem; }
 .station-job .prep-allergy,

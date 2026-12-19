@@ -3,7 +3,7 @@ import { httpsCallable } from "firebase/functions";
 import { useStationChime } from "./useStationChime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getFirebaseFunctions } from "./firebase";
-import { StationAge, StationLine, StationNote, stationHeading, stationText } from "./StationLine";
+import { StationAge, StationLine, StationMoveBadge, StationNote, StationRemakeBadge, stationClockLocale, stationDir, stationHeading, stationText } from "./StationLine";
 import { advanceCard, usePreparationFeed } from "./usePreparationFeed";
 import { buildRunnerJobs, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
@@ -221,10 +221,10 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     }
   }
 
-  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(he ? "he-IL" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(stationClockLocale(language), { hour: "2-digit", minute: "2-digit" });
 
   return (
-    <section className="station-board" aria-label={title}>
+    <section className="station-board" dir={stationDir(language)} lang={language} aria-label={title}>
       <header className="station-head">
         <h2>{title}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
@@ -238,13 +238,15 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
           <button
             key={job.id}
             type="button"
-            className={`station-job is-${job.tone}${"allergy" in job && job.allergy ? " is-allergy" : ""}`}
+            className={`station-job is-${job.tone}${"allergy" in job && job.allergy ? " is-allergy" : ""}${"remake" in job && job.remake ? " is-remake" : ""}`}
             aria-busy={busyId === job.id}
             disabled={!live || busyId !== null || (job.kind === "clearing" && !job.clearingSessionId)}
             onClick={() => void complete(job)}
           >
             <span className="station-job-main">
               <strong>{job.tableLabel}</strong>
+              {"movedFromTableLabel" in job ? <StationMoveBadge locale={language} movedFromTableLabel={job.movedFromTableLabel} movedFromTableId={job.movedFromTableId} /> : null}
+              {"remake" in job ? <StationRemakeBadge locale={language} remake={job.remake} remakeReason={job.remakeReason} /> : null}
               <span>{jobLabel(job)}{"heading" in job ? ` · ${stationHeading(language, job.heading)}` : ""}</span>
               <span className="station-sr">{job.kind === "cash" ? t("Record payment", "רישום תשלום", "تسجيل الدفع", "Записать оплату") : t("Mark done", "סימון כבוצע", "تأكيد الإنجاز", "Завершить")}</span>
               {job.kind === "service" ? <StationNote notes={job.note} translations={job.noteTranslations} locale={language} /> : null}
@@ -265,12 +267,15 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
         {doneCash.map((payment) => (
           <button key={payment.paymentId} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallCash(payment)}>
             {payment.tableLabel} · {t("Cash", "מזומן", "نقدًا", "Наличные")} <bdi>₪{(payment.billAmountMinor / 100).toFixed(2)}</bdi>
-            {payment.completedAtMs ? ` · ${new Date(payment.completedAtMs).toLocaleTimeString(language)}` : null} · {undo}
+            {payment.completedAtMs ? ` · ${new Date(payment.completedAtMs).toLocaleTimeString(stationClockLocale(language))}` : null} · {undo}
           </button>
         ))}
         {done.map((job) => (
           <button key={job.id} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallPickup(job)}>
-            {job.tableLabel} · {stationHeading(language, job.heading)} · <bdi>{job.items.map((item) => [item.guestName, item.name].filter(Boolean).join(" · ")).join(", ")}</bdi> · {undo}
+            {job.tableLabel} · {stationHeading(language, job.heading)} · <bdi>{job.items.map((item) => [item.guestName, item.name].filter(Boolean).join(" · ")).join(", ")}</bdi>
+            {job.movedFromTableLabel ? <> · <StationMoveBadge locale={language} movedFromTableLabel={job.movedFromTableLabel} /></> : null}
+            {job.remake ? <> · <StationRemakeBadge locale={language} remake remakeReason={job.remakeReason} /></> : null}
+            {" · "}{undo}
           </button>
         ))}
         {doneRequests.map((request) => {

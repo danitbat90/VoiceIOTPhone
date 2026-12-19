@@ -5,15 +5,17 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { loadStaffOrderEntry } from "./guestExperience.js";
 import { readGuestCartLines, submitGuestLiveCart } from "./guestLiveCart.js";
-import { advancePreparationTask, approveGuestOrderLine, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
+import { advancePreparationTask, approveGuestOrderLine, closeUnpaidSeat, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
   getGuestTableBill,
   guestBillIdentity,
+  orderGrossMinor,
   saveGuestDraftCart,
   setPreparationStationStatus,
   submitGuestOrder,
   submitStaffOrder,
 } from "./phoneOrdering.js";
+import { sharesFor } from "./payments/allocations.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
@@ -691,4 +693,285 @@ emulatorTest("first alcohol needs management and clears only the alcohol conditi
   const vodkaTask = named((await db.collection("preparationTasks").where("orderId", "==", followUp.orderId).get()).docs, "וודקה");
   assert.equal(vodkaTask.data().status, "PENDING");
   assert.equal(vodkaTask.data().alcoholApproval, false);
+});
+
+test("order gross subtracts written-off shared shares without double-counting cancelled personal quantity", () => {
+  assert.equal(orderGrossMinor({
+    lines: [{ unitPriceMinor: 2000, quantity: 1, quantityCancelled: 0, writeOffMinor: 1000, modifiers: [] }],
+  }), 1000);
+  assert.equal(orderGrossMinor({
+    lines: [{ unitPriceMinor: 4000, quantity: 1, quantityCancelled: 1, modifiers: [] }],
+  }), 0);
+  assert.equal(orderGrossMinor({
+    lines: [
+      { unitPriceMinor: 4000, quantity: 1, quantityCancelled: 1, modifiers: [] },
+      { unitPriceMinor: 2000, quantity: 1, quantityCancelled: 0, writeOffMinor: 1000, modifiers: [] },
+    ],
+  }), 1000);
+});
+
+test("subset shares fail closed when a selected guest is missing", () => {
+  assert.throws(
+    () => sharesFor({
+      shared: true,
+      allocationMode: "SUBSET",
+      allocationParticipantIds: ["ada", "missing"],
+    }, { quantity: 1, unitPriceMinor: 1000, modifiers: [] }, ["ada", "ben"]),
+    (error) => error instanceof TableSessionError && error.message.includes("not at this table"),
+  );
+});
+
+async function openStockVisit(db) {
+  const restaurantId = id("restaurant");
+  const branchId = id("branch");
+  const tableId = id("table");
+  const stationId = id("station");
+  const menuId = id("menu");
+  const categoryId = id("category");
+  const token = generateTableEntryToken();
+  const managerUid = id("manager");
+  await db.collection("restaurants").doc(restaurantId).set({ name: "Harbor House", active: true, currency: "ILS", defaultLanguage: "he" });
+  await db.collection("branches").doc(branchId).set({
+    restaurantId, name: "Port Branch", active: true, orderingEnabled: true, kitchenStatus: "OPEN",
+    serviceCharge: { enabled: false, rateBps: 0 },
+  });
+  await db.collection("tables").doc(tableId).set({
+    restaurantId, branchId, label: "7", active: true, publicToken: token, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Hot line", status: "ACTIVE" });
+  await db.collection("menus").doc(menuId).set({
+    restaurantId, name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true,
+  });
+  await db.collection("menuCategories").doc(categoryId).set({ restaurantId, menuId, name: "Mains", sortOrder: 1, active: true });
+  await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
+  await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
+  return { restaurantId, branchId, stationId, menuId, categoryId, token };
+}
+
+async function addDish(db, place, name, extras = {}) {
+  const itemId = id("item");
+  await db.collection("menuItems").doc(itemId).set({
+    restaurantId: place.restaurantId,
+    branchId: place.branchId,
+    menuId: place.menuId,
+    categoryId: place.categoryId,
+    name,
+    price: 20,
+    currency: "ILS",
+    available: true,
+    preparationStationId: place.stationId,
+    ...extras,
+  });
+  return itemId;
+}
+
+emulatorTest("shared draft fields persist, reload, and submit with stored subset allocation", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const breadId = await addDish(db, place, "Bread");
+  const saladId = await addDish(db, place, "Salad");
+  const ada = anonymous(id("guest"));
+  const ben = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, ben, { publicToken: place.token, displayName: "Ben" });
+  const sessionId = joined.session.id;
+  const sharedLine = {
+    lineId: "line-bread",
+    menuItemId: breadId,
+    quantity: 1,
+    modifierOptionIds: [],
+    notes: "",
+    shared: true,
+    allocationMode: "SUBSET",
+    allocationParticipantIds: [ben.uid, ada.uid],
+  };
+  const saved = await saveGuestDraftCart(db, ada, {
+    sessionId,
+    lines: [
+      { lineId: "line-salad", menuItemId: saladId, quantity: 1, modifierOptionIds: [], notes: "" },
+      sharedLine,
+    ],
+  });
+  assert.equal(saved.lines[1].shared, true);
+  assert.equal(saved.lines[1].allocationMode, "SUBSET");
+  assert.deepEqual(saved.lines[1].allocationParticipantIds, [ada.uid, ben.uid].sort());
+  const scope = { sessionId, authUid: ada.uid, restaurant: { id: place.restaurantId }, branch: { id: place.branchId } };
+  const reloaded = await readGuestCartLines(db, scope);
+  assert.equal(reloaded[0].shared, undefined);
+  assert.equal(reloaded[0].allocationMode, undefined);
+  assert.equal(reloaded[1].shared, true);
+  assert.equal(reloaded[1].allocationMode, "SUBSET");
+  assert.deepEqual(reloaded[1].allocationParticipantIds, [ada.uid, ben.uid].sort());
+  const bill = await getGuestTableBill(db, ada, { sessionId });
+  assert.equal(bill.sharedDraftsEnabled, true);
+  await assert.rejects(
+    () => saveGuestDraftCart(db, ada, {
+      sessionId,
+      lines: [{ ...sharedLine, allocationParticipantIds: ["not-at-table"] }],
+    }),
+    (error) => error instanceof TableSessionError && error.message.includes("not at this table"),
+  );
+  const submitted = await submitGuestOrder(db, ada, { sessionId, idempotencyKey: "shared-draft-submit1" });
+  const orders = (await db.collection("orders").where("tableSessionId", "==", sessionId).get())
+    .docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  assert.equal(orders.length, 2);
+  const personal = orders.find((order) => order.shared !== true);
+  const shared = orders.find((order) => order.shared === true);
+  assert.equal(personal.lines[0].menuItemId, saladId);
+  assert.equal(shared.allocationMode, "SUBSET");
+  assert.deepEqual(shared.allocationParticipantIds, [ada.uid, ben.uid].sort());
+  assert.equal(submitted.orderId, personal.id);
+  const replay = await submitGuestOrder(db, ada, { sessionId, idempotencyKey: "shared-draft-submit1" });
+  assert.equal(replay.alreadySubmitted, true);
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 2);
+});
+
+emulatorTest("submit decrements limited stock, marks zero out of stock, and rejects hidden dishes", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const limitedId = await addDish(db, place, "Sea bass");
+  const hiddenId = await addDish(db, place, "Secret");
+  const soldOutId = await addDish(db, place, "Sold out");
+  const binaryId = await addDish(db, place, "Binary");
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId,
+    available: true, stockStatus: "LIMITED", stockLeft: 2,
+  });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${hiddenId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: hiddenId,
+    available: true, stockStatus: "HIDDEN",
+  });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${soldOutId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: soldOutId,
+    available: true, stockStatus: "OUT_OF_STOCK", stockLeft: 0,
+  });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${binaryId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: binaryId, available: false,
+  });
+  const guest = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" });
+  const sessionId = joined.session.id;
+  const line = (menuItemId, lineId, quantity = 1) => ({ lineId, menuItemId, quantity, modifierOptionIds: [], notes: "" });
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(hiddenId, "line-hidden")] });
+  await assert.rejects(
+    () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-hidden-reject1" }),
+    (error) => error instanceof TableSessionError && error.message.includes("unavailable"),
+  );
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(soldOutId, "line-sold")] });
+  await assert.rejects(
+    () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-soldout-reject" }),
+    (error) => error instanceof TableSessionError && error.message.includes("unavailable"),
+  );
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(binaryId, "line-binary")] });
+  await assert.rejects(
+    () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-binary-reject1" }),
+    (error) => error instanceof TableSessionError && error.message.includes("unavailable"),
+  );
+
+  await saveGuestDraftCart(db, guest, {
+    sessionId,
+    lines: [line(limitedId, "line-bass-a", 1), line(limitedId, "line-bass-b", 1)],
+  });
+  await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-limited-zero1" });
+  const afterZero = (await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).get()).data();
+  assert.equal(afterZero.stockLeft, 0);
+  assert.equal(afterZero.stockStatus, "OUT_OF_STOCK");
+  assert.equal(afterZero.available, false);
+  assert.ok(afterZero.stockOutAt);
+
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(limitedId, "line-bass-c")] });
+  await assert.rejects(
+    () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-after-zero01" }),
+    (error) => error instanceof TableSessionError && error.message.includes("unavailable"),
+  );
+
+  const legacyId = await addDish(db, place, "Legacy cake");
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${legacyId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: legacyId,
+    available: true, availability: "LIMITED", stockLeft: 1,
+  });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [line(legacyId, "line-legacy")] });
+  await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "stock-legacy-limit1" });
+  const legacy = (await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${legacyId}`).get()).data();
+  assert.equal(legacy.stockLeft, 0);
+  assert.equal(legacy.stockStatus, "OUT_OF_STOCK");
+});
+
+emulatorTest("concurrent last-unit orders cannot both take limited stock", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const limitedId = await addDish(db, place, "Last cake");
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId,
+    available: true, stockStatus: "LIMITED", stockLeft: 1,
+  });
+  const first = anonymous(id("guest"));
+  const second = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, first, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, second, { publicToken: place.token, displayName: "Ben" });
+  const sessionId = joined.session.id;
+  const line = (lineId) => ({ lineId, menuItemId: limitedId, quantity: 1, modifierOptionIds: [], notes: "" });
+  await saveGuestDraftCart(db, first, { sessionId, lines: [line("line-cake-a")] });
+  await saveGuestDraftCart(db, second, { sessionId, lines: [line("line-cake-b")] });
+  const results = await Promise.allSettled([
+    submitGuestOrder(db, first, { sessionId, idempotencyKey: "stock-race-first01" }),
+    submitGuestOrder(db, second, { sessionId, idempotencyKey: "stock-race-second1" }),
+  ]);
+  const fulfilled = results.filter((result) => result.status === "fulfilled");
+  const rejected = results.filter((result) => result.status === "rejected");
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  const setting = (await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).get()).data();
+  assert.equal(setting.stockLeft, 0);
+  assert.equal(setting.stockStatus, "OUT_OF_STOCK");
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
+});
+
+emulatorTest("shared unpaid write-off drops gross and outstanding without double-counting cancelled personal items", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const saladId = await addDish(db, place, "Salad");
+  const breadId = await addDish(db, place, "Bread");
+  const ada = anonymous(id("guest"));
+  const ben = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, ben, { publicToken: place.token, displayName: "Ben" });
+  const sessionId = joined.session.id;
+  await saveGuestDraftCart(db, ada, {
+    sessionId,
+    lines: [
+      { lineId: "line-salad", menuItemId: saladId, quantity: 1, modifierOptionIds: [], notes: "" },
+      {
+        lineId: "line-bread", menuItemId: breadId, quantity: 1, modifierOptionIds: [], notes: "",
+        shared: true, allocationMode: "ALL", allocationParticipantIds: [],
+      },
+    ],
+  });
+  await submitGuestOrder(db, ada, { sessionId, idempotencyKey: "shared-writeoff-submit1" });
+  const before = (await db.collection("tableSessions").doc(sessionId).get()).data();
+  assert.equal(before.grossItemsMinor, 4000);
+  assert.equal(before.outstandingMinor, 4000);
+  const managerUid = (await db.collection("users").where("restaurantId", "==", place.restaurantId).limit(1).get()).docs[0].id;
+  const closed = await closeUnpaidSeat(db, managerUid, {
+    sessionId, participantId: ada.uid, reason: "guest left",
+  });
+  assert.equal(closed.unpaidMinor, 3000);
+  const orders = (await db.collection("orders").where("tableSessionId", "==", sessionId).get())
+    .docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const personal = orders.find((order) => order.shared !== true);
+  const shared = orders.find((order) => order.shared === true);
+  assert.equal(personal.lines[0].quantityCancelled, 1);
+  assert.equal(Number(personal.lines[0].writeOffMinor ?? 0), 0);
+  assert.equal(orderGrossMinor(personal), 0);
+  assert.equal(shared.lines[0].writeOffMinor, 1000);
+  assert.equal(orderGrossMinor(shared), 1000);
+  assert.equal(shared.subtotalMinor, 1000);
+  const session = (await db.collection("tableSessions").doc(sessionId).get()).data();
+  assert.equal(session.grossItemsMinor, 1000);
+  assert.equal(session.outstandingMinor, 1000);
+  const bill = await getGuestTableBill(db, ben, { sessionId });
+  assert.equal(bill.grossItemsMinor, 1000);
+  assert.equal(bill.outstandingMinor, 1000);
+  assert.equal(bill.orders.find((order) => order.shared).subtotalMinor, 1000);
 });

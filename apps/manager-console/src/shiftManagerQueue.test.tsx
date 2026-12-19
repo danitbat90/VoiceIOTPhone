@@ -61,6 +61,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange({ menus: [], categories: [], items: [], branchSettings: [] });
       return () => undefined;
     },
+    subscribeMenuStock: (_db: unknown, _restaurantId: string, onChange: (data: { items: Record<string, never>; branchSettings: Record<string, never> }) => void) => {
+      onChange({ items: {}, branchSettings: {} });
+      return () => undefined;
+    },
   };
 });
 
@@ -135,6 +139,7 @@ describe("shift manager console", () => {
     await render();
     const tabs = [...host.querySelectorAll(".tabs-shift .tab")].map((button) => button.textContent);
     expect(tabs).toEqual(["Tables", "Menu", "Approvals", "Stations", "Report"]);
+    expect(host.textContent).toContain("Seating panel");
     expect(host.textContent).toContain("Floor panel");
     expect(host.textContent).toContain("Seating");
     expect(host.textContent).toContain("Conversations");

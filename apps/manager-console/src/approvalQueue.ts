@@ -69,3 +69,38 @@ export function pendingApprovals(tasks: ApprovalTask[], nowSeconds: number): Pen
     }))
     .sort((left, right) => right.ageSeconds - left.ageSeconds);
 }
+
+export interface RemakeIssue {
+  remakeId: string;
+  sessionId: string;
+  tableLabel: string;
+  name: string;
+  guestName: string | null;
+  reason: string | null;
+  charge: string | null;
+}
+
+export interface ComplaintIssue {
+  requestId: string;
+  sessionId: string;
+  tableLabel: string;
+  kind: string;
+  note: string;
+  remakeRequested: boolean;
+}
+
+export function pendingRemakePricing(rows: Array<RemakeIssue & { status?: string }>): RemakeIssue[] {
+  return rows.filter((row) => row.remakeId && !row.charge && row.status !== "CANCELLED");
+}
+
+export function pendingComplaints(rows: Array<ComplaintIssue & { status?: string; complaint?: boolean }>): ComplaintIssue[] {
+  return rows.filter((row) => row.requestId && row.note && row.status !== "COMPLETED" && row.status !== "CANCELLED" && row.complaint !== false);
+}
+
+export function staffCanCorrectSentItems(role: string): boolean {
+  return role === "SHIFT_MANAGER" || role === "RESTAURANT_OWNER" || role === "PLATFORM_ADMIN";
+}
+
+export function staffCanCloseUnpaidSeat(role: string): boolean {
+  return role === "SHIFT_MANAGER" || role === "PLATFORM_ADMIN";
+}

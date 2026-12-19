@@ -1,4 +1,4 @@
-import { LanguageSwitcher, LOCALES, ThemeToggle, useI18n, type Locale } from "@voice-iot-waiter/i18n";
+import { LanguageSwitcher, LOCALES, ThemeToggle, useI18n, useTheme, type Locale } from "@voice-iot-waiter/i18n";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { classifyGuestError, type GuestEntryServices, type GuestJoinResult, type GuestNotice, type GuestTablePreview } from "./entryFlow";
 import { noticeText } from "./guestNotice";
@@ -144,6 +144,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
   onJoined: (visit: GuestJoinResult) => void;
 }) {
   const { t, locale, dir } = useI18n();
+  const { syncSavedPalette } = useTheme();
   const copy = labels[locale];
   const [attempt, setAttempt] = useState(0);
   const [preview, setPreview] = useState<GuestTablePreview | null>(null);
@@ -170,6 +171,11 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
     void load(publicToken);
     return () => { disposed = true; };
   }, [publicToken, services, attempt]);
+
+  useEffect(() => {
+    if (!preview?.themeId) return;
+    syncSavedPalette(preview.themeId);
+  }, [preview?.themeId, syncSavedPalette]);
 
   async function join(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -265,7 +271,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
                   <button type="submit" className="guest-join-primary" disabled={joining || !name.trim()}>
                     {joining ? copy.joining : copy.join} <span aria-hidden="true">{dir === "rtl" ? "←" : "→"}</span>
                   </button>
-                  <p className="guest-join-voice">{copy.voice}</p>
+                  {preview.voiceEnabled === false ? null : <p className="guest-join-voice">{copy.voice}</p>}
                 </form>
               </>
             ) : null}

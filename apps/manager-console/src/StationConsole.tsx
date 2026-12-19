@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
-import { doc, onSnapshot } from "firebase/firestore";
+import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { DEFAULT_STATION_TIMERS, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { LanguageSwitcher, useI18n } from "@voice-iot-waiter/i18n";
@@ -11,7 +11,7 @@ import { SeatingBoard } from "./SeatingBoard";
 import { NavigationGuardProvider } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { useRestaurantThemeId } from "./useRestaurantTheme";
-import { stationText } from "./StationLine";
+import { stationClockLocale, stationText } from "./StationLine";
 
 export type DeviceMode = "KITCHEN" | "BAR" | "RUNNERS" | "HOSTESS";
 interface Device {
@@ -39,6 +39,7 @@ export function StationConsole() {
   const [wakeRetry, setWakeRetry] = useState(0);
   const [lastSync, setLastSync] = useState<number | null>(null);
   const [resync, setResync] = useState(0);
+  const [appearanceRetry, setAppearanceRetry] = useState(0);
   const connectionLost = useRef(false);
   const audio = useRef<AudioContext | null>(null);
   const [sound, setSound] = useState(false);
@@ -64,24 +65,72 @@ export function StationConsole() {
   useRestaurantThemeId(theme);
 
   useEffect(() => {
+    const syncInvite = () => {
+      const next = new URLSearchParams(location.hash.slice(1)).get("station") ?? "";
+      if (next) setSecret(next);
+    };
+    window.addEventListener("hashchange", syncInvite);
+    return () => window.removeEventListener("hashchange", syncInvite);
+  }, []);
+
+  useEffect(() => {
     initFirebase();
     let stopDevice: (() => void) | undefined;
-    const stopAuth = onAuthStateChanged(getFirebaseAuth(), (user) => {
-      stopDevice?.();
-      setDevice(undefined);
-      if (!user?.isAnonymous) { setDevice(null); return; }
-      stopDevice = onSnapshot(doc(getDb(), "stationDevices", user.uid), { includeMetadataChanges: true }, (snapshot) => {
-        setAssignmentStale(snapshot.metadata.fromCache);
-        if (snapshot.metadata.fromCache) {
+    let deviceUid = "";
+    let recoverTimer = 0;
+    const applyDeviceSnapshot = (snapshot: { metadata: { fromCache: boolean }; data: () => Device | undefined }) => {
+      setAssignmentStale(snapshot.metadata.fromCache);
+      if (snapshot.metadata.fromCache) {
+        connectionLost.current = true;
+        setOffline(true);
+        return;
+      }
+      const assignment = snapshot.data();
+      setDevice(assignment?.active ? assignment : null);
+      if (navigator.onLine) {
+        const recovering = connectionLost.current;
+        connectionLost.current = false;
+        setOffline(false);
+        if (recovering) {
+          setResync((version) => version + 1);
+          setAppearanceRetry((version) => version + 1);
+        }
+      }
+    };
+    const refreshDeviceFromServer = (attempt = 0) => {
+      if (!deviceUid) return;
+      if (!navigator.onLine) {
+        if (attempt < 10) recoverTimer = window.setTimeout(() => refreshDeviceFromServer(attempt + 1), 400);
+        return;
+      }
+      void getDocFromServer(doc(getDb(), "stationDevices", deviceUid)).then((snapshot) => {
+        applyDeviceSnapshot({ metadata: { fromCache: false }, data: () => snapshot.data() as Device | undefined });
+      }).catch(() => {
+        if (attempt < 10) recoverTimer = window.setTimeout(() => refreshDeviceFromServer(attempt + 1), 400);
+        else {
           connectionLost.current = true;
           setOffline(true);
-          return;
         }
-        const assignment = snapshot.data() as Device | undefined;
-        setDevice(assignment?.active ? assignment : null);
+      });
+    };
+    const stopAuth = onAuthStateChanged(getFirebaseAuth(), (user) => {
+      stopDevice?.();
+      deviceUid = "";
+      setDevice(undefined);
+      if (!user?.isAnonymous) { setDevice(null); return; }
+      deviceUid = user.uid;
+      stopDevice = onSnapshot(doc(getDb(), "stationDevices", user.uid), { includeMetadataChanges: true }, (snapshot) => {
+        applyDeviceSnapshot({ metadata: snapshot.metadata, data: () => snapshot.data() as Device | undefined });
       }, (cause) => { setDevice(null); setError(cause.message); });
     });
-    return () => { stopDevice?.(); stopAuth(); };
+    const recoverConnection = () => { refreshDeviceFromServer(); };
+    window.addEventListener("online", recoverConnection);
+    return () => {
+      stopDevice?.();
+      stopAuth();
+      window.clearTimeout(recoverTimer);
+      window.removeEventListener("online", recoverConnection);
+    };
   }, []);
 
   useEffect(() => {
@@ -132,7 +181,7 @@ export function StationConsole() {
       window.removeEventListener("online", loadAppearance);
       window.removeEventListener("offline", lostConnection);
     };
-  }, [device?.active, device?.restaurantId, device?.branchId, device?.stationId, device?.mode]);
+  }, [device?.active, device?.restaurantId, device?.branchId, device?.stationId, device?.mode, appearanceRetry]);
 
   useEffect(() => {
     if (!device?.active || !navigator.wakeLock) return;
@@ -237,11 +286,15 @@ export function StationConsole() {
             {typeof AudioContext === "undefined" || soundFailed ? t("Sound unavailable.", "צלילים לא זמינים.", "الصوت غير متاح.", "Звук недоступен.") : null}
           </p> : null}
         {device.mode === "HOSTESS" && !blocked && lastSync ? <span className="station-live">
-          <i />{t("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+          <i />{t("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(locale), { hour: "2-digit", minute: "2-digit" })}
         </span> : null}
         {blocked ? <p className="login-error" role="alert">
           {t("Station offline. The display will refresh on reconnect.", "התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "المحطة غير متصلة. سيتم التحديث عند عودة الاتصال.", "Станция вне сети. Экран обновится при подключении.")}
-          {lastSync ? ` ${t("Last sync", "סנכרון אחרון", "آخر مزامنة", "Последнее обновление")}: ${new Date(lastSync).toLocaleTimeString(locale)}` : null}
+          {lastSync ? ` ${t("Last sync", "סנכרון אחרון", "آخر مزامنة", "Последнее обновление")}: ${new Date(lastSync).toLocaleTimeString(stationClockLocale(locale))}` : null}
+          {" "}
+          <button type="button" className="secondary-action" onClick={() => setAppearanceRetry((version) => version + 1)}>
+            {t("Retry connection", "נסו להתחבר שוב", "إعادة محاولة الاتصال", "Повторить подключение")}
+          </button>
         </p> : null}
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (

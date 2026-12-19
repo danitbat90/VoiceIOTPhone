@@ -3,10 +3,12 @@ import { StationPairing } from "./StationPairing";
 import {
   getApprovalHistory,
   resolveMenuItemForBranch,
+  resolveMenuStock,
   subscribeBranchResources,
   subscribeRestaurantProfile,
   subscribeMenuData,
-  setMenuItemBranchSetting,
+  subscribeMenuStock,
+  setMenuItemBranchStock,
   updateBranchOperations,
   type ApprovalHistoryEntry,
   type BranchProfile,
@@ -14,6 +16,8 @@ import {
   type MenuCategory,
   type MenuItem,
   type MenuItemBranchSetting,
+  type MenuStockMaps,
+  type MenuStockStatus,
   type RestaurantProfile,
   type TableProfile,
   type UserProfile,
@@ -68,6 +72,8 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
   const [menuCategories, setMenuCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
+  const [menuStock, setMenuStock] = useState<MenuStockMaps>({ items: {}, branchSettings: {} });
+  const [limitedCounts, setLimitedCounts] = useState<Record<string, string>>({});
   const [approvalCount, setApprovalCount] = useState(0);
   const shiftConsole = profile.role === "SHIFT_MANAGER";
   const copy = shiftCopy(locale);
@@ -108,6 +114,17 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
         setMenuItems(data.items);
         setBranchSettings(data.branchSettings);
       },
+      (error) => setFlash(error.message),
+      branchId,
+    ),
+    [restaurantId, branchId],
+  );
+
+  useEffect(
+    () => subscribeMenuStock(
+      getDb(),
+      restaurantId,
+      setMenuStock,
       (error) => setFlash(error.message),
       branchId,
     ),
@@ -209,6 +226,17 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
               <button type="button" onClick={() => openTab("conversations")}>{copy.conversations}</button>
             </div>
           ) : null}
+          {shiftConsole ? (
+            <SeatingBoard
+              restaurantId={restaurantId}
+              branchId={branchId}
+              profile={profile}
+              locale={locale}
+              dir={dir}
+              labels={labels}
+              tokenTables={tables}
+            />
+          ) : null}
           <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} />
         </>
       ) : tab === "approvals" ? (
@@ -301,6 +329,25 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
                     [],
                     { menus, categories: menuCategories },
                   ).available;
+                  const storedItem = menuStock.items[item.id];
+                  const storedBranch = menuStock.branchSettings[`${branchId}_${item.id}`];
+                  const stock = resolveMenuStock(
+                    { ...item, ...storedItem },
+                    storedBranch ?? current ?? null,
+                  );
+                  const ru = locale === "ru";
+                  const saveStock = (stockStatus: MenuStockStatus, stockLeft: number | null) => {
+                    void setMenuItemBranchStock(getDb(), {
+                      restaurantId,
+                      branchId,
+                      menuItemId: item.id,
+                      stockStatus,
+                      stockLeft,
+                      preparationTimeMin: current?.preparationTimeMin ?? item.preparationTimeMin,
+                      preparationTimeMax: current?.preparationTimeMax ?? item.preparationTimeMax,
+                      additionalDelayMinutes: current?.additionalDelayMinutes ?? 0,
+                    }).catch((error) => setFlash(error instanceof Error ? error.message : t.manager.actionFailed));
+                  };
                   return (
                     <article className="resource-card" key={item.id}>
                       <div>
@@ -310,26 +357,44 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
                             ? (he ? "בקשת שירות · ₪0" : "Service request · ₪0")
                             : `${effective.preparationTimeMin}–${effective.preparationTimeMax + effective.additionalDelayMinutes} min`}
                         </p>
+                        <p>
+                          {stock.stockStatus === "LIMITED"
+                            ? (ru ? `Осталось ${stock.stockLeft}` : he ? `נותרו ${stock.stockLeft}` : `Only ${stock.stockLeft} left`)
+                            : stock.stockStatus === "OUT_OF_STOCK"
+                              ? (ru ? "Нет в наличии" : he ? "אזל" : "Out of stock")
+                              : stock.stockStatus === "HIDDEN"
+                                ? (ru ? "Скрыто" : he ? "מוסתר" : "Hidden")
+                                : (ru ? "В наличии" : he ? "זמין" : "Available")}
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={!globallyAvailable}
-                        onClick={() => void setMenuItemBranchSetting(getDb(), {
-                          restaurantId,
-                          branchId,
-                          menuItemId: item.id,
-                          available: !effective.available,
-                          preparationTimeMin: current?.preparationTimeMin ?? item.preparationTimeMin,
-                          preparationTimeMax: current?.preparationTimeMax ?? item.preparationTimeMax,
-                          additionalDelayMinutes: current?.additionalDelayMinutes ?? 0,
-                        }).catch((error) => setFlash(error instanceof Error ? error.message : t.manager.actionFailed))}
-                      >
-                        {!globallyAvailable
-                          ? (he ? "חסום ברמת המסעדה/תפריט" : "Disabled globally/menu")
-                          : effective.available
-                            ? (he ? "סמן כחסר" : "Mark unavailable")
-                            : (he ? "החזר לזמין" : "Mark available")}
-                      </button>
+                      {!globallyAvailable ? (
+                        <button type="button" disabled>
+                          {he ? "חסום ברמת המסעדה/תפריט" : "Disabled globally/menu"}
+                        </button>
+                      ) : (
+                        <div className="menu-stock-controls">
+                          {(["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"] as MenuStockStatus[]).map((status) => (
+                            <button
+                              key={status}
+                              type="button"
+                              className={stock.stockStatus === status ? "tab is-active" : "tab"}
+                              onClick={() => saveStock(status, status === "LIMITED" ? Number(limitedCounts[item.id] ?? stock.stockLeft ?? 1) : null)}
+                            >
+                              {status === "AVAILABLE" ? (ru ? "В наличии" : he ? "זמין" : "Available")
+                                : status === "LIMITED" ? (ru ? "Осталось N" : he ? "נותרו N" : "Only N left")
+                                  : status === "OUT_OF_STOCK" ? (ru ? "Нет в наличии" : he ? "אזל" : "Out of stock")
+                                    : (ru ? "Скрыто" : he ? "מוסתר" : "Hidden")}
+                            </button>
+                          ))}
+                          <input
+                            aria-label={he ? "כמות שנותרה" : ru ? "Остаток" : "Remaining count"}
+                            type="number"
+                            min="1"
+                            value={limitedCounts[item.id] ?? String(stock.stockLeft ?? 1)}
+                            onChange={(event) => setLimitedCounts((currentCounts) => ({ ...currentCounts, [item.id]: event.target.value }))}
+                          />
+                        </div>
+                      )}
                     </article>
                   );
                 })}

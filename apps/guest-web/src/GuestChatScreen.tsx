@@ -4,12 +4,12 @@ import type { GuestChatMessage, GuestNotice, GuestServiceKind } from "./entryFlo
 import { noticeText } from "./guestNotice";
 
 const copy = {
-  he: ["המארחת הדיגיטלית שלך · מוכנה להזמנה", "ההזמנה שלך (טרם נשלחה)", "עריכה", "כתבו הודעה או החזיקו לדיבור...", "שליחה"],
-  en: ["Your digital host · Ready to order", "Your order (not sent yet)", "Edit", "Write a message or hold to talk...", "Send"],
-  ru: ["Ваш цифровой помощник · Можно заказывать", "Ваш заказ (ещё не отправлен)", "Изменить", "Напишите или удерживайте для речи...", "Отправить"],
-  ar: ["مضيفتك الرقمية · جاهزة للطلب", "طلبك (لم يُرسل بعد)", "تعديل", "اكتب رسالة أو اضغط مطولاً للتحدث...", "إرسال"],
-  es: ["Tu anfitriona digital · Lista para pedir", "Tu pedido (aún no enviado)", "Editar", "Escribe o mantén pulsado para hablar...", "Enviar"],
-  fr: ["Votre hôtesse numérique · Prête à prendre votre commande", "Votre commande (pas encore envoyée)", "Modifier", "Écrivez ou maintenez pour parler...", "Envoyer"],
+  he: ["המארחת הדיגיטלית שלך · מוכנה להזמנה", "ההזמנה שלך (טרם נשלחה)", "עריכה", "שליחה"],
+  en: ["Your digital host · Ready to order", "Your order (not sent yet)", "Edit", "Send"],
+  ru: ["Ваш цифровой помощник · Можно заказывать", "Ваш заказ (ещё не отправлен)", "Изменить", "Отправить"],
+  ar: ["مضيفتك الرقمية · جاهزة للطلب", "طلبك (لم يُرسل بعد)", "تعديل", "إرسال"],
+  es: ["Tu anfitriona digital · Lista para pedir", "Tu pedido (aún no enviado)", "Editar", "Enviar"],
+  fr: ["Votre hôtesse numérique · Prête à prendre votre commande", "Votre commande (pas encore envoyée)", "Modifier", "Envoyer"],
 } as const;
 
 const controls = {
@@ -90,7 +90,8 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   orderError: string | null;
 }) {
   const { locale, t } = useI18n();
-  const [privateChat, unsentOrder, editOrder, placeholder, send] = copy[locale];
+  const [privateChat, unsentOrder, editOrder, send] = copy[locale];
+  const placeholder = onHold ? t.guest.chatPlaceholderVoice : t.guest.chatPlaceholder;
   const confirm = { he: "אישור ושליחה", en: "Confirm and send", ru: "Подтвердить и отправить", ar: "تأكيد وإرسال", es: "Confirmar y enviar", fr: "Confirmer et envoyer" }[locale];
   const [, , hold, service, orderSent] = controls[locale];
   const serviceCopy = {

@@ -2,7 +2,7 @@ import type { StationTimers } from "@voice-iot-waiter/firebase-data";
 import { useStationChime } from "./useStationChime";
 import { useMemo, useState } from "react";
 import { buildStationTickets, readyTables, type ReadyTable, type StationMode, type StationTicket } from "./stationTickets";
-import { StationLine, StationAge, stationHeading, stationText } from "./StationLine";
+import { StationLine, StationAge, StationMoveBadge, StationRemakeBadge, stationClockLocale, stationDir, stationHeading, stationText } from "./StationLine";
 import { usePreparationFeed, advanceCard } from "./usePreparationFeed";
 
 export function KitchenBoard({
@@ -43,7 +43,7 @@ export function KitchenBoard({
     ...(ticket.tone === "red" ? [`red:${ticket.id}`] : []),
   ]), live ? onChime : undefined);
   const done = readyTables(tasks, mode);
-  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(stationClockLocale(locale), { hour: "2-digit", minute: "2-digit" });
 
   async function markReady(ticket: StationTicket) {
     if (!canCook || !live || busyId) return;
@@ -72,7 +72,7 @@ export function KitchenBoard({
   }
 
   return (
-    <section className="station-board" aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
+    <section className="station-board" dir={stationDir(locale)} lang={locale} aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
       <header className="station-head">
         <h2>{mode === "bar" ? copy.bar : copy.kitchen}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
@@ -93,13 +93,15 @@ export function KitchenBoard({
             <>
               <span className="station-job-main">
                 <strong>T{ticket.tableLabel} {stationHeading(locale, ticket.heading)}</strong>
+                <StationMoveBadge locale={locale} movedFromTableLabel={ticket.movedFromTableLabel} movedFromTableId={ticket.movedFromTableId} />
+                <StationRemakeBadge locale={locale} remake={ticket.remake} remakeReason={ticket.remakeReason} />
                 {canCook ? <span className="station-sr">{copy.ready}</span> : null}
               </span>
               <StationAge locale={locale} ageSeconds={ticket.ageSeconds} tone={ticket.tone} />
               {ticket.items.map((item) => <StationLine key={item.taskId} item={item} locale={locale} />)}
             </>
           );
-          const className = `station-job is-${ticket.tone}${ticket.allergy ? " is-allergy" : ""}`;
+          const className = `station-job is-${ticket.tone}${ticket.allergy ? " is-allergy" : ""}${ticket.remake ? " is-remake" : ""}`;
           return canCook ? (
             <button key={ticket.id} type="button" className={className} aria-busy={busyId === ticket.id} disabled={!live || busyId !== null} onClick={() => void markReady(ticket)}>
               {body}
@@ -114,7 +116,9 @@ export function KitchenBoard({
         {live && done.length === 0 ? <span>{copy.empty}</span> : done.map((table) => (
           <button key={table.id} type="button" className="text-button" disabled={!live || !canCook || busyId !== null} onClick={() => void undoTable(table)}>
             T{table.tableLabel} · {stationHeading(locale, table.heading)} · <bdi>{table.summary}</bdi>
-            {table.readyAtSeconds ? ` · ${new Date(table.readyAtSeconds * 1000).toLocaleTimeString(locale)}` : null}
+            {table.movedFromTableLabel ? <> · <StationMoveBadge locale={locale} movedFromTableLabel={table.movedFromTableLabel} /></> : null}
+            {table.remake ? <> · <StationRemakeBadge locale={locale} remake /></> : null}
+            {table.readyAtSeconds ? ` · ${new Date(table.readyAtSeconds * 1000).toLocaleTimeString(stationClockLocale(locale))}` : null}
             <span> · {copy.undo}</span>
           </button>
         ))}

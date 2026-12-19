@@ -7,6 +7,7 @@ import {
   assistantPayload,
   ensureAnonymousGuest,
   joinPayload,
+  mapGuestMenuItem,
   menuPayload,
   type GuestAnswer,
   type GuestJoinResult,
@@ -14,6 +15,7 @@ import {
   type GuestEntryServices,
   type GuestMenuResult,
   type GuestCartLine,
+  type GuestComplaintInput,
   type GuestOrder,
   type GuestOrderInput,
   type GuestServiceKind,
@@ -76,8 +78,9 @@ function toMenuResult(data: GuestMenuResult | null | undefined): GuestMenuResult
     themeId: normalizePaletteId(data?.themeId),
     empty: !Array.isArray(data?.items) || data.items.length === 0,
     categories: Array.isArray(data?.categories) ? data.categories : [],
-    items: Array.isArray(data?.items) ? data.items : [],
+    items: Array.isArray(data?.items) ? data.items.map((item) => mapGuestMenuItem(item)) : [],
     messages: Array.isArray(data?.messages) ? data.messages : [],
+    ...(data?.order ? { order: toOrder(data.order) } : data?.order === null ? { order: null } : {}),
   };
 }
 
@@ -169,16 +172,27 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
     ensureAnonymous: () => ensureAnonymousGuest(getFirebaseAuth(), () => signInAnonymously(getFirebaseAuth())),
     preview: async (publicToken) => {
       const callable = httpsCallable<{ publicToken: string }, GuestTablePreview>(getFirebaseFunctions(), "getGuestTablePreview");
-      return (await callable({ publicToken })).data;
+      const data = (await callable({ publicToken })).data;
+      return {
+        tableLabel: text(data?.tableLabel),
+        restaurantName: text(data?.restaurantName),
+        logoUrl: typeof data?.logoUrl === "string" ? data.logoUrl : null,
+        branchName: text(data?.branchName) || null,
+        themeId: normalizePaletteId(data?.themeId),
+        ...(typeof data?.voiceEnabled === "boolean" ? { voiceEnabled: data.voiceEnabled } : {}),
+        status: data?.status === "CLOSED" ? "CLOSED" : "OPEN",
+        joinedGuests: Array.isArray(data?.joinedGuests) ? data.joinedGuests.map((guest) => text(guest)).filter(Boolean) : [],
+        ownDisplayName: text(data?.ownDisplayName) || null,
+      };
     },
     join: async (publicToken: string, displayName?: string, language = readStoredLocale()) => {
       const callable = httpsCallable<ReturnType<typeof joinPayload> & { language: string }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
       const result = await callable({ ...joinPayload(publicToken, displayName), language });
       return toJoinResult(result.data);
     },
-    loadMenu: async (sessionId: string) => {
+    loadMenu: async (sessionId: string, language = readStoredLocale()) => {
       const callable = httpsCallable<ReturnType<typeof menuPayload>, GuestMenuResult>(getFirebaseFunctions(), "getGuestBranchMenu");
-      const result = await callable(menuPayload(sessionId));
+      const result = await callable(menuPayload(sessionId, language));
       return toMenuResult(result.data);
     },
     ask: async (sessionId, message, language, drinkTiming, idempotencyKey) => {
@@ -358,6 +372,16 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
     setVoiceMuted: (muted) => { activeVoice?.setMuted(muted); },
     requestService: async (sessionId: string, kind: GuestServiceKind, note?: string) => {
       await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind, note: note ?? "" });
+    },
+    requestComplaint: async (sessionId: string, input: GuestComplaintInput) => {
+      await httpsCallable(getFirebaseFunctions(), "requestGuestComplaint")({
+        sessionId,
+        kind: input.kind,
+        note: input.note,
+        remakeRequested: input.remakeRequested,
+        ...(input.orderId ? { orderId: input.orderId } : {}),
+        ...(input.lineId ? { lineId: input.lineId } : {}),
+      });
     },
     cancelService: async (sessionId: string, kind: GuestServiceKind) => {
       await httpsCallable(getFirebaseFunctions(), "cancelGuestService")({ sessionId, kind });

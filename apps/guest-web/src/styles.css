@@ -294,6 +294,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .guest-menu { margin-top: 0; min-width: 0; }
 .guest-menu-tools { display: grid; gap: 0.45rem; margin-bottom: 0.7rem; min-width: 0; }
+.guest-menu-chip-stack { display: grid; gap: 0.45rem; min-width: 0; }
 .guest-search {
   display: flex;
   align-items: center;
@@ -350,7 +351,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex-wrap: wrap;
   overflow: visible;
 }
-.guest-filter-row { flex-wrap: nowrap; }
+.guest-filter-row {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.guest-filter-row .guest-chip {
+  white-space: normal;
+  max-width: 100%;
+}
 .guest-chip-row::-webkit-scrollbar { display: none; }
 .guest-chip {
   flex: 0 0 auto;
@@ -1352,6 +1360,38 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
+
+/* Short phones: keep the first dish Add above the cart without shrinking 44px taps. */
+@media (max-height: 640px) {
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) {
+    padding-top: max(0.4rem, env(safe-area-inset-top));
+  }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-header { margin-bottom: 0.05rem; }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-header h1 { font-size: 1.12rem; }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-topnav { margin-bottom: 0.28rem; }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-menu-tools {
+    gap: 0.3rem;
+    margin-bottom: 0.4rem;
+  }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-menu-chip-stack {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.4rem;
+  }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-menu-chip-stack > .guest-chip-row {
+    width: auto;
+    max-width: 100%;
+  }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-menu-chip-stack > .guest-chip-row.is-child {
+    flex: 1 0 100%;
+  }
+  .guest-shell[data-tabbar="true"]:not([data-chat-open="true"]) .guest-filter-row .guest-chip {
+    padding-inline: 0.5rem;
+    font-size: 0.8rem;
+  }
 }
 
 .guest-shell[data-chat-open="true"],
@@ -1670,9 +1710,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: .4rem 0;
   font: inherit;
   line-height: 1.3;
+  color: var(--color-text-primary);
   resize: none;
   overflow-x: hidden;
   overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.guest-chat-screen .guest-chat-field textarea::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 1;
 }
 .guest-chat-screen .guest-chat-field textarea::-webkit-resizer { display: none; }
 .guest-chat-send {
@@ -2217,6 +2264,44 @@ button.guest-person {
   font-weight: 700;
 }
 .guest-service-sheet form > button:disabled { opacity: 0.45; }
+.guest-service-remake {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  font-weight: 700;
+}
+.guest-service-remake input,
+.guest-service-dishes input {
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+  accent-color: var(--color-primary);
+}
+.guest-service-dishes {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.guest-service-dishes legend {
+  padding: 0;
+  font-weight: 700;
+}
+.guest-service-dishes label {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-page);
+  color: var(--color-text-primary);
+}
+.guest-service-dishes p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
 .guest-service-other {
   display: grid;
   gap: 0.55rem;

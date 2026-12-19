@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { StationLine } from "./StationLine";
+import { formatStationAge, StationAge, StationLine, StationMoveBadge, stationDir } from "./StationLine";
 import { readTask } from "./usePreparationFeed";
 import { buildStationTickets } from "./stationTickets";
 import { buildRunnerJobs } from "./runnerJobs";
@@ -30,4 +30,29 @@ it("keeps distinct diner disclosures, approvers, notes and option parents throug
   expect(text[1]).toMatch(/Alex.*Egg.*Sam.*Original note: חם/);
   expect(text[1]).not.toContain("cumin");
   expect(text[2]).toMatch(/Option חומוס.*טחינה.*Dana.*cumin/);
+});
+
+it("attributes each allergy line, formats readable timers and names the source table", () => {
+  expect(formatStationAge("en", 45)).toBe("45s");
+  expect(formatStationAge("en", 125)).toBe("2:05");
+  expect(formatStationAge("he", 45)).toContain("45");
+  expect(stationDir("he")).toBe("rtl");
+  expect(stationDir("ar")).toBe("rtl");
+  expect(stationDir("ru")).toBe("ltr");
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(<>
+    <StationAge locale="en" ageSeconds={45} tone="normal" />
+    <StationMoveBadge locale="en" movedFromTableLabel="4" movedFromTableId="table-4" />
+    <StationLine locale="he" item={{
+      taskId: "soup", version: 1, name: "מרק", quantity: 1, allergy: true, guestName: "Dana",
+      guestAllergens: ["egg"], approvedByName: "Noa", notes: "", modifier: false, remake: true, remakeReason: "cold",
+    }} />
+  </>);
+  expect(host.textContent).toContain("45s");
+  expect(host.textContent).toContain("Moved from");
+  expect(host.textContent).toContain("4");
+  expect(host.textContent).toContain("Dana");
+  expect(host.textContent).toContain("Noa");
+  expect(host.textContent).toContain("הכנה חוזרת");
+  expect(host.querySelector(".prep-allergy")?.textContent).toContain("Dana");
 });

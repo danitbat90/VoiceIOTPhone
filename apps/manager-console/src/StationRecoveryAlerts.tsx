@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { getFirebaseFunctions } from "./firebase";
 import { offlineStationGroups, type StationDeviceStatus } from "./StationPairing";
-import { stationText } from "./StationLine";
+import { stationClockLocale, stationDir, stationText } from "./StationLine";
 
 export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
   restaurantId: string;
@@ -11,6 +11,7 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
 }) {
   const [snapshot, setSnapshot] = useState<{ scope: string; devices: StationDeviceStatus[] }>();
   const [stale, setStale] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const notified = useRef(new Set<string>());
   const t = stationText(locale);
@@ -48,7 +49,7 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
     refresh();
     const timer = window.setInterval(refresh, 6000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [restaurantId, branchId, scope]);
+  }, [restaurantId, branchId, scope, retry]);
 
   useEffect(() => {
     if (permission !== "granted" || stale) return;
@@ -60,15 +61,21 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
     notified.current = new Set(offline.map(([key]) => `${scope}/${key}`));
   }, [offline, permission, label, stationName, scope, stale]);
 
-  return <>
+  return <div className="station-recovery" dir={stationDir(locale)} lang={locale}>
     {permission === "default" ? <button type="button" className="secondary-action"
       onClick={() => void Notification.requestPermission().then(setPermission).catch(() => setPermission("denied"))}>
       {t("Enable station alerts", "הפעל התראות תחנה", "تفعيل تنبيهات المحطة", "Включить уведомления станций")}
     </button> : null}
-    {stale ? <p role="alert" className="login-error">{t("Station status unavailable · retrying", "מצב התחנות לא זמין · מנסה שוב", "حالة المحطات غير متاحة · إعادة المحاولة", "Статус станций недоступен · повтор")}</p> : null}
+    {stale ? <p role="alert" className="login-error">
+      {t("Station status unavailable · retrying", "מצב התחנות לא זמין · מנסה שוב", "حالة المحطات غير متاحة · إعادة المحاولة", "Статус станций недоступен · повтор")}
+      {" "}
+      <button type="button" className="secondary-action" onClick={() => setRetry((version) => version + 1)}>
+        {t("Retry now", "נסו עכשיו", "إعادة المحاولة الآن", "Повторить сейчас")}
+      </button>
+    </p> : null}
     {offline.map(([key, group]) => <p className="login-error" role="alert" key={key}>
       {label} · {stationName[group.mode]}
-      {group.lastSeenMs ? <> · {t("Last seen", "נראה לאחרונה", "آخر اتصال", "Последняя связь")}: <time dateTime={new Date(group.lastSeenMs).toISOString()}>{new Date(group.lastSeenMs).toLocaleString(locale)}</time></> : null}
+      {group.lastSeenMs ? <> · {t("Last seen", "נראה לאחרונה", "آخر اتصال", "Последняя связь")}: <time dateTime={new Date(group.lastSeenMs).toISOString()}>{new Date(group.lastSeenMs).toLocaleString(stationClockLocale(locale))}</time></> : null}
     </p>)}
-  </>;
+  </div>;
 }

@@ -19,10 +19,24 @@ export function assertPayable(visit, orderId, lineId) {
 }
 
 // Freeze the exact roster on first claim, not when a guest merely views the bill.
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
 export function sharesFor(order, line, participantIds) {
   if (!order.shared) return [];
   if (line.shares?.length) return line.shares;
-  const ids = [...new Set(order.allocationMode === "SUBSET" ? order.allocationParticipantIds : participantIds)].sort();
+  const roster = [...new Set(asArray(participantIds).map((id) => String(id ?? "").trim()).filter(Boolean))];
+  let ids;
+  if (order.allocationMode === "SUBSET") {
+    ids = [...new Set(asArray(order.allocationParticipantIds).map((id) => String(id ?? "").trim()).filter(Boolean))];
+    if (!ids.length || ids.some((id) => !roster.includes(id))) {
+      blocked("Shared allocation includes a guest who is not at this table.");
+    }
+    ids.sort();
+  } else {
+    ids = [...roster].sort();
+  }
   const amount = [line, ...(line.modifiers ?? [])].reduce((sum, item) => sum
     + Number(item.unitPriceMinor ?? 0) * (item.quantity - (item.quantityCancelled ?? 0)), 0);
   const status = line.quantityPaid ? "PAID" : line.quantityReserved ? "RESERVED" : "OPEN";

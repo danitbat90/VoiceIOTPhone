@@ -118,6 +118,18 @@ it.each([
   expect(services.join).not.toHaveBeenCalled();
 });
 
+it("applies the restaurant theme from the table preview before join", async () => {
+  await render(token, { preview: async () => ({ ...table, themeId: "navy-champagne" }) });
+  expect(document.documentElement.dataset.palette).toBe("navy-champagne");
+  expect(document.documentElement.style.getPropertyValue("--color-primary").toLowerCase()).toBe("#14283f");
+});
+
+it("hides the voice hint when the preview says voice is disabled", async () => {
+  await render(token, { preview: async () => ({ ...table, voiceEnabled: false }) });
+  expect(host.querySelector(".guest-join-voice")).toBeNull();
+  expect(host.textContent).not.toContain("GAIA speaks by default");
+});
+
 it("retries a temporary preview failure without joining", async () => {
   const preview = vi.fn(async () => table);
   preview.mockRejectedValueOnce(Object.assign(new Error("unavailable"), { code: "functions/unavailable" }));

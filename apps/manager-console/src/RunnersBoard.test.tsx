@@ -106,3 +106,42 @@ it.each([
     act(() => root.unmount());
   }
 });
+
+it("shows moved-from badges, remake priority and locale direction on kitchen tickets", async () => {
+  api.stations.mockReturnValueOnce([{ id: "k", name: "Kitchen" }]);
+  api.snapshot.mockReturnValueOnce({ metadata: { fromCache: false }, docs: [
+    { id: "late", data: () => ({
+      status: "PENDING", tableSessionId: "s1", tableLabel: "7", nameSnapshot: "Steak", quantity: 1, course: "main",
+      preparationStationId: "k", createdAt: { seconds: Math.floor(Date.now() / 1000) - 40 },
+    }) },
+    { id: "moved", data: () => ({
+      status: "PENDING", tableSessionId: "s2", tableLabel: "12", nameSnapshot: "Soup", quantity: 1, course: "starter",
+      preparationStationId: "k", createdAt: { seconds: Math.floor(Date.now() / 1000) - 20 },
+      movedFromTableId: "t4", movedFromTableLabel: "4", allergyFlag: true, guestDisplayName: "Dana",
+      guestAllergens: ["egg"], approvedByName: "Noa",
+    }) },
+    { id: "again", data: () => ({
+      status: "PENDING", tableSessionId: "s3", tableLabel: "3", nameSnapshot: "Fish", quantity: 1, course: "main",
+      preparationStationId: "k", createdAt: { seconds: Math.floor(Date.now() / 1000) - 5 },
+      remakeFlag: true, remakeReason: "cold",
+    }) },
+  ] });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<KitchenBoard restaurantId="r" branchId="b" locale="he" mode="kitchen" canCook />));
+    const board = host.querySelector(".station-board");
+    expect(board?.getAttribute("dir")).toBe("rtl");
+    expect(board?.getAttribute("lang")).toBe("he");
+    const cards = [...host.querySelectorAll(".station-job")];
+    expect(cards[0]?.textContent).toContain("הכנה חוזרת");
+    expect(cards[0]?.textContent).toContain("cold");
+    expect(host.textContent).toContain("הועבר מ");
+    expect(host.textContent).toContain("4");
+    expect(host.textContent).toContain("Dana");
+    expect(host.textContent).toContain("Noa");
+    expect(host.querySelector(".station-job-meta")?.textContent).toMatch(/\d/);
+  } finally {
+    act(() => root.unmount());
+  }
+});

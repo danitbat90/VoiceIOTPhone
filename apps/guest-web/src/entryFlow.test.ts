@@ -6,6 +6,7 @@ import {
   formatMenuPrice,
   guestShellCompact,
   joinPayload,
+  mapGuestMenuItem,
   menuPayload,
   publicTokenFromPath,
 } from "./entryFlow";
@@ -25,6 +26,7 @@ describe("guest entry flow", () => {
     expect(joinPayload(token)).toEqual({ publicToken: token });
     expect(joinPayload(token, "Dana")).toEqual({ publicToken: token, displayName: "Dana" });
     expect(Object.keys(menuPayload("session-1"))).toEqual(["sessionId"]);
+    expect(menuPayload("session-1", "fr")).toEqual({ sessionId: "session-1", language: "fr" });
     expect(assistantPayload("session-1", "Is hummus vegan?", "he")).toEqual({
       sessionId: "session-1",
       message: "Is hummus vegan?",
@@ -70,10 +72,28 @@ describe("guest entry flow", () => {
     expect(classifyGuestError({ code: "functions/failed-precondition", message: "This table session is not open." }, "menu")).toBe("session-closed");
   });
 
+  it("maps stockStatus and stockLeft onto remainingQuantity", () => {
+    const limited = mapGuestMenuItem({
+      id: "bread", categoryId: "starters", name: "Bread", description: "", price: 8, currency: "ILS", imageUrl: "",
+      available: true, stockStatus: "LIMITED", stockLeft: 2,
+    });
+    expect(limited.remainingQuantity).toBe(2);
+    expect(mapGuestMenuItem({
+      id: "soup", categoryId: "starters", name: "Soup", description: "", price: 8, currency: "ILS", imageUrl: "",
+      available: true, stockStatus: "OUT_OF_STOCK",
+    }).available).toBe(false);
+    expect(mapGuestMenuItem({
+      id: "secret", categoryId: "starters", name: "Secret", description: "", price: 8, currency: "ILS", imageUrl: "",
+      available: true, stockStatus: "HIDDEN",
+    }).hidden).toBe(true);
+  });
+
   it("keeps a compact layout at a phone width", () => {
     expect(guestShellCompact(390)).toBe(true);
     expect(guestShellCompact(480)).toBe(true);
     expect(guestShellCompact(1024)).toBe(false);
     expect(formatMenuPrice(32, "ILS", "en")).toContain("32");
+    expect(formatMenuPrice(32, "ILS", "es")).toContain("₪");
+    expect(formatMenuPrice(32, "ILS", "es")).not.toContain("ILS");
   });
 });

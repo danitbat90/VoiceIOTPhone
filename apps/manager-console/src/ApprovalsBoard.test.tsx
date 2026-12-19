@@ -21,31 +21,83 @@ vi.mock("firebase/functions", () => ({
 }));
 
 vi.mock("firebase/firestore", () => ({
-  collection: () => ({}),
-  query: () => ({}),
-  where: () => ({}),
-  onSnapshot: (_query: unknown, onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void) => {
-    onNext({
-      docs: [{
-        id: "task-1",
-        data: () => ({
-          primaryComponent: true,
-          approvalPending: true,
-          status: "HELD",
-          allergyFlag: true,
-          guestAllergens: ["gluten", "egg"],
-          nameSnapshot: "Shakshuka",
-          quantity: 1,
-          tableLabel: "6",
-          tableSessionId: "session-1",
-          guestDisplayName: "Dana",
-          createdAt: { seconds: Math.floor(Date.now() / 1000) - 30 },
-        }),
-      }],
-    });
+  collection: (_db: unknown, ...path: string[]) => ({ path: path.join("/") }),
+  query: (ref: { path: string }, ...constraints: Array<{ field?: string }>) => ({ path: ref.path, constraints }),
+  where: (field: string, op: string, value: unknown) => ({ field, op, value }),
+  onSnapshot: (
+    q: { path: string; constraints?: Array<{ field?: string }> },
+    onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void,
+  ) => {
+    const fields = (q.constraints ?? []).map((constraint) => constraint.field);
+    if (q.path === "preparationTasks" && fields.includes("preparationStationId")) {
+      onNext({
+        docs: [{
+          id: "task-1",
+          data: () => ({
+            primaryComponent: true,
+            approvalPending: true,
+            status: "HELD",
+            allergyFlag: true,
+            guestAllergens: ["gluten", "egg"],
+            nameSnapshot: "Shakshuka",
+            quantity: 1,
+            tableLabel: "6",
+            tableSessionId: "session-1",
+            guestDisplayName: "Dana",
+            createdAt: { seconds: Math.floor(Date.now() / 1000) - 30 },
+          }),
+        }],
+      });
+    } else if (q.path === "preparationTasks") {
+      onNext({
+        docs: [{
+          id: "remake-task-1",
+          data: () => ({
+            remake: true,
+            remakeId: "remake-1",
+            remakeCharge: null,
+            remakeReason: "cold",
+            primaryComponent: true,
+            status: "PENDING",
+            nameSnapshot: "Sea bass",
+            tableLabel: "6",
+            tableSessionId: "session-1",
+            guestDisplayName: "Dana",
+          }),
+        }],
+      });
+    } else if (q.path === "tableSessions") {
+      onNext({
+        docs: [{
+          id: "session-1",
+          data: () => ({ tableLabel: "6", status: "OPEN" }),
+        }],
+      });
+    } else if (q.path === "tableSessions/session-1/serviceRequests") {
+      onNext({
+        docs: [{
+          id: "complaint-1",
+          data: () => ({
+            complaint: true,
+            status: "PENDING",
+            kind: "RETURN_DISH",
+            note: "cold",
+            remakeRequested: true,
+          }),
+        }],
+      });
+    } else {
+      onNext({ docs: [] });
+    }
     return () => undefined;
   },
 }));
+
+function setInput(input: HTMLInputElement | null, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input?.dispatchEvent(new Event("input", { bubbles: true }));
+}
 
 describe("Approvals board", () => {
   let host: HTMLDivElement;
@@ -76,9 +128,7 @@ describe("Approvals board", () => {
     expect(reject?.hasAttribute("disabled")).toBe(true);
     const reason = host.querySelector<HTMLInputElement>("input[aria-label='Rejection reason']");
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(reason, "Contains gluten");
-      reason?.dispatchEvent(new Event("input", { bubbles: true }));
+      setInput(reason, "Contains gluten");
     });
     expect(reject?.hasAttribute("disabled")).toBe(false);
     await act(async () => { reject?.click(); });
@@ -92,6 +142,31 @@ describe("Approvals board", () => {
     expect(calls).toContainEqual({
       name: "approveTableOrderLine",
       data: { sessionId: "session-1", taskId: "task-1", decision: "APPROVE" },
+    });
+  });
+
+  it("prices an unpriced remake only after a reason and shows pending complaints", async () => {
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("Approvals (3)");
+    expect(host.textContent).toContain("Sea bass");
+    expect(host.textContent).toContain("cold");
+    expect(host.textContent).toContain("Return the dish");
+    expect(host.textContent).toContain("Complaint");
+    const once = [...host.querySelectorAll("button")].find((button) => button.textContent === "Charge once");
+    expect(once?.hasAttribute("disabled")).toBe(true);
+    const reason = host.querySelector<HTMLInputElement>("input[aria-label='Pricing reason']");
+    await act(async () => {
+      setInput(reason, "Guest kept the original");
+    });
+    expect(once?.hasAttribute("disabled")).toBe(false);
+    await act(async () => { once?.click(); });
+    expect(calls).toContainEqual({
+      name: "priceRemake",
+      data: { sessionId: "session-1", remakeId: "remake-1", charge: "ONCE", reason: "Guest kept the original" },
     });
   });
 });

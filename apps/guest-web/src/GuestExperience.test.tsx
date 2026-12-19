@@ -2,7 +2,7 @@ import { I18nProvider, MESSAGES, preferredGuestLocale, ThemeProvider } from "@vo
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { formatMenuPrice, type GuestCartLine, type GuestJoinResult, type GuestMenuResult, type GuestServices, type GuestTableBill, type GuestVoiceHandlers, type PaySelection } from "./entryFlow";
+import { formatMenuPrice, type GuestCartLine, type GuestComplaintInput, type GuestJoinResult, type GuestMenuResult, type GuestServices, type GuestTableBill, type GuestVoiceHandlers, type PaySelection } from "./entryFlow";
 import { GuestExperience } from "./GuestExperience";
 
 const sessionId = "session-hidden-from-guests";
@@ -112,6 +112,19 @@ describe("guest experience", () => {
     expect(button("الحساب")).toBeTruthy();
   });
 
+  it("shows cached category names in the guest language", async () => {
+    localStorage.setItem("voice-iot-locale", "fr");
+    const localized: GuestMenuResult = {
+      ...menu,
+      categories: [{ id: "cat-hidden", name: "ראשונות", localizedNames: { he: "ראשונות", fr: "Entrées" }, sortOrder: 1 }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: localized }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => localized, ask: async () => { throw Error(); },
+    }} />);
+    await click("Menu");
+    expect(button("Entrées")).toBeTruthy();
+  });
+
   it("offers configured service shortcuts and returns from More to chat", async () => {
     const requested: string[] = [];
     await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
@@ -128,6 +141,61 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-service-grid")?.textContent).not.toContain("Staff");
     await click("Back");
     expect(document.activeElement).toBe(button("More"));
+  });
+
+  it("keeps chat service shortcuts visible before the bill finishes loading", async () => {
+    const pending = deferred<GuestTableBill>();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
+      loadBill: () => pending.promise,
+      requestService: async () => undefined,
+    }} />);
+    expect(host?.querySelector(".guest-chat-actions")?.textContent).toContain("Water");
+    expect(host?.querySelector(".guest-chat-actions")?.textContent).toContain("Napkins");
+    expect(host?.querySelector(".guest-chat-actions")?.textContent).toContain("Staff");
+    pending.resolve({ currency: "ILS", grossItemsMinor: 0, grossTotalMinor: 0, serviceChargeMinor: 0,
+      outstandingMinor: 0, paidMinor: 0, orders: [] });
+  });
+
+  it("sends missing and return reports as complaints and keeps water on service requests", async () => {
+    const requested: string[] = [];
+    const complaints: GuestComplaintInput[] = [];
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 3200, grossTotalMinor: 3200, serviceChargeMinor: 0,
+        outstandingMinor: 3200, paidMinor: 0,
+        orders: [{ orderId: "order-1", status: "SUBMITTED", subtotalMinor: 3200, lines: [{ lineId: "line-hummus", name: "Hummus", quantity: 1, modifiers: [] }] }],
+      }),
+      requestService: async (_, kind) => { requested.push(kind); },
+      requestComplaint: async (_, input) => { complaints.push(input); },
+    }} />);
+    const service = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent === "Service requests");
+    await act(async () => { service?.click(); });
+    await click("Water");
+    expect(requested).toEqual(["WATER"]);
+    const missing = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Missing item"));
+    await act(async () => { missing?.click(); });
+    const note = host?.querySelector<HTMLTextAreaElement>("#guest-service-note");
+    await act(async () => {
+      if (note) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+        setter?.call(note, "no hummus");
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => { host?.querySelector<HTMLInputElement>(".guest-service-remake input")?.click(); });
+    const hummus = [...(host?.querySelectorAll("label") ?? [])].find((label) => label.textContent?.includes("Hummus"));
+    await act(async () => { hummus?.querySelector("input")?.click(); });
+    await click("Send request");
+    expect(complaints).toEqual([{
+      kind: "MISSING_ITEM",
+      note: "no hummus",
+      remakeRequested: true,
+      orderId: "order-1",
+      lineId: "line-hummus",
+    }]);
+    expect(requested).toEqual(["WATER"]);
   });
 
   it("requires explicit mixed drink timing and aggregated quantity review; retries only the same order", async () => {
@@ -2041,5 +2109,87 @@ describe("guest experience", () => {
     await act(async () => { sheet?.querySelector<HTMLButtonElement>(".guest-dish-ask")?.click(); });
     expect(host?.querySelector('[role="dialog"]')).toBeNull();
     expect(host?.querySelector<HTMLTextAreaElement>("#guest-question")?.value).toBe("Tell me about Hummus");
+  });
+
+  it("keeps allergen filter chips wrapping and readable", async () => {
+    localStorage.setItem("voice-iot-locale", "he");
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={320} />);
+    const filters = host?.querySelector(".guest-filter-row");
+    expect(filters?.textContent).toContain("הסתרת האלרגנים שלי");
+    expect(filters?.textContent).toContain("צמחוני / טבעוני");
+    await act(async () => { root?.unmount(); });
+    localStorage.setItem("voice-iot-locale", "ru");
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={390} />);
+    expect(host?.querySelector(".guest-filter-row")?.textContent).toContain("Скрыть мои аллергены");
+  });
+
+  it("uses a short high-contrast composer placeholder and hides the voice hint when voice is off", async () => {
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      startVoice: async () => undefined,
+      stopVoice: async () => undefined,
+      loadBill: async () => ({
+        voiceEnabled: false, currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0,
+        grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+      }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={360} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    expect(host?.querySelector(".guest-chat-mic")).toBeNull();
+    expect(host?.querySelector("#guest-question")?.getAttribute("placeholder")).toBe("Write a message");
+    expect(host?.querySelector("#guest-question")?.getAttribute("placeholder")).not.toMatch(/hold to talk/i);
+  });
+
+  it("restores shared draft fields from the menu order and refreshes availability without dropping the draft", async () => {
+    let available = true;
+    const stocked = (): GuestMenuResult => ({
+      ...menu,
+      items: [{ ...menu.items[0], id: "item-hummus", name: "Hummus", available, price: 32 }],
+      order: {
+        orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0,
+        unsentCart: [{
+          lineId: "shared-hummus", menuItemId: "item-hummus", quantity: 1, modifierOptionIds: [], notes: "for the table",
+          shared: true, allocationMode: "ALL", allocationParticipantIds: [],
+        }],
+      },
+    });
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => stocked(),
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => undefined,
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: stocked() }} services={services} viewportWidth={390} />);
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    const input = host?.querySelector<HTMLTextAreaElement>("#guest-question");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(input, "keep this draft");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    available = false;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(host?.querySelector<HTMLTextAreaElement>("#guest-question")?.value).toBe("keep this draft");
+    const menuTab = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Menu");
+    await act(async () => { menuTab?.click(); });
+    expect(host?.querySelector('.guest-item[data-stock="out"]')?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
+    await click("Review");
+    expect(host?.textContent).toContain("For the table");
   });
 });

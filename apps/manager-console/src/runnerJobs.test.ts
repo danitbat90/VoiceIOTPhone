@@ -78,4 +78,23 @@ describe("runner jobs", () => {
     const served = tasks.map((task) => ({ ...task, orderId: "one", status: "SERVED", servedAtSeconds: now, servedBatchId: task.id }));
     expect(recentRunnerPickups(served, now).map((job) => job.items.map((item) => item.taskId))).toEqual([["a"], ["b"], ["c"]]);
   });
+
+  it("keeps moved-from labels and pins stored remake pickups", () => {
+    const jobs = buildRunnerJobs({
+      nowSeconds: now,
+      requests: [],
+      clearing: [],
+      tasks: [
+        { id: "late", status: "READY", tableSessionId: "s-late", tableLabel: "4", nameSnapshot: "Steak", course: "main", readyAtSeconds: now - 400 },
+        { id: "moved", status: "READY", tableSessionId: "s-moved", tableLabel: "12", nameSnapshot: "Soup", course: "starter", readyAtSeconds: now - 20, movedFromTableId: "t4", movedFromTableLabel: "4" },
+        { id: "again", status: "READY", tableSessionId: "s-remake", tableLabel: "8", nameSnapshot: "Fish", course: "main", readyAtSeconds: now - 5, remakeFlag: true, remakeReason: "wrong dish" },
+      ],
+    });
+    expect(jobs.map((job) => job.kind === "food" || job.kind === "drinks" ? job.tableLabel : job.id)).toEqual(["8", "4", "12"]);
+    const remake = jobs[0];
+    const moved = jobs[2];
+    expect(remake.kind === "food" && remake.remake && remake.remakeReason).toBe("wrong dish");
+    expect(moved.kind === "food" && moved.movedFromTableLabel).toBe("4");
+    expect(moved.kind === "food" && moved.movedFromTableId).toBe("t4");
+  });
 });

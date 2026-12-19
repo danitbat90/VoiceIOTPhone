@@ -20,6 +20,11 @@ import {
   listKitchenStations,
   recordStaffPayment,
   settleUnreservedQuantities,
+  adjustSubmittedOrderLine,
+  closeUnpaidSeat,
+  priceRemake,
+  requestGuestComplaint,
+  getTableFloor,
 } from "./phoneFloor.js";
 import { setSharedDishAllocation } from "./guestTableView.js";
 import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
@@ -1263,4 +1268,126 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
   await tableRef.update({ seatingStatus: "FREE" });
   assert.deepEqual(await doneCash(), []);
   await assert.rejects(undo(corrected.paymentId), { code: "failed-precondition" });
+});
+
+emulatorTest("only a manager or owner can void, edit or comp a sent line with a required reason", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const submitted = await send(db, table);
+  const order = (await db.collection("orders").doc(submitted.orderId).get()).data();
+  const lineId = order.lines[0].lineId;
+  const payload = { sessionId: table.sessionId, orderId: submitted.orderId, lineId, action: "VOID", reason: "wrong dish" };
+  await assert.rejects(() => adjustSubmittedOrderLine(db, table.waiterUid, payload), { code: "permission-denied" });
+  await assert.rejects(() => adjustSubmittedOrderLine(db, table.managerUid, { ...payload, reason: "  " }), { code: "invalid-argument" });
+  const other = await place(db);
+  await assert.rejects(() => adjustSubmittedOrderLine(db, other.managerUid, payload), { code: "permission-denied" });
+  await adjustSubmittedOrderLine(db, table.ownerUid, { ...payload, action: "EDIT", notes: "no onion", quantity: 1 });
+  const voided = await adjustSubmittedOrderLine(db, table.managerUid, payload);
+  assert.equal(voided.action, "VOID");
+  const after = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0];
+  assert.equal(after.quantityCancelled, 1);
+  assert.equal((await db.collection("tableSessions").doc(table.sessionId).get()).data().outstandingMinor, 0);
+  const audit = (await db.collection("auditLogs").where("action", "==", "ORDER_LINE_VOIDED").get()).docs
+    .find((doc) => doc.data().detail.sessionId === table.sessionId);
+  assert.equal(audit.data().detail.reason, "wrong dish");
+  const second = await send(db, table);
+  const secondLine = (await db.collection("orders").doc(second.orderId).get()).data().lines[0].lineId;
+  await adjustSubmittedOrderLine(db, table.managerUid, {
+    sessionId: table.sessionId, orderId: second.orderId, lineId: secondLine, action: "COMP", reason: "guest complaint",
+  });
+  const comp = (await db.collection("auditLogs").where("action", "==", "ORDER_LINE_COMPED").get()).docs
+    .find((doc) => doc.data().detail.orderId === second.orderId);
+  assert.equal(comp.data().detail.reason, "guest complaint");
+});
+
+emulatorTest("reserved or held sent items stay locked against void and unpaid seat close", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  await createItemPaymentAccount(db, table.guest, {
+    sessionId: table.sessionId, idempotencyKey: key("lock"), selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }],
+  });
+  await assert.rejects(() => adjustSubmittedOrderLine(db, table.managerUid, {
+    sessionId: table.sessionId, orderId: submitted.orderId, lineId, action: "VOID", reason: "too late",
+  }), { code: "failed-precondition" });
+  await assert.rejects(() => closeUnpaidSeat(db, table.ownerUid, {
+    sessionId: table.sessionId, participantId: table.guest.uid, reason: "left",
+  }), { code: "permission-denied" });
+});
+
+emulatorTest("a guest complaint can request a pinned remake that the manager prices once", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const first = await requestGuestComplaint(db, table.guest, {
+    sessionId: table.sessionId, kind: "RETURN_DISH", note: "cold", remakeRequested: true,
+    orderId: submitted.orderId, lineId,
+  });
+  const again = await requestGuestComplaint(db, table.guest, {
+    sessionId: table.sessionId, kind: "RETURN_DISH", note: "cold", remakeRequested: true,
+    orderId: submitted.orderId, lineId,
+  });
+  assert.equal(again.remakeId, first.remakeId);
+  const remake = (await db.collection("preparationTasks").doc(first.taskId).get()).data();
+  assert.equal(remake.remake, true);
+  assert.equal(remake.pinned, true);
+  assert.equal(remake.status, "PENDING");
+  const floor = await getTableFloor(db, table.managerUid, { sessionId: table.sessionId });
+  assert.equal(floor.remakes[0].remakeId, first.remakeId);
+  assert.equal(floor.complaints[0].note, "cold");
+  const priced = await priceRemake(db, table.managerUid, {
+    sessionId: table.sessionId, remakeId: first.remakeId, charge: "ONCE", reason: "kitchen remake",
+  });
+  assert.equal(priced.chargeMinor, 0);
+  await assert.rejects(() => priceRemake(db, table.managerUid, {
+    sessionId: table.sessionId, remakeId: first.remakeId, charge: "TWICE", reason: "changed mind",
+  }), { code: "failed-precondition" });
+  const requested = (await db.collection("auditLogs").where("action", "==", "REMAKE_REQUESTED").get()).docs
+    .find((doc) => doc.data().detail.remakeId === first.remakeId);
+  const pricedLog = (await db.collection("auditLogs").where("action", "==", "REMAKE_PRICED").get()).docs
+    .find((doc) => doc.data().detail.remakeId === first.remakeId);
+  assert.equal(requested.data().detail.reason, "cold");
+  assert.equal(pricedLog.data().detail.charge, "ONCE");
+  const twiceTable = await place(db, { price: 40 });
+  const twiceOrder = await send(db, twiceTable);
+  const twiceLine = (await db.collection("orders").doc(twiceOrder.orderId).get()).data().lines[0].lineId;
+  const twice = await requestGuestComplaint(db, twiceTable.guest, {
+    sessionId: twiceTable.sessionId, kind: "WRONG", note: "wrong dish", remakeRequested: true,
+    orderId: twiceOrder.orderId, lineId: twiceLine,
+  });
+  await priceRemake(db, twiceTable.ownerUid, {
+    sessionId: twiceTable.sessionId, remakeId: twice.remakeId, charge: "TWICE", reason: "charge remake",
+  });
+  assert.equal((await db.collection("tableSessions").doc(twiceTable.sessionId).get()).data().outstandingMinor, 8000);
+});
+
+emulatorTest("a shift manager can close one unpaid seat without inventing a payment", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const token = (await db.collection("tables").doc(table.tableId).get()).data().publicToken;
+  const other = anonymous(id("other"));
+  await performGuestJoin(db, other, { publicToken: token, displayName: "Noa" });
+  await send(db, table);
+  await saveGuestDraftCart(db, other, {
+    sessionId: table.sessionId,
+    lines: [{ lineId: id("line"), menuItemId: table.itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
+  });
+  await submitGuestOrder(db, other, { sessionId: table.sessionId, idempotencyKey: key("other") });
+  await assert.rejects(() => closeUnpaidSeat(db, table.managerUid, {
+    sessionId: table.sessionId, participantId: table.guest.uid, reason: "",
+  }), { code: "invalid-argument" });
+  const closed = await closeUnpaidSeat(db, table.managerUid, {
+    sessionId: table.sessionId, participantId: table.guest.uid, reason: "guest left",
+  });
+  assert.equal(closed.unpaidMinor, 4000);
+  const session = (await db.collection("tableSessions").doc(table.sessionId).get()).data();
+  assert.equal(session.paidMinor, 0);
+  assert.equal(session.outstandingMinor, 4000);
+  assert.equal(session.status, "OPEN");
+  const audit = (await db.collection("auditLogs").where("action", "==", "UNPAID_SEAT_CLOSED").get()).docs
+    .find((doc) => doc.data().detail.sessionId === table.sessionId);
+  assert.equal(audit.data().detail.reason, "guest left");
+  assert.equal(audit.data().detail.unpaidMinor, 4000);
 });

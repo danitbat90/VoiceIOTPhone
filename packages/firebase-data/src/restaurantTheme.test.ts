@@ -85,6 +85,7 @@ describe("restaurant theme contract", () => {
       phone: "03-0000000",
     });
     expect(firestore.writes[0]?.data.themeId).toBe("gaia-bronze");
+    expect(firestore.writes[0]?.data.voiceEnabled).toBe(true);
   });
 
   it("loads a restaurant without a saved theme as bronze and does not write", async () => {

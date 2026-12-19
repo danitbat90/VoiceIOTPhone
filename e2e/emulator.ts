@@ -48,13 +48,19 @@ async function checkLocalStack() {
 
 export type Staff = "manager" | "owner";
 const menu = {
-  starter: { name: "חומוס", en: "Hummus", courseType: "starter", price: 32 },
-  main: { name: "פסטה", en: "Pasta", courseType: "main", price: 48 },
-  steak: { name: "סטייק", en: "Steak", courseType: "main", price: 98 },
-  shared: { name: "צ׳יפס", en: "Fries", courseType: "starter", price: 40 },
-  dessert: { name: "סורבה", en: "Sorbet", courseType: "dessert", price: 22 },
-  drink: { name: "לימונדה", en: "Lemonade", courseType: "drink", price: 12 },
-  alcohol: { name: "יין", en: "Wine", courseType: "drink", price: 30 },
+  starter: { name: "חומוס", en: "Hummus", courseType: "starter", price: 32, names: { he: "חומוס", en: "Hummus", ru: "Хумус", ar: "حمص", es: "Hummus", fr: "Houmous" } },
+  main: { name: "פסטה", en: "Pasta", courseType: "main", price: 48, names: { he: "פסטה", en: "Pasta", ru: "Паста", ar: "باستا", es: "Pasta", fr: "Pâtes" } },
+  steak: { name: "סטייק", en: "Steak", courseType: "main", price: 98, names: { he: "סטייק", en: "Steak", ru: "Стейк", ar: "ستيك", es: "Filete", fr: "Steak" } },
+  shared: { name: "צ׳יפס", en: "Fries", courseType: "starter", price: 40, names: { he: "צ׳יפס", en: "Fries", ru: "Картофель фри", ar: "بطاطس", es: "Patatas", fr: "Frites" } },
+  dessert: { name: "סורבה", en: "Sorbet", courseType: "dessert", price: 22, names: { he: "סורבה", en: "Sorbet", ru: "Сорбет", ar: "سوربيه", es: "Sorbete", fr: "Sorbet" } },
+  drink: { name: "לימונדה", en: "Lemonade", courseType: "drink", price: 12, names: { he: "לימונדה", en: "Lemonade", ru: "Лимонад", ar: "ليموناضة", es: "Limonada", fr: "Limonade" } },
+  alcohol: { name: "יין", en: "Wine", courseType: "drink", price: 30, names: { he: "יין", en: "Wine", ru: "Вино", ar: "نبيذ", es: "Vino", fr: "Vin" } },
+} as const;
+const categoryCopy = {
+  starter: { he: "ראשונות", en: "Starters", ru: "Закуски", ar: "المقبلات", es: "Entrantes", fr: "Entrées" },
+  main: { he: "עיקריות", en: "Mains", ru: "Основные блюда", ar: "الأطباق الرئيسية", es: "Principales", fr: "Plats" },
+  dessert: { he: "קינוחים", en: "Desserts", ru: "Десерты", ar: "حلويات", es: "Postres", fr: "Desserts" },
+  drink: { he: "משקאות", en: "Drinks", ru: "Напитки", ar: "مشروبات", es: "Bebidas", fr: "Boissons" },
 } as const;
 export type Dish = keyof typeof menu;
 
@@ -166,16 +172,21 @@ export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) 
     }
     if (dishes.length) create(`menus/${menuId}`, { name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
     for (const key of new Set(dishes)) {
-      const { name, en, courseType, price } = menu[key];
+      const { name, en, courseType, price, names } = menu[key];
       const categoryId = id(`category-${courseType}`);
       if (!categories.has(categoryId)) {
         categories.add(categoryId);
-        create(`menuCategories/${categoryId}`, { menuId, name: `${courseType}s`, active: true, sortOrder: categories.size });
+        const copy = categoryCopy[courseType];
+        create(`menuCategories/${categoryId}`, {
+          menuId, name: copy.he, localizedNames: { ...copy }, translationStatus: "READY",
+          translationSourceName: copy.he, active: true, sortOrder: categories.size,
+        });
       }
       const menuItemId = items[key];
       const kitchenStation = courseType === "drink" ? "bar" : "kitchen";
       create(`menuItems/${menuItemId}`, {
-        ...scope, menuId, categoryId, name, localizedNames: { en, he: name }, aliases: [en],
+        ...scope, menuId, categoryId, name, localizedNames: { ...names }, aliases: [en],
+        translationStatus: "READY", translationSourceName: name,
         price, currency: "ILS", courseType, available: true, kitchenStation, preparationStationId: stations[kitchenStation],
         isAlcohol: key === "alcohol", isShareable: key === "shared", allergenDataStatus: "VERIFIED",
         allergens: key === "starter" ? ["sesame"] : key === "main" ? ["gluten"] : [],

@@ -19,6 +19,7 @@ export interface GuestTablePreview {
   logoUrl: string | null;
   branchName: string | null;
   themeId?: string;
+  voiceEnabled?: boolean;
   status: "OPEN" | "CLOSED";
   joinedGuests: string[];
   ownDisplayName: string | null;
@@ -79,9 +80,35 @@ export interface GuestMenuItem {
   allergens?: string[];
   mayContain?: string[];
   allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
+  stockStatus?: "AVAILABLE" | "LIMITED" | "OUT_OF_STOCK" | "HIDDEN";
+  stockLeft?: number | null;
   /** Set only when a payload includes a real remaining count. Absent means no limited-stock figure. */
   remainingQuantity?: number | null;
   hidden?: boolean;
+}
+
+const GUEST_STOCK_STATUSES = new Set(["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"]);
+
+export function mapGuestMenuItem(item: GuestMenuItem): GuestMenuItem {
+  const stockStatus = GUEST_STOCK_STATUSES.has(String(item.stockStatus ?? ""))
+    ? item.stockStatus
+    : undefined;
+  const hidden = item.hidden === true || stockStatus === "HIDDEN";
+  const available = hidden || stockStatus === "OUT_OF_STOCK" ? false : item.available !== false;
+  const stockLeft = stockStatus === "LIMITED" && typeof item.stockLeft === "number" && Number.isFinite(item.stockLeft)
+    ? Math.max(0, Math.floor(item.stockLeft))
+    : item.stockLeft;
+  const remainingQuantity = stockStatus === "LIMITED"
+    ? (typeof stockLeft === "number" ? stockLeft : 0)
+    : item.remainingQuantity;
+  return {
+    ...item,
+    available,
+    hidden,
+    ...(stockStatus ? { stockStatus } : {}),
+    ...(stockStatus === "LIMITED" && typeof stockLeft === "number" ? { stockLeft } : {}),
+    ...(typeof remainingQuantity === "number" ? { remainingQuantity } : {}),
+  };
 }
 
 export interface GuestOrderLine {
@@ -269,6 +296,16 @@ export interface GuestTableBill {
 
 export type GuestServiceKind = "CUTLERY" | "NAPKINS" | "WATER" | "STAFF" | "TAKEAWAY" | "HIGH_CHAIR" | "BILL" | "MISSING_ITEM" | "RETURN_DISH" | "OTHER";
 
+export type GuestComplaintKind = "MISSING_ITEM" | "RETURN_DISH";
+
+export interface GuestComplaintInput {
+  kind: GuestComplaintKind;
+  note: string;
+  remakeRequested: boolean;
+  orderId?: string;
+  lineId?: string;
+}
+
 export interface GuestServiceRequestRow {
   kind: GuestServiceKind;
   status: "PENDING" | "COMPLETED";
@@ -295,6 +332,7 @@ export interface GuestVoiceHandlers {
 export interface GuestMenuCategory {
   id: string;
   name: string;
+  localizedNames?: Record<string, string>;
   sortOrder: number;
   parentCategoryId?: string | null;
 }
@@ -354,8 +392,8 @@ export function joinPayload(publicToken: string, displayName?: string) {
   return { publicToken, ...(displayName === undefined ? {} : { displayName }) };
 }
 
-export function menuPayload(sessionId: string): { sessionId: string } {
-  return { sessionId };
+export function menuPayload(sessionId: string, language?: string): { sessionId: string; language?: string } {
+  return language ? { sessionId, language } : { sessionId };
 }
 
 export function assistantPayload(sessionId: string, message: string, language: string): {
@@ -428,7 +466,7 @@ export function formatMenuPrice(price: number | null, currency: string, locale: 
   const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
   const intlLocale = ({ he: "he-IL", ru: "ru-RU", es: "es-ES", fr: "fr-FR", ar: "ar-IL" } as Record<string, string>)[locale] ?? "en-US";
   try {
-    return new Intl.NumberFormat(intlLocale, { style: "currency", currency: code, maximumFractionDigits: 2 }).format(price);
+    return new Intl.NumberFormat(intlLocale, { style: "currency", currency: code, currencyDisplay: "narrowSymbol", maximumFractionDigits: 2 }).format(price);
   } catch {
     return `${price} ${code}`;
   }
@@ -441,7 +479,7 @@ export function guestShellCompact(viewportWidth: number): boolean {
 export interface GuestServices {
   ensureAnonymous: () => Promise<unknown>;
   join: (publicToken: string, displayName?: string, language?: string) => Promise<GuestJoinResult>;
-  loadMenu: (sessionId: string) => Promise<GuestMenuResult>;
+  loadMenu: (sessionId: string, language?: string) => Promise<GuestMenuResult>;
   ask: (sessionId: string, message: string, language: string, drinkTiming?: GuestDrinkTiming, idempotencyKey?: string) => Promise<GuestAnswer>;
   addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
@@ -483,6 +521,7 @@ export interface GuestServices {
     idempotencyKey: string,
   ) => Promise<void>;
   requestService?: (sessionId: string, kind: GuestServiceKind, note?: string) => Promise<void>;
+  requestComplaint?: (sessionId: string, input: GuestComplaintInput) => Promise<void>;
   cancelService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
   subscribeServiceRequests?: (sessionId: string, onRows: (rows: GuestServiceRequestRow[]) => void) => () => void;
   preparePlayback?: () => void;

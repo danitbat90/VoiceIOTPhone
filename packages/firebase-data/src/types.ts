@@ -67,6 +67,8 @@ export interface Menu {
   active: boolean;
 }
 
+export type MenuTranslationStatus = "READY" | "ERROR" | "PENDING";
+
 export interface MenuCategory {
   id: string;
   restaurantId: string;
@@ -75,10 +77,15 @@ export interface MenuCategory {
   sortOrder: number;
   parentCategoryId: string | null;
   active: boolean;
+  /** Cached guest names. `name` stays the Hebrew source. */
+  localizedNames?: Record<string, string>;
+  translationStatus?: MenuTranslationStatus;
+  translationError?: string | null;
 }
 
 export type SpiceLevel = "NONE" | "MILD" | "MEDIUM" | "HOT" | "VERY_HOT";
 export type MenuKnowledgeVerificationStatus = "UNKNOWN" | "PARTIAL" | "VERIFIED";
+export type MenuStockStatus = "AVAILABLE" | "LIMITED" | "OUT_OF_STOCK" | "HIDDEN";
 
 export interface MenuItem {
   id: string;
@@ -90,6 +97,10 @@ export interface MenuItem {
   /** Guest-facing names keyed by language. `name` stays the Hebrew kitchen name. */
   localizedNames?: Record<string, string>;
   description: string;
+  /** Cached guest descriptions. `description` stays the Hebrew source. */
+  localizedDescriptions?: Record<string, string>;
+  translationStatus?: MenuTranslationStatus;
+  translationError?: string | null;
   price: number;
   currency: string;
   imageUrl: string;
@@ -113,6 +124,8 @@ export interface MenuItem {
   courseType: string;
   quickPreparation: boolean;
   available: boolean;
+  stockStatus?: MenuStockStatus;
+  stockLeft?: number | null;
 }
 
 export interface ModifierOption {
@@ -120,6 +133,7 @@ export interface ModifierOption {
   name: string;
   priceDelta: number;
   available: boolean;
+  localizedNames?: Record<string, string>;
 }
 
 export interface ModifierGroup {
@@ -131,6 +145,9 @@ export interface ModifierGroup {
   minSelections: number;
   maxSelections: number;
   options: ModifierOption[];
+  localizedNames?: Record<string, string>;
+  translationStatus?: MenuTranslationStatus;
+  translationError?: string | null;
 }
 
 export interface MenuItemBranchSetting {
@@ -139,6 +156,8 @@ export interface MenuItemBranchSetting {
   branchId: string;
   menuItemId: string;
   available: boolean;
+  stockStatus?: MenuStockStatus;
+  stockLeft?: number | null;
   preparationTimeMin: number;
   preparationTimeMax: number;
   additionalDelayMinutes: number;

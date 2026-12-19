@@ -141,6 +141,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
     });
   };
   for (const line of asArray(draft?.lines)) {
+    if (line.shared === true) continue;
     push(line.lineId, line.menuItemId, line.name, line.quantity, line.allergyFlag === true, line.guestAllergens);
   }
   for (const order of asArray(orderDrafts)) {

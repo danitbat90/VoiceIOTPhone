@@ -16,6 +16,7 @@ import { currentConversationMode, isAgentRunCurrent } from "./agent/turnOwnershi
 import { AgentProviderNotConfiguredError, isAgentProviderConfigured, runConfiguredAgentProvider } from "./providers/registry.js";
 import { detectLanguageFromScript, sameBaseLanguage, translateText } from "./providers/translation/index.js";
 import { handleMenuCatalogDocumentChange } from "./agent/menuCatalogCache.js";
+import { cacheMenuCatalogTranslations as writeMenuCatalogTranslations, serveCachedGuestMenu } from "./menuTranslations.js";
 import { shouldEnforceAppCheck } from "./appCheck.js";
 import { createTurnLatencyTracker } from "./agent/latency.js";
 import {
@@ -93,6 +94,11 @@ import {
   recordStaffPayment as writeStaffPayment,
   releaseGuestMains,
   releaseStaffMains,
+  adjustSubmittedOrderLine as writeSubmittedOrderLine,
+  closeUnpaidSeat as writeUnpaidSeatClose,
+  priceRemake as writeRemakePrice,
+  requestGuestComplaint as writeGuestComplaint,
+  requestRemake as writeRemakeRequest,
 } from "./phoneFloor.js";
 import { getEndOfDayReport as readEndOfDayReport, recordEndOfDayCashCount as writeEndOfDayCashCount } from "./endOfDayReport.js";
 
@@ -1240,9 +1246,32 @@ export const getGuestBranchMenu = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
     try {
-      return await loadGuestBranchMenu(db, request.auth, request.data ?? {});
+      const menu = await loadGuestBranchMenu(db, request.auth, request.data ?? {});
+      return await serveCachedGuestMenu(db, request.auth, request.data ?? {}, menu);
     } catch (error) {
       mapTableSessionError(error);
+    }
+  },
+);
+
+export const cacheMenuCatalogTranslations = onCall(
+  {
+    region: "europe-west1",
+    secrets: [openAiApiKey, geminiApiKey],
+    enforceAppCheck,
+    timeoutSeconds: 120,
+  },
+  async (request) => {
+    try {
+      return await writeMenuCatalogTranslations(db, request.auth?.uid, request.data ?? {}, {
+        secrets: {
+          openAiApiKey: openAiApiKey.value(),
+          geminiApiKey: geminiApiKey.value(),
+        },
+      });
+    } catch (error) {
+      if (mapCodedError(error, "Menu translation failed.")) return;
+      throw new HttpsError("internal", "Menu translation failed.");
     }
   },
 );
@@ -1769,6 +1798,61 @@ export const closeTableSession = onCall(
   async (request) => {
     try {
       return await finishTableSession(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const adjustSubmittedOrderLine = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeSubmittedOrderLine(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const requestGuestComplaint = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeGuestComplaint(db, request.auth, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const requestRemake = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeRemakeRequest(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const priceRemake = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeRemakePrice(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const closeUnpaidSeat = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await writeUnpaidSeatClose(db, request.auth?.uid, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

@@ -68,6 +68,25 @@ service cloud.firestore {
         && (isAdmin() || ownsRestaurant(restaurantId) || managesBranch(restaurantId, branchId));
     }
 
+    function validStockLeft(data) {
+      return data.get('stockLeft', null) == null
+        || (data.stockLeft is number && data.stockLeft >= 0 && data.stockLeft <= 9999);
+    }
+
+    function validLocalizedCache(data) {
+      return (!('localizedNames' in data) || data.localizedNames is map)
+        && (!('localizedDescriptions' in data) || data.localizedDescriptions is map)
+        && (!('translationStatus' in data) || data.translationStatus in ['READY', 'ERROR', 'PENDING'])
+        && (!('translationError' in data) || data.translationError == null || data.translationError is string);
+    }
+
+    function validMenuStock(data) {
+      return data.get('stockStatus', 'AVAILABLE') in ['AVAILABLE', 'LIMITED', 'OUT_OF_STOCK', 'HIDDEN']
+        && validStockLeft(data)
+        && (data.get('stockStatus', 'AVAILABLE') != 'LIMITED'
+          || (data.get('stockLeft', 0) is number && data.stockLeft >= 1));
+    }
+
     // List queries are often filtered only by restaurantId. Evaluate isAdmin/owner
     // without requiring resource.branchId so the emulator does not throw
     // "Property branchId is undefined on object".
@@ -159,7 +178,7 @@ service cloud.firestore {
     function validRestaurantData(data) {
       return data.get('active', true) is bool
         && data.get('orderingEnabled', true) is bool
-        && data.get('voiceEnabled', false) is bool
+        && data.get('voiceEnabled', true) is bool
         && data.get('priceLevel', 2) >= 1
         && data.get('priceLevel', 2) <= 4
         && data.get('storeTranscripts', true) is bool
@@ -379,11 +398,13 @@ service cloud.firestore {
     match /menuCategories/{categoryId} {
       allow read: if canReadRestaurant(resource.data.restaurantId);
       allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && validLocalizedCache(request.resource.data)
         && get(/databases/$(database)/documents/menus/$(request.resource.data.menuId)).data.restaurantId
           == request.resource.data.restaurantId;
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
         && request.resource.data.restaurantId == resource.data.restaurantId
-        && request.resource.data.menuId == resource.data.menuId;
+        && request.resource.data.menuId == resource.data.menuId
+        && validLocalizedCache(request.resource.data);
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 
@@ -396,6 +417,8 @@ service cloud.firestore {
         && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.preparationTimeMin >= 0
         && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
+        && validMenuStock(request.resource.data)
+        && validLocalizedCache(request.resource.data)
         && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.restaurantId
           == request.resource.data.restaurantId
         && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.menuId
@@ -410,7 +433,9 @@ service cloud.firestore {
         && request.resource.data.get('servesPeople', 1) >= 1
         && request.resource.data.get('preparationTimeMin', 0) >= 0
         && request.resource.data.get('preparationTimeMax', request.resource.data.get('preparationTimeMin', 0))
-          >= request.resource.data.get('preparationTimeMin', 0);
+          >= request.resource.data.get('preparationTimeMin', 0)
+        && validMenuStock(request.resource.data)
+        && validLocalizedCache(request.resource.data);
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 
@@ -424,6 +449,7 @@ service cloud.firestore {
         && request.resource.data.maxSelections >= request.resource.data.minSelections
         && request.resource.data.maxSelections <= request.resource.data.options.size()
         && (!request.resource.data.required || request.resource.data.minSelections >= 1)
+        && validLocalizedCache(request.resource.data)
         && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
           == request.resource.data.restaurantId;
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
@@ -436,7 +462,8 @@ service cloud.firestore {
         && request.resource.data.get('maxSelections', request.resource.data.get('minSelections', 0))
           >= request.resource.data.get('minSelections', 0)
         && request.resource.data.get('maxSelections', 0) <= request.resource.data.get('options', []).size()
-        && (!request.resource.data.get('required', false) || request.resource.data.get('minSelections', 0) >= 1);
+        && (!request.resource.data.get('required', false) || request.resource.data.get('minSelections', 0) >= 1)
+        && validLocalizedCache(request.resource.data);
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 
@@ -448,6 +475,7 @@ service cloud.firestore {
         && request.resource.data.preparationTimeMin >= 0
         && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
         && request.resource.data.additionalDelayMinutes >= 0
+        && validMenuStock(request.resource.data)
         && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
           == request.resource.data.restaurantId
         && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
@@ -460,8 +488,9 @@ service cloud.firestore {
         && request.resource.data.preparationTimeMin >= 0
         && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
         && request.resource.data.additionalDelayMinutes >= 0
+        && validMenuStock(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'available', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes', 'updatedAt'
+          'available', 'stockStatus', 'stockLeft', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes', 'updatedAt'
         ]);
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }

@@ -7,7 +7,7 @@ import { _resetMenuCatalogCacheForTests } from "./agent/menuCatalogCache.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, localizedFailClosedResult } from "./agent/safety.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
 import { completeOpenOrderPromptReady, providerInstructions } from "./agent/provider.js";
-import { generateTableEntryToken, performGuestJoin, performOpenTableSession } from "./tableSession.js";
+import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 import {
   addGuestOrderLine,
   askGuestMenuAssistant,
@@ -267,6 +267,63 @@ test("guest menu projection keeps the kitchen name and guest-language names", ()
   assert.deepEqual(menu.items[0].localizedNames, { en: "Margherita" });
 });
 
+test("guest menu projection hides hidden dishes and exposes limited stock", () => {
+  const scope = {
+    restaurant: { id: "r1", name: "Harbor House", currency: "ILS" },
+    branch: { id: "b1", name: "Port" },
+    table: { id: "t1", label: "12" },
+    session: { tableLabel: "12" },
+  };
+  const menu = projectGuestBranchMenu(
+    scope,
+    [{ id: "menu", restaurantId: "r1", active: true, branchIds: ["b1"] }],
+    [{ id: "starters", restaurantId: "r1", menuId: "menu", name: "Starters", active: true, sortOrder: 1 }],
+    [
+      { id: "hummus", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Hummus", price: 32, available: true, stockStatus: "LIMITED", stockLeft: 3 },
+      { id: "soup", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Soup", price: 20, available: false, stockStatus: "OUT_OF_STOCK" },
+      { id: "secret", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Secret Pie", price: 40, available: false, stockStatus: "HIDDEN" },
+      { id: "fish", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Fish", price: 54, available: true },
+    ],
+    [{ restaurantId: "r1", branchId: "b1", menuItemId: "fish", available: true, stockStatus: "HIDDEN" }],
+  );
+  assert.deepEqual(menu.items.map((item) => item.id).sort(), ["hummus", "soup"]);
+  const hummus = menu.items.find((item) => item.id === "hummus");
+  const soup = menu.items.find((item) => item.id === "soup");
+  assert.equal(hummus.available, true);
+  assert.equal(hummus.stockStatus, "LIMITED");
+  assert.equal(hummus.stockLeft, 3);
+  assert.equal(soup.available, false);
+  assert.equal(soup.stockStatus, "OUT_OF_STOCK");
+  assert.equal(Object.hasOwn(soup, "stockLeft"), false);
+  assert.equal(JSON.stringify(menu).includes("Secret Pie"), false);
+  assert.equal(JSON.stringify(menu).includes("Fish"), false);
+});
+
+test("guest menu projection accepts legacy availability only when stockStatus is absent", () => {
+  const scope = {
+    restaurant: { id: "r1", name: "Harbor House", currency: "ILS" },
+    branch: { id: "b1", name: "Port" },
+    table: { id: "t1", label: "12" },
+    session: { tableLabel: "12" },
+  };
+  const menu = projectGuestBranchMenu(
+    scope,
+    [{ id: "menu", restaurantId: "r1", active: true, branchIds: ["b1"] }],
+    [{ id: "starters", restaurantId: "r1", menuId: "menu", name: "Starters", active: true, sortOrder: 1 }],
+    [
+      { id: "legacy", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Legacy", price: 18, available: true, availability: "LIMITED", stockLeft: 4 },
+      { id: "canonical", restaurantId: "r1", menuId: "menu", categoryId: "starters", name: "Canonical", price: 22, available: true, stockStatus: "AVAILABLE", availability: "HIDDEN" },
+    ],
+    [],
+  );
+  const legacy = menu.items.find((item) => item.id === "legacy");
+  const canonical = menu.items.find((item) => item.id === "canonical");
+  assert.equal(legacy.stockStatus, "LIMITED");
+  assert.equal(legacy.stockLeft, 4);
+  assert.equal(canonical.stockStatus, "AVAILABLE");
+  assert.equal(canonical.available, true);
+});
+
 test("guest menu projection sends dietary and allergen facts without inventing stock", () => {
   const scope = {
     restaurant: { id: "r1", name: "Harbor House", currency: "ILS" },
@@ -316,6 +373,8 @@ test("guest menu projection sends dietary and allergen facts without inventing s
   assert.equal(hummus.allergenDataStatus, "VERIFIED");
   assert.equal(soup.allergenDataStatus, "UNKNOWN");
   assert.equal(Object.hasOwn(hummus, "remainingQuantity"), false);
+  assert.equal(Object.hasOwn(hummus, "stockLeft"), false);
+  assert.equal(hummus.stockStatus, "AVAILABLE");
   assert.equal(JSON.stringify(menu).includes("TRUST_ME"), false);
 });
 
@@ -435,6 +494,7 @@ emulatorTest("guest text speech reads the stored Gaia reply and ignores client t
     ],
   });
   let seen = null;
+  await db.collection("restaurants").doc(restaurantId).update({ voiceEnabled: false });
   const muted = await speakGuestMenuReply(db, anonymous(uid), { sessionId: joined.session.id });
   assert.deepEqual(muted, { mimeType: null, audio: null });
   await db.collection("restaurants").doc(restaurantId).update({ voiceEnabled: true });
@@ -1182,6 +1242,49 @@ emulatorTest("a served order on an open table stays closed and the next item sta
   const session = await db.collection("tableSessions").doc(joined.session.id).get();
   assert.equal(session.data().guestOrderDraftId, added.orderId);
   assert.equal(session.data().status, "OPEN");
+});
+
+emulatorTest("cart-add rejects hidden, out of stock, and insufficient limited stock", async () => {
+  const db = emulatorDb();
+  const place = {
+    restaurantId: id("restaurant"),
+    branchId: id("branch"),
+    tableId: id("table"),
+    publicToken: generateTableEntryToken(),
+  };
+  const menuId = id("menu");
+  const categoryId = id("category");
+  const hiddenId = id("item");
+  const soldOutId = id("item");
+  const limitedId = id("item");
+  await seedPlace(db, place);
+  await seedItem(db, { id: hiddenId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Secret" });
+  await seedItem(db, { id: soldOutId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Sold out" });
+  await seedItem(db, { id: limitedId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Bread" });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${hiddenId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: hiddenId, available: true, stockStatus: "HIDDEN",
+  });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${soldOutId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: soldOutId, available: true, stockStatus: "OUT_OF_STOCK",
+  });
+  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId, available: true, stockStatus: "LIMITED", stockLeft: 1,
+  });
+  const uid = id("guest");
+  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const add = (menuItemId, quantity) => addGuestOrderLine(db, anonymous(uid), {
+    sessionId: joined.session.id,
+    menuItemId,
+    quantity,
+    modifierOptionIds: [],
+    clientMutationId: `stock${randomBytes(8).toString("hex")}`,
+  });
+  await assert.rejects(() => add(hiddenId, 1), (error) => error instanceof TableSessionError && error.message.includes("unavailable"));
+  await assert.rejects(() => add(soldOutId, 1), (error) => error instanceof TableSessionError && error.message.includes("unavailable"));
+  await assert.rejects(() => add(limitedId, 2), (error) => error instanceof TableSessionError && error.message.includes("unavailable"));
+  const added = await add(limitedId, 1);
+  assert.equal(added.items[0].menuItemId, limitedId);
+  assert.equal(added.items[0].quantity, 1);
 });
 
 emulatorTest("voice adds stay in the cart until the guest confirms the review", async () => {

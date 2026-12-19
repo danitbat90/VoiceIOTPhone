@@ -20,9 +20,19 @@ function allergenOverlaps(candidate: string, allergen: string): boolean {
   return candidate === allergen || candidate.includes(allergen) || allergen.includes(candidate);
 }
 
+function remainingCount(item: GuestMenuItem): number | null {
+  if (typeof item.remainingQuantity === "number" && Number.isFinite(item.remainingQuantity)) {
+    return item.remainingQuantity;
+  }
+  if (item.stockStatus === "LIMITED" && typeof item.stockLeft === "number" && Number.isFinite(item.stockLeft)) {
+    return item.stockLeft;
+  }
+  return null;
+}
+
 export function quantityCap(item: GuestMenuItem): number {
-  const remaining = item.remainingQuantity;
-  if (typeof remaining === "number" && Number.isFinite(remaining)) {
+  const remaining = remainingCount(item);
+  if (remaining != null) {
     return Math.max(0, Math.min(20, Math.floor(remaining)));
   }
   return 20;
@@ -30,12 +40,13 @@ export function quantityCap(item: GuestMenuItem): number {
 
 /** Limited stock is shown only when the payload includes a real remaining count. */
 export function dishStockState(item: GuestMenuItem): DishStockState {
-  if (item.hidden) return "hidden";
-  const remaining = item.remainingQuantity;
-  const hasRemaining = typeof remaining === "number" && Number.isFinite(remaining);
-  if (hasRemaining && (remaining ?? 0) <= 0) return "out";
+  if (item.hidden || item.stockStatus === "HIDDEN") return "hidden";
+  if (item.stockStatus === "OUT_OF_STOCK") return "out";
+  const remaining = remainingCount(item);
+  const hasRemaining = remaining != null;
+  if (hasRemaining && remaining <= 0) return "out";
   if (!item.available) return "out";
-  if (hasRemaining && (remaining ?? 0) > 0) return "limited";
+  if (item.stockStatus === "LIMITED" || (hasRemaining && remaining > 0)) return "limited";
   return "available";
 }
 

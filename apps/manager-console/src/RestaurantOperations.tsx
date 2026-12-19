@@ -5,13 +5,20 @@ import {
   createModifierGroup,
   setMenuActive,
   setMenuCategoryActive,
-  setMenuItemAvailability,
   setMenuItemImageUrl,
   setMenuItemKnowledgeVerification,
   setMenuItemLocalizedNames,
   sanitizeLocalizedNames,
+  reorderMenuCategories,
+  siblingCategoryOrder,
+  updateMenuCategoryHebrewName,
+  updateMenuItemHebrewSource,
   setMenuItemBranchSetting,
+  setMenuItemBranchStock,
+  setMenuItemStock,
+  resolveMenuStock,
   subscribeMenuData,
+  subscribeMenuStock,
   updateRestaurantProfile,
   normalizeTranscriptRetentionDays,
   type BranchProfile,
@@ -19,6 +26,8 @@ import {
   type MenuCategory,
   type MenuItem,
   type MenuItemBranchSetting,
+  type MenuStockMaps,
+  type MenuStockStatus,
   type ModifierGroup,
   type RestaurantProfile,
 } from "@voice-iot-waiter/firebase-data";
@@ -75,6 +84,18 @@ function guestNameLanguageCodes(restaurant: RestaurantProfile): string[] {
     if (/^[a-z]{2,3}$/.test(code) && code !== "he") codes.add(code);
   }
   return [...codes];
+}
+
+const MENU_STOCK_STATUSES: MenuStockStatus[] = ["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"];
+
+function stockLabel(status: MenuStockStatus, stockLeft: number | null, he: boolean, ru: boolean): string {
+  if (status === "LIMITED") {
+    const count = stockLeft ?? 0;
+    return ru ? `Осталось ${count}` : he ? `נותרו ${count}` : `Only ${count} left`;
+  }
+  if (status === "OUT_OF_STOCK") return ru ? "Нет в наличии" : he ? "אזל" : "Out of stock";
+  if (status === "HIDDEN") return ru ? "Скрыто" : he ? "מוסתר" : "Hidden";
+  return ru ? "В наличии" : he ? "זמין" : "Available";
 }
 
 function guestNamesFromForm(data: FormData, restaurant: RestaurantProfile): Record<string, string> {
@@ -140,11 +161,13 @@ type DemoDishSpec = {
 
 export function RestaurantOperations({ mode, restaurant, branches, locale }: Props) {
   const he = locale === "he";
+  const ru = locale === "ru";
   const [menus, setMenus] = useState<Menu[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [modifiers, setModifiers] = useState<ModifierGroup[]>([]);
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
+  const [menuStock, setMenuStock] = useState<MenuStockMaps>({ items: {}, branchSettings: {} });
   const [stations, setStations] = useState<Array<{ id: string; name: string; status: "ACTIVE" | "PAUSED" }>>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -154,6 +177,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [createPanel, setCreatePanel] = useState<null | "menu" | "category" | "dish" | "modifier">(null);
+  const [translationRetry, setTranslationRetry] = useState<null | { kind: "category" | "dish" | "option"; id: string }>(null);
 
   useEffect(() => subscribeMenuData(
     getDb(),
@@ -165,6 +189,13 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       setModifiers(data.modifiers);
       setBranchSettings(data.branchSettings);
     },
+    (err) => setError(err.message),
+  ), [restaurant.id]);
+
+  useEffect(() => subscribeMenuStock(
+    getDb(),
+    restaurant.id,
+    setMenuStock,
     (err) => setError(err.message),
   ), [restaurant.id]);
 
@@ -337,6 +368,21 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       return false;
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function cacheCatalogTranslations(kind: "category" | "dish" | "option", id: string) {
+    const callable = httpsCallable(getFirebaseFunctions(), "cacheMenuCatalogTranslations");
+    try {
+      await callable({ restaurantId: restaurant.id, kind, id });
+      setTranslationRetry(null);
+    } catch (reason) {
+      setTranslationRetry({ kind, id });
+      throw new Error(
+        reason instanceof Error
+          ? reason.message
+          : (he ? "התרגום נכשל. העברית נשמרה. אפשר לנסות שוב." : "Translation failed. Hebrew was kept. You can retry."),
+      );
     }
   }
 
@@ -1107,6 +1153,19 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   return (
     <section className="operations-section menu-browser">
       <Notice message={message} error={error} />
+      {translationRetry ? (
+        <button
+          type="button"
+          className="secondary-action"
+          disabled={busy}
+          onClick={() => void run(
+            () => cacheCatalogTranslations(translationRetry.kind, translationRetry.id),
+            he ? "התרגומים נשמרו" : "Translations cached",
+          )}
+        >
+          {he ? "ניסיון תרגום חוזר" : "Retry translation"}
+        </button>
+      ) : null}
       <h2>{he ? "תפריטים ומנות" : "Menus & dishes"}</h2>
       <p className="muted-copy">
         {he
@@ -1210,6 +1269,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                 sortOrder: categories.filter((category) => category.menuId === menuId).length,
                 parentCategoryId: String(data.get("parentCategoryId") ?? "") || null,
               });
+              await cacheCatalogTranslations("category", categoryId);
               setSelectedMenuId(menuId);
               setSelectedCategoryId(categoryId);
               setCreatePanel(null);
@@ -1244,6 +1304,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           defaultCategoryId={selectedCategoryId !== "all" ? selectedCategoryId : undefined}
           busy={busy}
           he={he}
+          cacheTranslations={cacheCatalogTranslations}
           run={async (action, success) => {
             const ok = await run(action, success);
             if (ok) setCreatePanel(null);
@@ -1258,6 +1319,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           items={itemsInSelectedMenu}
           busy={busy}
           he={he}
+          cacheTranslations={cacheCatalogTranslations}
           run={async (action, success) => {
             const ok = await run(action, success);
             if (ok) setCreatePanel(null);
@@ -1353,6 +1415,40 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                   type="button"
                   className="menu-category-toggle"
                   disabled={busy}
+                  aria-label={he ? `העלאת ${category.name}` : `Move ${category.name} up`}
+                  onClick={() => void run(
+                    () => reorderMenuCategories(
+                      getDb(),
+                      restaurant.id,
+                      selectedMenuId,
+                      siblingCategoryOrder(menuCategories, selectedMenuId, category.id, -1),
+                    ),
+                    he ? "סדר הקטגוריות עודכן" : "Category order updated",
+                  )}
+                >
+                  {he ? "למעלה" : "Up"}
+                </button>
+                <button
+                  type="button"
+                  className="menu-category-toggle"
+                  disabled={busy}
+                  aria-label={he ? `הורדת ${category.name}` : `Move ${category.name} down`}
+                  onClick={() => void run(
+                    () => reorderMenuCategories(
+                      getDb(),
+                      restaurant.id,
+                      selectedMenuId,
+                      siblingCategoryOrder(menuCategories, selectedMenuId, category.id, 1),
+                    ),
+                    he ? "סדר הקטגוריות עודכן" : "Category order updated",
+                  )}
+                >
+                  {he ? "למטה" : "Down"}
+                </button>
+                <button
+                  type="button"
+                  className="menu-category-toggle"
+                  disabled={busy}
                   onClick={() => void run(
                     () => setMenuCategoryActive(getDb(), category.id, !category.active),
                     he ? "סטטוס הקטגוריה עודכן" : "Category status updated",
@@ -1362,6 +1458,26 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                 </button>
               </div>
             ))}
+            {selectedCategoryId !== "all" && categoryById.get(selectedCategoryId) ? (
+              <form
+                className="operations-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const category = categoryById.get(selectedCategoryId);
+                  if (!category) return;
+                  const name = String(new FormData(event.currentTarget).get("categoryName") ?? "");
+                  void run(async () => {
+                    await updateMenuCategoryHebrewName(getDb(), category.id, name);
+                    await cacheCatalogTranslations("category", category.id);
+                  }, he ? "שם הקטגוריה נשמר" : "Category name saved");
+                }}
+              >
+                <Field label={he ? "שם קטגוריה בעברית" : "Hebrew category name"}>
+                  <input name="categoryName" defaultValue={categoryById.get(selectedCategoryId)?.name ?? ""} required />
+                </Field>
+                <button type="submit" disabled={busy}>{he ? "שמירת קטגוריה" : "Save category"}</button>
+              </form>
+            ) : null}
             {!menuCategories.length ? (
               <p className="muted-copy">{he ? "אין קטגוריות בתפריט זה." : "No categories in this menu."}</p>
             ) : null}
@@ -1379,8 +1495,9 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               </div>
             ) : visibleItems.map((item) => {
               const expanded = expandedItemId === item.id;
+              const itemStock = resolveMenuStock({ ...item, ...menuStock.items[item.id] });
               return (
-                <article className={`menu-dish-row${expanded ? " is-expanded" : ""}${item.available ? "" : " is-unavailable"}`} key={item.id} role="listitem">
+                <article className={`menu-dish-row${expanded ? " is-expanded" : ""}${itemStock.available ? "" : " is-unavailable"}`} key={item.id} role="listitem">
                   <div className="menu-dish-summary">
                     {item.imageUrl ? (
                       <img className="menu-dish-thumb" src={item.imageUrl} alt="" loading="lazy" />
@@ -1398,28 +1515,46 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                         {categoryMap.get(item.categoryId) ?? "—"} · {item.price} {item.currency}
                         {item.imageUrl ? "" : ` · ${he ? "אין תמונה" : "no image"}`}
                       </span>
-                      <span className={`menu-availability-badge${item.available ? " is-on" : ""}`}>
-                        {item.available ? (he ? "זמין" : "Available") : (he ? "לא זמין" : "Unavailable")}
+                      <span className={`menu-availability-badge${itemStock.available ? " is-on" : ""}`}>
+                        {stockLabel(itemStock.stockStatus, itemStock.stockLeft, he, ru)}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      className="secondary-action"
+                    <StockStatusSelect
+                      status={itemStock.stockStatus}
+                      stockLeft={itemStock.stockLeft}
                       disabled={busy}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void run(
-                          () => setMenuItemAvailability(getDb(), item.id, !item.available),
-                          he ? "הזמינות הכללית עודכנה" : "Global availability updated",
-                        );
-                      }}
-                    >
-                      {item.available ? (he ? "הפסקה" : "Disable") : (he ? "הפעלה" : "Enable")}
-                    </button>
+                      he={he}
+                      ru={ru}
+                      onSave={(stockStatus, stockLeft) => void run(
+                        () => setMenuItemStock(getDb(), item.id, { stockStatus, stockLeft }),
+                        he ? "המלאי הכללי עודכן" : ru ? "Общий запас обновлён" : "Global stock updated",
+                      )}
+                    />
                   </div>
 
                   {expanded ? (
                     <div className="menu-item-main">
+                      <form className="menu-verification-row" onSubmit={(event) => {
+                        event.preventDefault();
+                        const data = new FormData(event.currentTarget);
+                        void run(async () => {
+                          await updateMenuItemHebrewSource(getDb(), item.id, {
+                            name: String(data.get("hebrewName") ?? ""),
+                            description: String(data.get("hebrewDescription") ?? ""),
+                          });
+                          await cacheCatalogTranslations("dish", item.id);
+                        }, he ? "המנה נשמרה" : "Dish saved");
+                      }}>
+                        <label className="field">
+                          <span>{he ? "שם למטבח (עברית)" : "Kitchen name (Hebrew)"}</span>
+                          <input name="hebrewName" defaultValue={item.name} required maxLength={160} />
+                        </label>
+                        <label className="field">
+                          <span>{he ? "תיאור בעברית" : "Hebrew description"}</span>
+                          <input name="hebrewDescription" defaultValue={item.description} maxLength={2000} />
+                        </label>
+                        <button type="submit" disabled={busy}>{he ? "שמירת מנה" : "Save dish"}</button>
+                      </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
@@ -1436,7 +1571,10 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
                         void run(
-                          () => setMenuItemLocalizedNames(getDb(), item.id, guestNamesFromForm(data, restaurant)),
+                          async () => {
+                            await setMenuItemLocalizedNames(getDb(), item.id, guestNamesFromForm(data, restaurant));
+                            await cacheCatalogTranslations("dish", item.id);
+                          },
                           he ? "שמות האורח נשמרו" : "Guest names saved",
                         );
                       }}>
@@ -1477,27 +1615,36 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                         <button type="submit" disabled={busy}>{he ? "אימות" : "Save verification"}</button>
                       </form>
                       <p>{modifiers.filter((group) => group.menuItemId === item.id).map((group) => group.name).join(" · ") || (he ? "אין תוספות" : "No modifiers")}</p>
-                      <button
-                        type="button"
-                        onClick={() => void run(
-                          () => setMenuItemAvailability(getDb(), item.id, !item.available),
-                          he ? "הזמינות הכללית עודכנה" : "Global availability updated",
+                      <StockStatusSelect
+                        status={itemStock.stockStatus}
+                        stockLeft={itemStock.stockLeft}
+                        disabled={busy}
+                        he={he}
+                        ru={ru}
+                        onSave={(stockStatus, stockLeft) => void run(
+                          () => setMenuItemStock(getDb(), item.id, { stockStatus, stockLeft }),
+                          he ? "המלאי בכל הסניפים עודכן" : ru ? "Запас во всех филиалах обновлён" : "Stock updated for every branch",
                         )}
-                      >
-                        {item.available ? (he ? "הפסק מכירה בכל הסניפים" : "Disable globally") : (he ? "החזר למכירה" : "Enable globally")}
-                      </button>
+                      />
                       <div className="branch-availability-list">
                         {branches.map((branch) => {
                           const current = branchSettings.find((setting) => setting.branchId === branch.id && setting.menuItemId === item.id);
+                          const stored = menuStock.branchSettings[`${branch.id}_${item.id}`];
+                          const branchStock = resolveMenuStock(
+                            { ...item, ...menuStock.items[item.id] },
+                            stored ?? current ?? null,
+                          );
                           return (
                             <BranchMenuSettingForm
-                              key={`${item.id}-${branch.id}-${current?.available ?? item.available}-${current?.preparationTimeMin ?? item.preparationTimeMin}-${current?.preparationTimeMax ?? item.preparationTimeMax}-${current?.additionalDelayMinutes ?? 0}`}
+                              key={`${item.id}-${branch.id}-${branchStock.stockStatus}-${branchStock.stockLeft ?? ""}-${current?.preparationTimeMin ?? item.preparationTimeMin}-${current?.preparationTimeMax ?? item.preparationTimeMax}-${current?.additionalDelayMinutes ?? 0}`}
                               restaurantId={restaurant.id}
                               branch={branch}
                               item={item}
                               current={current}
+                              stock={branchStock}
                               busy={busy}
                               he={he}
+                              ru={ru}
                               run={run}
                             />
                           );
@@ -1515,21 +1662,85 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   );
 }
 
+function StockStatusSelect({
+  status,
+  stockLeft,
+  disabled,
+  he,
+  ru,
+  onSave,
+}: {
+  status: MenuStockStatus;
+  stockLeft: number | null;
+  disabled: boolean;
+  he: boolean;
+  ru: boolean;
+  onSave: (status: MenuStockStatus, stockLeft: number | null) => void;
+}) {
+  const [next, setNext] = useState<MenuStockStatus>(status);
+  const [left, setLeft] = useState(String(stockLeft ?? 1));
+  useEffect(() => {
+    setNext(status);
+    setLeft(String(stockLeft ?? 1));
+  }, [status, stockLeft]);
+  return (
+    <div className="menu-stock-controls">
+      <select
+        aria-label={he ? "מצב מלאי" : ru ? "Статус запаса" : "Stock status"}
+        value={next}
+        disabled={disabled}
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => setNext(event.target.value as MenuStockStatus)}
+      >
+        {MENU_STOCK_STATUSES.map((value) => (
+          <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? Number(left) || 1 : null, he, ru)}</option>
+        ))}
+      </select>
+      {next === "LIMITED" ? (
+        <input
+          aria-label={he ? "כמות שנותרה" : ru ? "Остаток" : "Remaining count"}
+          type="number"
+          min="1"
+          value={left}
+          disabled={disabled}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => setLeft(event.target.value)}
+        />
+      ) : null}
+      <button
+        type="button"
+        className="secondary-action"
+        disabled={disabled}
+        onClick={(event) => {
+          event.stopPropagation();
+          onSave(next, next === "LIMITED" ? Number(left) : null);
+        }}
+      >
+        {he ? "עדכון מלאי" : ru ? "Обновить запас" : "Update stock"}
+      </button>
+    </div>
+  );
+}
+
 function BranchMenuSettingForm({
   restaurantId,
   branch,
   item,
   current,
+  stock,
   busy,
   he,
+  ru,
   run,
 }: {
   restaurantId: string;
   branch: BranchProfile;
   item: MenuItem;
   current?: MenuItemBranchSetting;
+  stock: { stockStatus: MenuStockStatus; stockLeft: number | null };
   busy: boolean;
   he: boolean;
+  ru: boolean;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
 }) {
   return (
@@ -1538,26 +1749,36 @@ function BranchMenuSettingForm({
       onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        void run(() => setMenuItemBranchSetting(getDb(), {
+        const stockStatus = String(data.get("stockStatus")) as MenuStockStatus;
+        void run(() => setMenuItemBranchStock(getDb(), {
           restaurantId,
           branchId: branch.id,
           menuItemId: item.id,
-          available: data.get("available") === "on",
+          stockStatus,
+          stockLeft: stockStatus === "LIMITED" ? Number(data.get("stockLeft")) : null,
           preparationTimeMin: Number(data.get("prepMin")),
           preparationTimeMax: Number(data.get("prepMax")),
           additionalDelayMinutes: Number(data.get("delay")),
-        }), he ? `הגדרות ${branch.name} נשמרו` : `${branch.name} settings saved`);
+        }), he ? `הגדרות ${branch.name} נשמרו` : ru ? `Настройки ${branch.name} сохранены` : `${branch.name} settings saved`);
       }}
     >
       <strong>{branch.name}</strong>
-      <label className="checkbox-field">
-        <input name="available" type="checkbox" defaultChecked={current?.available ?? item.available} />
-        {he ? "זמין" : "Available"}
+      <label>
+        <span>{he ? "מלאי" : ru ? "Запас" : "Stock"}</span>
+        <select name="stockStatus" defaultValue={stock.stockStatus}>
+          {MENU_STOCK_STATUSES.map((value) => (
+            <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? stock.stockLeft : null, he, ru)}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>{he ? "נותרו" : ru ? "Осталось" : "Left"}</span>
+        <input name="stockLeft" type="number" min="1" defaultValue={stock.stockLeft ?? 1} />
       </label>
       <label><span>{he ? "מינ׳" : "Min"}</span><input name="prepMin" type="number" min="0" defaultValue={current?.preparationTimeMin ?? item.preparationTimeMin} /></label>
       <label><span>{he ? "מקס׳" : "Max"}</span><input name="prepMax" type="number" min="0" defaultValue={current?.preparationTimeMax ?? item.preparationTimeMax} /></label>
       <label><span>{he ? "עיכוב" : "Delay"}</span><input name="delay" type="number" min="0" defaultValue={current?.additionalDelayMinutes ?? 0} /></label>
-      <button disabled={busy}>{he ? "שמירה" : "Save"}</button>
+      <button disabled={busy}>{he ? "שמירה" : ru ? "Сохранить" : "Save"}</button>
     </form>
   );
 }
@@ -1645,13 +1866,14 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
   );
 }
 
-function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run }: {
+function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run, cacheTranslations }: {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
   defaultCategoryId?: string;
   busy: boolean;
   he: boolean;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
+  cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
 }) {
   const preferredCategoryId = defaultCategoryId && categories.some((category) => category.id === defaultCategoryId)
     ? defaultCategoryId
@@ -1693,7 +1915,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
           courseType: String(data.get("course")),
           quickPreparation: data.get("quick") === "on",
           available: true,
-        }), he ? "המנה נוצרה" : "Dish created");
+        }).then((itemId) => cacheTranslations("dish", itemId)), he ? "המנה נוצרה" : "Dish created");
       }}
     >
       <h3>{he ? "מנה חדשה" : "New dish"}</h3>
@@ -1736,12 +1958,13 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
   );
 }
 
-function ModifierForm({ restaurantId, items, busy, he, run }: {
+function ModifierForm({ restaurantId, items, busy, he, run, cacheTranslations }: {
   restaurantId: string;
   items: MenuItem[];
   busy: boolean;
   he: boolean;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
+  cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
 }) {
   return (
     <form
@@ -1766,7 +1989,7 @@ function ModifierForm({ restaurantId, items, busy, he, run }: {
           minSelections: Number(data.get("min")),
           maxSelections: Number(data.get("max")),
           options,
-        }), he ? "קבוצת השינויים נוצרה" : "Modifier group created");
+        }).then((groupId) => cacheTranslations("option", groupId)), he ? "קבוצת השינויים נוצרה" : "Modifier group created");
       }}
     >
       <h3>{he ? "תוספות ושינויים" : "Modifiers"}</h3>

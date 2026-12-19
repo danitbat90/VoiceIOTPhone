@@ -467,4 +467,21 @@ describe("SeatingBoard", () => {
       spy.mockRestore();
     }
   });
+
+  it("shows a readable seated duration in the active locale", async () => {
+    const snapshot = board();
+    snapshot.tables[0] = {
+      ...snapshot.tables[0],
+      seatingStatus: "SEATED",
+      session: {
+        sessionId: "visit", openedAt: new Date(Date.now() - 75_000).toISOString(), guestLimit: 2,
+        seatedGuestCount: 2, participantCount: 1, participants: [], currency: "ILS",
+        grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, openOrderCount: 0, activeTaskCount: 0,
+      },
+    };
+    await render(profile("HOSTESS"), snapshot, {}, "he");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
+    expect(host.textContent).toMatch(/1 דק/);
+    expect(host.textContent).toMatch(/שנ/);
+  });
 });

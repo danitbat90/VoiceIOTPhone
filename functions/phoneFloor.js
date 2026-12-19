@@ -8,6 +8,15 @@ import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
+import { applyWriteOff } from "./floorCorrections.js";
+
+export {
+  adjustSubmittedOrderLine,
+  closeUnpaidSeat,
+  priceRemake,
+  requestGuestComplaint,
+  requestRemake,
+} from "./floorCorrections.js";
 
 const KEY = /^[A-Za-z0-9_-]{16,80}$/;
 
@@ -127,7 +136,7 @@ function settleRemainder(tx, visit, amount) {
 }
 
 function applyProjection(tx, sessionRef, orders, branch, session, paidMinor, reservedMinor, activeTaskCount) {
-  const projection = projectSession(
+  const projection = applyWriteOff(projectSession(
     nonCancelled(orders),
     branch.serviceCharge,
     paidMinor,
@@ -135,7 +144,7 @@ function applyProjection(tx, sessionRef, orders, branch, session, paidMinor, res
     Number(session.tipTotalMinor ?? 0),
     Number(session.paymentsWithTipsCount ?? 0),
     activeTaskCount,
-  );
+  ), orders, branch, paidMinor, reservedMinor);
   tx.set(sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   return projection;
 }
@@ -190,16 +199,20 @@ function activeTaskCount(tasks) {
   return tasks.filter((task) => task.status === "HELD" || task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY").length;
 }
 
-/** Attention already stored on held tasks and open cash requests. Remake, complaints, and lateness are not inferred. */
-export function floorAlerts(tasks, cashOpen) {
+/** Attention already stored on held tasks, open cash, unpriced remakes, and complaints. */
+export function floorAlerts(tasks, cashOpen, complaintOpen = false) {
   const alerts = new Set();
   for (const task of tasks) {
+    if (task?.remake === true && task?.primaryComponent === true && !task?.remakeCharge && task?.status !== "CANCELLED") {
+      alerts.add("remake");
+    }
     if (task?.primaryComponent !== true || task?.approvalPending !== true) continue;
     if (task.allergyFlag === true) alerts.add("allergy");
     if (task.alcoholApproval === true) alerts.add("alcohol");
     if (task.quantityApproval === true) alerts.add("quantity");
   }
   if (cashOpen) alerts.add("cash");
+  if (complaintOpen) alerts.add("complaint");
   return [...alerts];
 }
 
@@ -645,7 +658,8 @@ export async function getBranchFloor(db, uid, data) {
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
     const cashOpen = intents.docs.some((intent) => intent.data().status === "OPEN");
-    const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen);
+    const complaintOpen = requests.docs.some((request) => request.data().complaint === true && request.data().status === "PENDING");
+    const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen, complaintOpen);
     if (tasks.docs.some((doc) => doc.data().status === "READY" && doc.data().readyAt?.toMillis() <= overdueBefore)
       || intents.docs.some((doc) => doc.data().status === "OPEN" && doc.data().createdAt?.toMillis() <= overdueBefore)
       || requests.docs.some((doc) => doc.data().status === "PENDING" && doc.data().requestedAtMs > 0
@@ -775,13 +789,15 @@ export async function getTableFloor(db, uid, data) {
   const profile = await profileOf(db, uid);
   if (!isFloor(profile, session.restaurantId, session.branchId)) fail("permission-denied", "Caller cannot view this table.");
   const canReadAllergy = isPlatformAdmin(profile) || isOwner(profile, session.restaurantId) || profile.role === "SHIFT_MANAGER";
-  const [ordersSnap, tasksSnap, accountsSnap, paymentsSnap, intentsSnap, disclosures] = await Promise.all([
+  const [ordersSnap, tasksSnap, accountsSnap, paymentsSnap, intentsSnap, disclosures, participantsSnap, requestsSnap] = await Promise.all([
     db.collection("orders").where("tableSessionId", "==", sessionId).get(),
     db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
     db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
     db.collection("payments").where("tableSessionId", "==", sessionId).get(),
     db.collection("paymentIntents").where("tableSessionId", "==", sessionId).get(),
     canReadAllergy ? db.collection("allergyDisclosures").where("tableSessionId", "==", sessionId).get() : null,
+    db.collection("tableSessions").doc(sessionId).collection("participants").get(),
+    db.collection("tableSessions").doc(sessionId).collection("serviceRequests").get(),
   ]);
   const row = (doc) => ({ id: doc.id, ...doc.data() });
   const allergyNotes = new Map((disclosures?.docs ?? []).map(row).filter((entry) => sameVisit(entry, session))
@@ -818,6 +834,8 @@ export async function getTableFloor(db, uid, data) {
         drinkTiming: line.drinkTiming ?? null,
         serviceOrderId: line.serviceOrderId ?? null,
         shares: asArray(line.shares),
+        notes: line.notes ?? "",
+        comped: line.comped === true,
       })),
     })),
     tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)).map((task) => ({
@@ -840,6 +858,11 @@ export async function getTableFloor(db, uid, data) {
       guestName: task.primaryComponent === true ? String(task.guestDisplayName ?? "") : "",
       alcoholApproval: task.primaryComponent === true && task.alcoholApproval === true,
       quantityApproval: task.primaryComponent === true && task.quantityApproval === true,
+      remake: task.remake === true,
+      pinned: task.pinned === true,
+      remakeId: task.remakeId ?? null,
+      remakeCharge: task.remakeCharge ?? null,
+      remakeReason: task.remakeReason ?? null,
     })),
     accounts: accountsSnap.docs.map(row).filter((account) => sameVisit(account, session)).map((account) => ({
       accountId: account.id,
@@ -862,6 +885,32 @@ export async function getTableFloor(db, uid, data) {
       participantAuthUid: intent.participantAuthUid,
       billAmountMinor: Number(intent.billAmountMinor ?? 0),
       tipAmountMinor: Number(intent.tipAmountMinor ?? 0),
+    })),
+    participants: participantsSnap.docs.map((doc) => ({
+      participantId: doc.id,
+      displayName: String(doc.data().displayName ?? ""),
+      unpaidClosed: doc.data().unpaidClosed === true,
+    })),
+    remakes: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session) && task.remake === true && task.primaryComponent === true).map((task) => ({
+      remakeId: task.remakeId,
+      taskId: task.id,
+      orderId: task.orderId,
+      lineId: String(task.orderComponentId ?? "").split(":remake:")[0],
+      name: task.nameSnapshot,
+      guestName: task.guestDisplayName ?? null,
+      reason: task.remakeReason ?? null,
+      charge: task.remakeCharge ?? null,
+      status: task.status,
+      pinned: task.pinned === true,
+    })),
+    complaints: requestsSnap.docs.map(row).filter((request) => request.complaint === true).map((request) => ({
+      requestId: request.id,
+      kind: request.kind,
+      note: String(request.note ?? ""),
+      status: request.status,
+      remakeRequested: request.remakeRequested === true,
+      orderId: request.orderId ?? null,
+      lineId: request.lineId ?? null,
     })),
   };
 }

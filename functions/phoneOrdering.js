@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
+import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branchStock.js";
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
@@ -7,6 +8,7 @@ import { resolvePaymentProvider } from "./payments/providers.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { linkDrink } from "./courseLinks.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
+import { applySubmitAllocations, assertCartAllocations, groupSubmitLines, sharedFields } from "./sharedDrafts.js";
 import { TableSessionError } from "./tableSession.js";
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
@@ -98,6 +100,7 @@ function cartLines(rawLines) {
       allergyFlag: allergens.allergyFlag,
       guestAllergens: allergens.guestAllergens,
       ...(allergens.allergyText ? { allergyText: allergens.allergyText } : {}),
+      ...sharedFields(line),
     };
   });
 }
@@ -111,9 +114,14 @@ export async function saveGuestDraftCart(db, auth, data) {
   const participantRef = sessionRef.collection("participants").doc(auth.uid);
   const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
   await db.runTransaction(async (tx) => {
-    const [sessionSnap, participantSnap] = await Promise.all([tx.get(sessionRef), tx.get(participantRef)]);
+    const [sessionSnap, participantSnap, membersSnap] = await Promise.all([
+      tx.get(sessionRef),
+      tx.get(participantRef),
+      tx.get(sessionRef.collection("participants")),
+    ]);
     if (sessionSnap.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+    assertCartAllocations(lines, new Set(membersSnap.docs.map((doc) => doc.id)));
     const session = sessionSnap.data();
     tx.set(cartRef, {
       restaurantId: session.restaurantId, branchId: session.branchId, tableSessionId: sessionId,
@@ -134,7 +142,8 @@ export function orderGrossMinor(order) {
     const modifiers = asArray(line.modifiers).reduce((modifierSum, modifier) => (
       modifierSum + componentAmount(Number(modifier.unitPriceMinor ?? 0), Number(modifier.quantity ?? 0), Number(modifier.quantityCancelled ?? 0))
     ), 0);
-    return sum + item + modifiers;
+    const writtenOff = Math.max(0, Number(line.writeOffMinor ?? 0));
+    return sum + Math.max(0, item + modifiers - writtenOff);
   }, 0);
 }
 
@@ -250,9 +259,10 @@ export async function getGuestTableBill(db, auth, data) {
   bill.activeCourseTargets = ownCourses.filter((task) => !["CANCELLED", "SERVED"].includes(task.status))
     .map((task) => ({ orderId: task.orderId, course: courseOf(task.course) }));
   const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
-  bill.voiceEnabled = restaurant.voiceEnabled === true;
+  bill.voiceEnabled = restaurant.voiceEnabled !== false;
   bill.checkout = { providerId: provider.id, mode: provider.checkout };
   bill.cashEnabled = restaurantSnap.exists && restaurant.cashPaymentsEnabled !== false;
+  bill.sharedDraftsEnabled = true;
   bill.serviceButtons = {
     WATER: restaurant.serviceButtons?.WATER !== false,
     NAPKINS: restaurant.serviceButtons?.NAPKINS !== false,
@@ -439,18 +449,21 @@ async function submitOrder(db, participantId, data, staff = null) {
       return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
     }
     if (session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-    const shared = data?.shared === true;
-    if (!staff && !shared && data?.cartVersion && !cartSnap.updateTime?.isEqual(data.cartVersion)) {
+    const fromCart = !staff && data?.shared !== true;
+    if (fromCart && data?.cartVersion && !cartSnap.updateTime?.isEqual(data.cartVersion)) {
       fail("failed-precondition", "The draft changed. Review it before sending.");
     }
-    const lines = cartLines(staff || shared ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
+    const membersSnap = await tx.get(sessionRef.collection("participants"));
+    const memberIds = new Set(membersSnap.docs.map((doc) => doc.id));
+    const parsedLines = cartLines(staff || data?.shared === true ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
+    const lines = applySubmitAllocations(parsedLines, data, memberIds);
+    const submitGroups = groupSubmitLines(lines);
     if (staff?.createParticipant && participant) fail("already-exists", "This diner already exists.");
     if (staff?.createParticipant && Number.isInteger(session.guestLimit) && session.guestLimit > 0) {
-      const members = await tx.get(sessionRef.collection("participants"));
-      if (members.size >= session.guestLimit) fail("resource-exhausted", "This table has reached its guest limit.");
+      if (membersSnap.size >= session.guestLimit) fail("resource-exhausted", "This table has reached its guest limit.");
     }
-    if (!lines.length) fail("failed-precondition", shared ? "The shared dish is missing." : "The cart is empty.");
-    if (!staff && !shared && cartSnap.exists && cartSnap.data().authUid !== participantId) fail("permission-denied", "This cart belongs to another guest.");
+    if (!lines.length) fail("failed-precondition", data?.shared === true || lines.some((line) => line.shared === true) ? "The shared dish is missing." : "The cart is empty.");
+    if (fromCart && cartSnap.exists && cartSnap.data().authUid !== participantId) fail("permission-denied", "This cart belongs to another guest.");
 
     const branchSnap = await tx.get(db.collection("branches").doc(session.branchId));
     if (!branchSnap.exists || branchSnap.data().restaurantId !== session.restaurantId) {
@@ -475,10 +488,11 @@ async function submitOrder(db, participantId, data, staff = null) {
         fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
       }
       const item = { id: snap.id, ...snap.data() };
-      if (shared && (item.shareable === false || item.isShareable === false)) fail("failed-precondition", "This dish cannot be shared.");
-      if (item.available === false || branchSettings.get(snap.id)?.available === false) {
-        fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
+      if (lines.some((line) => line.menuItemId === snap.id && line.shared === true)
+        && (item.shareable === false || item.isShareable === false)) {
+        fail("failed-precondition", "This dish cannot be shared.");
       }
+      assertBranchStock(item, branchSettings.get(snap.id));
       if (item.branchId && item.branchId !== session.branchId) {
         fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
       }
@@ -543,7 +557,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         quantityPaid: 0,
         notes: line.notes,
         course: courseOf(item.courseType),
-        ...(shared && /^https:\/\//i.test(String(item.imageUrl ?? "")) ? { imageUrl: String(item.imageUrl) } : {}),
+        ...(line.shared === true && /^https:\/\//i.test(String(item.imageUrl ?? "")) ? { imageUrl: String(item.imageUrl) } : {}),
         alcohol: menuItemIsAlcohol(item, categories),
         allergyFlag: line.allergyFlag === true,
         guestAllergens: line.guestAllergens ?? [],
@@ -584,42 +598,104 @@ async function submitOrder(db, participantId, data, staff = null) {
     const ownCourses = guestCourseTasks(priorOrders, priorTasks, participantId);
     const activeCourses = activeFoodCourses(ownCourses);
     const timingOptions = drinkTimingOptions(built, activeCourses);
-    const orderRef = db.collection("orders").doc();
-    const links = new Map();
-    built.forEach((line, index) => {
-      if (!isDrink(line)) return;
-      const timing = lines[index].drinkTiming ?? drinkTiming ?? (timingOptions.length === 1 ? "NOW" : null);
-      if (!timingOptions.includes(timing)) fail("failed-precondition", "Choose an available drink timing before sending.");
-      const link = linkDrink(timing, participantId, orderRef.id, built, priorOrders, priorTasks,
-        lines[index].serviceOrderId ?? data?.serviceOrderId);
-      links.set(line.lineId, link);
-      line.drinkTiming = timing;
-      if (link.serviceOrderId) {
-        line.serviceOrderId = link.serviceOrderId;
-        line.serviceCourse = link.serviceCourse;
+    const builtById = new Map(built.map((line) => [line.lineId, line]));
+    const sourceById = new Map(lines.map((line) => [line.lineId, line]));
+    const quantityByItem = new Map();
+    for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
+    if ([...quantityByItem.values()].some((count) => count > 3) && data?.quantityConfirmed !== true) {
+      fail("failed-precondition", "Confirm quantities above three with the diner before sending.");
+    }
+    const stockWrites = planLimitedStock(built, items, branchSettings);
+    const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
+      || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
+    const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
+    const createdOrders = [];
+    const pendingWrites = [];
+    for (const group of submitGroups) {
+      const groupBuilt = group.lines.map((line) => builtById.get(line.lineId));
+      const orderRef = db.collection("orders").doc();
+      const links = new Map();
+      for (const line of groupBuilt) {
+        if (!isDrink(line)) continue;
+        const source = sourceById.get(line.lineId);
+        const timing = source.drinkTiming ?? drinkTiming ?? (timingOptions.length === 1 ? "NOW" : null);
+        if (!timingOptions.includes(timing)) fail("failed-precondition", "Choose an available drink timing before sending.");
+        const link = linkDrink(timing, participantId, orderRef.id, groupBuilt, priorOrders, priorTasks,
+          source.serviceOrderId ?? data?.serviceOrderId);
+        links.set(line.lineId, link);
+        line.drinkTiming = timing;
+        if (link.serviceOrderId) {
+          line.serviceOrderId = link.serviceOrderId;
+          line.serviceCourse = link.serviceCourse;
+        }
       }
-    });
-    const timings = new Set([...links.values()].map((link) => link.serviceTiming));
-    const subtotalMinor = orderGrossMinor({ lines: built });
-    const order = {
-      restaurantId: session.restaurantId,
-      branchId: session.branchId,
-      tableSessionId: sessionId,
-      tableId: session.tableId,
-      tableLabel: session.tableLabel ?? "",
-      participantAuthUid: participantId,
-      participantDisplayName: (participant?.displayName ?? staff?.displayName) ?? null,
-      status: "SUBMITTED",
-      idempotencyKey,
-      submittedAt: FieldValue.serverTimestamp(),
-      currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
-      subtotalMinor,
-      lines: built.map(({ allergyText, ...line }) => line),
-      ...(timings.size === 1 ? { drinkTiming: [...timings][0] } : {}),
-      ...(shared ? { shared: true, allocationMode: "ALL", allocationParticipantIds: [] } : {}),
-    };
+      const timings = new Set([...links.values()].map((link) => link.serviceTiming));
+      const order = {
+        restaurantId: session.restaurantId,
+        branchId: session.branchId,
+        tableSessionId: sessionId,
+        tableId: session.tableId,
+        tableLabel: session.tableLabel ?? "",
+        participantAuthUid: participantId,
+        participantDisplayName: (participant?.displayName ?? staff?.displayName) ?? null,
+        status: "SUBMITTED",
+        idempotencyKey,
+        submittedAt: FieldValue.serverTimestamp(),
+        currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
+        subtotalMinor: orderGrossMinor({ lines: groupBuilt }),
+        lines: groupBuilt.map(({ allergyText, ...line }) => line),
+        ...(timings.size === 1 ? { drinkTiming: [...timings][0] } : {}),
+        ...(group.shared ? {
+          shared: true,
+          allocationMode: group.allocation.allocationMode,
+          allocationParticipantIds: group.allocation.allocationParticipantIds,
+        } : {}),
+      };
+      const taskWrites = [];
+      for (const line of groupBuilt) {
+        const alcoholApproval = line.alcohol && session.alcoholApproved !== true;
+        const approvalPending = needsApproval(line);
+        const release = {
+          course: line.course,
+          isDrink: isDrink(line),
+          ...(links.get(line.lineId) ?? { releaseAt: "NOW", serviceTiming: "NOW" }),
+          allergenReview: line.allergenReview,
+          alcoholApproval,
+          approvalPending,
+          allergyFlag: line.allergyFlag === true,
+          guestAllergens: line.guestAllergens ?? [],
+          ...(line.allergyText ? { allergyText: line.allergyText } : {}),
+          quantityApproval: quantityByItem.get(line.menuItemId) > 3,
+          guestDisplayName,
+        };
+        taskWrites.push({
+          ...release,
+          primaryComponent: true,
+          preparationStationId: line.preparationStationId,
+          preparationStationNameSnapshot: line.preparationStationNameSnapshot,
+          orderComponentId: line.lineId,
+          nameSnapshot: line.nameSnapshot,
+          quantity: line.quantity,
+          notes: line.notes,
+        });
+        for (const modifier of line.modifiers) {
+          taskWrites.push({
+            ...release,
+            preparationStationId: modifier.preparationStationId,
+            preparationStationNameSnapshot: modifier.preparationStationNameSnapshot,
+            orderComponentId: `${line.lineId}:${modifier.optionId}`,
+            parentNameSnapshot: line.nameSnapshot,
+            nameSnapshot: modifier.nameSnapshot,
+            quantity: modifier.quantity,
+            notes: line.notes,
+          });
+        }
+      }
+      createdOrders.push({ id: orderRef.id, ref: orderRef, order, taskWrites });
+      pendingWrites.push(...taskWrites);
+    }
     const projection = projectSession(
-      [...priorOrders, order],
+      [...priorOrders, ...createdOrders.map((entry) => entry.order)],
       branch.serviceCharge,
       Number(session.paidMinor ?? 0),
       Number(session.reservedMinor ?? 0),
@@ -627,58 +703,10 @@ async function submitOrder(db, participantId, data, staff = null) {
       Number(session.paymentsWithTipsCount ?? 0),
       Number(session.activeTaskCount ?? 0),
     );
-    const quantityByItem = new Map();
-    for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
-    if ([...quantityByItem.values()].some((count) => count > 3) && data?.quantityConfirmed !== true) {
-      fail("failed-precondition", "Confirm quantities above three with the diner before sending.");
-    }
-    const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
-      || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
-    const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
-    const taskWrites = [];
-    for (const line of built) {
-      const alcoholApproval = line.alcohol && session.alcoholApproved !== true;
-      const approvalPending = needsApproval(line);
-      const release = {
-        course: line.course,
-        isDrink: isDrink(line),
-        ...(links.get(line.lineId) ?? { releaseAt: "NOW", serviceTiming: "NOW" }),
-        allergenReview: line.allergenReview,
-        alcoholApproval,
-        approvalPending,
-        allergyFlag: line.allergyFlag === true,
-        guestAllergens: line.guestAllergens ?? [],
-        ...(line.allergyText ? { allergyText: line.allergyText } : {}),
-        quantityApproval: quantityByItem.get(line.menuItemId) > 3,
-        guestDisplayName,
-      };
-      taskWrites.push({
-        ...release,
-        primaryComponent: true,
-        preparationStationId: line.preparationStationId,
-        preparationStationNameSnapshot: line.preparationStationNameSnapshot,
-        orderComponentId: line.lineId,
-        nameSnapshot: line.nameSnapshot,
-        quantity: line.quantity,
-        notes: line.notes,
-      });
-      for (const modifier of line.modifiers) {
-        taskWrites.push({
-          ...release,
-          preparationStationId: modifier.preparationStationId,
-          preparationStationNameSnapshot: modifier.preparationStationNameSnapshot,
-          orderComponentId: `${line.lineId}:${modifier.optionId}`,
-          parentNameSnapshot: line.nameSnapshot,
-          nameSnapshot: modifier.nameSnapshot,
-          quantity: modifier.quantity,
-          notes: line.notes,
-        });
-      }
-    }
-    projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + taskWrites.length;
+    projection.activeTaskCount = Number(session.activeTaskCount ?? 0) + pendingWrites.length;
 
     const fireStarters = session.startersFired !== true
-      && taskWrites.some((task) => task.primaryComponent && task.course === "starter" && !task.approvalPending);
+      && pendingWrites.some((task) => task.primaryComponent && task.course === "starter" && !task.approvalPending);
 
     if (staff) {
       if (staff.createParticipant) {
@@ -695,48 +723,52 @@ async function submitOrder(db, participantId, data, staff = null) {
         });
       }
       audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId: staff.uid,
-        role: staffProfile.role, action: "STAFF_ORDER_SUBMITTED", detail: { sessionId, orderId: orderRef.id, participantId } });
+        role: staffProfile.role, action: "STAFF_ORDER_SUBMITTED", detail: { sessionId, orderId: createdOrders[0].id, participantId } });
     }
-    tx.set(orderRef, order);
-    for (const { allergyText, ...task } of taskWrites) {
-      const taskRef = db.collection("preparationTasks").doc();
-      if (task.primaryComponent && allergyText) {
-        tx.set(db.collection("allergyDisclosures").doc(taskRef.id), {
-          restaurantId: session.restaurantId, branchId: session.branchId, tableSessionId: sessionId, allergyText,
+    for (const created of createdOrders) {
+      tx.set(created.ref, created.order);
+      for (const { allergyText, ...task } of created.taskWrites) {
+        const taskRef = db.collection("preparationTasks").doc();
+        if (task.primaryComponent && allergyText) {
+          tx.set(db.collection("allergyDisclosures").doc(taskRef.id), {
+            restaurantId: session.restaurantId, branchId: session.branchId, tableSessionId: sessionId, allergyText,
+          });
+        }
+        tx.set(taskRef, {
+          ...(task.primaryComponent && allergyText ? { hasAllergyDisclosure: true } : {}),
+          restaurantId: session.restaurantId,
+          branchId: session.branchId,
+          tableSessionId: sessionId,
+          tableId: session.tableId,
+          tableLabel: session.tableLabel ?? "",
+          orderId: created.id,
+          preparationVersion: 0,
+          ...task,
+          status: task.approvalPending || task.releaseAt !== "NOW" ? "HELD" : "PENDING",
+          ...(!task.approvalPending && task.releaseAt === "NOW" ? { eligibleAt: FieldValue.serverTimestamp() } : {}),
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         });
       }
-      tx.set(taskRef, {
-        ...(task.primaryComponent && allergyText ? { hasAllergyDisclosure: true } : {}),
-        restaurantId: session.restaurantId,
-        branchId: session.branchId,
-        tableSessionId: sessionId,
-        tableId: session.tableId,
-        tableLabel: session.tableLabel ?? "",
-        orderId: orderRef.id,
-        preparationVersion: 0,
-        ...task,
-        status: task.approvalPending || task.releaseAt !== "NOW" ? "HELD" : "PENDING",
-        ...(!task.approvalPending && task.releaseAt === "NOW" ? { eligibleAt: FieldValue.serverTimestamp() } : {}),
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
     }
+    applyLimitedStock(tx, db, session.branchId, stockWrites);
     tx.set(sessionRef, {
       ...projection,
       ...(fireStarters ? { startersFired: true } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
-    if (!staff && !shared) {
+    if (fromCart) {
       tx.set(cartRef, { lines: [], pendingConfirmation: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
     tx.set(idemRef, {
       authUid: participantId,
       ...(staff ? { staffUid: staff.uid } : {}),
-      orderId: orderRef.id,
+      orderId: createdOrders[0].id,
+      orderIds: createdOrders.map((entry) => entry.id),
       tableSessionId: sessionId,
       createdAt: FieldValue.serverTimestamp(),
     });
-    return { orderId: orderRef.id, alreadySubmitted: false, grossTotalMinor: projection.grossTotalMinor };
+    return { orderId: createdOrders[0].id, alreadySubmitted: false, grossTotalMinor: projection.grossTotalMinor };
   });
   const { publishGuestTableView } = await import("./guestTableView.js");
   await publishGuestTableView(db, sessionId).catch(() => undefined);

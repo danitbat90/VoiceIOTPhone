@@ -142,6 +142,18 @@ function minutesSince(iso: string | null): number | null {
   return Math.max(0, Math.floor((Date.now() - at) / 60000));
 }
 
+function seatedDuration(iso: string | null, minutesLabel: string, locale: Locale): string {
+  if (!iso) return "—";
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return "—";
+  const total = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  const secondLabel = locale === "he" ? "שנ׳" : locale === "ar" ? "ث" : locale === "ru" ? "с" : "s";
+  if (minutes <= 0) return `${seconds} ${secondLabel}`;
+  return `${minutes} ${minutesLabel} ${String(seconds).padStart(2, "0")} ${secondLabel}`;
+}
+
 function areaOf(table: SeatingTableView): AreaTab {
   return table.area === "INSIDE" || table.area === "PATIO" ? table.area : "UNASSIGNED";
 }
@@ -724,7 +736,7 @@ export function SeatingBoard({
               <div><dt>{copy.guests}</dt><dd>{selected.session?.seatedGuestCount ?? "—"}</dd></div>
               <div><dt>{copy.joined}</dt><dd>{selected.session ? `${selected.session.participantCount}${selected.session.guestLimit ? ` / ${selected.session.guestLimit}` : ""}` : "—"}</dd></div>
               <div><dt>{copy.limit}</dt><dd>{selected.session?.guestLimit ?? "—"}</dd></div>
-              <div><dt>{copy.seatedFor}</dt><dd>{minutesSince(selected.session?.openedAt ?? null) ?? "—"} {selected.session ? copy.minutes : ""}</dd></div>
+              <div><dt>{copy.seatedFor}</dt><dd>{selected.session ? seatedDuration(selected.session.openedAt, copy.minutes, locale) : "—"}</dd></div>
               <div><dt>{copy.balance}</dt><dd>{selected.session && selected.session.outstandingMinor > 0 ? money(selected.session.outstandingMinor, selected.session.currency, locale) : selected.session ? copy.noBill : selected.clearingOutstandingMinor > 0 ? money(selected.clearingOutstandingMinor, "ILS", locale) : "—"}</dd></div>
               <div><dt>{copy.orders}</dt><dd>{selected.session?.openOrderCount ?? 0}</dd></div>
             </dl>

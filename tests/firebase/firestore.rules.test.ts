@@ -469,6 +469,65 @@ describe("multi-restaurant isolation", () => {
     }));
   });
 
+  test("four-state stock stays inside the caller restaurant and branch", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const otherOwner = environment.authenticatedContext("owner-b").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    await assertSucceeds(updateDoc(doc(owner, "menuItems/item-a"), {
+      stockStatus: "LIMITED", stockLeft: 4, available: true, updatedAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(owner, "menuItems/item-a"), {
+      stockStatus: "HIDDEN", stockLeft: null, available: false, updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(owner, "menuItems/item-a"), {
+      stockStatus: "LIMITED", available: true, updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(owner, "menuItems/item-a"), {
+      stockStatus: "SOLD", available: false, updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "menuItems/item-a"), {
+      stockStatus: "OUT_OF_STOCK", available: false, updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(manager, "menuItems/item-a"), {
+      stockStatus: "OUT_OF_STOCK", available: false, updatedAt: new Date(),
+    }));
+    await assertSucceeds(setDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      menuItemId: "item-a",
+      available: true,
+      stockStatus: "LIMITED",
+      stockLeft: 2,
+      preparationTimeMin: 7,
+      preparationTimeMax: 12,
+      additionalDelayMinutes: 0,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
+      available: false,
+      stockStatus: "OUT_OF_STOCK",
+      stockLeft: null,
+      preparationTimeMin: 7,
+      preparationTimeMax: 12,
+      additionalDelayMinutes: 0,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(setDoc(doc(manager, "menuItemBranchSettings/branch-b_item-a"), {
+      restaurantId: "restaurant-a",
+      branchId: "branch-b",
+      menuItemId: "item-a",
+      available: true,
+      stockStatus: "AVAILABLE",
+      preparationTimeMin: 7,
+      preparationTimeMax: 12,
+      additionalDelayMinutes: 0,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "menuItemBranchSettings/branch-a_item-a"), {
+      stockStatus: "HIDDEN", available: false, updatedAt: serverTimestamp(),
+    }));
+  });
+
   test("invalid menu price and preparation windows are rejected on update", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     await assertFails(updateDoc(doc(owner, "menuItems/item-a"), { price: -1 }));

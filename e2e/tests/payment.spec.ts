@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Gaia } from "../fixtures";
-import { code, collect, deliver, diner, line, payPage, scope, stationActor, visit } from "../journey";
+import { clearSettledTable, clearingVisitId, code, collect, deliver, diner, line, payPage, scope, stationActor, visit } from "../journey";
 
 test.use({ dishes: ["starter"] });
 
@@ -24,12 +24,13 @@ async function checkout(g: Gaia) {
 test("01 R05 R20 R42 R47 R55 R57 open, serve, collect, auto-close and clear", async ({ gaia }) => {
   const { manager, sessionId, guest, orderId, session } = await owing(gaia);
   const runner = await deliver(gaia, manager, orderId);
-  await expect(manager.call("clearTable", { tableId: gaia.tableId })).rejects.toMatchObject(code("failed-precondition"));
+  await expect(manager.call("clearTable", { tableId: gaia.tableId, clearingSessionId: sessionId })).rejects.toMatchObject(code("failed-precondition"));
   const { intentId } = await guest.cash();
   await collect(runner, sessionId, intentId);
   expect((await session.get()).data()).toMatchObject({ paidMinor: 3200, outstandingMinor: 0 });
   await expect.poll(async () => (await gaia.table.get()).get("seatingStatus"), { timeout: 6000 }).toBe("NEEDS_CLEARING");
-  await runner.call("clearTable", { tableId: gaia.tableId });
+  expect(await clearingVisitId(gaia)).toBe(sessionId);
+  await clearSettledTable(gaia, runner);
   expect((await gaia.table.get()).data()).toMatchObject({ seatingStatus: "FREE", activeTableSessionId: null });
 });
 
@@ -148,7 +149,8 @@ async function turnover(g: Gaia) {
   // Explicit close isolates reopening from the separate auto-close requirement in 01.
   if ((await session.get()).get("status") === "OPEN") await manager.call("closeTableSession", { sessionId, mode: "NORMAL" });
   expect((await g.table.get()).get("seatingStatus")).toBe("NEEDS_CLEARING");
-  await manager.call("clearTable", { tableId: g.tableId });
+  expect(await clearingVisitId(g)).toBe(sessionId);
+  await clearSettledTable(g, manager);
   expect((await g.table.get()).get("seatingStatus")).toBe("FREE");
   return party;
 }
@@ -202,4 +204,53 @@ test("41 R20 R40 replayed order and demo keys have one effect", async ({ gaia })
   const payment = await guest.demo(3200, paymentKey);
   expect((await guest.demo(3200, paymentKey)).paymentId).toBe(payment.paymentId);
   expect((await gaia.rows("payments").get()).size).toBe(1);
+});
+
+async function settledClearing(g: Gaia) {
+  const party = await owing(g);
+  await deliver(g, party.manager, party.orderId);
+  await party.guest.demo();
+  if ((await party.session.get()).get("status") === "OPEN") {
+    await party.manager.call("closeTableSession", { sessionId: party.sessionId, mode: "NORMAL" });
+  }
+  await expect.poll(async () => (await g.table.get()).get("seatingStatus"), { timeout: 6000 }).toBe("NEEDS_CLEARING");
+  expect(await clearingVisitId(g)).toBe(party.sessionId);
+  return party;
+}
+
+test("47 R05 R47 omitted clearingSessionId cannot clear a settled table", async ({ gaia }) => {
+  const { manager, sessionId } = await settledClearing(gaia);
+  await expect(manager.call("clearTable", { tableId: gaia.tableId })).rejects.toMatchObject(code("invalid-argument"));
+  expect((await gaia.table.get()).data()).toMatchObject({
+    seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId, activeTableSessionId: null,
+  });
+  await clearSettledTable(gaia, manager);
+  expect((await gaia.table.get()).data()).toMatchObject({ seatingStatus: "FREE", activeTableSessionId: null });
+});
+
+test("48 R05 R47 stale clearingSessionId cannot clear a later visit", async ({ gaia }) => {
+  const first = await settledClearing(gaia);
+  const staleId = await clearingVisitId(gaia);
+  expect(staleId).toBe(first.sessionId);
+  await clearSettledTable(gaia, first.manager);
+  expect((await gaia.table.get()).get("seatingStatus")).toBe("FREE");
+  const next = await first.manager.call("openTableSession", { tableId: gaia.tableId, guestLimit: 2 });
+  expect(next.sessionId).not.toBe(staleId);
+  const guest = await diner(gaia, "Mia");
+  const { orderId } = await guest.order(["starter"]);
+  await deliver(gaia, first.manager, orderId);
+  await guest.demo();
+  const session = gaia.table.firestore.doc(`tableSessions/${next.sessionId}`);
+  if ((await session.get()).get("status") === "OPEN") {
+    await first.manager.call("closeTableSession", { sessionId: next.sessionId, mode: "NORMAL" });
+  }
+  await expect.poll(async () => (await gaia.table.get()).get("seatingStatus"), { timeout: 6000 }).toBe("NEEDS_CLEARING");
+  expect(await clearingVisitId(gaia)).toBe(next.sessionId);
+  await expect(first.manager.call("clearTable", { tableId: gaia.tableId, clearingSessionId: staleId }))
+    .rejects.toMatchObject(code("failed-precondition"));
+  expect((await gaia.table.get()).data()).toMatchObject({
+    seatingStatus: "NEEDS_CLEARING", clearingSessionId: next.sessionId, activeTableSessionId: null,
+  });
+  await clearSettledTable(gaia, first.manager);
+  expect((await gaia.table.get()).data()).toMatchObject({ seatingStatus: "FREE", activeTableSessionId: null });
 });

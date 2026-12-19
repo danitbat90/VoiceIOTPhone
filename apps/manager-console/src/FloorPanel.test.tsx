@@ -37,7 +37,10 @@ vi.mock("firebase/functions", () => ({
         accounts: [{ accountId: "reserved", status: "RESERVED", billAmountMinor: 500, lines: [] }],
         payments: [{ paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 }],
         requests: [],
-        orders: [],
+        orders: [{ orderId: "order-1", status: "SUBMITTED", lines: [{ lineId: "line-1", name: "Sea bass", quantity: 1 }] }],
+        participants: [{ participantId: "guest-1", displayName: "Dana" }],
+        remakes: [{ remakeId: "remake-1", name: "Sea bass", guestName: "Dana", reason: "cold", charge: null, status: "PENDING" }],
+        complaints: [{ requestId: "c1", kind: "RETURN_DISH", note: "cold", status: "PENDING", remakeRequested: true }],
       } };
     }
     return { data: {} };
@@ -97,4 +100,18 @@ describe("floor alerts", () => {
       expect(host.textContent).toContain("Previous payment");
     },
   );
+
+  it("lets a shift manager void, comp, price a remake and close an unpaid seat with a reason", async () => {
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="en" />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
+    expect(host.textContent).toContain("Void item");
+    expect(host.textContent).toContain("Comp item");
+    expect(host.textContent).toContain("Charge once");
+    expect(host.textContent).toContain("Close unpaid seat");
+    expect(host.textContent).toContain("cold");
+    const voidButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Void item");
+    expect(voidButton?.disabled).toBe(true);
+  });
 });

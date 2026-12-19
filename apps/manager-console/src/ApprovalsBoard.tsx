@@ -2,10 +2,23 @@ import { collection, onSnapshot, query, where, type Timestamp } from "firebase/f
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
-import { pendingApprovals, staffCanDecideApproval, type ApprovalKind, type ApprovalTask, type PendingApproval } from "./approvalQueue";
+import {
+  pendingApprovals,
+  pendingComplaints,
+  pendingRemakePricing,
+  staffCanCorrectSentItems,
+  staffCanDecideApproval,
+  type ApprovalKind,
+  type ApprovalTask,
+  type ComplaintIssue,
+  type PendingApproval,
+  type RemakeIssue,
+} from "./approvalQueue";
 import { getDb, getFirebaseFunctions } from "./firebase";
 
 interface Station { id: string; name: string }
+type RemakeCharge = "ONCE" | "TWICE" | "NONE";
+type RemakeRow = RemakeIssue & { status?: string; primaryComponent?: boolean };
 
 const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string }> = {
   allergy: { he: "אלרגיה", en: "Allergy", ru: "Аллергия" },
@@ -14,9 +27,41 @@ const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string }> =
   other: { he: "אישור מנהל", en: "Manager approval", ru: "Подтверждение менеджера" },
 };
 
+const COMPLAINT_KIND: Record<string, { he: string; en: string; ru: string }> = {
+  MISSING_ITEM: { he: "פריט חסר", en: "Missing item", ru: "Не хватает блюда" },
+  RETURN_DISH: { he: "להחזיר את המנה", en: "Return the dish", ru: "Возврат блюда" },
+  COLD: { he: "קר", en: "Cold", ru: "Холодное" },
+  WRONG: { he: "לא נכון", en: "Wrong dish", ru: "Не то блюдо" },
+  OTHER: { he: "אחר", en: "Other", ru: "Другое" },
+};
+
+const CHARGE_LABEL: Record<RemakeCharge, { he: string; en: string; ru: string }> = {
+  ONCE: { he: "חיוב פעם אחת", en: "Charge once", ru: "Списать один раз" },
+  TWICE: { he: "חיוב פעמיים", en: "Charge twice", ru: "Списать дважды" },
+  NONE: { he: "ללא חיוב", en: "No charge", ru: "Без оплаты" },
+};
+
 function secondsOf(value: unknown): number | undefined {
   const stamp = value as Timestamp | undefined;
   return typeof stamp?.seconds === "number" ? stamp.seconds : undefined;
+}
+
+function labelOf(row: { he: string; en: string; ru: string }, language: string): string {
+  return language === "he" ? row.he : language === "ru" ? row.ru : row.en;
+}
+
+function remakeFromTask(id: string, data: Record<string, unknown>): RemakeRow {
+  return {
+    remakeId: String(data.remakeId ?? id),
+    sessionId: String(data.tableSessionId ?? ""),
+    tableLabel: String(data.tableLabel ?? ""),
+    name: String(data.nameSnapshot ?? ""),
+    guestName: typeof data.guestDisplayName === "string" ? data.guestDisplayName : null,
+    reason: typeof data.remakeReason === "string" ? data.remakeReason : null,
+    charge: data.remakeCharge ? String(data.remakeCharge) : null,
+    status: String(data.status ?? ""),
+    primaryComponent: data.primaryComponent === true,
+  };
 }
 
 export function ApprovalsBoard({
@@ -38,10 +83,13 @@ export function ApprovalsBoard({
   const [allergyNotes, setAllergyNotes] = useState<Record<string, string>>({});
   const [stations, setStations] = useState<Station[]>([]);
   const [tasksByStation, setTasksByStation] = useState<Record<string, ApprovalTask[]>>({});
+  const [remakeRows, setRemakeRows] = useState<RemakeRow[]>([]);
+  const [complaintRows, setComplaintRows] = useState<Array<ComplaintIssue & { status?: string; complaint?: boolean }>>([]);
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pollFloor, setPollFloor] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 15000);
@@ -98,6 +146,118 @@ export function ApprovalsBoard({
     }, (cause) => setError(cause.message));
   }, [restaurantId, branchId, role]);
 
+  useEffect(() => {
+    if (pollFloor) return;
+    return onSnapshot(query(
+      collection(getDb(), "preparationTasks"),
+      where("restaurantId", "==", restaurantId),
+      where("branchId", "==", branchId),
+    ), (snap) => {
+      setRemakeRows(snap.docs
+        .filter((entry) => entry.data().remake === true)
+        .map((entry) => remakeFromTask(entry.id, entry.data())));
+    }, () => setPollFloor(true));
+  }, [restaurantId, branchId, pollFloor]);
+
+  useEffect(() => {
+    if (pollFloor) return;
+    const requestStops = new Map<string, () => void>();
+    const complaintsBySession = new Map<string, ComplaintIssue[]>();
+    const publish = () => setComplaintRows([...complaintsBySession.values()].flat());
+    const stopSessions = onSnapshot(query(
+      collection(getDb(), "tableSessions"),
+      where("restaurantId", "==", restaurantId),
+      where("branchId", "==", branchId),
+      where("status", "==", "OPEN"),
+    ), (snap) => {
+      const live = new Set(snap.docs.map((entry) => entry.id));
+      for (const [sessionId, stop] of requestStops) {
+        if (live.has(sessionId)) continue;
+        stop();
+        requestStops.delete(sessionId);
+        complaintsBySession.delete(sessionId);
+      }
+      for (const session of snap.docs) {
+        if (requestStops.has(session.id)) continue;
+        const tableLabel = String(session.data().tableLabel ?? "");
+        requestStops.set(session.id, onSnapshot(query(
+          collection(getDb(), "tableSessions", session.id, "serviceRequests"),
+          where("restaurantId", "==", restaurantId),
+          where("branchId", "==", branchId),
+        ), (requests) => {
+          complaintsBySession.set(session.id, requests.docs.map((entry) => {
+            const data = entry.data();
+            return {
+              requestId: entry.id,
+              sessionId: session.id,
+              tableLabel,
+              kind: String(data.kind ?? ""),
+              note: String(data.note ?? ""),
+              remakeRequested: data.remakeRequested === true,
+              status: String(data.status ?? ""),
+              complaint: data.complaint === true,
+            };
+          }));
+          publish();
+        }, () => setPollFloor(true)));
+      }
+      publish();
+    }, () => setPollFloor(true));
+    return () => {
+      stopSessions();
+      requestStops.forEach((stop) => stop());
+    };
+  }, [restaurantId, branchId, pollFloor]);
+
+  useEffect(() => {
+    if (!pollFloor) return;
+    let cancelled = false;
+    async function loadFloor() {
+      try {
+        const floor = await httpsCallable<{ restaurantId: string; branchId: string }, { tables: Array<{ sessionId: string; tableLabel: string }> }>(
+          getFirebaseFunctions(), "getBranchFloor",
+        )({ restaurantId, branchId });
+        const details = await Promise.all(floor.data.tables.map(async (table) => {
+          const detail = await httpsCallable<{ sessionId: string }, {
+            remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
+            complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
+          }>(getFirebaseFunctions(), "getTableFloor")({ sessionId: table.sessionId });
+          return { table, detail: detail.data };
+        }));
+        if (cancelled) return;
+        setRemakeRows(details.flatMap(({ table, detail }) => (detail.remakes ?? []).map((remake) => ({
+          remakeId: remake.remakeId,
+          sessionId: table.sessionId,
+          tableLabel: table.tableLabel,
+          name: remake.name,
+          guestName: remake.guestName ?? null,
+          reason: remake.reason ?? null,
+          charge: remake.charge ?? null,
+          status: remake.status,
+          primaryComponent: true,
+        }))));
+        setComplaintRows(details.flatMap(({ table, detail }) => (detail.complaints ?? []).map((complaint) => ({
+          requestId: complaint.requestId,
+          sessionId: table.sessionId,
+          tableLabel: table.tableLabel,
+          kind: complaint.kind,
+          note: complaint.note,
+          remakeRequested: complaint.remakeRequested === true,
+          status: complaint.status,
+          complaint: true,
+        }))));
+      } catch (cause) {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : (he ? "אישורים לא זמינים" : "Approvals unavailable"));
+      }
+    }
+    void loadFloor();
+    const timer = window.setInterval(() => void loadFloor(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [pollFloor, restaurantId, branchId, he]);
+
   const queue = useMemo(
     () => pendingApprovals(Object.values(tasksByStation).flat(), nowSeconds).filter((item) => staffCanDecideApproval(role, {
       alcoholApproval: item.kinds.includes("alcohol"),
@@ -106,10 +266,16 @@ export function ApprovalsBoard({
     })),
     [tasksByStation, nowSeconds, role],
   );
+  const remakes = useMemo(
+    () => pendingRemakePricing(remakeRows.filter((row) => row.primaryComponent !== false && row.sessionId)),
+    [remakeRows],
+  );
+  const complaints = useMemo(() => pendingComplaints(complaintRows), [complaintRows]);
+  const waiting = queue.length + remakes.length + complaints.length;
 
   useEffect(() => {
-    onCount?.(queue.length);
-  }, [onCount, queue.length]);
+    onCount?.(waiting);
+  }, [onCount, waiting]);
 
   async function decide(item: PendingApproval, decision: "APPROVE" | "REJECT") {
     const reason = (reasons[item.taskId] ?? "").trim();
@@ -130,17 +296,38 @@ export function ApprovalsBoard({
     }
   }
 
+  async function priceRemake(item: RemakeIssue, charge: RemakeCharge) {
+    const reason = (reasons[item.remakeId] ?? "").trim();
+    if (!reason) return;
+    setBusyId(item.remakeId);
+    setError(null);
+    try {
+      await httpsCallable(getFirebaseFunctions(), "priceRemake")({
+        sessionId: item.sessionId,
+        remakeId: item.remakeId,
+        charge,
+        reason,
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(he ? "he-IL" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const canPrice = staffCanCorrectSentItems(role);
 
   return (
     <section className="station-board" aria-label={he ? "אישורים" : "Approvals"}>
       <header className="station-head">
-        <h2>{he ? "אישורים" : "Approvals"} ({queue.length})</h2>
+        <h2>{he ? "אישורים" : "Approvals"} ({waiting})</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-list">
-        {queue.length === 0 ? <div className="empty"><strong>{he ? "אין ממתינים" : "Nothing is waiting"}</strong></div> : queue.map((item) => (
+        {waiting === 0 ? <div className="empty"><strong>{he ? "אין ממתינים" : "Nothing is waiting"}</strong></div> : null}
+        {queue.map((item) => (
           <article key={item.taskId} className={item.kinds.includes("allergy") ? "station-job is-red" : item.ageSeconds >= 180 ? "station-job is-orange" : "station-job"}>
             <span className="station-job-main">
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
@@ -165,6 +352,45 @@ export function ApprovalsBoard({
               />
               <button type="button" className="secondary-action" disabled={busyId !== null || !(reasons[item.taskId] ?? "").trim()} onClick={() => void decide(item, "REJECT")}>{he ? "דחייה" : "Reject"}</button>
             </div>
+          </article>
+        ))}
+        {remakes.map((item) => (
+          <article key={item.remakeId} className="station-job is-remake">
+            <span className="station-job-main">
+              <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
+              <span>{item.name}{item.reason ? ` · ${item.reason}` : ""}</span>
+              <span>{language === "he" ? "הכנה חוזרת" : language === "ru" ? "Повтор" : "Remake"}</span>
+            </span>
+            {canPrice ? (
+              <div className="floor-inline-actions">
+                <input
+                  className="floor-reject-reason"
+                  value={reasons[item.remakeId] ?? ""}
+                  maxLength={200}
+                  aria-label={he ? "סיבת תמחור" : "Pricing reason"}
+                  placeholder={he ? "סיבת תמחור" : "Pricing reason"}
+                  onChange={(event) => setReasons((current) => ({ ...current, [item.remakeId]: event.target.value }))}
+                />
+                {(["ONCE", "TWICE", "NONE"] as const).map((charge) => (
+                  <button
+                    key={charge}
+                    type="button"
+                    className="secondary-action"
+                    disabled={busyId !== null || !(reasons[item.remakeId] ?? "").trim()}
+                    onClick={() => void priceRemake(item, charge)}
+                  >{labelOf(CHARGE_LABEL[charge], language)}</button>
+                ))}
+              </div>
+            ) : null}
+          </article>
+        ))}
+        {complaints.map((item) => (
+          <article key={item.requestId} className="station-job">
+            <span className="station-job-main">
+              <strong>{item.tableLabel}</strong>
+              <span>{labelOf(COMPLAINT_KIND[item.kind] ?? { he: item.kind, en: item.kind, ru: item.kind }, language)} · {item.note}</span>
+              <span>{language === "he" ? "תלונה" : language === "ru" ? "Жалоба" : "Complaint"}</span>
+            </span>
           </article>
         ))}
       </div>

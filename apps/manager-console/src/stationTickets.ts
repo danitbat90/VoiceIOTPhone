@@ -1,4 +1,4 @@
-import { isDrinkPickup, preparationItems, taskHeading, type RunnerJobItem, type RunnerTask } from "./runnerJobs";
+import { isDrinkPickup, movedFromLabel, preparationItems, storedRemake, taskHeading, type RunnerJobItem, type RunnerTask } from "./runnerJobs";
 
 export type StationMode = "kitchen" | "bar";
 export type TicketTone = "normal" | "orange" | "red";
@@ -18,6 +18,10 @@ export interface StationTicket {
   tone: TicketTone;
   allergy: boolean;
   items: StationTicketItem[];
+  movedFromTableId: string;
+  movedFromTableLabel: string;
+  remake: boolean;
+  remakeReason: string;
 }
 
 export interface ReadyTable {
@@ -28,6 +32,8 @@ export interface ReadyTable {
   heading: string;
   summary: string;
   readyAtSeconds?: number;
+  movedFromTableLabel: string;
+  remake: boolean;
   tasks: Array<{ taskId: string; version: number; priorStatus: "PENDING" | "IN_PROGRESS" }>;
 }
 
@@ -72,6 +78,8 @@ export function buildStationTickets(
     const oldest = Math.min(...items.map((item) => item.eligibleAtSeconds ?? item.createdAtSeconds ?? nowSeconds));
     const ageSeconds = Math.max(0, nowSeconds - oldest);
     const lines = preparationItems(items);
+    const moved = items.find((item) => movedFromLabel(item)) ?? items[0];
+    const remakeTask = items.find((item) => storedRemake(item));
     return {
       id,
       tableSessionId: items[0].tableSessionId,
@@ -81,8 +89,12 @@ export function buildStationTickets(
       tone: toneFor(ageSeconds, mode === "bar" ? timers.barOrange : timers.kitchenOrange, mode === "bar" ? timers.barRed : timers.kitchenRed),
       allergy: lines.some((line) => line.allergy),
       items: lines,
+      movedFromTableId: moved.movedFromTableId?.trim() || "",
+      movedFromTableLabel: movedFromLabel(moved),
+      remake: Boolean(remakeTask),
+      remakeReason: remakeTask?.remakeReason?.trim() || "",
     };
-  }).sort((left, right) => right.ageSeconds - left.ageSeconds || left.tableLabel.localeCompare(right.tableLabel));
+  }).sort((left, right) => Number(right.remake) - Number(left.remake) || right.ageSeconds - left.ageSeconds || left.tableLabel.localeCompare(right.tableLabel));
 }
 
 export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable[] {
@@ -100,6 +112,8 @@ export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable
     heading: taskHeading(items[0], mode === "bar"),
     summary: items.map((item) => [item.guestDisplayName, item.nameSnapshot].filter(Boolean).join(" · ")).join(", "),
     readyAtSeconds: items[0].readyAtSeconds,
+    movedFromTableLabel: movedFromLabel(items.find((item) => movedFromLabel(item)) ?? items[0]),
+    remake: items.some((item) => storedRemake(item)),
     tasks: items.map((item) => ({
       taskId: item.id,
       version: item.preparationVersion ?? 0,

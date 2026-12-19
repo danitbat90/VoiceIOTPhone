@@ -44,7 +44,7 @@ test("manager orders queue is reachable and receives a guest order (R05–08 R19
   expect(tasks.docs[0].data()).toMatchObject({
     status: "PENDING", branchId: gaia.branchId, preparationStationId: gaia.stations.kitchen,
   });
-  await manager.getByRole("button", { name: "Refresh", exact: true }).click();
+  await manager.locator(".floor-head").getByRole("button", { name: "Refresh", exact: true }).click();
   const queue = manager.getByRole("button", { name: /Table 12.*Orders 1/ });
   await expect(queue).toBeVisible();
   await queue.click();

@@ -34,6 +34,10 @@ export interface RunnerTask {
   guestDisplayName?: string | null;
   createdAtSeconds?: number;
   servedAtSeconds?: number;
+  movedFromTableId?: string;
+  movedFromTableLabel?: string;
+  remakeFlag?: boolean;
+  remakeReason?: string;
 }
 
 export interface RunnerServiceRequest {
@@ -69,6 +73,16 @@ export interface RunnerJobItem {
   noteTranslations?: Record<string, string>;
   modifier: boolean;
   parentName?: string;
+  remake: boolean;
+  remakeReason: string;
+}
+
+export function storedRemake(task: { remakeFlag?: boolean; remakeReason?: string }): boolean {
+  return task.remakeFlag === true || Boolean(task.remakeReason?.trim());
+}
+
+export function movedFromLabel(task: { movedFromTableId?: string; movedFromTableLabel?: string }): string {
+  return task.movedFromTableLabel?.trim() || task.movedFromTableId?.trim() || "";
 }
 
 export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
@@ -91,6 +105,8 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
       noteTranslations: task.noteTranslations,
       modifier: Boolean(option),
       parentName: option ? task.parentNameSnapshot || parents.get(`${task.orderId}/${lineId}`) : undefined,
+      remake: storedRemake(task),
+      remakeReason: task.remakeReason?.trim() || "",
     };
   });
 }
@@ -117,6 +133,10 @@ interface PickupJob {
   tone: RunnerTone;
   allergy: boolean;
   heading: string;
+  movedFromTableId: string;
+  movedFromTableLabel: string;
+  remake: boolean;
+  remakeReason: string;
 }
 
 interface ServiceJob {
@@ -223,12 +243,18 @@ function pickupJobs(tasks: RunnerTask[], status: "READY" | "SERVED", nowSeconds:
     const ageSeconds = Math.max(...group.map((task) => ageFrom(nowSeconds,
       status === "SERVED" ? task.servedAtSeconds : task.readyAtSeconds ?? task.createdAtSeconds)));
     const items = preparationItems(group);
+    const moved = group.find((task) => movedFromLabel(task)) ?? first;
+    const remakeTask = group.find((task) => storedRemake(task));
     return {
       id, kind: drinks ? "drinks" : "food", heading: taskHeading(first, drinks),
       batchId: (status === "SERVED" ? first.servedBatchId : first.readyBatchId) || "",
       tableLabel: first.tableLabel ?? "", sessionId: first.tableSessionId!,
       items, ageSeconds, tone: runnerTone(ageSeconds, orangeSeconds, redSeconds),
       allergy: items.some((item) => item.allergy),
+      movedFromTableId: moved.movedFromTableId?.trim() || "",
+      movedFromTableLabel: movedFromLabel(moved),
+      remake: Boolean(remakeTask),
+      remakeReason: remakeTask?.remakeReason?.trim() || "",
     };
   });
 }
@@ -294,6 +320,8 @@ export function buildRunnerJobs(input: {
     });
   }
   jobs.sort((left, right) => {
+    const remake = Number("remake" in right && right.remake) - Number("remake" in left && left.remake);
+    if (remake !== 0) return remake;
     const tone = TONE_RANK[left.tone] - TONE_RANK[right.tone];
     if (tone !== 0) return tone;
     return right.ageSeconds - left.ageSeconds;

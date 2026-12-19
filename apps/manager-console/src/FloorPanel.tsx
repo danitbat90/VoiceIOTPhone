@@ -1,7 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { useCallback, useEffect, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
-import { staffCanDecideApproval } from "./approvalQueue";
+import { staffCanCloseUnpaidSeat, staffCanCorrectSentItems, staffCanDecideApproval } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
 import { StaffOrderEntry } from "./StaffOrderEntry";
 
@@ -19,8 +19,11 @@ interface TableRow {
 
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
-  orders: Array<{ orderId: string; status: string; lines: Array<{ name: string; quantity: number }> }>;
-  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string }>;
+  orders: Array<{ orderId: string; status: string; guestName?: string | null; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; notes?: string }> }>;
+  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
+  participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean }>;
+  remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
+  complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number }>;
   requests: Array<{ intentId: string; billAmountMinor: number }>;
@@ -69,6 +72,9 @@ function alertLabel(kind: string, he: boolean, ru: boolean): string {
     alcohol: ["אלכוהול", "Alcohol", "Алкоголь"],
     quantity: ["כמות", "Quantity", "Количество"],
     cash: ["מזומן", "Cash", "Наличные"],
+    late: ["איחור", "Late", "Опоздание"],
+    remake: ["הכנה חוזרת", "Remake", "Повтор"],
+    complaint: ["תלונה", "Complaint", "Жалоба"],
   };
   const row = labels[kind];
   if (!row) return kind;
@@ -91,6 +97,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [seatId, setSeatId] = useState("");
 
   const refresh = useCallback(async (sessionId: string | null) => {
     const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
@@ -205,6 +213,25 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                   <li key={order.orderId}>
                     <span className={`floor-status ${statusTone(order.status)}`}>{statusLabel(order.status, he)}</span>
                     <span>{order.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
+                    {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.map((line) => (
+                      <span key={line.lineId} className="floor-inline-actions">
+                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
+                          httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
+                            sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "VOID", reason: correctionReason.trim(),
+                          })
+                        )}>{he ? "ביטול פריט" : ru ? "Отменить" : "Void item"}</button>
+                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
+                          httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
+                            sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "COMP", reason: correctionReason.trim(),
+                          })
+                        )}>{he ? "על חשבון הבית" : ru ? "За счёт заведения" : "Comp item"}</button>
+                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
+                          httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
+                            sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "EDIT", reason: correctionReason.trim(), notes: line.notes ?? "",
+                          })
+                        )}>{he ? "עריכת פריט" : ru ? "Изменить" : "Edit item"}</button>
+                      </span>
+                    )) : null}
                   </li>
                 ))}
               </ul>
@@ -217,7 +244,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               <ul className="floor-lines">
                 {detail.tasks.map((task) => (
                   <li key={task.taskId}>
-                    <span className={`floor-status ${statusTone(task.status)}`}>{statusLabel(task.status, he)}</span>
+                    <span className={`floor-status ${statusTone(task.status)}`}>{task.remake ? (he ? "הכנה חוזרת" : ru ? "Повтор" : "Remake") : statusLabel(task.status, he)}</span>
                     <span>
                       {task.guestName ? <strong>{task.guestName}: </strong> : null}
                       <strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small>
@@ -308,6 +335,60 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               <button type="submit" className="primary-action" disabled={busy}>{he ? "רישום מזומן" : ru ? "Записать наличные" : "Record cash"}</button>
             </form>}
           </section>
+
+          {(detail.complaints ?? []).length > 0 || (detail.remakes ?? []).length > 0 ? (
+            <section className="floor-section">
+              <h4>{he ? "תלונות והכנה חוזרת" : ru ? "Жалобы и повторы" : "Complaints and remakes"}</h4>
+              <ul className="floor-lines">
+                {(detail.complaints ?? []).map((complaint) => (
+                  <li key={complaint.requestId}>{complaint.kind} · {complaint.note}</li>
+                ))}
+                {(detail.remakes ?? []).filter((remake) => !remake.charge).map((remake) => (
+                  <li key={remake.remakeId}>
+                    <span>{remake.guestName ? `${remake.guestName}: ` : ""}{remake.name}{remake.reason ? ` · ${remake.reason}` : ""}</span>
+                    {staffCanCorrectSentItems(role) ? (
+                      <span className="floor-inline-actions">
+                        {(["ONCE", "TWICE", "NONE"] as const).map((charge) => (
+                          <button key={charge} type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
+                            httpsCallable(getFirebaseFunctions(), "priceRemake")({
+                              sessionId: selected, remakeId: remake.remakeId, charge, reason: correctionReason.trim(),
+                            })
+                          )}>{charge === "ONCE" ? (he ? "חיוב פעם אחת" : "Charge once") : charge === "TWICE" ? (he ? "חיוב פעמיים" : "Charge twice") : (he ? "ללא חיוב" : "No charge")}</button>
+                        ))}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {detail.session.status === "OPEN" && (staffCanCorrectSentItems(role) || staffCanCloseUnpaidSeat(role)) ? (
+            <section className="floor-section">
+              <h4>{he ? "תיקון מנהל" : ru ? "Исправление менеджера" : "Manager correction"}</h4>
+              <label>{he ? "סיבה" : ru ? "Причина" : "Reason"}
+                <input className="floor-reject-reason" value={correctionReason} maxLength={200} onChange={(event) => setCorrectionReason(event.target.value)} />
+              </label>
+              {staffCanCloseUnpaidSeat(role) ? (
+                <form className="floor-pay" onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(() => httpsCallable(getFirebaseFunctions(), "closeUnpaidSeat")({
+                    sessionId: selected, participantId: seatId, reason: correctionReason.trim(),
+                  }));
+                }}>
+                  <label>{he ? "סועד" : "Guest"}
+                    <select value={seatId} onChange={(event) => setSeatId(event.target.value)} required>
+                      <option value="">{he ? "בחירת סועד" : "Choose guest"}</option>
+                      {(detail.participants ?? []).filter((person) => !person.unpaidClosed).map((person) => (
+                        <option key={person.participantId} value={person.participantId}>{person.displayName || person.participantId}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="submit" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || !seatId}>{he ? "סגירת מקום שלא שולם" : "Close unpaid seat"}</button>
+                </form>
+              ) : null}
+            </section>
+          ) : null}
 
           <section className="floor-section floor-close">
             <h4>{he ? "סגירת ביקור" : "Close table session"}</h4>

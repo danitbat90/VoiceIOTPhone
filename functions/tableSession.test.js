@@ -172,6 +172,7 @@ emulatorTest("preview is read-only and two named phones join the same session", 
   const second = anonymous("phone-two");
   const closed = await performGuestTablePreview(db, first, input);
   assert.equal(closed.status, "CLOSED");
+  assert.equal(closed.voiceEnabled, true);
   assert.deepEqual(closed.joinedGuests, []);
   const { sessionId } = await seat(db, row);
   const preview = await performGuestTablePreview(db, first, input);
@@ -197,6 +198,19 @@ emulatorTest("preview is read-only and two named phones join the same session", 
   assert.equal(again.participantCreated, false);
   assert.equal(again.participant.displayName, "Dana");
   assert.equal((await participants.get()).size, 2);
+});
+
+emulatorTest("preview returns restaurant voiceEnabled unless it is explicitly false", async () => {
+  const db = emulatorDb();
+  const row = place();
+  await seedPlace(db, row);
+  const input = { publicToken: row.publicToken };
+  const guest = anonymous("phone-voice");
+  assert.equal((await performGuestTablePreview(db, guest, input)).voiceEnabled, true);
+  await db.collection("restaurants").doc(row.restaurantId).update({ voiceEnabled: false });
+  assert.equal((await performGuestTablePreview(db, guest, input)).voiceEnabled, false);
+  await db.collection("restaurants").doc(row.restaurantId).update({ voiceEnabled: true });
+  assert.equal((await performGuestTablePreview(db, guest, input)).voiceEnabled, true);
 });
 
 emulatorTest("rejects an unauthenticated join without creating a session", async () => {

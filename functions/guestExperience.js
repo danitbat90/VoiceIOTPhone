@@ -36,6 +36,7 @@ import {
 import { assertStaffOrderRole, submitGuestOrder } from "./phoneOrdering.js";
 import { activeFoodCourses, guestCourseTasks } from "./drinkTiming.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
+import { assertBranchStock } from "./branchStock.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
 const GUEST_LANGUAGES = new Set(["he", "en", "ru", "ar", "es", "fr"]);
@@ -280,10 +281,56 @@ function menuAppliesToBranch(menu, branchId) {
   return branchIds.length === 0 || branchIds.includes(branchId);
 }
 
+const MENU_STOCK_STATUSES = new Set(["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"]);
+
+function publicStockLeft(value) {
+  const count = Number(value);
+  if (!Number.isFinite(count) || count < 1) return null;
+  return Math.min(9999, Math.floor(count));
+}
+
+function recordedStockStatus(row) {
+  if (MENU_STOCK_STATUSES.has(String(row?.stockStatus ?? ""))) return String(row.stockStatus);
+  if ((row?.stockStatus == null || row.stockStatus === "") && MENU_STOCK_STATUSES.has(String(row?.availability ?? ""))) {
+    return String(row.availability);
+  }
+  return null;
+}
+
+function readGuestStock(row) {
+  const status = recordedStockStatus(row);
+  if (status === "HIDDEN") return { stockStatus: "HIDDEN", stockLeft: null, available: false, hidden: true };
+  if (status === "OUT_OF_STOCK" || row?.available === false) {
+    return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+  }
+  if (status === "LIMITED") {
+    const stockLeft = publicStockLeft(row?.stockLeft);
+    if (stockLeft == null) return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+    return { stockStatus: "LIMITED", stockLeft, available: true, hidden: false };
+  }
+  return { stockStatus: "AVAILABLE", stockLeft: null, available: true, hidden: false };
+}
+
+function resolveGuestStock(item, setting) {
+  const itemStock = readGuestStock(item);
+  if (!setting) return itemStock;
+  const branchStock = readGuestStock(setting);
+  if (itemStock.hidden || branchStock.hidden) {
+    return { stockStatus: "HIDDEN", stockLeft: null, available: false, hidden: true };
+  }
+  if (!itemStock.available || !branchStock.available) {
+    return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
+  }
+  if (recordedStockStatus(setting)) return branchStock;
+  return itemStock;
+}
+
 /**
  * Branch menu projection. Availability matches the agent catalog:
  * active menu assigned to the branch (or every branch when branchIds is empty),
  * active category, item availability, and branch setting availability.
+ * HIDDEN dishes are omitted. OUT_OF_STOCK stays visible and unavailable.
+ * LIMITED exposes stockLeft from stored remaining quantity.
  */
 function publicModifierGroups(groups) {
   return groups.filter((group) => group && group.active !== false).map((group) => {
@@ -334,7 +381,8 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     const category = categoryById.get(item.categoryId);
     if (!menu || !category || category.menuId !== item.menuId) continue;
     const setting = settingByItem.get(item.id);
-    // Remaining quantity is not stored on menu items, so the guest payload does not invent an "only N left" count.
+    const stock = resolveGuestStock(item, setting);
+    if (stock.hidden) continue;
     projected.push({
       id: String(item.id),
       categoryId: String(category.id),
@@ -344,7 +392,9 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       price: publicPrice(item.price),
       currency: /^[A-Z]{3}$/.test(String(item.currency ?? "")) ? String(item.currency) : (scope.restaurant.currency || "ILS"),
       imageUrl: publicImageUrl(item.imageUrl),
-      available: item.available !== false && setting?.available !== false,
+      available: stock.available,
+      stockStatus: stock.stockStatus,
+      ...(stock.stockStatus === "LIMITED" ? { stockLeft: stock.stockLeft } : {}),
       modifierGroups: publicModifierGroups(groupsByItem.get(String(item.id)) ?? []),
       dietaryTags: publicTags(item.dietaryTags),
       allergens: publicTags(item.allergens),
@@ -374,6 +424,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     .map((category) => ({
       id: String(category.id),
       name: displayText(category.name),
+      localizedNames: sanitizeLocalizedNames(category.localizedNames),
       sortOrder: Number.isFinite(Number(category.sortOrder)) ? Number(category.sortOrder) : 0,
       parentCategoryId: parentIdOf(category),
     }))
@@ -613,7 +664,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
       active: scope.restaurant.active !== false,
       orderingEnabled: scope.restaurant.orderingEnabled !== false,
       operatingMode: String(scope.restaurant.operatingMode ?? "PILOT"),
-      voiceEnabled: scope.restaurant.voiceEnabled === true,
+      voiceEnabled: scope.restaurant.voiceEnabled !== false,
     },
     branch: {
       id: scope.branch.id,
@@ -915,7 +966,7 @@ function latestAssistantSpeech(messages) {
 /** Speak the stored assistant reply. Client text is ignored so only Gaia's turn is read. */
 export async function speakGuestMenuReply(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
-  if (scope.restaurant.voiceEnabled !== true) return { mimeType: null, audio: null };
+  if (scope.restaurant.voiceEnabled === false) return { mimeType: null, audio: null };
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   if (!aiConfig.enabled) return { mimeType: null, audio: null };
@@ -1123,10 +1174,12 @@ async function canonicalGuestLine(tx, db, scope, rawLine) {
   const category = categorySnap.exists ? categorySnap.data() : null;
   const menuBranches = Array.isArray(menu?.branchIds) ? menu.branchIds.map(String) : [];
   if (!menu || !category || menu.restaurantId !== scope.restaurant.id || category.restaurantId !== scope.restaurant.id
-    || category.menuId !== item.menuId || menu.active === false || category.active === false || item.available === false
-    || settingSnap.data()?.available === false || (menuBranches.length && !menuBranches.includes(scope.branch.id))) {
+    || category.menuId !== item.menuId || menu.active === false || category.active === false
+    || (menuBranches.length && !menuBranches.includes(scope.branch.id))) {
     fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
   }
+  const quantity = Number.isInteger(Number(rawLine?.quantity)) ? Number(rawLine.quantity) : 1;
+  assertBranchStock(item, settingSnap.exists ? settingSnap.data() : null, quantity);
   const groups = modifierSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
     .filter((group) => group.restaurantId === scope.restaurant.id && group.menuItemId === menuItemId);
   try {
@@ -1241,7 +1294,7 @@ function liveToolArgs(name, rawArgs) {
 
 export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
-  if (scope.restaurant.voiceEnabled !== true) fail("failed-precondition", "Voice is disabled for this restaurant.");
+  if (scope.restaurant.voiceEnabled === false) fail("failed-precondition", "Voice is disabled for this restaurant.");
   const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
@@ -1258,7 +1311,7 @@ export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
 
 export async function executeGuestLiveVoiceTool(db, auth, data) {
   const scope = await resolveGuestTableScope(db, auth, data);
-  if (scope.restaurant.voiceEnabled !== true) fail("failed-precondition", "Voice is disabled for this restaurant.");
+  if (scope.restaurant.voiceEnabled === false) fail("failed-precondition", "Voice is disabled for this restaurant.");
   const name = String(data?.name ?? "").trim();
   const rawArgs = data?.args;
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");

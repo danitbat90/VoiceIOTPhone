@@ -149,7 +149,7 @@ export async function loadAgentTurnContext(db, sessionId, { includeHistory = tru
       active: restaurant.active !== false,
       orderingEnabled: restaurant.orderingEnabled !== false,
       operatingMode: String(restaurant.operatingMode ?? "PILOT"),
-      voiceEnabled: restaurant.voiceEnabled === true,
+      voiceEnabled: restaurant.voiceEnabled !== false,
     },
     branch: {
       id: branch.id,

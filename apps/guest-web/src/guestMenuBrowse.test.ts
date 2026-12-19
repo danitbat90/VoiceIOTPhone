@@ -113,6 +113,9 @@ describe("guest menu browse", () => {
     expect(dishStockState(shakshuka)).toBe("out");
     expect(dishStockState({ ...hummus, remainingQuantity: 2 })).toBe("limited");
     expect(dishStockState({ ...hummus, remainingQuantity: 0 })).toBe("out");
+    expect(dishStockState({ ...hummus, stockStatus: "LIMITED", stockLeft: 2 })).toBe("limited");
+    expect(dishStockState({ ...hummus, stockStatus: "OUT_OF_STOCK" })).toBe("out");
+    expect(dishStockState({ ...hummus, stockStatus: "HIDDEN" })).toBe("hidden");
     expect(dishStockState(secret)).toBe("hidden");
     expect(visibleMenuItems(menu, { query: "", categoryId: null, vegOnly: false, hiddenAllergens: [] }).map((row) => row.id)).not.toContain("secret");
     expect(visibleMenuItems(menu, { query: "", categoryId: "starters", vegOnly: false, hiddenAllergens: [] }).map((row) => row.name)).toContain("Shakshuka");

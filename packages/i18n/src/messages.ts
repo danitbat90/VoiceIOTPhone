@@ -74,6 +74,8 @@ export interface Messages {
     connected: string;
     menuTitle: string;
     askPlaceholder: string;
+    chatPlaceholder: string;
+    chatPlaceholderVoice: string;
     send: string;
     thinking: string;
     assistantError: string;
@@ -407,6 +409,8 @@ const en: Messages = {
     connected: "You are connected to this table",
     menuTitle: "Menu",
     askPlaceholder: "Ask about a dish, a price, or ingredients",
+    chatPlaceholder: "Write a message",
+    chatPlaceholderVoice: "Write or hold to talk",
     send: "Send",
     thinking: "Checking the menu…",
     assistantError: "We could not get an answer. Try again.",
@@ -740,6 +744,8 @@ const he: Messages = {
     connected: "אתם מחוברים לשולחן",
     menuTitle: "התפריט",
     askPlaceholder: "שאלה על מנה, מחיר או רכיבים",
+    chatPlaceholder: "כתבו הודעה",
+    chatPlaceholderVoice: "כתבו או החזיקו לדיבור",
     send: "שליחה",
     thinking: "בודקים בתפריט…",
     assistantError: "לא הצלחנו לקבל תשובה. נסו שוב.",
@@ -1073,6 +1079,8 @@ const ru: Messages = {
     connected: "Вы подключены к этому столу",
     menuTitle: "Меню",
     askPlaceholder: "Спросите о блюде, цене или составе",
+    chatPlaceholder: "Напишите сообщение",
+    chatPlaceholderVoice: "Напишите или удерживайте",
     send: "Отправить",
     thinking: "Проверяем меню…",
     assistantError: "Не удалось получить ответ. Попробуйте снова.",
@@ -1456,6 +1464,8 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       emptyMenu: l("لا توجد أطباق الآن.", "No hay platos disponibles.", "Aucun plat disponible."),
       assistantUnavailable: l("المساعد غير متاح حاليًا.", "Asistente no disponible.", "Assistant indisponible."),
       askPlaceholder: l("اسأل عن طبق أو سعر أو مكونات", "Pregunta por un plato, su precio o sus ingredientes", "Posez une question sur un plat, son prix ou ses ingrédients"),
+      chatPlaceholder: l("اكتب رسالة", "Escribe un mensaje", "Écrivez un message"),
+      chatPlaceholderVoice: l("اكتب أو اضغط مطولاً للتحدث", "Escribe o mantén pulsado", "Écrivez ou maintenez"),
       send: l("إرسال", "Enviar", "Envoyer"),
       assistantError: l("تعذر الحصول على إجابة. حاول مجددًا.", "No se recibió respuesta. Inténtalo de nuevo.", "Pas de réponse. Réessayez."),
       openChat: l("اسأل عن القائمة", "Preguntar por el menú", "Poser une question sur le menu"),
@@ -1475,7 +1485,7 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       connected: l("اتصلت بالطاولة", "Conexión con la mesa establecida", "Connexion à la table établie"),
       retry, closeChat: l("إغلاق", "Cerrar", "Fermer"),
       voiceFailed: l("تعذر تشغيل الصوت. تحقق من إذن الميكروفون.", "Comprueba el permiso del micrófono.", "Vérifiez l’accès au microphone."),
-      navChat: l("الدردشة", "Chat", "Chat"), navMenu: l("القائمة", "Menú", "Menu"), navTable: table, navBill: l("الحساب", "Cuenta", "Addition"),
+      navChat: l("الدردشة", "Charla", "Discussion"), navMenu: l("القائمة", "Menú", "Menu"), navTable: table, navBill: l("الحساب", "Cuenta", "Addition"),
       menuTitle: l("القائمة", "Menú", "Menu"), searchDishes: l("البحث عن طبق", "Buscar platos", "Rechercher un plat"), clearSearch: l("مسح", "Borrar", "Effacer"),
       filters: l("عوامل التصفية", "Filtros", "Filtres"), vegVegan: l("نباتي", "Vegetariano / vegano", "Végétarien / végan"),
       hideAllergens: l("إخفاء مسببات الحساسية", "Ocultar mis alérgenos", "Masquer mes allergènes"),

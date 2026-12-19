@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pendingApprovals, staffCanDecideApproval } from "./approvalQueue";
+import { pendingApprovals, pendingComplaints, pendingRemakePricing, staffCanCloseUnpaidSeat, staffCanCorrectSentItems, staffCanDecideApproval } from "./approvalQueue";
 
 const now = 1_700_000_000;
 
@@ -47,5 +47,19 @@ describe("pending approvals", () => {
     expect(staffCanDecideApproval("WAITER", {})).toBe(false);
     expect(staffCanDecideApproval("HOSTESS", { alcoholApproval: true })).toBe(false);
     expect(staffCanDecideApproval("SHIFT_MANAGER", { allergyFlag: true })).toBe(true);
+  });
+
+  it("keeps unpriced remakes and complaints visible for the manager", () => {
+    expect(pendingRemakePricing([
+      { remakeId: "r1", sessionId: "s1", tableLabel: "6", name: "Steak", guestName: "Dana", reason: "cold", charge: null },
+      { remakeId: "r2", sessionId: "s1", tableLabel: "6", name: "Soup", guestName: "Dana", reason: "wrong", charge: "ONCE" },
+    ]).map((row) => row.remakeId)).toEqual(["r1"]);
+    expect(pendingComplaints([
+      { requestId: "c1", sessionId: "s1", tableLabel: "6", kind: "RETURN_DISH", note: "cold", remakeRequested: true },
+    ])).toHaveLength(1);
+    expect(staffCanCorrectSentItems("WAITER")).toBe(false);
+    expect(staffCanCorrectSentItems("RESTAURANT_OWNER")).toBe(true);
+    expect(staffCanCloseUnpaidSeat("RESTAURANT_OWNER")).toBe(false);
+    expect(staffCanCloseUnpaidSeat("SHIFT_MANAGER")).toBe(true);
   });
 });

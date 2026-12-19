@@ -1,6 +1,6 @@
 import { test, expect } from "../fixtures";
 import { createVenue } from "../emulator";
-import { code, collect, diner, line, open, phone, review, scope, stationActor, task, visit } from "../journey";
+import { clearSettledTable, clearingVisitId, code, collect, diner, line, open, phone, review, scope, stationActor, task, visit } from "../journey";
 
 test.use({ dishes: ["starter"] });
 
@@ -134,8 +134,10 @@ test("43 R10 R13 simulated chat suggestion stays unsent until explicit review", 
 test("44 R11 R19 voice tool simulation adds, reviews and explicitly sends", async ({ gaia }) => {
   const { guest, sessionId } = await visit(gaia);
   const tool = (name: string, args: object) => guest.call("executeGuestLiveVoiceTool", { sessionId, name, args, language: "en" });
+  // Voice is on unless the restaurant explicitly sets voiceEnabled to false.
+  expect(await tool("get_order_draft", {})).toMatchObject({ ok: true, cart: { lines: [] } });
+  await gaia.restaurant.update({ voiceEnabled: false });
   await expect(tool("get_order_draft", {})).rejects.toMatchObject(code("failed-precondition"));
-  // Enable the deterministic cart tool only for this venue. Never request a Live secret or open an audio stream.
   await gaia.restaurant.update({ voiceEnabled: true });
   const add = (guestUtterance: string) => tool("add_order_item", {
     guestUtterance, guestConfirmed: true, menuItemId: gaia.items.starter, quantity: 1, modifierOptionIds: [],
@@ -200,7 +202,8 @@ test.describe("two diners", () => {
     expect((await session.get()).data()).toMatchObject({ paidMinor: 4400, outstandingMinor: 0, reservedMinor: 0 });
     expect((await gaia.rows("payments").get()).docs.map(row => row.get("method")).sort()).toEqual(["CASH", "DEMO_CARD"]);
     expect((await gaia.table.get()).get("seatingStatus")).toBe("NEEDS_CLEARING");
-    await runner.call("clearTable", { tableId: gaia.tableId });
+    expect(await clearingVisitId(gaia)).toBe(sessionId);
+    await clearSettledTable(gaia, runner);
     expect((await gaia.table.get()).get("seatingStatus")).toBe("FREE");
     const next = await open(gaia);
     expect(next.sessionId).not.toBe(sessionId);

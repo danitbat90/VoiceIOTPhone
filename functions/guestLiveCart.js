@@ -28,7 +28,23 @@ function cartSignature(line) {
     ? line.guestAllergens.map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean).sort()
     : [];
   const notes = String(line?.notes ?? "").trim();
-  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}|${String(line?.allergyText ?? "").trim()}|${line?.drinkTiming ?? ""}|${line?.serviceOrderId ?? ""}`;
+  const shared = line?.shared === true ? "1" : "0";
+  const allocationMode = line?.shared === true ? String(line.allocationMode ?? "ALL") : "";
+  const allocationIds = line?.shared === true && Array.isArray(line.allocationParticipantIds)
+    ? line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean).sort().join(",")
+    : "";
+  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}|${String(line?.allergyText ?? "").trim()}|${line?.drinkTiming ?? ""}|${line?.serviceOrderId ?? ""}|${shared}|${allocationMode}|${allocationIds}`;
+}
+
+function sharedCartFields(line) {
+  if (line?.shared !== true) return {};
+  return {
+    shared: true,
+    allocationMode: line.allocationMode === "SUBSET" ? "SUBSET" : "ALL",
+    allocationParticipantIds: Array.isArray(line.allocationParticipantIds)
+      ? line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean)
+      : [],
+  };
 }
 
 export function quoteCartLine(item, line, groups = []) {
@@ -134,6 +150,7 @@ async function describeLines(db, lines) {
       modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
       unitPrice: quoted.unitPrice,
       lineTotal: quoted.lineTotal,
+      ...sharedCartFields(line),
     };
   });
   return {
@@ -187,6 +204,7 @@ export async function readGuestCartLines(db, scope) {
     allergyFlag: line.allergyFlag === true,
     ...(line.allergyText ? { allergyText: line.allergyText } : {}),
     guestAllergens: Array.isArray(line.guestAllergens) ? line.guestAllergens.map((id) => String(id)) : [],
+    ...sharedCartFields(line),
   }));
 }
 

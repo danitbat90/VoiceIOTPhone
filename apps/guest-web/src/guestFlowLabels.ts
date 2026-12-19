@@ -21,5 +21,8 @@ export function guestFlowLabels(locale: Locale) {
     submitFailed: label("Order not confirmed. Check your order and try again.", "ההזמנה לא אושרה. יש לבדוק ולנסות שוב.", "Заказ не подтверждён. Проверьте и повторите.", "لم يتأكد الطلب. تحقق وحاول مجدداً.", "Pedido sin confirmar. Revísalo e inténtalo de nuevo.", "Commande non confirmée. Vérifiez et réessayez."),
     nudge: label("Others have confirmed. Send your order whenever you’re ready.", "כבר התקבלו הזמנות בשולחן. אפשר לשלוח כשמתאים.", "За столом уже есть заказы. Отправьте свой, когда будете готовы.", "أكّد آخرون طلباتهم. أرسل طلبك عندما يناسبك.", "Ya hay pedidos confirmados. Envía el tuyo cuando quieras.", "D’autres ont confirmé. Envoyez votre commande à votre rythme."),
     goodbye: label("Thank you for visiting. See you again!", "תודה שבאתם, להתראות!", "Спасибо за визит. До встречи!", "شكرًا لزيارتكم. إلى اللقاء!", "¡Gracias por tu visita! ¡Hasta pronto!", "Merci de votre visite et à bientôt !"),
+    remakeRequested: label("Ask for a remake", "לבקש הכנה חוזרת", "Попросить повтор", "طلب إعادة التحضير", "Pedir que lo preparen de nuevo", "Demander une nouvelle préparation"),
+    remakeDish: label("Original dish", "המנה המקורית", "Исходное блюдо", "الطبق الأصلي", "Plato original", "Plat d’origine"),
+    remakeDishEmpty: label("No submitted dishes to remake yet.", "אין עדיין מנות שנשלחו להכנה חוזרת.", "Пока нет отправленных блюд для повтора.", "لا توجد أطباق مُرسلة لإعادة التحضير بعد.", "Aún no hay platos enviados para repetir.", "Aucun plat envoyé à préparer à nouveau pour l’instant."),
   };
 }

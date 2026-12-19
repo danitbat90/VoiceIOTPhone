@@ -67,6 +67,19 @@ export function collect(actor: Actor, sessionId: string, intentId: string, billA
     sessionId, intentId, method: "CASH", idempotencyKey: `runner-cash-${intentId}`, billAmountMinor, tipAmountMinor: 0,
   });
 }
+export async function clearingVisitId(g: Gaia) {
+  const table = await g.table.get();
+  expect(table.get("seatingStatus")).toBe("NEEDS_CLEARING");
+  const clearingSessionId = table.get("clearingSessionId");
+  expect(clearingSessionId).toEqual(expect.any(String));
+  expect(String(clearingSessionId).trim()).not.toBe("");
+  return clearingSessionId as string;
+}
+export async function clearSettledTable(g: Gaia, actor: Actor) {
+  const clearingSessionId = await clearingVisitId(g);
+  await actor.call("clearTable", { tableId: g.tableId, clearingSessionId });
+  return clearingSessionId;
+}
 export async function deliver(g: Gaia, manager: Actor, orderId: string) {
   const kitchen = await stationActor(g, manager, "KITCHEN");
   const runner = await stationActor(g, manager, "RUNNERS");

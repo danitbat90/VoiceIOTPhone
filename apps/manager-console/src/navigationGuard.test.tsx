@@ -171,6 +171,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange({ menus: [], categories: [], items: [], modifiers: [], branchSettings: [] });
       return () => undefined;
     },
+    subscribeMenuStock: (_db: unknown, _restaurantId: string, onChange: (data: { items: Record<string, never>; branchSettings: Record<string, never> }) => void) => {
+      onChange({ items: {}, branchSettings: {} });
+      return () => undefined;
+    },
   };
 });
 

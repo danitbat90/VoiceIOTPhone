@@ -84,4 +84,24 @@ describe("kitchen and bar tickets", () => {
     ], "kitchen", now);
     expect(tickets).toMatchObject([{ ageSeconds: 30, tone: "normal", items: [{ taskId: "released" }] }]);
   });
+
+  it("shows the source table on moved tickets and pins stored remakes", () => {
+    const tickets = buildStationTickets([
+      task({ id: "late", createdAtSeconds: now - 20 * 60 }),
+      task({
+        id: "moved", tableSessionId: "s2", tableLabel: "12", createdAtSeconds: now - 40,
+        movedFromTableId: "table-4", movedFromTableLabel: "4",
+      }),
+      task({
+        id: "again", tableSessionId: "s3", tableLabel: "3", createdAtSeconds: now - 10,
+        remakeFlag: true, remakeReason: "cold",
+      }),
+    ], "kitchen", now);
+    expect(tickets.map((ticket) => ticket.tableLabel)).toEqual(["3", "7", "12"]);
+    expect(tickets[0]).toMatchObject({ remake: true, remakeReason: "cold" });
+    expect(tickets[2]).toMatchObject({ movedFromTableId: "table-4", movedFromTableLabel: "4" });
+    expect(readyTables([
+      task({ id: "ready", status: "READY", movedFromTableLabel: "4", remakeFlag: true }),
+    ], "kitchen")[0]).toMatchObject({ movedFromTableLabel: "4", remake: true });
+  });
 });
