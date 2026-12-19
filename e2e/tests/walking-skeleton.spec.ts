@@ -57,7 +57,7 @@ test("manager orders queue is reachable and receives a guest order (R05–08 R19
   await phone.getByRole("button", { name: "Pay my share" }).click();
   const pay = phone.locator(".guest-pay-method");
   await expect(pay.getByRole("button", { name: /Call runner for Cash.*32/ })).toBeEnabled();
-  await expect(pay.getByRole("button", { name: "Pay by card" })).toBeEnabled();
+  await expect(pay.getByRole("button", { name: /Demo Card.*simulat/i })).toBeEnabled();
   await gaia.capture(phone, "pay");
   const kitchen = await gaia.station("kitchen");
   await expect(kitchen.getByText(/חומוס/)).toBeVisible();

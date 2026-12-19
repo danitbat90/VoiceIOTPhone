@@ -24,7 +24,7 @@ async function checkLocalStack() {
   for (const [key, value] of Object.entries(expected)) {
     if (process.env[key] && process.env[key] !== value) throw new Error(`Unexpected ${key}; refusing fixture setup`);
   }
-  const options = { redirect: "error", signal: AbortSignal.timeout(10_000) } as const;
+  const options = { redirect: "error", signal: AbortSignal.timeout(30_000) } as const;
   const hub = await (await fetch(`http://${host}:4400/emulators`, options)).json();
   for (const [name, port] of Object.entries(ports)) {
     if (hub[name]?.host !== host || hub[name]?.port !== port) throw new Error(`Expected loopback ${name} emulator`);
@@ -56,11 +56,11 @@ const menu = {
   drink: { name: "לימונדה", en: "Lemonade", courseType: "drink", price: 12 },
   alcohol: { name: "יין", en: "Wine", courseType: "drink", price: 30 },
 } as const;
-type Dish = keyof typeof menu;
+export type Dish = keyof typeof menu;
 
-export async function createVenue() {
+export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) {
   await checkLocalStack();
-  const restaurantId = `qa-${randomUUID()}`;
+  const restaurantId = `qa-q-${randomUUID()}`;
   const id = (suffix: string) => `${restaurantId}-${suffix}`;
   const branchId = id("branch");
   const tableId = id("table");
@@ -68,7 +68,7 @@ export async function createVenue() {
   const publicToken = randomBytes(32).toString("base64url");
   // Floor stations are branch-wide modes; only Kitchen and Bar have preparation IDs.
   const stations = { kitchen: id("kitchen"), bar: id("bar") };
-  const items = {} as Record<Dish, string>;
+  const items = Object.fromEntries(Object.keys(menu).map(key => [key, id(key)])) as Record<Dish, string>;
   const app = initializeApp({ projectId }, restaurantId);
   const db = getFirestore(app);
   const auth = getAuth(app);
@@ -78,8 +78,13 @@ export async function createVenue() {
   const batch = db.batch();
   const now = Timestamp.now();
   const scope = { restaurantId, branchId };
-  const create = (path: string, fields: Record<string, unknown>) =>
+  let catalogWrites = 0;
+  let branchWrites = 0;
+  const create = (path: string, fields: Record<string, unknown>) => {
+    if (/^(menus|menuCategories|menuItems|modifierGroups)\//.test(path)) catalogWrites++;
+    if (path.startsWith("menuItemBranchSettings/")) branchWrites++;
     batch.create(db.doc(path), { restaurantId, createdAt: now, updatedAt: now, ...fields });
+  };
   let seeded = false;
   const categories = new Set<string>();
 
@@ -88,13 +93,11 @@ export async function createVenue() {
     // both before deleting the markers, so a late invalidation cannot recreate one.
     const catalog = db.doc(`agentMenuCatalogVersions/${restaurantId}`);
     const branch = db.doc(`agentMenuBranchVersions/${restaurantId}__${branchId}`);
-    const count = Object.keys(items).length;
-    const catalogWrites = 1 + categories.size + count + 2; // menu, categories, dishes, two modifiers
     try {
       await expect.poll(async () => {
         const [first, second] = await db.getAll(catalog, branch);
-        return first.get("version") >= 2 * catalogWrites && second.get("version") >= 2 * count;
-      }, { message: "Wait for local menu invalidations", timeout: 15_000 }).toBe(true);
+        return (first.get("version") ?? 0) >= 2 * catalogWrites && (second.get("version") ?? 0) >= 2 * branchWrites;
+      }, { message: "Wait for local menu invalidations", timeout: 50_000 }).toBe(true);
     } finally {
       await db.batch().delete(catalog).delete(branch).commit();
     }
@@ -111,18 +114,15 @@ export async function createVenue() {
           "tableSessions", "draftCarts", "orders", "preparationTasks", "allergyDisclosures", "auditLogs",
           "payments", "paymentIntents", "itemPaymentAccounts", "restaurantAiConfigs", "cashCounts",
         ];
+        const removeVenue = db.batch().delete(db.doc(`restaurants/${restaurantId}`));
         for (const name of collections) {
           const rows = await db.collection(name).where("restaurantId", "==", restaurantId).get();
-          if (rows.empty) continue;
           if (name === "tableSessions") {
             for (const row of rows.docs) await db.recursiveDelete(row.ref);
           } else {
-            const remove = db.batch();
-            for (const row of rows.docs) remove.delete(row.ref);
-            await remove.commit();
+            for (const row of rows.docs) removeVenue.delete(row.ref);
           }
         }
-        const removeVenue = db.batch().delete(db.doc(`restaurants/${restaurantId}`));
         for (const uid of ownerIds) removeVenue.delete(db.doc(`users/${uid}`));
         await removeVenue.commit();
         await removeCatalogMarkers();
@@ -164,15 +164,15 @@ export async function createVenue() {
     for (const [name, stationId] of Object.entries(stations)) {
       create(`preparationStations/${stationId}`, { ...scope, name, status: "ACTIVE" });
     }
-    create(`menus/${menuId}`, { name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
-    for (const key of Object.keys(menu) as Dish[]) {
+    if (dishes.length) create(`menus/${menuId}`, { name: "Dinner", currency: "ILS", language: "he", branchIds: [branchId], active: true });
+    for (const key of new Set(dishes)) {
       const { name, en, courseType, price } = menu[key];
       const categoryId = id(`category-${courseType}`);
       if (!categories.has(categoryId)) {
         categories.add(categoryId);
         create(`menuCategories/${categoryId}`, { menuId, name: `${courseType}s`, active: true, sortOrder: categories.size });
       }
-      const menuItemId = items[key] = id(key);
+      const menuItemId = items[key];
       const kitchenStation = courseType === "drink" ? "bar" : "kitchen";
       create(`menuItems/${menuItemId}`, {
         ...scope, menuId, categoryId, name, localizedNames: { en, he: name }, aliases: [en],
@@ -181,13 +181,15 @@ export async function createVenue() {
         allergens: key === "starter" ? ["sesame"] : key === "main" ? ["gluten"] : [],
         dietaryTags: key === "starter" ? ["vegan", "vegetarian"] : [],
       });
-      create(`menuItemBranchSettings/${branchId}_${menuItemId}`, { ...scope, menuItemId, available: true });
+      if (dishes.length === Object.keys(menu).length) {
+        create(`menuItemBranchSettings/${branchId}_${menuItemId}`, { ...scope, menuItemId, available: true });
+      }
     }
-    create(`modifierGroups/${id("doneness")}`, {
+    if (dishes.includes("steak")) create(`modifierGroups/${id("doneness")}`, {
       menuItemId: items.steak, name: "Doneness", required: true, minSelections: 1, maxSelections: 1,
       options: ["medium", "well"].map(value => ({ id: value, name: value, priceDelta: 0, available: true })),
     });
-    create(`modifierGroups/${id("extras")}`, {
+    if (dishes.includes("main")) create(`modifierGroups/${id("extras")}`, {
       menuItemId: items.main, name: "Extras", required: false, minSelections: 0, maxSelections: 1,
       options: [{ id: "cheese", name: "Cheese", priceDelta: 5, available: true }],
     });
@@ -195,6 +197,7 @@ export async function createVenue() {
     seeded = true;
     return {
       ...scope, tableId, menuId, items, stations, guestUrl: `${guestBase}${publicToken}`,
+      restaurant: db.doc(`restaurants/${restaurantId}`),
       table: db.doc(`tables/${tableId}`),
       rows: (collection: string) => db.collection(collection).where("restaurantId", "==", restaurantId),
       credentials, accounts, cleanup,

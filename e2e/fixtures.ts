@@ -1,10 +1,13 @@
 import { test as base, expect, type Browser, type Page, type TestInfo } from "@playwright/test";
-import { createVenue, localOrigins, managerUrl, type Staff } from "./emulator";
+import { createVenue, localOrigins, managerUrl, type Staff, type Dish } from "./emulator";
+import { clientPool } from "./client";
 
 export { expect };
 
-async function setup(browser: Browser, info: TestInfo) {
-  const { accounts, credentials, cleanup, ...venue } = await createVenue();
+async function setup(browser: Browser, info: TestInfo, dishes?: Dish[]) {
+  const tenant = await createVenue(dishes);
+  const clients = clientPool(tenant);
+  const { accounts, credentials, cleanup, ...venue } = tenant;
   const pages = new Map<Page, string>();
   const tracing = new Set<Page>();
   const registrations: Promise<void>[] = [];
@@ -90,8 +93,11 @@ async function setup(browser: Browser, info: TestInfo) {
     return tablet;
   }
 
-  async function scan(savedLocale?: "en" | "he" | "ar" | "fr" | "es" | "ru") {
+  async function scan(savedLocale?: "en" | "he" | "ar" | "fr" | "es" | "ru", theme?: "light" | "dark") {
     const page = await open("phone", true);
+    if (theme) await page.addInitScript(value => {
+      if (!localStorage.getItem("voice-iot-theme")) localStorage.setItem("voice-iot-theme", value);
+    }, theme);
     if (savedLocale) await page.addInitScript(locale => {
       if (!localStorage.getItem("voice-iot-locale")) localStorage.setItem("voice-iot-locale", locale);
     }, savedLocale);
@@ -100,8 +106,8 @@ async function setup(browser: Browser, info: TestInfo) {
     return page;
   }
 
-  async function join(page: Page, name: string) {
-    await page.getByRole("button", { name: "English" }).click();
+  async function join(page: Page, name: string, language = "English") {
+    await page.getByRole("button", { name: language, exact: true }).click();
     await page.locator("#guest-display-name").fill(name);
     await page.locator('.guest-join-card button[type="submit"]').click();
     await expect(page.locator("#guest-chat")).toBeVisible();
@@ -121,7 +127,9 @@ async function setup(browser: Browser, info: TestInfo) {
 
   async function capture(page: Page, label: string) {
     const path = info.outputPath(`${label}.png`);
-    await page.screenshot({ path, fullPage: true, mask: [page.locator("#email, #password, .seating-qr")] });
+    await page.screenshot({ path, fullPage: true, animations: "disabled", mask: [
+      page.locator("#email, #password, .seating-qr, input[readonly], .resource-list p"),
+    ] });
     await info.attach(`${label}.png`, { path, contentType: "image/png" });
   }
 
@@ -142,18 +150,19 @@ async function setup(browser: Browser, info: TestInfo) {
         await Promise.all([...pages.keys()].map(page => page.context().close()));
         await Promise.all(registrations);
       } finally {
-        await cleanup();
+        try { await clients.close(); } finally { await cleanup(); }
       }
     }
   }
 
-  return { gaia: { ...venue, staff, station, scan, join, openTable, capture }, dispose };
+  return { gaia: { ...venue, actor: clients.actor, staff, station, scan, join, openTable, capture }, dispose };
 }
 
-type Gaia = Awaited<ReturnType<typeof setup>>["gaia"];
-export const test = base.extend<{ gaia: Gaia }>({
-  gaia: async ({ browser }, use, info) => {
-    const { gaia, dispose } = await setup(browser, info);
+export type Gaia = Awaited<ReturnType<typeof setup>>["gaia"];
+export const test = base.extend<{ gaia: Gaia; dishes: Dish[] | undefined }>({
+  dishes: [undefined, { option: true }],
+  gaia: async ({ browser, dishes }, use, info) => {
+    const { gaia, dispose } = await setup(browser, info, dishes);
     try {
       await use(gaia);
     } finally {
