@@ -23,7 +23,7 @@ function norm(value) { return String(value ?? "").trim().toLocaleLowerCase(); }
 function guestReplyLanguage(context) {
   const locked = String(context?.session?.languageMode ?? "").toUpperCase() === "LOCKED";
   const anchor = String(latestAnchorMessage(context)?.content ?? context?.turn?.anchorText ?? "");
-  const fromText = locked ? "" : languageFromGuestText(anchor);
+  const fromText = locked ? "" : languageFromGuestText(anchor, context.session?.currentGuestLanguage || context.session?.language);
   return fromText || norm(context.session?.currentGuestLanguage || context.session?.language || context.restaurant?.defaultLanguage || "he");
 }
 
@@ -55,9 +55,9 @@ function tokenUsesOnlyAllowedScripts(token, language) {
     ? [HEBREW_RE, LATIN_RE]
     : lang.startsWith("ru")
       ? [CYRILLIC_RE, LATIN_RE]
-      : lang.startsWith("en")
+      : /^(?:en|es|fr)/u.test(lang)
         ? [LATIN_RE]
-        : null;
+        : lang.startsWith("ar") ? [/\p{Script=Arabic}/u, LATIN_RE] : null;
   if (!allowed) return true;
   for (const char of token) {
     if (!LETTER_RE.test(char)) continue;

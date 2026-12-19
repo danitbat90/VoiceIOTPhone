@@ -60,7 +60,7 @@ it("previews the table and only joins after a name is entered and submitted", as
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
-  expect(services.join).toHaveBeenCalledWith(token, "Dana");
+  expect(services.join).toHaveBeenCalledWith(token, "Dana", "en");
   expect(onJoined).toHaveBeenCalledWith(visit);
 });
 
@@ -70,8 +70,8 @@ it("prefills only the returning guest's own name", async () => {
   expect(services.join).not.toHaveBeenCalled();
 });
 
-it("localizes the complete join form in Spanish and French", async () => {
-  await render(token);
+it("localizes the complete join form and sends the selected language", async () => {
+  const { services } = await render(token, { preview: async () => ({ ...table, ownDisplayName: "Dana" }) });
   const select = async (language: string) => {
     const button = [...host.querySelectorAll("button")].find((item) => item.textContent === language)!;
     await act(async () => { button.click(); });
@@ -82,6 +82,8 @@ it("localizes the complete join form in Spanish and French", async () => {
   await select("Français");
   expect(host.textContent).toContain("Déjà à table");
   expect(host.textContent).toContain("Rejoindre la table");
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+  expect(services.join).toHaveBeenCalledWith(token, "Dana", "fr");
 });
 
 it("keeps the table identity visible when staff has not opened it", async () => {

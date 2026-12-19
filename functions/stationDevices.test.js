@@ -3,10 +3,32 @@ import { randomUUID, createHash } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { performGetSeatingBoard } from "./seating.js";
 import { createStationInvite, deviceMatches, getStationAppearance, listStationDevices, redeemStationInvite, revokeStationDevice } from "./stationDevices.js";
 
 const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (emulator && !getApps().length) initializeApp({ projectId: "demo-voice-iot-waiter" });
+
+test("a paired hostess can load the board until revoked; a personal worker cannot claim station rights", { skip: !emulator }, async () => {
+  const db = getFirestore();
+  const scope = { restaurantId: randomUUID(), branchId: randomUUID(), mode: "HOSTESS" };
+  const manager = { uid: randomUUID(), token: { firebase: { sign_in_provider: "password" } } };
+  const legacy = { uid: randomUUID(), token: manager.token };
+  const device = { uid: randomUUID(), token: { firebase: { sign_in_provider: "anonymous" } } };
+  await Promise.all([
+    db.collection("branches").doc(scope.branchId).set({ restaurantId: scope.restaurantId, active: true }),
+    db.collection("users").doc(manager.uid).set({ ...scope, active: true, role: "SHIFT_MANAGER" }),
+    db.collection("users").doc(legacy.uid).set({ ...scope, active: true, role: "HOSTESS" }),
+  ]);
+  await assert.rejects(createStationInvite(db, legacy, scope), { code: "permission-denied" });
+  const invite = await createStationInvite(db, manager, scope);
+  await assert.rejects(redeemStationInvite(db, { ...device, uid: legacy.uid }, invite), { code: "permission-denied" });
+  await redeemStationInvite(db, device, invite);
+  assert.equal((await performGetSeatingBoard(db, device.uid, scope)).canManageWaitlist, true);
+  assert.equal((await performGetSeatingBoard(db, manager.uid, scope)).canManageWaitlist, false);
+  await revokeStationDevice(db, manager, { deviceId: device.uid });
+  await assert.rejects(performGetSeatingBoard(db, device.uid, scope), { code: "permission-denied" });
+});
 
 test("station invitations are branch-scoped, expire, can only be redeemed once, and allow revocation", { skip: !emulator }, async () => {
   const db = getFirestore();

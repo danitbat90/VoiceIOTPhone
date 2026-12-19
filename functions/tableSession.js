@@ -90,20 +90,17 @@ function writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action,
     tableLabel: typeof table.label === "string" ? table.label : "",
     action: tableEntryAuditAction(action, table),
     actorId: staffUid,
+    actorName: displayNameOrNull(profile.displayName),
     actorRole: String(profile.role ?? ""),
+    before: table.publicTokenState ?? null,
+    after: action === "disable" ? "DISABLED" : action === "revoke" ? "REVOKED" : "ACTIVE",
     at: now,
   });
 }
 
 function staffMayManageTable(profile, table) {
-  if (!profile || profile.active !== true) return false;
-  if (profile.role === "PLATFORM_ADMIN") return true;
-  if (profile.role === "RESTAURANT_OWNER") {
-    return Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
-  }
-  return profile.role === "SHIFT_MANAGER"
-    && profile.restaurantId === table.restaurantId
-    && profile.branchId === table.branchId;
+  return profile?.active === true && profile.role === "RESTAURANT_OWNER"
+    && Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
 }
 
 /** Seating is separate from QR administration. Kitchen staff cannot seat. */
@@ -113,7 +110,7 @@ export function staffMaySeat(profile, table) {
   if (profile.role === "RESTAURANT_OWNER") {
     return Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
   }
-  return (profile.role === "SHIFT_MANAGER" || profile.role === "HOSTESS" || profile.role === "WAITER")
+  return profile.role === "SHIFT_MANAGER"
     && profile.restaurantId === table.restaurantId
     && profile.branchId === table.branchId;
 }
@@ -314,6 +311,10 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
   }
   const publicToken = normalizePublicToken(input?.publicToken);
   const displayName = normalizeGuestName(input?.displayName);
+  const language = input?.language;
+  if (language != null && !["he", "en", "ar", "ru", "es", "fr"].includes(language)) {
+    fail("invalid-argument", "Choose a supported guest language.");
+  }
   const tableRef = await locateGuestTable(db, publicToken);
   return db.runTransaction(async (tx) => {
     const { table, session, sessionRef, restaurant, branch } = await readGuestTable(tx, db, tableRef, publicToken);
@@ -338,13 +339,19 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
         tableId: tableRef.id,
         authUid,
         displayName,
+        ...(language ? { language } : {}),
         joinedAfterStarters: session.startersFired === true,
         joinedAt: Timestamp.now(),
       };
       tx.set(participantRef, participant);
-    } else if (displayName && !participant.displayName) {
-      participant = { ...participant, displayName };
-      tx.update(participantRef, { displayName });
+    } else {
+      const updates = {};
+      if (displayName && !participant.displayName) updates.displayName = displayName;
+      if (language && language !== participant.language) updates.language = language;
+      if (Object.keys(updates).length) {
+        participant = { ...participant, ...updates };
+        tx.update(participantRef, updates);
+      }
     }
 
     return joinResult(sessionRef.id, session, participant, false, participantCreated, {
@@ -362,6 +369,7 @@ export async function performGuestJoin(db, auth, data) {
     authUid,
     publicToken: data?.publicToken,
     displayName: data?.displayName,
+    language: data?.language,
   });
   await touchGuestTableView(db, joined.session.id);
   return joined;
@@ -405,7 +413,7 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
   ]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
-    const device = activeDevice(deviceSnap, "HOSTESS");
+    const device = userSnap.exists ? null : activeDevice(deviceSnap, "HOSTESS");
     const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
     if (!deviceMatches(device, "HOSTESS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot open this table.");
     if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
@@ -455,7 +463,7 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
       };
     }
 
-    if (table.seatingStatus === "NEEDS_CLEARING") {
+    if (table.seatingStatus === "NEEDS_CLEARING" || table.clearingSessionId || Number(table.clearingOutstandingMinor ?? 0) !== 0) {
       fail("failed-precondition", "Clear this table before seating the next party.");
     }
     const guestLimit = parseGuestLimit(data?.guestLimit);
@@ -474,7 +482,9 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
       tableLabel: session.tableLabel,
       action: "TABLE_SESSION_OPENED",
       actorId: staffUid,
+      actorName: displayNameOrNull(profile.displayName) ?? device?.mode ?? null,
       actorRole: String(profile.role ?? ""),
+      sessionId: sessionRef.id,
       guestLimit,
       at: now,
     });
@@ -501,7 +511,7 @@ export async function performOpenTableSession(db, staffUid, data) {
 }
 
 /**
- * Staff-only token administration. The table's stored restaurant and branch decide authority.
+ * Owner-only token administration. The table's stored restaurant decides authority.
  * Payload restaurant, branch, and session ids are ignored.
  */
 export async function performIssueTableEntryToken(db, staffUid, data) {
@@ -519,6 +529,8 @@ export async function performIssueTableEntryToken(db, staffUid, data) {
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
     if (!staffMayManageTable(userSnap.data(), table)) fail("permission-denied", "Caller cannot manage this table.");
+    const branch = await tx.get(db.collection("branches").doc(normalizeDocId(table.branchId, "branchId")));
+    if (branch.data()?.restaurantId !== table.restaurantId) fail("failed-precondition", "The table hierarchy is inconsistent.");
 
     const now = Timestamp.now();
     const profile = userSnap.data();
@@ -537,8 +549,8 @@ export async function performIssueTableEntryToken(db, staffUid, data) {
     if (typeof table.publicToken !== "string" || !TOKEN_PATTERN.test(table.publicToken)) {
       fail("failed-precondition", "This table has no entry token.");
     }
+    if (table.publicTokenState === "REVOKED") fail("failed-precondition", "A revoked link must be replaced.");
     if (action === "enable") {
-      if (table.publicTokenState === "REVOKED") fail("failed-precondition", "A revoked table entry token cannot be enabled.");
       tx.update(tableRef, { publicTokenState: "ACTIVE", updatedAt: now });
       writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action, now);
       return { tableId, publicTokenState: "ACTIVE" };

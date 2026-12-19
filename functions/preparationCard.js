@@ -1,0 +1,88 @@
+import { FieldValue } from "firebase-admin/firestore";
+import { TableSessionError } from "./tableSession.js";
+import { courseOf, isDrink } from "./drinkTiming.js";
+
+const stale = () => {
+  throw new TableSessionError("failed-precondition", "The card changed. Refresh the station and try again.");
+};
+
+function heading(task) {
+  const drink = task.isDrink ?? (isDrink(task) || /(?:^|\s)(bar|בר)(?:\s|$)/i.test(task.preparationStationNameSnapshot));
+  if (drink) return ["WITH_MAINS", "WITH_STARTERS"].includes(task.serviceTiming || task.releaseAt)
+    ? task.serviceTiming || task.releaseAt : "NOW";
+  const course = courseOf(task.course);
+  return course === "starter" ? course : ["dessert", "desserts"].includes(course) ? "dessert" : "main";
+}
+
+export function parseCard(data) {
+  const { action, tasks, sessionId, batchId = "" } = data;
+  if (!["READY", "SERVED", "UNDO_READY", "UNDO_SERVED"].includes(action)
+    || typeof sessionId !== "string" || !sessionId || sessionId.includes("/")
+    || typeof batchId !== "string" || !Array.isArray(tasks) || !tasks.length || tasks.length > 400
+    || tasks.some((row) => typeof row?.taskId !== "string" || !row.taskId || row.taskId.includes("/")
+      || !Number.isSafeInteger(row.version) || row.version < 0)
+    || new Set(tasks.map((row) => row.taskId)).size !== tasks.length) {
+    throw new TableSessionError("invalid-argument", "An action, visit and unique versioned tasks are required.");
+  }
+  return { action, sessionId, batchId, tasks, runner: action === "SERVED" || action === "UNDO_SERVED" };
+}
+
+// Validate the entire visible card against the same snapshot that will be written.
+// Version checks distinguish a retry from an old tap after a recall/re-dispatch.
+export function resolveCard(visit, card, device) {
+  const { action, tasks, batchId, runner } = card;
+  const byId = new Map(visit.tasks.map((task) => [task.id, task]));
+  const rows = tasks.map(({ taskId }) => byId.get(taskId));
+  if (rows.some((row) => !row || row.approvalPending || row.approvalRejected
+    || !visit.orders.some((order) => order.id === row.orderId && order.status !== "CANCELLED"))) stale();
+  const first = rows[0];
+  const group = heading(first);
+  const stationMode = ["NOW", "WITH_STARTERS", "WITH_MAINS"].includes(group) ? "BAR" : "KITCHEN";
+  if (device && (runner ? device.mode !== "RUNNERS" :
+    device.mode !== stationMode
+    || !device.stationId || rows.some((row) => row.preparationStationId !== device.stationId))) {
+    throw new TableSessionError("permission-denied", "This device cannot update that card.");
+  }
+  const replay = rows.every((row, index) => row.preparationVersion === tasks[index].version + 1
+    && row.lastCardAction === action && row.lastCardId === first.lastCardId
+    && row.lastCardSize === rows.length && row.lastCardSource === batchId);
+  if (replay) return { rows, replay: true };
+  if (visit.session.status !== "OPEN" || rows.some((row, index) =>
+    (row.preparationVersion ?? 0) !== tasks[index].version)) stale();
+  const expected = visit.tasks.filter((task) => {
+    if (task.approvalPending || task.approvalRejected || heading(task) !== group) return false;
+    if (action === "READY") return !batchId && task.preparationStationId === first.preparationStationId
+      && ["PENDING", "IN_PROGRESS"].includes(task.status);
+    if (task.status !== (action === "UNDO_SERVED" ? "SERVED" : "READY")) return false;
+    const source = action === "UNDO_SERVED" ? task.servedBatchId : task.readyBatchId;
+    return batchId ? source === batchId : !source && task.orderId === first.orderId
+      && task.preparationStationId === first.preparationStationId;
+  });
+  const ids = new Set(expected.map((task) => task.id));
+  if (rows.length !== ids.size || rows.some((task) => !ids.has(task.id))) stale();
+  return { rows, replay: false };
+}
+
+export function applyCard(tx, rows, card, id, now) {
+  for (const task of rows) {
+    let patch;
+    switch (card.action) {
+      case "READY":
+        patch = { status: "READY", priorStatus: task.status, readyAt: now, readyBatchId: id };
+        break;
+      case "SERVED":
+        patch = { status: "SERVED", servedAt: now, servedBatchId: id };
+        break;
+      case "UNDO_READY":
+        patch = { status: task.priorStatus === "IN_PROGRESS" ? "IN_PROGRESS" : "PENDING",
+          readyAt: FieldValue.delete(), readyBatchId: FieldValue.delete(), priorStatus: FieldValue.delete() };
+        break;
+      case "UNDO_SERVED":
+        patch = { status: "READY", servedAt: FieldValue.delete(), servedBatchId: FieldValue.delete() };
+        break;
+    }
+    task.status = patch.status;
+    tx.update(task.ref, { ...patch, updatedAt: now, preparationVersion: (task.preparationVersion ?? 0) + 1,
+      lastCardId: id, lastCardSize: rows.length, lastCardAction: card.action, lastCardSource: card.batchId });
+  }
+}

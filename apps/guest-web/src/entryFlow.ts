@@ -27,7 +27,7 @@ export interface GuestTablePreview {
 export interface GuestEntryServices {
   ensureAnonymous: () => Promise<unknown>;
   preview: (publicToken: string) => Promise<GuestTablePreview>;
-  join: (publicToken: string, displayName: string) => Promise<GuestJoinResult>;
+  join: (publicToken: string, displayName: string, language: string) => Promise<GuestJoinResult>;
   preparePlayback?: () => void;
 }
 
@@ -74,6 +74,8 @@ export interface GuestMenuItem {
   modifierGroups?: GuestMenuModifierGroup[];
   dietaryTags?: string[];
   isDrink?: boolean;
+  shareable?: boolean;
+  isShareable?: boolean;
   allergens?: string[];
   mayContain?: string[];
   allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
@@ -116,6 +118,9 @@ export interface GuestCartLine {
   menuItemId: string;
   drinkTiming?: GuestDrinkTiming;
   serviceOrderId?: string;
+  shared?: boolean;
+  allocationMode?: "ALL" | "SUBSET";
+  allocationParticipantIds?: string[];
   quantity: number;
   modifierOptionIds: string[];
   notes: string;
@@ -165,6 +170,7 @@ export interface GuestTableSharedItem {
   allocationMode: "ALL" | "SUBSET";
   participantIds: string[];
   participantCount: number;
+  shares?: Array<GuestShare & { lineId: string }>;
   locked: boolean;
   paidQuantity: number;
   status: string;
@@ -190,20 +196,21 @@ export interface GuestTableView {
   sharedItems: GuestTableSharedItem[];
 }
 
-export interface GuestSharedDishInput {
+export interface GuestShare {
+  participantId: string;
+  amountMinor: number;
+  status: "OPEN" | "RESERVED" | "PAID";
+}
+
+export interface PaySelection {
+  orderId: string;
   lineId: string;
-  menuItemId: string;
-  drinkTiming?: GuestDrinkTiming;
   quantity: number;
-  modifierOptionIds: string[];
-  idempotencyKey: string;
-  notes?: string;
-  allergyFlag?: boolean;
-  guestAllergens?: string[];
-  allergyText?: string;
+  shareParticipantId?: string;
 }
 
 export interface GuestTableBill {
+  sharedDraftsEnabled?: boolean;
   heldItems?: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null }[];
   hasHeldItems?: boolean;
   voiceEnabled?: boolean;
@@ -244,7 +251,7 @@ export interface GuestTableBill {
       extrasMinor?: number;
       modifiers: string[];
       drinkTiming?: GuestDrinkTiming | null;
-      shares?: Array<{ participantId: string; amountMinor: number; status: "OPEN" | "RESERVED" | "PAID" }>;
+      shares?: GuestShare[];
       lock?: "open" | "reserved" | "paid" | "waiting_for_runner" | "held";
     }>;
   }>;
@@ -256,7 +263,7 @@ export interface GuestTableBill {
     participantAuthUid: string;
     billAmountMinor: number;
     fullSelectionPriceMinor: number;
-    lines: Array<{ name: string; quantity: number }>;
+    lines: Array<{ name: string; quantity: number; orderId?: string; lineId?: string; shareParticipantId?: string; amountMinor?: number }>;
   }>;
 }
 
@@ -433,7 +440,7 @@ export function guestShellCompact(viewportWidth: number): boolean {
 
 export interface GuestServices {
   ensureAnonymous: () => Promise<unknown>;
-  join: (publicToken: string, displayName?: string) => Promise<GuestJoinResult>;
+  join: (publicToken: string, displayName?: string, language?: string) => Promise<GuestJoinResult>;
   loadMenu: (sessionId: string) => Promise<GuestMenuResult>;
   ask: (sessionId: string, message: string, language: string, drinkTiming?: GuestDrinkTiming, idempotencyKey?: string) => Promise<GuestAnswer>;
   addOrderLine?: (sessionId: string, input: GuestOrderInput) => Promise<GuestOrder>;
@@ -447,22 +454,21 @@ export interface GuestServices {
     mode: "ALL" | "SUBSET",
     participantIds: string[],
   ) => Promise<void>;
-  addSharedDish?: (sessionId: string, input: GuestSharedDishInput) => Promise<void>;
   viewerId?: () => string | null;
   submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming, quantityConfirmed?: boolean) => Promise<{ orderId: string; grossTotalMinor: number }>;
   loadBill?: (sessionId: string) => Promise<GuestTableBill>;
   reserveItems?: (
     sessionId: string,
-    selections: Array<{ orderId: string; lineId: string; quantity: number }>,
+    selections: PaySelection[],
     idempotencyKey: string,
   ) => Promise<void>;
   cancelReservation?: (accountId: string) => Promise<void>;
   requestPayment?: (
     sessionId: string,
     billAmountMinor: number,
-    tipAmountMinor: number,
+    tipAmountMinor: 0,
     idempotencyKey: string,
-    selections?: Array<{ orderId: string; lineId: string; quantity: number }>,
+    selections?: PaySelection[],
   ) => Promise<void>;
   cancelCashRequest?: (intentId: string) => Promise<void>;
   completeCheckout?: (
@@ -471,7 +477,7 @@ export interface GuestServices {
       providerId: "demo";
       last4: string;
       billAmountMinor: number;
-      selections?: Array<{ orderId: string; lineId: string; quantity: number }>;
+      selections?: PaySelection[];
       accountId?: string;
     },
     idempotencyKey: string,

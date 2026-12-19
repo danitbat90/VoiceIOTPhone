@@ -98,6 +98,7 @@ const MATRIX = [
   { text: "תוסיף את הסלמון", route: "EXPLICIT_ORDER" },
   { text: "I'll have the salmon", route: "EXPLICIT_ORDER" },
   { text: "add the burger", route: "EXPLICIT_ORDER" },
+  { text: "Add hummus", route: "EXPLICIT_ORDER" },
 ];
 
 test("free-tier agent model stays gemini-3.5-flash-lite", () => {
@@ -416,6 +417,16 @@ test("guest menu named order adds the verified dish to the cart instead of faili
   const staff = completeResolvedDirectAddForGuestIfReady(guestContext("אני רוצה פולנטה"), prefetch, runtime);
   assert.equal(staff?._safetyIntervention, "SERVER_RESOLVED_DIRECT_ADD");
   assert.equal(staff.actions?.[0]?.type, "ADD_ITEM");
+
+  const hummus = { ...polenta, id: "hummus", name: "חומוס", localizedNames: { en: "Hummus" } };
+  catalog.push(hummus);
+  for (const [text, count] of [["Add hummus", 1], ["Add two hummus", 2], ["Add 4 hummus", 4], ["תוסיף שני חומוס", 2]]) {
+    const turn = { ...guestContext(text, text.startsWith("Add") ? "en" : "he"), guestMenuAssistant: true };
+    const resolved = await prefetchConversationReference(turn, runtime);
+    const answer = completeResolvedDirectAddForGuestIfReady(turn, resolved, runtime);
+    assert.equal(answer?.actions[0].menuItemId, hummus.id, text);
+    assert.equal(answer.actions[0].quantity, count, text);
+  }
 });
 
 test("guest-menu fillet add after a meat listing adds the dish and asks to finish later", async () => {

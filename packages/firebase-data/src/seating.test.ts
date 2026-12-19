@@ -57,6 +57,15 @@ describe("seating authorization", () => {
     expect(guestLimitChangeAllowed(41, 1)).toBe(false);
   });
 
+  it("exposes a clearing identity only for the table awaiting that visit's clearing", () => {
+    const board = normalizeSeatingBoard({ tables: [
+      { id: "a", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "visit-a", clearingOutstandingMinor: 0 },
+      { id: "b", seatingStatus: "NEEDS_CLEARING" },
+      { id: "c", seatingStatus: "SEATED", clearingSessionId: "old" },
+    ] }, table);
+    expect(board.tables.map((row) => row.clearingSessionId)).toEqual(["visit-a", null, null]);
+  });
+
   it("keeps full guest names and ignores a missing floor position", () => {
     const board = normalizeSeatingBoard({
       tables: [{

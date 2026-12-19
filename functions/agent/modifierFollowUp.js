@@ -1,5 +1,6 @@
 import { normalizeMenuText, rankMenuItems } from "./menuSearch.js";
 import { menuDisplayName } from "./menuNames.js";
+import { englishAddCommand, splitDishCount, uncertainOrder } from "./orderUtterance.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -66,6 +67,7 @@ export function assistantAskedToSubmitOrder(text) {
   return [
     "להגיש", "הגש", "תגיש", "לאישור", "למטבח", "send to the kitchen", "send it to the kitchen",
     "submit the order", "place the order", "לאשר את ההזמנה", "אישור ההזמנה",
+    "pour confirmer l’envoi", "para confirmar el envío", "تأكيد الإرسال",
   ].some((needle) => value.includes(needle))
     || /(?:הגש|להגיש|submit|send)[\s\S]{0,40}(?:הזמנה|order|kitchen|מטבח|לאישור)/u.test(value);
 }
@@ -90,6 +92,7 @@ export function assistantAskedToConfirmOrder(text) {
 export function isOrderConfirmationReply(text) {
   const value = normalizeMenuText(text);
   if (!value) return false;
+  if (/^(?:oui|sí|نعم|да)[.!]*$/u.test(value)) return true;
   if (/(^|[\s,.!?])(כן|בטח|מאשר|מאשרת|מאשרים|לאשר|נכון|בסדר|סבבה|יופי|אוקיי|ok|okay|yes|sure|yep|confirm)(\s|$|[!.?])/u.test(value)) return true;
   if (/(רוצה גם|רוצים גם|גם וגם|את שניהם|\bboth\b)/u.test(value)) return true;
   return /(תוסיף|תוסיפי|תוסיפו|קדימה|יאללה)/u.test(value);
@@ -112,7 +115,7 @@ function guestMessageLooksLikeAddAuthorization(value) {
   return /(?:תוסיף|תוסיפי|תוסיפו|אקח|ניקח|תביא|תזמין|להזמין|להוסיף|רוצה להזמין|רוצים להזמין|add it|add this|add the|i(?:'|’)ll have|we(?:'|’)ll have|i want to order|we want to order)/u.test(value);
 }
 
-function guestRecentlyAuthorizedAdd(context) {
+function authorizedAddQuantity(context) {
   const messages = asArray(context?.recentMessages);
   let sawAssistant = false;
   let guestLooks = 0;
@@ -126,18 +129,24 @@ function guestRecentlyAuthorizedAdd(context) {
     if (message.role === "GUEST") {
       guestLooks += 1;
       const value = normalizeMenuText(message.content);
-      if (guestMessageLooksLikeAddAuthorization(value)) return true;
+      if (uncertainOrder(message.content)) return null;
+      const command = englishAddCommand(value);
+      if (command) return command.quantity ?? 1;
+      if (guestMessageLooksLikeAddAuthorization(value)) {
+        const target = value.replace(/^(?:תוסיפ[יו]?ו?|תוסיף|אקח|ניקח|תביא|תזמין|i'll have|we'll have)\s+(?:(?:לי|לנו|את)\s+)*/u, "");
+        return splitDishCount(target).quantity ?? 1;
+      }
       // "המבורגר" after "which one?" is a dish pick — keep looking for "רוצה להזמין".
       if (guestLooks < 2 && value.split(/\s+/).filter(Boolean).length <= 4) continue;
-      return false;
+      return null;
     }
   }
-  return false;
+  return null;
 }
 
 /** Guest picked a required modifier after they already said add/I'll take it. */
 export function isModifierFollowUpAfterExplicitAdd(context, guestText) {
-  return isModifierFollowUpSelection(context, guestText) && guestRecentlyAuthorizedAdd(context);
+  return isModifierFollowUpSelection(context, guestText) && authorizedAddQuantity(context) != null;
 }
 
 export function pendingMenuItemSearchQueries(context) {
@@ -243,7 +252,8 @@ function requiredModifiersMissing(modifierGroups, selectedIds) {
 export function buildResolvedModifierAddResult(context, prefetch) {
   if (prefetch?.kind !== "MODIFIER_FOLLOW_UP" || !prefetch.matchedModifierOptionId) return null;
   const guestText = String(anchorMessage(context)?.content ?? "").trim();
-  if (!isModifierFollowUpAfterExplicitAdd(context, guestText)) return null;
+  const quantity = authorizedAddQuantity(context);
+  if (!isModifierFollowUpSelection(context, guestText) || quantity == null || quantity < 1 || quantity > 20) return null;
   const item = prefetch.menuDetail?.item;
   const menuItemId = String(item?.menuItemId ?? prefetch.pendingMenuItemId ?? "").trim();
   const evidenceId = String(prefetch.menuDetail?.evidenceId ?? "").trim();
@@ -270,7 +280,7 @@ export function buildResolvedModifierAddResult(context, prefetch) {
     actions: [{
       type: "ADD_ITEM",
       menuItemId,
-      quantity: 1,
+      quantity,
       modifierOptionIds: [String(prefetch.matchedModifierOptionId)],
       specialInstructions: "",
       authorizationMessageId: anchorId,

@@ -1,0 +1,52 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { EndOfDayReport } from "./EndOfDayReport";
+
+const { read, save } = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }));
+vi.mock("./firebase", () => ({ getFirebaseFunctions: () => ({}) }));
+vi.mock("firebase/functions", () => ({
+  httpsCallable: (_: unknown, name: string) => name === "getEndOfDayReport" ? read : save,
+}));
+
+const data = {
+  date: "2026-11-24", shift: "ALL", timeZone: "Asia/Jerusalem", availableShifts: ["ALL", "DINNER"],
+  salesMinor: 3200, vatMinor: 488, cashMinor: 3200, guestCount: 1, tableCount: 1, averagePerGuestMinor: 3200,
+  expectedCashMinor: 3200, varianceMinor: null, countedMinor: null, dishes: [], cashCount: null,
+  adjustments: [{ kind: "VOID", managerName: "Noa", reason: "Wrong dish", amountMinor: -250, atMs: 0 }],
+};
+
+it.each(["en", "ru", "he"])("shows the operating date and retains failed counts in %s", async (locale) => {
+  read.mockResolvedValue({ data });
+  save.mockRejectedValueOnce(new Error("Disconnected"));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EndOfDayReport restaurantId="r" branchId="b" locale={locale} />));
+    expect(host.querySelector("section")?.dir).toBe(locale === "he" ? "rtl" : "ltr");
+    expect(host.querySelector<HTMLInputElement>("[type=date]")?.value).toBe(data.date);
+    expect(host.querySelector<HTMLOptionElement>("[value=MORNING]")?.disabled).toBe(true);
+    expect(host.querySelector("details")?.textContent).toContain("Wrong dish");
+    expect(host.textContent).not.toMatch(/terminal|tabit|refund/i);
+    const inputs = host.querySelectorAll<HTMLInputElement>("form input");
+    const button = host.querySelector<HTMLButtonElement>("form button")!;
+    expect(button.disabled).toBe(true);
+    const change = async (index: number, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(inputs[index], value);
+      await act(async () => { inputs[index].dispatchEvent(new Event("input", { bubbles: true })); });
+    };
+    await change(0, "1.999");
+    expect(button.disabled).toBe(true);
+    await change(0, "0,00");
+    await change(1, "short");
+    await act(async () => button.click());
+    expect(save).toHaveBeenCalledWith({ restaurantId: "r", branchId: "b", date: data.date, shift: "ALL", countedMinor: 0, note: "short" });
+    expect(host.querySelector("[role=alert]")).toBeTruthy();
+    expect(inputs[0].value).toBe("0,00");
+    expect(inputs[1].value).toBe("short");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

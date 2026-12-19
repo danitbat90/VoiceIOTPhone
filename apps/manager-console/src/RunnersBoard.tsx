@@ -4,7 +4,7 @@ import { useStationChime } from "./useStationChime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getFirebaseFunctions } from "./firebase";
 import { StationAge, StationLine, StationNote, stationHeading, stationText } from "./StationLine";
-import { useLocalBatches, usePreparationFeed } from "./usePreparationFeed";
+import { advanceCard, usePreparationFeed } from "./usePreparationFeed";
 import { buildRunnerJobs, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
 interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }
@@ -39,7 +39,6 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     OTHER: t("Other", "אחר", "أخرى", "Другое"),
   };
   const { tasks, timers, nowSeconds, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
-  const { history, remember } = useLocalBatches(tasks, "SERVED");
   const [floorState, setFloorState] = useState<"loading" | "live" | "stale">("loading");
   const revision = useRef(0);
   const [requests, setRequests] = useState<RunnerServiceRequest[]>([]);
@@ -81,11 +80,15 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
           const observedAt = Date.now();
           setClearing((previous) => seating
             .filter((table) => table.seatingStatus === "NEEDS_CLEARING")
-            .map((table) => ({
-              id: table.id, label: table.label, clearingOutstandingMinor: table.clearingOutstandingMinor,
-              clearingSinceMs: "clearingSinceMs" in table && typeof table.clearingSinceMs === "number" ? table.clearingSinceMs
-                : previous.find((row) => row.id === table.id)?.clearingSinceMs ?? observedAt,
-            })));
+            .map((table) => {
+              const clearingSessionId = "clearingSessionId" in table && typeof table.clearingSessionId === "string"
+                ? table.clearingSessionId.trim() : "";
+              return {
+                id: table.id, label: table.label, clearingSessionId, clearingOutstandingMinor: table.clearingOutstandingMinor,
+                clearingSinceMs: "clearingSinceMs" in table && typeof table.clearingSinceMs === "number" ? table.clearingSinceMs
+                  : previous.find((row) => row.id === table.id && row.clearingSessionId === clearingSessionId)?.clearingSinceMs ?? observedAt,
+              };
+            }));
         }
       } catch {
         if (!cancelled) setFloorState("stale");
@@ -106,7 +109,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     orangeMinutes: timers.runnersOrange,
     redMinutes: timers.runnersRed,
   }), [tasks, requests, cashRequests, clearing, nowSeconds, timers]);
-  const done = recentRunnerPickups(history, nowSeconds);
+  const done = recentRunnerPickups(tasks, nowSeconds);
   useStationChime(jobs.flatMap((job) => [job.id, ...(job.tone === "red" ? [`red:${job.id}`] : [])]), live ? onChime : undefined);
   const doneRequests = useMemo(() => recentDoneServices(doneServices, nowSeconds), [doneServices, nowSeconds]);
 
@@ -117,6 +120,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   }
 
   async function recallCash({ paymentId, sessionId }: DoneCash) {
+    if (!live || busyId) return;
     setBusyId(paymentId);
     setError(null);
     try {
@@ -131,6 +135,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   }
 
   async function complete(job: RunnerJob) {
+    if (!live || busyId) return;
     if (job.kind === "clearing" && job.outstandingMinor > 0) {
       setError(t("Unpaid balance. Contact the manager.", "נותרה יתרה. יש לפנות למנהל.", "رصيد مستحق. تواصل مع المدير.", "Есть долг. Обратитесь к менеджеру."));
       return;
@@ -141,15 +146,10 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
       switch (job.kind) {
         case "food":
         case "drinks":
-          remember(job.items);
-          for (const item of job.items) {
-            await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "SERVED" });
-          }
+          await advanceCard("SERVED", job.sessionId, job.items, job.batchId);
           break;
         case "service":
-          await httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({ sessionId: job.sessionId, requestId: job.requestId });
-          setRequests((current) => current.filter((request) => request.id !== job.requestId || request.sessionId !== job.sessionId));
-          setDoneServices((current) => [...current.filter((request) => request.id !== job.requestId || request.sessionId !== job.sessionId), { id: job.requestId, sessionId: job.sessionId, tableLabel: job.tableLabel, kind: job.requestKind, completedAtMs: Date.now() }]);
+          await httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({ sessionId: job.sessionId, requestId: job.requestId, requestVersion: job.requestVersion });
           break;
         case "cash":
           await httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({
@@ -162,27 +162,28 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
           });
           setCashRequests((current) => current.filter((request) => request.intentId !== job.intentId));
           break;
-        case "clearing":
-          await clearTable(getFirebaseFunctions(), { tableId: job.tableId });
+        case "clearing": {
+          if (!job.clearingSessionId || job.outstandingMinor !== 0) throw new Error(failed);
+          const input = { tableId: job.tableId, clearingSessionId: job.clearingSessionId };
+          await clearTable(getFirebaseFunctions(), input);
           setClearing((current) => current.filter((table) => table.id !== job.tableId));
           break;
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
     } finally {
-      if (job.kind === "cash" || job.kind === "clearing") refreshFloor();
-      else revision.current++;
+      refreshFloor();
       setBusyId(null);
     }
   }
 
   async function recallPickup(job: Extract<RunnerJob, { kind: "food" | "drinks" }>) {
+    if (!live || busyId) return;
     setBusyId(job.id);
     setError(null);
     try {
-      for (const item of job.items) {
-        await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "READY" });
-      }
+      await advanceCard("UNDO_SERVED", job.sessionId, job.items, job.batchId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
     } finally {
@@ -191,16 +192,15 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   }
 
   async function recallService(request: DoneServiceRequest) {
+    if (!live || busyId) return;
     setBusyId(request.id);
     setError(null);
     try {
-      await httpsCallable(getFirebaseFunctions(), "recallTableServiceRequest")({ sessionId: request.sessionId, requestId: request.id });
-      setDoneServices((current) => current.filter((entry) => entry.id !== request.id || entry.sessionId !== request.sessionId));
-      refreshFloor();
+      await httpsCallable(getFirebaseFunctions(), "recallTableServiceRequest")({ sessionId: request.sessionId, requestId: request.id, requestVersion: request.requestVersion ?? 0 });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
     } finally {
-      revision.current++;
+      refreshFloor();
       setBusyId(null);
     }
   }
@@ -240,7 +240,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
             type="button"
             className={`station-job is-${job.tone}${"allergy" in job && job.allergy ? " is-allergy" : ""}`}
             aria-busy={busyId === job.id}
-            disabled={!live || busyId !== null}
+            disabled={!live || busyId !== null || (job.kind === "clearing" && !job.clearingSessionId)}
             onClick={() => void complete(job)}
           >
             <span className="station-job-main">
@@ -252,6 +252,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
               {job.kind === "clearing" && job.outstandingMinor > 0 ? (
                 <span>{t("Balance", "יתרה", "الرصيد", "Остаток")} ₪{(job.outstandingMinor / 100).toFixed(2)}</span>
               ) : null}
+              {job.kind === "clearing" && !job.clearingSessionId ? <span>{t("Visit unavailable · contact manager", "הביקור לא זמין · פנו למנהל", "الزيارة غير متاحة · تواصل مع المدير", "Визит недоступен · обратитесь к менеджеру")}</span> : null}
             </span>
             <StationAge locale={language} ageSeconds={job.ageSeconds} tone={job.tone} />
             {"items" in job ? job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />) : null}

@@ -43,7 +43,8 @@ function assertAnonymous(auth) {
 async function requireStaff(db, uid, restaurantId, branchId) {
   if (!uid) fail("unauthenticated", "Staff authentication is required.");
   const snap = await db.collection("users").doc(uid).get();
-  if (!snap.exists || !callerCanOperate(snap.data(), restaurantId, branchId)) {
+  if (!snap.exists || !["RESTAURANT_OWNER", "SHIFT_MANAGER", "PLATFORM_ADMIN"].includes(snap.data().role)
+    || !callerCanOperate(snap.data(), restaurantId, branchId)) {
     fail("permission-denied", "Caller cannot manage this branch.");
   }
   return snap.data();
@@ -237,9 +238,10 @@ export async function getGuestTableBill(db, auth, data) {
   const bill = publicBill(session, orders);
   const visitTasks = tasksSnap.docs.map((doc) => doc.data()).filter(sameVisit);
   const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
-  bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
+  bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || task.courseCancelled || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
     .map((task) => ({ name: task.nameSnapshot, approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
-      rejectedReason: task.rejectedReason ?? null, approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
+      rejectedReason: task.rejectedReason ?? null, courseCancelled: task.courseCancelled === true,
+      approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
   const ownCourses = guestCourseTasks(orders, visitTasks, auth.uid);
   bill.activeFoodCourses = activeFoodCourses(ownCourses);
   bill.canStartMains = false;
@@ -304,6 +306,7 @@ export async function getGuestTableBill(db, auth, data) {
       const open = source ? remainingQuantity(source) : line.availableQuantity;
       const key = `${ticket.orderId}:${line.lineId}`;
       line.drinkTiming = source?.drinkTiming ?? null;
+      line.serviceOrderId = source?.serviceOrderId ?? null;
       if (ticket.shared) {
         line.shares = sharesFor(sourceOrder, source, [...guestNames.keys()]);
         if (source?.shares?.length) {
@@ -665,6 +668,7 @@ async function submitOrder(db, participantId, data, staff = null) {
           preparationStationId: modifier.preparationStationId,
           preparationStationNameSnapshot: modifier.preparationStationNameSnapshot,
           orderComponentId: `${line.lineId}:${modifier.optionId}`,
+          parentNameSnapshot: line.nameSnapshot,
           nameSnapshot: modifier.nameSnapshot,
           quantity: modifier.quantity,
           notes: line.notes,
@@ -709,6 +713,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         tableId: session.tableId,
         tableLabel: session.tableLabel ?? "",
         orderId: orderRef.id,
+        preparationVersion: 0,
         ...task,
         status: task.approvalPending || task.releaseAt !== "NOW" ? "HELD" : "PENDING",
         ...(!task.approvalPending && task.releaseAt === "NOW" ? { eligibleAt: FieldValue.serverTimestamp() } : {}),

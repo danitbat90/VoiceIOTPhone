@@ -1,11 +1,9 @@
 import type { StationTimers } from "@voice-iot-waiter/firebase-data";
-import { httpsCallable } from "firebase/functions";
 import { useStationChime } from "./useStationChime";
 import { useMemo, useState } from "react";
-import { getFirebaseFunctions } from "./firebase";
-import { buildStationTickets, readyTables, type StationMode, type StationTicket } from "./stationTickets";
+import { buildStationTickets, readyTables, type ReadyTable, type StationMode, type StationTicket } from "./stationTickets";
 import { StationLine, StationAge, stationHeading, stationText } from "./StationLine";
-import { usePreparationFeed, useLocalBatches } from "./usePreparationFeed";
+import { usePreparationFeed, advanceCard } from "./usePreparationFeed";
 
 export function KitchenBoard({
   restaurantId,
@@ -36,27 +34,23 @@ export function KitchenBoard({
     failed: t("Update failed", "העדכון נכשל", "فشل التحديث", "Не удалось обновить"),
   };
   const { tasks, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
-  const { history, remember } = useLocalBatches(tasks, "READY");
   const live = state === "live";
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers, Boolean(deviceTimers)), [tasks, mode, nowSeconds, timers, deviceTimers]);
+  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers), [tasks, mode, nowSeconds, timers]);
   useStationChime(tickets.flatMap((ticket) => [
     ...ticket.items.map((item) => item.taskId),
     ...(ticket.tone === "red" ? [`red:${ticket.id}`] : []),
   ]), live ? onChime : undefined);
-  const done = readyTables(history, mode, Boolean(deviceTimers));
+  const done = readyTables(tasks, mode);
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(locale === "he" ? "he-IL" : locale === "ru" ? "ru-RU" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
   async function markReady(ticket: StationTicket) {
     if (!canCook || !live || busyId) return;
-    remember(ticket.items);
     setBusyId(ticket.id);
     setError(null);
     try {
-      for (const item of ticket.items) {
-        await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "READY" });
-      }
+      await advanceCard("READY", ticket.tableSessionId, ticket.items);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : copy.failed);
     } finally {
@@ -64,14 +58,12 @@ export function KitchenBoard({
     }
   }
 
-  async function undoTable(table: { id: string; tasks: Array<{ taskId: string; priorStatus: "PENDING" | "IN_PROGRESS" }> }) {
+  async function undoTable(table: ReadyTable) {
     if (!canCook || !live || busyId) return;
     setBusyId(table.id);
     setError(null);
     try {
-      for (const item of table.tasks) {
-        await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: item.priorStatus });
-      }
+      await advanceCard("UNDO_READY", table.sessionId, table.tasks, table.batchId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : copy.failed);
     } finally {

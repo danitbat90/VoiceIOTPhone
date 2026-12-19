@@ -1,7 +1,8 @@
 import { assistantAskedToConfirmOrder, isPendingOrderConfirmation, isPendingOrderSubmit } from "./modifierFollowUp.js";
 import { isDuplicateQuantityComplaint, isKitchenSendRequest } from "./orderReview.js";
 import { normalizeMenuText } from "./menuSearch.js";
-import { languageFromGuestText, menuDisplayName } from "./menuNames.js";
+import { languageFromGuestText, localizedNameValues, menuDisplayName } from "./menuNames.js";
+import { splitDishCount, uncertainOrder } from "./orderUtterance.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -84,6 +85,7 @@ function identityTokens(value) {
 function itemIdentityTokens(item) {
   return new Set([
     ...identityTokens(item?.name),
+    ...localizedNameValues(item?.localizedNames).flatMap(identityTokens),
     ...asArray(item?.aliases).flatMap(identityTokens),
   ]);
 }
@@ -102,11 +104,11 @@ function namedTargetMatches(target, catalog) {
 }
 
 /** A full name or alias equals the guest's phrase, so "פפסי" does not select "פפסי מקס". */
-function exactNamedTargetMatches(target, catalog) {
+export function exactNamedTargetMatches(target, catalog) {
   const phrase = identityPhrase(target);
   if (!phrase) return [];
   return asArray(catalog).filter((item) => {
-    const phrases = [item?.name, ...asArray(item?.aliases)].map(identityPhrase).filter(Boolean);
+    const phrases = [item?.name, ...localizedNameValues(item?.localizedNames), ...asArray(item?.aliases)].map(identityPhrase).filter(Boolean);
     return phrases.includes(phrase);
   });
 }
@@ -128,12 +130,12 @@ function isShortFiller(text) {
 
 /** Bare thanks / you're-welcome turns are social, not menu or order facts. */
 export function isSocialAcknowledgement(text) {
-  return SOCIAL_ACKNOWLEDGEMENT_RE.test(normalizeMenuText(text));
+  return SOCIAL_ACKNOWLEDGEMENT_RE.test(normalizeMenuText(text)) || /^(?:merci|gracias|شكرا|شكرًا)[!.]*$/iu.test(text);
 }
 
 /** Bare hello/hi turns are greetings, not menu or order facts. */
 export function isBareGreeting(text) {
-  return BARE_GREETING_RE.test(normalizeMenuText(text));
+  return BARE_GREETING_RE.test(normalizeMenuText(text)) || /^(?:hola|مرحبا|مرحبًا|السلام عليكم)[!.]*$/iu.test(text);
 }
 
 /** Casual "how's it going?" turns are social check-ins, not menu or order facts. */
@@ -177,16 +179,16 @@ function cleanNamedTarget(value) {
   return target;
 }
 
-function extractNamedAddTarget(text) {
+function extractNamedAdd(text) {
   const value = normalizeMenuText(text);
-  if (!value || looksLikeQuestionOrDiscovery(value)) return null;
+  if (!value || uncertainOrder(text) || looksLikeQuestionOrDiscovery(value)) return null;
   const patterns = [
     /^(?:אוקיי[,.!\s-]*)?(?:תוסיף|תוסיפי|תוסיפו|תביא|תביאי|תביאו|תזמין|תזמיני|תזמינו)\s+(.+)$/u,
     /^(?:אוקיי[,.!\s-]*)?(?:אקח|ניקח)\s+(.+)$/u,
     /^(?:אני\s+אקח|אנחנו\s+ניקח)\s+(.+)$/u,
     /^(?:אני|אנחנו)\s+רוצ(?:ה|ים|ות)\s+להוסיף\s+(.+)$/u,
     /^(?:אוקיי[,.!\s-]*)?(?:אני|אנחנו)\s+רוצ(?:ה|ים|ות)\s+(?:את\s+)?(.+)$/u,
-    /^(?:ok(?:ay)?[,.!\s-]*)?(?:add|order)\s+(.+)$/u,
+    /^(?:(?:ok(?:ay)?|please)[,.!\s-]*)?(?:add|order|ajoute|ajoutez|añade|agrega|أضف)\s+(.+)$/u,
     /^(?:ok(?:ay)?[,.!\s-]*)?(?:get|give)\s+me\s+(.+)$/u,
     /^(?:i|we)(?:'|’)ll\s+(?:have|take)\s+(.+)$/u,
     /^(?:i|we)\s+will\s+(?:have|take)\s+(.+)$/u,
@@ -200,7 +202,7 @@ function extractNamedAddTarget(text) {
     const match = value.match(pattern);
     if (!match) continue;
     const target = cleanNamedTarget(match[1]);
-    if (target) return target;
+    if (target) return splitDishCount(target);
   }
   return null;
 }
@@ -353,7 +355,7 @@ export function detectConversationReferenceIntent(text) {
   if (!value || value.length > 180) return null;
   if (isServerResolvedSocialTurn(value) || isShortFiller(value)) return null;
 
-  const namedTarget = extractNamedAddTarget(value);
+  const namedTarget = extractNamedAdd(value)?.target;
   if (namedTarget) return { directAdd: true, namedTarget };
 
   const directAddPatterns = [
@@ -609,6 +611,10 @@ export function buildResolvedDirectAddResult(context, prefetch) {
   const anchorId = cleanString(context?.turn?.anchorMessageId);
   if (!item || !menuItemId || !evidenceId || !anchorId || item.available === false) return null;
   if (requiredModifiersMissing(item.modifierGroups).length) return null;
+  const anchor = guestAnchorText(context);
+  if (uncertainOrder(anchor)) return null;
+  const quantity = extractNamedAdd(anchor)?.quantity ?? 1;
+  if (quantity < 1 || quantity > 20) return null;
 
   const language = String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
   const name = menuDisplayName(item.name ?? prefetch.menuItemName, item.localizedNames, language) || (language.startsWith("he") ? "המנה" : "the dish");
@@ -628,7 +634,7 @@ export function buildResolvedDirectAddResult(context, prefetch) {
     actions: [{
       type: "ADD_ITEM",
       menuItemId,
-      quantity: 1,
+      quantity,
       modifierOptionIds: [],
       specialInstructions: "",
       authorizationMessageId: anchorId,
@@ -713,7 +719,7 @@ export function buildAmbiguousDishDetailResult(context, prefetch) {
 }
 
 function socialReplyLanguage(context, guestText) {
-  return languageFromGuestText(guestText)
+  return languageFromGuestText(guestText, context?.session?.currentGuestLanguage || context?.session?.language)
     || String(context?.session?.currentGuestLanguage || context?.session?.language || "he").toLowerCase();
 }
 
@@ -730,7 +736,12 @@ export function buildSocialAcknowledgementResult(context) {
   const checkIn = isSocialCheckIn(guestText);
   if (!greeting && !checkIn && !isSocialAcknowledgement(guestText)) return null;
 
-  const reply = greeting
+  const localized = {
+    es: ["¡Hola! ¿En qué puedo ayudarte?", "¡Muy bien, gracias! ¿En qué puedo ayudarte?", "¡De nada!"],
+    fr: ["Bonjour ! Comment puis-je vous aider ?", "Très bien, merci ! Comment puis-je vous aider ?", "Avec plaisir !"],
+    ar: ["أهلًا! كيف يمكنني المساعدة؟", "بخير، شكرًا! كيف يمكنني المساعدة؟", "على الرحب والسعة!"],
+  };
+  const reply = localized[language]?.[greeting ? 0 : checkIn ? 1 : 2] ?? (greeting
     ? (language.startsWith("ru")
       ? "Здравствуйте! Чем могу помочь сегодня?"
       : language.startsWith("en")
@@ -746,7 +757,7 @@ export function buildSocialAcknowledgementResult(context) {
         ? "Пожалуйста! Если захотите что-то ещё из меню — скажите."
         : language.startsWith("en")
           ? "You're welcome! If you'd like anything else from the menu, just say."
-          : "בשמחה! אם תרצו עוד משהו מהתפריט — תרגישו חופשי להגיד.");
+          : "בשמחה! אם תרצו עוד משהו מהתפריט — תרגישו חופשי להגיד."));
 
   return {
     reply,

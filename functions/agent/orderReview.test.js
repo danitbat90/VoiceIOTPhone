@@ -4,6 +4,7 @@ import {
   buildResolvedOrderCorrectionResult,
   buildResolvedOrderReviewResult,
   buildResolvedOrderSubmitResult,
+  formatOrderDraftListing,
   isDuplicateQuantityComplaint,
   isKitchenSendRequest,
   isOrderReviewRequest,
@@ -11,6 +12,16 @@ import {
 } from "./orderReview.js";
 import { completeResolvedOrderReviewIfReady } from "./provider.js";
 import { enforceAgentGroundingPolicies } from "./safety.js";
+
+test("review reads back the selected line timing and quantity in each guest language", () => {
+  const cart = { items: [{ name: "Soda", quantity: 4, drinkTiming: "WITH_MAINS", lineTotal: 48 }], subtotal: 48 };
+  for (const [language, timing] of Object.entries({ en: "With mains", he: "עם העיקריות", ru: "С основными блюдами",
+    es: "Con los platos principales", fr: "Avec les plats principaux", ar: "مع الأطباق الرئيسية" })) {
+    const listing = formatOrderDraftListing(language, cart);
+    assert.match(listing, /Soda × 4/);
+    assert.ok(listing.includes(timing), listing);
+  }
+});
 
 test("a drink is sent to the bar station and food to the kitchen station", () => {
   assert.equal(orderDestinationPhrase("he", [{ stationName: "בר" }]), "לבר");

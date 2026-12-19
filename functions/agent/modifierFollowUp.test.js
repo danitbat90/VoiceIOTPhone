@@ -106,7 +106,7 @@ test("doneness after I'll-take-it completes ADD_ITEM with the canonical modifier
       { id: "g2", role: "GUEST", content: "מדיום" },
     ],
   };
-  const result = buildResolvedModifierAddResult(context, {
+  const prefetch = {
     kind: "MODIFIER_FOLLOW_UP",
     pendingMenuItemId: "steak",
     pendingMenuItemName: "סטייק סינטה",
@@ -129,10 +129,17 @@ test("doneness after I'll-take-it completes ADD_ITEM with the canonical modifier
         }],
       },
     },
-  });
+  };
+  const result = buildResolvedModifierAddResult(context, prefetch);
   assert.equal(result.intent, "ADD_ITEM");
   assert.deepEqual(result.actions[0].modifierOptionIds, ["medium"]);
   assert.equal(result.actions[0].authorizationMessageId, "g2");
+  for (const request of ["Add two steaks", "אקח שני סטייק סינטה"]) {
+    context.recentMessages[0].content = request;
+    assert.equal(buildResolvedModifierAddResult(context, prefetch).actions[0].quantity, 2);
+  }
+  context.recentMessages[0].content = "Don't add the steaks";
+  assert.equal(buildResolvedModifierAddResult(context, prefetch), null);
 });
 
 test("want-to-order then a dish pick then a side is ready to add", () => {

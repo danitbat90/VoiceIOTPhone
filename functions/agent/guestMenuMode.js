@@ -20,6 +20,9 @@ export function guestMenuOrderingDeferredReply(language) {
   const code = languageCode(language);
   if (code.startsWith("he")) return "ההזמנה לא זמינה כרגע בסניף.";
   if (code.startsWith("ru")) return "Заказ сейчас недоступен в этом филиале.";
+  if (code.startsWith("es")) return "Ahora no se puede pedir en esta sucursal.";
+  if (code.startsWith("fr")) return "Les commandes sont indisponibles pour le moment dans cet établissement.";
+  if (code.startsWith("ar")) return "الطلب غير متاح الآن في هذا الفرع.";
   return "Ordering is not available at this branch right now.";
 }
 
@@ -27,6 +30,9 @@ export function guestMenuUnverifiedReply(language) {
   const code = languageCode(language);
   if (code.startsWith("he")) return "אין לי את המידע הזה בתפריט של הסניף, אז אני לא אנחש.";
   if (code.startsWith("ru")) return "Этой информации нет в меню филиала, поэтому я не буду угадывать.";
+  if (code.startsWith("es")) return "No tengo esa información en el menú de esta sucursal. Puedes consultar al personal.";
+  if (code.startsWith("fr")) return "Cette information ne figure pas au menu. Vous pouvez demander au personnel.";
+  if (code.startsWith("ar")) return "هذه المعلومة غير متوفرة في قائمة الفرع. يمكن الاستفسار من الطاقم.";
   return "I don't have that information on this branch's menu, so I won't guess.";
 }
 
@@ -34,6 +40,9 @@ export function guestMenuSessionClosedReply(language) {
   const code = languageCode(language);
   if (code.startsWith("he")) return "הביקור בשולחן הסתיים, אז ההודעה לא נשמרה.";
   if (code.startsWith("ru")) return "Сессия стола завершена, поэтому это сообщение не сохранено.";
+  if (code.startsWith("es")) return "La sesión de la mesa ha terminado. No se guardó el mensaje.";
+  if (code.startsWith("fr")) return "La session de la table est terminée. Le message n’a pas été enregistré.";
+  if (code.startsWith("ar")) return "انتهت جلسة الطاولة ولم تُحفظ الرسالة.";
   return "This table session has ended, so that message was not saved.";
 }
 
@@ -41,12 +50,18 @@ export function guestMenuAssistantDownReply(language) {
   const code = languageCode(language);
   if (code.startsWith("he")) return "העוזר לתפריט לא זמין כרגע.";
   if (code.startsWith("ru")) return "Помощник по меню сейчас недоступен.";
+  if (code.startsWith("es")) return "El asistente del menú no está disponible en este momento.";
+  if (code.startsWith("fr")) return "L’assistant du menu est indisponible pour le moment.";
+  if (code.startsWith("ar")) return "مساعد القائمة غير متاح الآن.";
   return "The menu assistant is unavailable right now.";
 }
 
 export function guestMenuAddedFollowUp(language, dishName) {
   const code = languageCode(language);
   const name = String(dishName ?? "").trim() || (code.startsWith("he") ? "המנה" : "the dish");
+  if (code.startsWith("es")) return `He añadido ${name} a la cesta. ¿Algo más? Al terminar, revisaremos el pedido antes de enviarlo.`;
+  if (code.startsWith("fr")) return `J’ai ajouté ${name} au panier. Autre chose ? Nous vérifierons la commande avant l’envoi.`;
+  if (code.startsWith("ar")) return `تمت إضافة ${name} إلى السلة. هل ترغبون في شيء آخر؟ سنراجع الطلب قبل إرساله.`;
   if (code.startsWith("ru")) {
     return `Добавил ${name} в корзину. Хотите ещё что-то? Когда закончите — скажите «готово», и я повторю заказ для подтверждения.`;
   }

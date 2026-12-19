@@ -87,6 +87,11 @@ function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartL
     menuItemId: text(line?.menuItemId),
     ...(line?.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
     ...(line?.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
+    ...(line?.shared ? {
+      shared: true,
+      allocationMode: line.allocationMode ?? "ALL",
+      allocationParticipantIds: line.allocationParticipantIds ?? [],
+    } : {}),
     quantity: Number(line?.quantity ?? 1) || 1,
     modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],
     notes: text(line?.notes),
@@ -166,9 +171,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable<{ publicToken: string }, GuestTablePreview>(getFirebaseFunctions(), "getGuestTablePreview");
       return (await callable({ publicToken })).data;
     },
-    join: async (publicToken: string, displayName?: string) => {
+    join: async (publicToken: string, displayName?: string, language = readStoredLocale()) => {
       const callable = httpsCallable<ReturnType<typeof joinPayload> & { language: string }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
-      const result = await callable({ ...joinPayload(publicToken, displayName), language: readStoredLocale() });
+      const result = await callable({ ...joinPayload(publicToken, displayName), language });
       return toJoinResult(result.data);
     },
     loadMenu: async (sessionId: string) => {
@@ -219,8 +224,16 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       return toOrder(result.data);
     },
     saveDraftCart: async (sessionId: string, lines: GuestCartLine[]) => {
-      const callable = httpsCallable(getFirebaseFunctions(), "saveGuestDraftCart");
-      await callable({ sessionId, lines });
+      const callable = httpsCallable<{ sessionId: string; lines: GuestCartLine[] }, { lines: GuestCartLine[] }>(getFirebaseFunctions(), "saveGuestDraftCart");
+      const { data } = await callable({ sessionId, lines });
+      // Never confirm an older server's silent downgrade to a personal dish.
+      for (const line of lines.filter(row => row.shared)) {
+        const saved = data.lines?.find(row => row.lineId === line.lineId);
+        if (!saved?.shared || saved.allocationMode !== line.allocationMode ||
+          JSON.stringify([...(saved.allocationParticipantIds ?? [])].sort()) !== JSON.stringify([...(line.allocationParticipantIds ?? [])].sort())) {
+          throw new Error("Shared draft allocation not confirmed");
+        }
+      }
     },
     submitOrder: async (sessionId, idempotencyKey, drinkTiming, quantityConfirmed) => {
       const callable = httpsCallable<{ sessionId: string; idempotencyKey: string; drinkTiming?: import("./entryFlow").GuestDrinkTiming; quantityConfirmed?: boolean }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
@@ -230,7 +243,8 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
     loadBill: async (sessionId: string) => {
       const callable = httpsCallable<{ sessionId: string }, GuestTableBill>(getFirebaseFunctions(), "getGuestTableBill");
       const result = await callable({ sessionId });
-      return result.data;
+      // Old servers strip sharing metadata before saving. Never send them shared drafts.
+      return { ...result.data, sharedDraftsEnabled: result.data.sharedDraftsEnabled === true };
     },
     loadTableView: async (sessionId: string) => {
       const callable = httpsCallable<{ sessionId: string }, GuestTableView>(getFirebaseFunctions(), "getGuestTableView");
@@ -248,25 +262,6 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await callable({ sessionId, orderId, mode, participantIds });
     },
     viewerId: () => getFirebaseAuth().currentUser?.uid ?? null,
-    addSharedDish: async (sessionId, input) => {
-      const callable = httpsCallable(getFirebaseFunctions(), "submitGuestOrder");
-      await callable({
-        sessionId,
-        shared: true,
-        idempotencyKey: input.idempotencyKey,
-        ...(input.drinkTiming ? { drinkTiming: input.drinkTiming } : {}),
-        lines: [{
-          lineId: input.lineId,
-          menuItemId: input.menuItemId,
-          quantity: input.quantity,
-          modifierOptionIds: input.modifierOptionIds,
-          notes: input.notes ?? "",
-          allergyFlag: input.allergyFlag === true,
-          guestAllergens: input.guestAllergens ?? [],
-        ...(input.allergyText ? { allergyText: input.allergyText } : {}),
-        }],
-      });
-    },
     reserveItems: async (sessionId: string, selections, idempotencyKey: string) => {
       const callable = httpsCallable(getFirebaseFunctions(), "createItemPaymentAccount");
       await callable({ sessionId, idempotencyKey, selections });
@@ -275,9 +270,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount");
       await callable({ accountId });
     },
-    requestPayment: async (sessionId: string, billAmountMinor: number, tipAmountMinor: number, idempotencyKey: string, selections) => {
+    requestPayment: async (sessionId, billAmountMinor, _zero, idempotencyKey, selections) => {
       const callable = httpsCallable(getFirebaseFunctions(), "createGuestPaymentRequest");
-      await callable({ sessionId, billAmountMinor, tipAmountMinor, idempotencyKey, ...(selections?.length ? { selections } : {}) });
+      await callable({ sessionId, billAmountMinor, tipAmountMinor: 0, idempotencyKey, ...(selections?.length ? { selections } : {}) });
     },
     cancelCashRequest: async (intentId: string) => {
       const callable = httpsCallable(getFirebaseFunctions(), "cancelGuestPaymentRequest");

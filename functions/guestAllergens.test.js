@@ -23,10 +23,11 @@ test("an unknown allergen is rejected", () => {
 
 test("guest allergen ids match every translated label list", () => {
   const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../packages/i18n/src/messages.ts"), "utf8");
-  const blocks = [...source.matchAll(/allergenLabels: \{([\s\S]*?)\n    \}/g)];
-  assert.ok(blocks.length >= 4);
+  const blocks = [...source.matchAll(/allergenLabels:\s*\{([^{}]+)\}/g)];
+  // HE, EN, RU, AR and the extra locale translations may share a factory.
+  assert.ok(blocks.length >= 5);
   for (const block of blocks) {
-    const keys = [...block[1].matchAll(/^\s+"?([A-Za-z-]+)"?:/gm)].map((match) => match[1]);
+    const keys = [...block[1].matchAll(/(?:^|[,;])\s*"?([A-Za-z-]+)"?\s*:/g)].map((match) => match[1]);
     assert.deepEqual(keys, GUEST_ALLERGEN_IDS);
   }
 });

@@ -51,6 +51,7 @@ export function isOrderReviewRequest(text) {
     "ההזמנה", "הזמנה שלי", "מה הזמנתי", "סך ההזמנה", "סה\"כ", "אישור ההזמנה",
     "לעבור על ההזמנה", "לעבור על הזמנה", "סיכום הזמנה", "מה בהזמנה",
     "мой заказ", "что я заказ", "итог заказа", "подтвердить заказ",
+    "mi pedido", "mon panier", "ma commande", "طلبي",
   ].some((needle) => value.includes(needle));
 }
 
@@ -59,7 +60,8 @@ export function isFinishedOrderingRequest(text) {
   if (!value || looksLikeOrderQuestion(text) || isDuplicateQuantityComplaint(value)) return false;
   return /(?:^|[\s,.!?])(?:סיימתי|סיימנו|זהו|זה הכל|נגמר)(?:\s|$|[.!?])/u.test(value)
     || /(?:\bi(?:'|’)m done\b|\bi am done\b|\bwe(?:'|’)re done\b|\bwe are done\b|\bthat(?:'|’)s all\b|\bthat is all\b|\bthat(?:'|’)s it\b|\bthat is it\b)/u.test(value)
-    || /(?:^|[\s,.!?])(?:готово|закончил|закончили)(?:\s|$|[.!?])/u.test(value);
+    || /(?:^|[\s,.!?])(?:готово|закончил|закончили)(?:\s|$|[.!?])/u.test(value)
+    || /^(?:es todo|eso es todo|c['’]est tout|انتهيت|هذا كل شيء)[.!]*$/u.test(value);
 }
 
 export function isKitchenSendRequest(text) {
@@ -131,12 +133,26 @@ function namesHaveStation(items) {
   return stationNames(items).length > 0;
 }
 
+const timingLabels = {
+  NOW: { en: "Now", he: "עכשיו", ru: "Сейчас", fr: "Maintenant", es: "Ahora", ar: "الآن" },
+  WITH_STARTERS: { en: "With starters", he: "עם הראשונות", ru: "С закусками", fr: "Avec les entrées", es: "Con los entrantes", ar: "مع المقبلات" },
+  WITH_MAINS: { en: "With mains", he: "עם העיקריות", ru: "С основными блюдами", fr: "Avec les plats principaux", es: "Con los platos principales", ar: "مع الأطباق الرئيسية" },
+};
+
+const reviewCopy = {
+  fr: { empty: "Votre panier est vide.", title: "Votre commande", total: "Total", ask: "Dites « oui » pour confirmer l’envoi.", sent: "Commande confirmée" },
+  es: { empty: "Tu cesta está vacía.", title: "Tu pedido", total: "Total", ask: "Di «sí» para confirmar el envío.", sent: "Pedido confirmado" },
+  ar: { empty: "السلة فارغة.", title: "طلبكم", total: "المجموع", ask: "يمكن تأكيد الإرسال بقول «نعم».", sent: "تم تأكيد الطلب" },
+};
+
 /** Canonical unsent-cart read-back used by review and submit staging. */
 export function formatOrderDraftListing(language, order, { askKitchenConfirm = true } = {}) {
   const items = asArray(order?.items).filter((line) => Number(line?.quantity ?? 0) > 0);
   const currency = cleanString(order?.currency) || "ILS";
   const subtotal = Number(order?.subtotal ?? 0);
+  const copy = reviewCopy[language];
   if (!order || !items.length) {
+    if (copy) return copy.empty;
     if (language.startsWith("ru")) return "В заказе пока ничего нет. Скажите, что добавить из меню.";
     if (language.startsWith("en")) return "There is nothing on the order yet. Tell me what you'd like from the menu.";
     return "עדיין אין פריטים בהזמנה. תרצו לבחור משהו מהתפריט?";
@@ -147,9 +163,11 @@ export function formatOrderDraftListing(language, order, { askKitchenConfirm = t
     const modifiers = asArray(line.modifiers).map((modifier) => cleanString(modifier?.name)).filter(Boolean);
     const extras = modifiers.length ? ` (${modifiers.join(", ")})` : "";
     const total = formatMoney(line.lineTotal ?? line.unitPrice, currency);
-    return `• ${name}${extras} × ${quantity} — ${total}`;
+    const timing = timingLabels[line.drinkTiming]?.[language];
+    return `• ${name}${extras} × ${quantity} — ${total}${timing ? ` · ${timing}` : ""}`;
   });
   const totalLine = formatMoney(subtotal, currency);
+  if (copy) return `${copy.title}:\n${lines.join("\n")}\n${copy.total}: ${totalLine}.${askKitchenConfirm ? ` ${copy.ask}` : ""}`;
   const invite = sendInvite(language, items);
   if (language.startsWith("ru")) {
     return askKitchenConfirm
@@ -293,14 +311,15 @@ export function buildResolvedOrderSubmitResult(context, prefetch, { pendingSubmi
   if (!evidenceId || !anchorId || !items.length) return null;
 
   const language = guestLanguage(context);
-  const names = items.map((line) => cleanString(line.name)).filter(Boolean).join(", ");
+  const names = items.map((line) => cleanString(line.guestName || line.name)).filter(Boolean).join(", ");
+  const copy = reviewCopy[language];
   const destination = orderDestinationPhrase(language, items);
   const namedStation = stationNames(items).length > 0;
   const status = String(order.status ?? "DRAFT");
 
   // Guest already said yes/מאשרת after a send invite, or draft is staged.
   if (status === "PENDING_CONFIRMATION" || pendingSubmit) {
-    const reply = language.startsWith("ru")
+    const reply = copy ? `${copy.sent}: ${names}.` : language.startsWith("ru")
       ? (namedStation
         ? `Подтверждаю заказ: ${names}. Отправляю на ${destination}.`
         : `Подтверждаю заказ: ${names}. Отправляю заказ.`)
@@ -329,7 +348,7 @@ export function buildResolvedOrderSubmitResult(context, prefetch, { pendingSubmi
 
   // "סיימתי" / send-to-kitchen must read every line back — never a nameless placeholder.
   const listing = formatOrderDraftListing(language, order, { askKitchenConfirm: false });
-  const confirmAsk = language.startsWith("ru")
+  const confirmAsk = copy?.ask ?? (language.startsWith("ru")
     ? (namedStation
       ? `Если всё верно, скажите да, чтобы отправить на ${destination}.`
       : "Если всё верно, скажите да, чтобы отправить заказ.")
@@ -337,7 +356,7 @@ export function buildResolvedOrderSubmitResult(context, prefetch, { pendingSubmi
       ? (namedStation
         ? `If this looks right, say yes to send it to ${destination}.`
         : "If this looks right, say yes to send the order.")
-      : `אם זה מדויק, תגידו כן כדי לשלוח ${destination}.`;
+      : `אם זה מדויק, תגידו כן כדי לשלוח ${destination}.`);
   return {
     reply: `${listing}\n${confirmAsk}`,
     intent: "ORDER_REVIEW",

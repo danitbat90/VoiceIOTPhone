@@ -17,8 +17,8 @@ import {
   type GuestOrder,
   type GuestServices,
 } from "./entryFlow";
-import { billFigures, openLineSelections } from "./guestBillSummary";
-import { currentTarget, useGuestBill, type PaymentTarget, type PaySelection } from "./useGuestBill";
+import { billFigures, billRows, hasHeld } from "./guestBillSummary";
+import { currentTarget, remainderKey, useGuestBill, type PaymentTarget } from "./useGuestBill";
 import { guestFlowLabels } from "./guestFlowLabels";
 import { noticeText } from "./guestNotice";
 import { placeLiveChatLine } from "./liveChatOrder";
@@ -28,7 +28,7 @@ import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
 import { GuestDishDetailsSheet } from "./GuestDishDetailsSheet";
 import { GuestServiceScreen } from "./GuestServiceScreen";
-import { GuestTableView } from "./GuestTableView";
+import { GuestTableAllocationEditor, GuestTableView } from "./GuestTableView";
 import { useGuestTableView } from "./useGuestTableView";
 import {
   blankDraft,
@@ -127,10 +127,6 @@ function guestOrderCount(cart: GuestCartLine[], order: GuestOrder | null, bill: 
 
 type BillLine = GuestTableBill["orders"][number]["lines"][number];
 
-function payKey(orderId: string, lineId: string) {
-  return `${orderId}:${lineId}`;
-}
-
 function useRetryKey() {
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   return {
@@ -141,20 +137,6 @@ function useRetryKey() {
     },
     reset() { attempt.current = null; },
   };
-}
-
-function lineAvailable(line: BillLine): number {
-  if (typeof line.availableQuantity === "number") return Math.max(0, line.availableQuantity);
-  return line.lineId ? line.quantity : 0;
-}
-
-function lineUnitMinor(line: BillLine): number {
-  if (line.shares?.length) return line.shares.reduce((sum, share) => sum + (share.status === "OPEN" ? share.amountMinor : 0), 0);
-  return Math.max(0, Number(line.unitPriceMinor ?? 0) + Number(line.extrasMinor ?? 0));
-}
-
-function canSplitLine(line: BillLine): boolean {
-  return Boolean(line.lineId) && typeof line.unitPriceMinor === "number" && lineAvailable(line) > 0 && (line.lock == null || line.lock === "open");
 }
 
 function billLockLabel(lock: BillLine["lock"], labels: { open: string; reserved: string; waiting: string; paid: string }): string | null {
@@ -183,6 +165,7 @@ function chatDraftLines(
   menu: GuestMenuResult | null,
   order: GuestOrder | null,
   locale: string,
+  sharedLabel: (line: GuestCartLine) => string,
 ) {
   return cart.flatMap((line) => {
     const quantity = Math.max(0, Number(line.quantity) || 0);
@@ -207,6 +190,7 @@ function chatDraftLines(
     return [{
       id: line.lineId || line.menuItemId,
       name,
+      note: [line.shared && sharedLabel(line), line.notes].filter(Boolean).join(" · "),
       quantity,
       imageUrl: item?.imageUrl?.trim() ? item.imageUrl : undefined,
       priceLabel,
@@ -251,7 +235,7 @@ export function GuestExperience({
   const orderAttempt = useRetryKey();
   const chatAttempt = useRetryKey();
   const chatPending = useRef(false);
-  const sharedAttempt = useRetryKey();
+  const [editingSplit, setEditingSplit] = useState<string | null>(null);
   const checkoutAttempt = useRetryKey();
   const cashAttempt = useRetryKey();
   const reservationAttempt = useRetryKey();
@@ -261,13 +245,12 @@ export function GuestExperience({
   const [orderOpen, setOrderOpen] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
   const { bill, billUnavailable, refreshBill } = useGuestBill(services, sessionId, flow.step === "ready" && !submitting);
-  const [billPayMode, setBillPayMode] = useState<null | "mine" | "others">(null);
+  const canDraftShared = Boolean(services.saveDraftCart && (!services.loadBill || (bill && !billUnavailable && bill.sharedDraftsEnabled !== false)));
+  const [billPayMode, setBillPayMode] = useState<null | "others">(null);
   const [splitQty, setSplitQty] = useState<Record<string, number>>({});
   const [cardPay, setCardPay] = useState<PaymentTarget | null>(null);
-  const [payMethod, setPayMethod] = useState<null | {
+  const [payMethod, setPayMethod] = useState<null | PaymentTarget & {
     scope: "mine" | "selection" | "remainder";
-    amountMinor: number;
-    selections?: Array<{ orderId: string; lineId: string; quantity: number }>;
     covered: string[];
   }>(null);
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
@@ -275,6 +258,8 @@ export function GuestExperience({
     amountMinor: number;
     currency: string;
     last4: string;
+    paymentId?: string;
+    payer?: string;
     covered: string[];
   }>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
@@ -292,20 +277,14 @@ export function GuestExperience({
   const [sharingDish, setSharingDish] = useState(false);
   const [tableReload, setTableReload] = useState(0);
   const compact = guestShellCompact(viewportWidth);
-  const tableState = useGuestTableView(tableOpen || chatOpen ? sessionId : null, services, tableReload);
-  const splitSelection = (bill?.orders ?? []).flatMap((ticket) => ticket.lines.flatMap((line) => {
-    if (!line.lineId || !canSplitLine(line)) return [];
-    const available = lineAvailable(line);
-    const quantity = Math.min(splitQty[payKey(ticket.orderId, line.lineId)] ?? 0, available);
+  const tableState = useGuestTableView(tableOpen || chatOpen || orderOpen ? sessionId : null, services, tableReload);
+  const rows = bill ? billRows(bill) : [];
+  const splitSelection = rows.flatMap(row => {
+    const quantity = Math.min(splitQty[row.key] ?? 0, row.available);
     if (quantity < 1) return [];
-    return [{
-      orderId: ticket.orderId,
-      lineId: line.lineId,
-      quantity,
-      name: line.name,
-      amountMinor: lineUnitMinor(line) * (line.shares?.length ? 1 : quantity),
-    }];
-  }));
+    return [{ ...row, selection: { ...row.selection, quantity }, amountMinor: row.unitMinor * quantity }];
+  });
+  const selections = splitSelection.map(row => row.selection);
   const splitTotalMinor = splitSelection.reduce((sum, line) => sum + line.amountMinor, 0);
   const demoCheckout = bill?.checkout?.providerId === "demo" && bill.checkout.mode === "demo_card" && Boolean(services.completeCheckout);
   const cashCheckout = Boolean(services.requestPayment && bill && bill.cashEnabled !== false);
@@ -321,7 +300,9 @@ export function GuestExperience({
     noteOrderChange(labels.nudge);
   }, [shouldNudge, chatOpen, submittedInChat, tableState.error, tableState.loading, labels.nudge]);
   const figures = bill ? billFigures(bill) : null;
-  const myShare = bill ? openLineSelections(bill, viewerId) : [];
+  const myShare = rows.filter(row => viewerId && row.guestId === viewerId && row.available);
+  const myTotal = myShare.reduce((sum, row) => sum + row.unitMinor * row.available, 0);
+  const heldBill = bill && hasHeld(bill);
   const splitPayableMinor = splitTotalMinor <= sharedPayableMinor ? splitTotalMinor : 0;
   const payScopeLabel = payMethod?.scope === "mine"
     ? t.guest.payScopeMine
@@ -330,8 +311,9 @@ export function GuestExperience({
       : t.guest.payScopeSelection;
 
   const paymentTarget = cardPay ?? payMethod;
-  const staleTarget = paymentTarget && bill && (!currentTarget(bill, paymentTarget) || (cardPay && !demoCheckout));
-  const payBlocked = submitting || billUnavailable || Boolean(staleTarget);
+  const staleTarget = bill && ((paymentTarget && (!currentTarget(bill, paymentTarget) || (cardPay && !demoCheckout)))
+    || (receiptOpen && receipt?.paymentId && !bill.payments?.some(p => p.paymentId === receipt.paymentId)));
+  const payBlocked = submitting || billUnavailable || Boolean(staleTarget || editingSplit);
   const checkoutView = receiptOpen && receipt ? "receipt" : cardPay ? "demo" : payMethod ? "method" : "bill";
   const surface = orderOpen ? checkoutView : serviceOpen ? "service" : chatOpen ? "chat" : tableOpen ? "table" : "menu";
   const previousSurface = useRef(surface);
@@ -366,6 +348,7 @@ export function GuestExperience({
 
   useEffect(() => {
     if (!orderOpen) {
+      setEditingSplit(null);
       setCardPay(null);
       setPayMethod(null);
       setReceiptOpen(false);
@@ -379,13 +362,14 @@ export function GuestExperience({
     }
   }, [orderOpen, staleTarget, submitting, labels.stale]);
 
-  async function requestCash(amountMinor: number, selections: PaySelection[]) {
-    if (!services.requestPayment || !cashCheckout || payBlocked || paying.current || !bill || !currentTarget(bill, { amountMinor, selections })) return;
+  async function requestCash(target: PaymentTarget) {
+    if (!services.requestPayment || !cashCheckout || payBlocked || paying.current || !bill || !currentTarget(bill, target)) return;
+    const { amountMinor, selections } = target;
     paying.current = true;
     setSubmitting(true);
     setOrderError(null);
     try {
-      await services.requestPayment(sessionId, amountMinor, 0, cashAttempt.get([sessionId, amountMinor, selections]), selections);
+      await services.requestPayment(sessionId, amountMinor, 0, cashAttempt.get([sessionId, amountMinor, selections, target.remainderKey]), selections);
       cashAttempt.reset();
       setSplitQty({});
       setBillPayMode(null);
@@ -406,9 +390,7 @@ export function GuestExperience({
     setSubmitting(true);
     setOrderError(null);
     const paid = cardPay;
-    const covered = payMethod?.covered ?? bill.accounts?.find((entry) => entry.accountId === paid.accountId)?.lines.map(
-      (line) => `${line.quantity} × ${shownDishName(line.name, menu?.items ?? [], locale)}`,
-    ) ?? [];
+    const covered = payMethod?.covered ?? bill.accounts?.find((entry) => entry.accountId === paid.accountId)?.lines.map(accountLabel) ?? [];
     try {
       await services.completeCheckout(sessionId, {
         providerId: "demo", last4, billAmountMinor: paid.amountMinor, selections: paid.selections, accountId: paid.accountId,
@@ -418,7 +400,7 @@ export function GuestExperience({
       setPayMethod(null);
       setSplitQty({});
       setBillPayMode(null);
-      setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, covered });
+      setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, covered, payer: joinedVisit.displayName });
       setReceiptOpen(true);
       noteOrderChange(labels.goodbye);
     } catch {
@@ -566,12 +548,14 @@ export function GuestExperience({
     noteOrderChange(forTheTable ? t.guest.addedForTable(dishLabel(item)) : t.guest.addedDish(dishLabel(item)));
   }
 
-  async function commitDish(visit: GuestJoinResult, item: GuestMenuItem, draft: DishDraft, editingLineId?: string, sharedTiming?: GuestDrinkTiming): Promise<boolean> {
+  async function commitDish(visit: GuestJoinResult, item: GuestMenuItem, draft: DishDraft, editingLineId?: string): Promise<boolean> {
     const stock = dishStockState(item);
     const forTheTable = draft.forTheTable && !editingLineId;
-    if (forTheTable) {
-      if (!services.addSharedDish || addingId || (stock !== "available" && stock !== "limited")) return false;
-    } else if ((!services.addOrderLine && !services.saveDraftCart) || addingId || (stock !== "available" && stock !== "limited")) return false;
+    if (addingId || (stock !== "available" && stock !== "limited")) return false;
+    if (forTheTable && (!canDraftShared || item.shareable === false || item.isShareable === false)) {
+      setDishError(t.guest.orderFailed);
+      return false;
+    }
     const issue = draftIssue(item, draft);
     if (issue === "stock") {
       setDishError(t.guest.dishOutOfStock);
@@ -607,30 +591,9 @@ export function GuestExperience({
         if (nextSignature !== previousSignature) noteOrderChange(t.guest.updatedDish(dishLabel(item)));
         return true;
       }
-      if (forTheTable && services.addSharedDish) {
-        await services.addSharedDish(visit.session.id, {
-          lineId: crypto.randomUUID(),
-          menuItemId: item.id,
-          quantity,
-          modifierOptionIds,
-          notes,
-          allergyFlag,
-          guestAllergens,
-          ...(allergyText ? { allergyText } : {}),
-          ...(sharedTiming ? { drinkTiming: sharedTiming } : {}),
-          idempotencyKey: sharedAttempt.get([visit.session.id, item.id, draft, sharedTiming]),
-        });
-        sharedAttempt.reset();
-        setSharingDish(false);
-        setTableOpen(true);
-        void refreshBill();
-        setTableReload((current) => current + 1);
-        confirmAdded(item, true);
-        return true;
-      }
       if (services.saveDraftCart) {
         const signature = cartLineSignature(item.id, modifierOptionIds, allergyFlag, notes, guestAllergens, allergyText);
-        const existing = cart.find((line) => (
+        const existing = cart.find((line) => !forTheTable && !line.shared && (
           cartLineSignature(line.menuItemId, line.modifierOptionIds, line.allergyFlag === true, line.notes, line.guestAllergens ?? [], line.allergyText) === signature
         ));
         const currentQty = itemCartQuantity(cart, item.id);
@@ -645,6 +608,7 @@ export function GuestExperience({
             lineId: crypto.randomUUID(),
             menuItemId: item.id,
             quantity: nextQuantity,
+            ...(forTheTable ? { shared: true, allocationMode: "ALL" as const, allocationParticipantIds: [] } : {}),
             modifierOptionIds,
             notes,
             allergyFlag,
@@ -656,7 +620,11 @@ export function GuestExperience({
           : [...cart, line];
         await services.saveDraftCart(visit.session.id, next);
         setCart(next);
-        confirmAdded(item, false);
+        confirmAdded(item, forTheTable);
+        if (forTheTable) {
+          setSharingDish(false);
+          setOrderOpen(true);
+        }
         return true;
       }
       if (!services.addOrderLine) return false;
@@ -676,7 +644,7 @@ export function GuestExperience({
       confirmAdded(item, false);
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : t.guest.orderFailed;
+      const message = !forTheTable && error instanceof Error ? error.message : t.guest.orderFailed;
       setDishError(message);
       setOrderError(message);
       return false;
@@ -723,6 +691,31 @@ export function GuestExperience({
       } finally {
         setAddingId(null);
       }
+    }
+  }
+
+  async function saveAllocation(id: string, mode: "ALL" | "SUBSET", participantIds: string[], draft = false) {
+    if (submitting) return;
+    setSubmitting(true);
+    setOrderError(null);
+    try {
+      if (draft && services.saveDraftCart) {
+        const next = cart.map(line => line.lineId === id
+          ? { ...line, allocationMode: mode, allocationParticipantIds: participantIds } : line);
+        cartRevision.current++;
+        await services.saveDraftCart(sessionId, next);
+        setCart(next);
+      } else if (!draft && services.setSharedAllocation) {
+        await services.setSharedAllocation(sessionId, id, mode, participantIds);
+        setSplitQty({});
+        setTableReload(current => current + 1);
+        await refreshBill();
+      }
+      setEditingSplit(null);
+    } catch {
+      setOrderError(t.guest.orderFailed);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -866,7 +859,8 @@ export function GuestExperience({
     .map((id) => ({ id, quantity: itemCartQuantity(cart, id) })).filter(({ quantity }) => quantity > 3);
   const cartIdentity = JSON.stringify(cart);
   const quantityChecked = checkedCart === cartIdentity;
-  const submitBlocked = Boolean(submitting || chatBusy || addingId || savingTiming || timingRequired
+  const submitBlocked = Boolean(submitting || chatBusy || addingId || savingTiming || timingRequired || editingSplit
+    || (!canDraftShared && cart.some(line => line.shared))
     || (largeItems.length && !quantityChecked) || (hasDrinks && services.loadBill && (!bill || billUnavailable)));
 
   function matchingTiming(text: string) {
@@ -985,7 +979,8 @@ export function GuestExperience({
     vegOnly: viewingService ? false : vegOnly,
     hiddenAllergens,
   };
-  const listedDishes = menu ? visibleMenuItems(menu, browseFilters) : [];
+  const listedDishes = menu ? visibleMenuItems(menu, browseFilters).filter(item =>
+    !sharingDish || (item.shareable !== false && item.isShareable !== false)) : [];
   const activeTopId = menu ? topLevelIdFor(menu.categories, resolvedCategoryId) : null;
   const childChoices = menu && activeTopId
     ? childCategories(menu.categories, activeTopId).filter((category) => categoryDishCount(menu.items, menu.categories, category.id) > 0)
@@ -993,7 +988,44 @@ export function GuestExperience({
   const allergenOptions = menu ? allergenPickerOptions(menu.items) : [];
   const priceMinor = (amount: number) => formatMenuPrice(amount / 100, bill?.currency ?? "ILS", locale) ?? "";
   const amountLeft = bill && !billUnavailable ? t.guest.billFigureLeft(priceMinor(bill.outstandingMinor)) : "";
-  const showRemainder = Boolean(bill && !bill.hasHeldItems && sharedPayableMinor > 0);
+  const showRemainder = Boolean(bill && !heldBill && sharedPayableMinor > 0);
+  function guestName(id?: string | null) {
+    return participants?.find(person => person.id === id)?.displayName
+      || (id && id === viewerId && joinedVisit.displayName)
+      || (id && bill?.orders.find(ticket => ticket.guestId === id && !ticket.shared)?.guestName)
+      || t.guest.tableView.guestFallback;
+  }
+  function sharedLabel(line: GuestCartLine) {
+    const diners = line.allocationMode === "SUBSET"
+      ? line.allocationParticipantIds?.map(guestName).join(", ") : t.guest.tableView.allocationAll;
+    return `${t.guest.forTheTable} · ${diners || t.guest.tableView.allocationSome}`;
+  }
+  function accountLabel(line: NonNullable<GuestTableBill["accounts"]>[number]["lines"][number]) {
+    const id = line.shareParticipantId ?? bill?.orders.find(ticket => ticket.orderId === line.orderId)?.guestId;
+    const diner = id ? `${guestName(id)} · ` : "";
+    const part = line.shareParticipantId ? t.guest.forTheTable : `${line.quantity} ×`;
+    const amount = line.amountMinor != null ? ` · ${priceMinor(line.amountMinor)}` : "";
+    return `${diner}${part} ${shownDishName(line.name, menu?.items ?? [], locale)}${amount}`;
+  }
+  function coverage(row: typeof rows[number]) {
+    const { selection, line, guestId, unitMinor } = row;
+    const part = selection.shareParticipantId ? t.guest.forTheTable : `${selection.quantity} ×`;
+    return `${guestName(guestId)} · ${part} ${shownDishName(line.name, menu?.items ?? [], locale)} · ${priceMinor(unitMinor * selection.quantity)}`;
+  }
+  function reviewRemainder() {
+    if (!bill || !showRemainder) return;
+    paymentOpener.current = "remainder";
+    setCheckoutNotice(null);
+    setBillPayMode(null);
+    setSplitQty({});
+    setCardPay(null);
+    const open = rows.filter(row => row.available);
+    const covered = open.map(coverage);
+    const difference = sharedPayableMinor - open.reduce((sum, row) => sum + row.available * row.unitMinor, 0);
+    if (difference > 0 && difference === bill.serviceChargeMinor) covered.push(`${labels.serviceCharge} · ${priceMinor(difference)}`);
+    // The server's remainder operation covers all open shares plus any service balance.
+    setPayMethod({ scope: "remainder", amountMinor: sharedPayableMinor, remainderKey: remainderKey(bill), covered });
+  }
   const closeOrder = () => {
     leavePayment();
     setOrderOpen(false);
@@ -1102,23 +1134,14 @@ export function GuestExperience({
           t={t}
           busy={submitting}
           onRetry={() => setTableReload((current) => current + 1)}
-          onSaveAllocation={(orderId, mode, participantIds) => {
-            if (!services.setSharedAllocation) return;
-            setSubmitting(true);
-            setOrderError(null);
-            void services.setSharedAllocation(visit.session.id, orderId, mode, participantIds).then(() => {
-              setTableReload((current) => current + 1);
-            }).catch((error: unknown) => {
-              setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
-            }).finally(() => setSubmitting(false));
-          }}
+          onSaveAllocation={(...args) => void saveAllocation(...args)}
           viewerId={services.viewerId?.() ?? null}
-          onAddDish={() => {
+          onAddDish={canDraftShared ? () => {
             setSharingDish(true);
             setTableOpen(false);
             setChatOpen(false);
             setOrderOpen(false);
-          }}
+          } : undefined}
         />
       ) : null}
 
@@ -1280,7 +1303,9 @@ export function GuestExperience({
             <article className="guest-receipt" aria-label={t.guest.receiptTitle}>
               <h2 tabIndex={-1}>{t.guest.receiptTitle}</h2>
               <p className="guest-receipt-amount"><bdi>{formatMenuPrice(receipt.amountMinor / 100, receipt.currency, locale)}</bdi></p>
-              <p>{receipt.last4 ? t.guest.receiptMethod(receipt.last4) : t.guest.askWaiter}</p>
+              <p>{receipt.last4 ? t.guest.receiptMethod(receipt.last4) : labels.cashCollected}</p>
+              {receipt.payer && <p>{labels.paidBy}: <bdi>{receipt.payer}</bdi></p>}
+              <p>{labels.summaryOnly}</p>
               {receipt.last4 ? <p role="status">{t.guest.demoPaid}</p> : null}
               {receipt.covered.length > 0 ? <ul>{receipt.covered.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
               {!submitting && amountLeft && bill ? <><strong>{amountLeft}</strong>
@@ -1302,11 +1327,11 @@ export function GuestExperience({
                 <button type="button" disabled={payBlocked} onClick={() => {
                   setCheckoutNotice(null);
                   setOrderError(null);
-                  setCardPay({ amountMinor: payMethod.amountMinor, selections: payMethod.selections });
+                  setCardPay({ amountMinor: payMethod.amountMinor, selections: payMethod.selections, remainderKey: payMethod.remainderKey });
                 }}>{t.guest.demoPay}</button>
               ) : null}
               {cashCheckout ? (
-                <button type="button" disabled={payBlocked} onClick={() => void requestCash(payMethod.amountMinor, payMethod.selections ?? [])}>
+                <button type="button" disabled={payBlocked} onClick={() => void requestCash(payMethod)}>
                   {t.guest.callRunnerCash(priceMinor(payMethod.amountMinor))}
                 </button>
               ) : null}
@@ -1330,6 +1355,7 @@ export function GuestExperience({
                       return (
                         <li key={line.lineId} className="guest-unsent-line">
                           <span>
+                            {line.shared && <strong>{sharedLabel(line)}</strong>}
                             {line.quantity} × {unsentLineName(line, menu.items, order, locale)}
                             {optionNames.length ? ` (${optionNames.join(", ")})` : ""}
                             {unit != null ? <bdi className="guest-line-price">{formatMenuPrice(unit * line.quantity, menu.currency, locale)}</bdi> : null}
@@ -1346,7 +1372,12 @@ export function GuestExperience({
                               <em className="guest-line-note">{orderedGuestAllergens(line.guestAllergens).map((id) => t.guest.allergenLabels[id]).join(", ")}</em>
                             ) : null}
                           </span>
-                          <div className="guest-line-tools">
+                          {!editingSplit && <div className="guest-line-tools">
+                            {line.shared && services.saveDraftCart && participants?.length ? (
+                              <button type="button" className="guest-chip" onClick={() => setEditingSplit(line.lineId)}>
+                                {t.guest.tableView.editAllocation}
+                              </button>
+                            ) : null}
                             {services.saveDraftCart ? (
                               <div className="guest-stepper" role="group" aria-label={t.guest.quantity}>
                                 <button
@@ -1404,7 +1435,12 @@ export function GuestExperience({
                                 {t.guest.removeDish}
                               </button>
                             ) : null}
-                          </div>
+                          </div>}
+                          {line.shared && editingSplit === line.lineId && <GuestTableAllocationEditor
+                            item={{ orderId: line.lineId, name: unsentLineName(line, menu.items, order, locale),
+                              allocationMode: line.allocationMode ?? "ALL", participantIds: line.allocationParticipantIds ?? [], locked: false }}
+                            participants={participants ?? []} t={t} busy={submitting} onClose={() => setEditingSplit(null)}
+                            onSave={(mode, ids) => void saveAllocation(line.lineId, mode, ids, true)} />}
                         </li>
                       );
                     })}
@@ -1443,38 +1479,38 @@ export function GuestExperience({
                     </section>
                   ) : null}
                   {billPayMode === "others" ? <p className="guest-note">{t.guest.selectToSplit}</p> : null}
+                  {heldBill && <p className="guest-allergy-notice" role="status">{labels.held}</p>}
+                  {myTotal > 0 && <p><strong>{t.guest.payScopeMine}: <bdi>{priceMinor(myTotal)}</bdi></strong></p>}
                   {checkoutNotice && bill.cashRequests?.length ? <p className="guest-note" role="status">{checkoutNotice}</p> : null}
                   {!demoCheckout && !cashCheckout && sharedPayableMinor > 0 ? <p role="status">{labels.noMethods}</p> : null}
                   <ul>
-                    {bill.orders.flatMap((ticket) => ticket.lines.map((line, index) => {
-                      const available = canSplitLine(line) ? lineAvailable(line) : 0;
-                      const key = line.lineId ? payKey(ticket.orderId, line.lineId) : "";
+                    {rows.map(({ ticket, line, available, key, selection, guestId, lock, unitMinor }) => {
                       const chosen = key ? Math.min(splitQty[key] ?? 0, available) : 0;
-                      const unitMinor = lineUnitMinor(line);
+                      const diner = selection.shareParticipantId ? guestName(guestId) : ticket.guestName;
+                      const name = shownDishName(line.name, menu.items, locale);
+                      const status = billLockLabel(lock, { open: t.guest.billOpen, reserved: t.guest.billReserved, waiting: t.guest.billWaiting, paid: t.guest.billPaid });
                       return (
-                        <li key={`${ticket.orderId}-${line.lineId || index}`} className="guest-pay-line">
+                        <li key={key} className="guest-pay-line">
                           {billPayMode !== null && available > 0 ? (
                             <input
                               type="checkbox"
                               checked={chosen > 0}
-                              aria-label={shownDishName(line.name, menu?.items ?? [], locale)}
+                              aria-label={selection.shareParticipantId ? `${diner} · ${name} · ${priceMinor(unitMinor)}` : name}
                               onChange={(event) => {
                                 setSplitQty((current) => ({
                                   ...current,
-                              [key]: event.target.checked ? (line.shares?.length ? available : Math.max(1, current[key] ?? 1)) : 0,
+                                  [key]: event.target.checked ? 1 : 0,
                                 }));
                               }}
                             />
                           ) : null}
                           <span>
-                            {ticket.guestName ? <strong><bdi>{ticket.shared ? t.guest.tableView.sharedTitle : ticket.guestName}</bdi></strong> : null}
+                            {diner || ticket.shared ? <strong><bdi>{diner}</bdi>{ticket.shared ? ` · ${t.guest.forTheTable}` : ""}</strong> : null}
                             {ticket.orderedByName ? <em className="guest-line-note">{t.guest.tableView.orderedBy(ticket.orderedByName)}</em> : null}
-                            {line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale)}{line.modifiers.length ? ` (${line.modifiers.join(", ")})` : ""}
+                            {selection.shareParticipantId ? "" : `${line.quantity} × `}{name}{line.modifiers.length ? ` (${line.modifiers.join(", ")})` : ""}
                             {line.drinkTiming && <em className="guest-line-note">{timingLabels.find(([value]) => value === line.drinkTiming)?.[1]}</em>}
-                            {line.lock === "held" && <span className="guest-status-badge">{t.guest.tableView.dishHeld}</span>}
-                            {billLockLabel(line.lock, { open: t.guest.billOpen, reserved: t.guest.billReserved, waiting: t.guest.billWaiting, paid: t.guest.billPaid }) ? (
-                              <span className="guest-status-badge" data-status={line.lock}>{billLockLabel(line.lock, { open: t.guest.billOpen, reserved: t.guest.billReserved, waiting: t.guest.billWaiting, paid: t.guest.billPaid })}</span>
-                            ) : null}
+                            {lock === "held" && <span className="guest-status-badge">{t.guest.tableView.dishHeld}</span>}
+                            {status && <span className="guest-status-badge" data-status={lock}>{status}</span>}
                             {available > 1 && chosen > 0 && !line.shares?.length ? (
                               <input
                                 className="guest-pay-qty"
@@ -1493,7 +1529,20 @@ export function GuestExperience({
                           {unitMinor > 0 ? <bdi>{priceMinor(unitMinor * (line.shares?.length ? 1 : chosen || line.quantity))}</bdi> : null}
                         </li>
                       );
-                    }))}
+                    })}
+                    {services.setSharedAllocation && tableState.view?.sharedItems.map(item => {
+                      const ticket = bill.orders.find(entry => entry.orderId === item.orderId);
+                      if (!ticket) return null;
+                      const locked = item.locked || ticket.lines.some(line => line.shares?.some(s => s.status !== "OPEN"));
+                      return <li key={item.orderId} className="guest-payment-record">
+                        <span>{shownDishName(item.name, menu.items, locale, item.menuItemId)}</span>
+                        {locked ? <span>{t.guest.tableView.allocationLocked}</span>
+                          : editingSplit === item.orderId ? <GuestTableAllocationEditor item={item} participants={participants ?? []}
+                            busy={submitting} t={t} onClose={() => setEditingSplit(null)}
+                            onSave={(mode, ids) => void saveAllocation(item.orderId, mode, ids)} />
+                          : <button type="button" disabled={payBlocked} onClick={() => setEditingSplit(item.orderId)}>{t.guest.tableView.editAllocation}</button>}
+                      </li>;
+                    })}
                     {(bill.tasks ?? []).map((task) => (
                       <li className="guest-task" key={task.taskId}><span>{t.guest.preparation}: {task.quantity} × {shownDishName(task.name, menu?.items ?? [], locale)} · {({
                         PENDING: t.guest.tableView.dishPending, IN_PROGRESS: t.guest.tableView.dishProgress, READY: t.guest.tableView.dishReady,
@@ -1502,17 +1551,21 @@ export function GuestExperience({
                     ))}
                     {bill.payments?.map((payment) => {
                       const cash = payment.method === "CASH";
-                      const covered = payment.coverage.map((row) => `${row.quantity} × ${shownDishName(row.name, menu.items, locale)}`);
+                      const covered = payment.coverage.map(row => {
+                        const shared = bill.orders.some(ticket => ticket.orderId === row.orderId && ticket.shared);
+                        return `${labels.forGuest}: ${guestName(row.guestId)} · ${shared ? t.guest.forTheTable : `${row.quantity} ×`} ${shownDishName(row.name, menu.items, locale)} · ${priceMinor(row.amountMinor)}`;
+                      });
+                      const payer = payment.payerName || guestName(payment.payerId);
                       return <li key={payment.paymentId} className="guest-payment-record">
-                        <span>{t.guest.billPaid} · <bdi>{payment.payerName}</bdi> · {cash ? t.guest.askWaiter : t.guest.demoPay}
+                        <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : t.guest.demoPay}
                           <strong> {priceMinor(payment.amountMinor)}</strong>
                           {covered.length ? <em className="guest-line-note">{covered.join(", ")}</em> : null}
                         </span>
-                        {payment.payerId && payment.payerId === viewerId && (cash || payment.method === "DEMO_CARD") ?
+                        {viewerId && (payment.payerId === viewerId || payment.coverage.some(row => row.guestId === viewerId)) && (cash || payment.method === "DEMO_CARD") ?
                           <button type="button" className="guest-secondary" onClick={() => {
-                            setReceipt({ amountMinor: payment.amountMinor, currency: bill.currency, last4: cash ? "" : "4242", covered });
+                            setReceipt({ paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency, last4: cash ? "" : "4242", covered });
                             setReceiptOpen(true);
-                          }}>{t.guest.receiptTitle}</button> : null}
+                          }}>{labels.viewReceipt}</button> : null}
                       </li>;
                     })}
                     {splitSelection.length > 0 ? (
@@ -1521,10 +1574,7 @@ export function GuestExperience({
                           <p>{t.guest.splitBillTitle}</p>
                           <ul>
                             {splitSelection.map((line) => (
-                              <li key={`${line.orderId}-${line.lineId}`}>
-                                <span>{line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale)}</span>
-                                <span>{formatMenuPrice(line.amountMinor / 100, bill.currency, locale)}</span>
-                              </li>
+                              <li key={line.key}>{coverage(line)}</li>
                             ))}
                           </ul>
                           <strong>{formatMenuPrice(splitTotalMinor / 100, bill.currency, locale)}</strong>
@@ -1535,8 +1585,8 @@ export function GuestExperience({
                               try {
                                 await services.reserveItems?.(
                                   flow.visit.session.id,
-                                  splitSelection.map(({ orderId, lineId, quantity }) => ({ orderId, lineId, quantity })),
-                                  reservationAttempt.get([sessionId, splitSelection]),
+                                  selections,
+                                  reservationAttempt.get([sessionId, selections]),
                                 );
                                 reservationAttempt.reset();
                                 setSplitQty({});
@@ -1554,10 +1604,10 @@ export function GuestExperience({
                               setCheckoutNotice(null);
                               setCardPay(null);
                               setPayMethod({
-                                scope: billPayMode === "mine" ? "mine" : "selection",
+                                scope: "selection",
                                 amountMinor: splitPayableMinor,
-                                selections: splitSelection.map(({ orderId, lineId, quantity }) => ({ orderId, lineId, quantity })),
-                                covered: splitSelection.map((line) => `${line.quantity} × ${shownDishName(line.name, menu?.items ?? [], locale)}`),
+                                selections,
+                                covered: splitSelection.map(coverage),
                               });
                             }}>{t.guest.payChosen(formatMenuPrice(splitPayableMinor / 100, bill.currency, locale) ?? "")}</button>
                           ) : null}
@@ -1566,9 +1616,9 @@ export function GuestExperience({
                     ) : null}
                     {(bill.accounts ?? []).filter((account) => account.status === "RESERVED" && account.participantAuthUid === viewerId
                       && !bill.cashRequests?.some((r) => r.accountId === account.accountId)).map((account) => (
-                      <li key={account.accountId}>
-                        <span>{t.guest.savedSplitBill}: {account.lines.map((line) => `${line.quantity} × ${shownDishName(line.name, menu?.items ?? [], locale)}`).join(", ")} · {formatMenuPrice(account.billAmountMinor / 100, bill.currency, locale)}</span>
-                        {flow.step === "ready" && demoCheckout ? (
+                      <li key={account.accountId} className="guest-payment-record">
+                        <span>{t.guest.savedSplitBill}: {account.lines.map(accountLabel).join(", ")} · {formatMenuPrice(account.billAmountMinor / 100, bill.currency, locale)}</span>
+                        {flow.step === "ready" && demoCheckout && !heldBill ? (
                           <button type="button" disabled={payBlocked} onClick={() => {
                             setCheckoutNotice(null);
                             setCardPay({ amountMinor: account.billAmountMinor, accountId: account.accountId });
@@ -1590,8 +1640,12 @@ export function GuestExperience({
                       </li>
                     ))}
                     {(bill.cashRequests ?? []).map((request) => (
-                      <li key={request.intentId}>
-                        <span className="guest-status-badge" data-status="waiting_for_runner">{t.guest.billWaiting}</span>
+                      <li key={request.intentId} className="guest-payment-record">
+                        <span role="status">{t.guest.cash} · <bdi>{guestName(request.participantAuthUid)}</bdi>
+                          <span className="guest-status-badge" data-status="waiting_for_runner">{t.guest.billWaiting}</span>
+                          {bill.accounts?.find(a => a.accountId === request.accountId)?.lines.map((line, index) =>
+                            <em key={index} className="guest-line-note">{accountLabel(line)}</em>)}
+                        </span>
                         <span>{formatMenuPrice(request.billAmountMinor / 100, bill.currency, locale)}</span>
                         {services.cancelCashRequest && (!request.participantAuthUid || request.participantAuthUid === viewerId) ? (
                           <button type="button" disabled={submitting} onClick={() => void (async () => {
@@ -1612,58 +1666,40 @@ export function GuestExperience({
                     ))}
                     {cashCheckout && !demoCheckout && showRemainder && !splitSelection.length ? (
                       <li>
-                        <button type="button" disabled={payBlocked} onClick={() => {
-                          const selections = splitSelection.map(({ orderId, lineId, quantity }) => ({ orderId, lineId, quantity }));
-                          const amount = selections.length > 0 ? splitPayableMinor : (bill.sharedPayableMinor ?? bill.outstandingMinor);
-                          void requestCash(amount, selections);
-                        }}>{t.guest.callRunnerCash(formatMenuPrice((splitSelection.length > 0 ? splitPayableMinor : (bill.sharedPayableMinor ?? bill.outstandingMinor)) / 100, bill.currency, locale) ?? "")}</button>
+                        <button type="button" data-pay-action="remainder" disabled={payBlocked} onClick={reviewRemainder}>
+                          {t.guest.callRunnerCash(priceMinor(sharedPayableMinor))}
+                        </button>
                       </li>
                     ) : null}
-                    {myShare.length > 0 && sharedPayableMinor > 0 && (demoCheckout || cashCheckout) ? (
+                    {myTotal > 0 && myTotal <= sharedPayableMinor && (demoCheckout || cashCheckout) ? (
                       <li>
                         <button type="button" data-pay-action="mine" disabled={payBlocked} onClick={() => {
                           paymentOpener.current = "mine";
                           setBillPayMode(null);
                           setSplitQty({});
-                          const covered: string[] = [];
-                          let amount = 0;
-                          for (const selection of myShare) {
-                            const ticket = bill.orders.find((entry) => entry.orderId === selection.orderId);
-                            const line = ticket?.lines.find((entry) => entry.lineId === selection.lineId);
-                            if (!line) continue;
-                            amount += lineUnitMinor(line) * selection.quantity;
-                            covered.push(`${selection.quantity} × ${shownDishName(line.name, menu?.items ?? [], locale)}`);
-                          }
                           setCardPay(null);
                           setPayMethod({
                             scope: "mine",
-                            amountMinor: amount,
-                            selections: myShare,
-                            covered,
+                            amountMinor: myTotal,
+                            selections: myShare.map(row => row.selection),
+                            covered: myShare.map(coverage),
                           });
                         }}>{t.guest.payMyShare}</button>
                       </li>
                     ) : null}
-                    {bill.orders.some((ticket) => ticket.lines.some(canSplitLine)) ? (
+                    {rows.some(row => row.available) ? (
                       <li>
                         <button type="button" aria-pressed={billPayMode === "others"} disabled={payBlocked} onClick={() => {
-                          setBillPayMode("others");
+                          setBillPayMode(billPayMode ? null : "others");
                           setSplitQty({});
                         }}>{t.guest.payForOthers}</button>
                       </li>
                     ) : null}
                     {flow.step === "ready" && demoCheckout && showRemainder ? (
                       <li>
-                        <button type="button" data-pay-action="remainder" disabled={payBlocked} onClick={() => {
-                          paymentOpener.current = "remainder";
-                          setCheckoutNotice(null);
-                          setBillPayMode(null);
-                          setSplitQty({});
-                          setCardPay(null);
-                          const covered = bill.orders.flatMap((ticket) => ticket.lines.filter(canSplitLine)
-                            .map((line) => `${lineAvailable(line)} × ${shownDishName(line.name, menu.items, locale)}`));
-                          setPayMethod({ scope: "remainder", amountMinor: sharedPayableMinor, covered });
-                        }}>{t.guest.payRemainingBalance(formatMenuPrice(sharedPayableMinor / 100, bill.currency, locale) ?? "")}</button>
+                        <button type="button" data-pay-action="remainder" disabled={payBlocked} onClick={reviewRemainder}>
+                          {t.guest.payRemainingBalance(priceMinor(sharedPayableMinor))}
+                        </button>
                       </li>
                     ) : null}
                   </ul>
@@ -1696,8 +1732,7 @@ export function GuestExperience({
             initial={editingLine ? selectionFromCart(item, editingLine) : blankDraft(sharingDish)}
             editing={Boolean(editingLine)}
             busy={addingId === (editingLine?.lineId ?? item.id)}
-            canShare={Boolean(services.addSharedDish) && !editingLine}
-            sharedTimingChoices={services.loadBill && (billUnavailable || !bill) ? [] : priorTimingChoices}
+            canShare={canDraftShared && !editingLine && item.shareable !== false && item.isShareable !== false}
             error={dishError}
             onClose={() => {
               setDishSheet(null);
@@ -1714,7 +1749,7 @@ export function GuestExperience({
               void stopVoice();
               setDraft(t.guest.askGaiaPrompt(name));
             }}
-            onSubmit={(draft, timing) => commitDish(visit, item, draft, editingLine?.lineId, timing)}
+            onSubmit={draft => commitDish(visit, item, draft, editingLine?.lineId)}
           />
         );
       })() : null}
@@ -1759,7 +1794,7 @@ export function GuestExperience({
           notice={chatNotice}
           onDraft={setDraft}
           onSend={() => void sendQuestion(visit)}
-          orderLines={chatDraftLines(cart, menu, order, locale)}
+          orderLines={chatDraftLines(cart, menu, order, locale, sharedLabel)}
           onReview={() => {
             setChatOpen(false);
             setMode("text");

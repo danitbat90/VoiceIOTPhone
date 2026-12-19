@@ -39,14 +39,15 @@ export function guestLanguageCode(context) {
   ) || "he";
 }
 
-/**
- * Script of the current guest message. Latin maps to English, the only Latin
- * guest language. Empty when the text has no Hebrew, Cyrillic, or Latin letters.
- */
-export function languageFromGuestText(text) {
+/** Latin script alone cannot distinguish English, Spanish and French. */
+export function languageFromGuestText(text, preferred) {
   const value = String(text ?? "");
   if (/[а-яё]/i.test(value)) return "ru";
   if (/\p{Script=Hebrew}/u.test(value)) return "he";
-  if (/[a-z]/i.test(value)) return "en";
+  if (/\p{Script=Arabic}/u.test(value)) return "ar";
+  if (/\p{Script=Latin}/u.test(value)) {
+    const code = languageBaseCode(preferred);
+    return ["es", "fr"].includes(code) ? code : "en";
+  }
   return "";
 }

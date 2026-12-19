@@ -179,7 +179,7 @@ emulatorTest("preview is read-only and two named phones join the same session", 
   const participants = db.collection("tableSessions").doc(sessionId).collection("participants");
   assert.equal((await participants.get()).size, 0);
   const joined = await Promise.all([
-    performGuestJoin(db, first, { ...input, displayName: "  Dana  " }),
+    performGuestJoin(db, first, { ...input, displayName: "  Dana  ", language: "ar" }),
     performGuestJoin(db, second, { ...input, displayName: "Noam" }),
   ]);
   assert.deepEqual(joined.map((result) => result.session.id), [sessionId, sessionId]);
@@ -189,7 +189,11 @@ emulatorTest("preview is read-only and two named phones join the same session", 
   assert.deepEqual([...returning.joinedGuests].sort(), ["Dana", "Noam"]);
   assert.equal(JSON.stringify(returning).includes("phone-two"), false);
   assert.equal(JSON.stringify(returning).includes(sessionId), false);
-  const again = await performGuestJoin(db, first, { ...input, displayName: "Changed" });
+  const member = participants.doc(first.uid);
+  assert.equal((await member.get()).get("language"), "ar");
+  await assertRejects(performGuestJoin(db, first, { ...input, language: "unknown" }), "invalid-argument");
+  const again = await performGuestJoin(db, first, { ...input, displayName: "Changed", language: "fr" });
+  assert.equal((await member.get()).get("language"), "fr");
   assert.equal(again.participantCreated, false);
   assert.equal(again.participant.displayName, "Dana");
   assert.equal((await participants.get()).size, 2);
@@ -670,12 +674,14 @@ emulatorTest("only an authorized active staff profile can open a table", async (
   await seedPlace(db, waiterRow);
   await staffUser(db, "open-hostess", { role: "HOSTESS", restaurantId, branchId });
   await staffUser(db, "open-hostess-other", { role: "HOSTESS", restaurantId, branchId: otherBranchId });
-  const byWaiter = await performOpenTableSession(db, "open-waiter", { tableId: waiterRow.tableId, guestLimit: 3, role: "SHIFT_MANAGER" });
-  assert.equal(byWaiter.sessionCreated, true);
-  assert.equal((await db.collection("tableSessions").doc(byWaiter.sessionId).get()).data().guestLimit, 3);
+  await assertRejects(performOpenTableSession(db, "open-waiter", { tableId: waiterRow.tableId, guestLimit: 3, role: "SHIFT_MANAGER" }), "permission-denied");
+  assert.equal((await openSessions(db, waiterRow.tableId)).length, 0);
   const hostessRow = place({ restaurantId, branchId, label: "12" });
   await seedPlace(db, hostessRow);
-  const byHostess = await performOpenTableSession(db, "open-hostess", { tableId: hostessRow.tableId, guestLimit: 5 });
+  await assertRejects(performOpenTableSession(db, "open-hostess", { tableId: hostessRow.tableId, guestLimit: 5 }), "permission-denied");
+  const station = id("hostess");
+  await db.collection("stationDevices").doc(station).set({ active: true, restaurantId, branchId, mode: "HOSTESS" });
+  const byHostess = await performOpenTableSession(db, station, { tableId: hostessRow.tableId, guestLimit: 5 });
   assert.equal(byHostess.sessionCreated, true);
   assert.equal((await db.collection("tableSessions").doc(byHostess.sessionId).get()).data().guestLimit, 5);
   await assertRejects(performOpenTableSession(db, "open-hostess-other", { tableId: hostessRow.tableId, guestLimit: 2 }), "permission-denied");
@@ -880,13 +886,19 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal(joined.session.tableId, tableId);
   assert.equal(joined.session.branchId, branchId);
 
-  await performIssueTableEntryToken(db, "manager-a", { tableId, action: "disable" });
+  for (const uid of ["manager-a", "admin-a", "owner-b", "owner-inactive", "waiter-a", "kitchen-a"]) {
+    for (const action of ["issue", "enable", "disable", "revoke"]) {
+      await assertRejects(performIssueTableEntryToken(db, uid, { tableId, action, role: "RESTAURANT_OWNER" }), "permission-denied");
+    }
+  }
+  assert.equal((await db.collection("tables").doc(tableId).get()).data().publicToken, issued.publicToken);
+  await performIssueTableEntryToken(db, "owner-a", { tableId, action: "disable" });
   const disabledLogs = await auditsFor(db, tableId);
   assert.equal(disabledLogs.length, 3);
   assertAudit(disabledLogs.find((row) => row.action === "TABLE_ENTRY_TOKEN_DISABLED"), {
     action: "TABLE_ENTRY_TOKEN_DISABLED",
-    actorId: "manager-a",
-    actorRole: "SHIFT_MANAGER",
+    actorId: "owner-a",
+    actorRole: "RESTAURANT_OWNER",
     restaurantId,
     branchId,
     tableId,
@@ -896,8 +908,8 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   const stillThere = await db.collection("tableSessions").doc(joined.session.id).collection("participants").doc("guest-issued").get();
   assert.equal(stillThere.exists, true);
 
-  await performIssueTableEntryToken(db, "manager-a", { tableId, action: "enable" });
-  assert.equal((await auditsFor(db, tableId)).some((row) => row.action === "TABLE_ENTRY_TOKEN_ENABLED" && row.actorId === "manager-a"), true);
+  await performIssueTableEntryToken(db, "owner-a", { tableId, action: "enable" });
+  assert.equal((await auditsFor(db, tableId)).some((row) => row.action === "TABLE_ENTRY_TOKEN_ENABLED" && row.actorId === "owner-a"), true);
   const rejoined = await performGuestJoin(db, anonymous("guest-issued"), { publicToken: issued.publicToken });
   assert.equal(rejoined.session.id, joined.session.id);
   assert.equal(rejoined.participantCreated, false);
@@ -909,7 +921,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal((await auditsFor(db, tableId)).length, beforeFailedEnable);
   assert.equal((await auditsFor(db, tableId)).some((row) => row.action === "TABLE_ENTRY_TOKEN_REVOKED" && row.actorRole === "RESTAURANT_OWNER"), true);
 
-  const rotated = await performIssueTableEntryToken(db, "manager-a", { tableId, action: "issue" });
+  const rotated = await performIssueTableEntryToken(db, "owner-a", { tableId, action: "issue" });
   assert.notEqual(rotated.publicToken, issued.publicToken);
   await assertRejects(performGuestJoin(db, anonymous("guest-old-token"), { publicToken: issued.publicToken }), "not-found");
   const afterRotation = await performGuestJoin(db, anonymous("guest-rotated"), { publicToken: rotated.publicToken });
@@ -919,8 +931,8 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal(replaced.length, 1);
   assertAudit(replaced[0], {
     action: "TABLE_ENTRY_TOKEN_REPLACED",
-    actorId: "manager-a",
-    actorRole: "SHIFT_MANAGER",
+    actorId: "owner-a",
+    actorRole: "RESTAURANT_OWNER",
     restaurantId,
     branchId,
     tableId,
@@ -935,13 +947,15 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal(otherJoin.session.tableId, otherTableId);
   assert.notEqual(otherJoin.session.id, joined.session.id);
 
-  const adminRotated = await performIssueTableEntryToken(db, "admin-a", { tableId: otherTableId, action: "issue" });
-  assert.notEqual(adminRotated.publicToken, otherIssued.publicToken);
+  await assertRejects(performIssueTableEntryToken(db, "admin-a", { tableId: otherTableId, action: "issue" }), "permission-denied");
+  const otherRotated = await performIssueTableEntryToken(db, "owner-a", { tableId: otherTableId, action: "issue" });
+  assert.notEqual(otherRotated.publicToken, otherIssued.publicToken);
   const adminLogs = (await auditsFor(db, otherTableId)).filter((row) => row.actorRole === "PLATFORM_ADMIN");
-  const adminReplaced = adminLogs.filter((row) => row.action === "TABLE_ENTRY_TOKEN_REPLACED");
-  assert.equal(adminReplaced.length, 1);
-  assert.equal(adminReplaced[0].branchId, otherBranchId);
-  assert.equal(JSON.stringify(adminReplaced[0]).includes(adminRotated.publicToken), false);
+  assert.equal(adminLogs.some((row) => row.action === "TABLE_ENTRY_TOKEN_REPLACED"), false);
+  const replacements = (await auditsFor(db, otherTableId)).filter((row) => row.action === "TABLE_ENTRY_TOKEN_REPLACED");
+  assert.equal(replacements.length, 1);
+  assert.equal(replacements[0].branchId, otherBranchId);
+  assert.equal(JSON.stringify(replacements[0]).includes(otherRotated.publicToken), false);
   assert.equal(adminLogs.some((row) => row.action === "TABLE_SESSION_OPENED"), true);
   await assertRejects(performGuestJoin(db, anonymous("guest-other-old"), { publicToken: otherIssued.publicToken }), "not-found");
 });

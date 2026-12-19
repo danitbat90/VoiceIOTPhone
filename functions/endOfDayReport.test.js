@@ -71,7 +71,7 @@ emulatorTest("the end-of-day report sums this branch and records the cash count"
     lines: [{ lineId: id("line"), menuItemId: table.itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
   });
   await submitGuestOrder(db, table.guest, { sessionId: table.sessionId, idempotencyKey: key("submit") });
-  await recordStaffPayment(db, table.waiterUid, {
+  await recordStaffPayment(db, table.managerUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("cash"),
     method: "CASH",
@@ -146,6 +146,17 @@ emulatorTest("the end-of-day report sums this branch and records the cash count"
   assert.equal(counted.varianceMinor, -500);
   assert.equal(counted.cashCount.managerName, "Noa");
   assert.equal(counted.cashCount.note, "drawer short");
+  const filter = { restaurantId: table.restaurantId, branchId: table.branchId, date, shift: "ALL" };
+  const revised = await recordEndOfDayCashCount(db, table.managerUid, { ...filter, countedMinor: 0, note: "empty" });
+  assert.equal(revised.varianceMinor, -2000);
+  const reviewed = await getEndOfDayReport(db, table.ownerUid, filter);
+  assert.deepEqual(reviewed.cashHistory.map((row) => [row.revision, row.countedMinor, row.expectedCashMinor, row.varianceMinor, row.note]),
+    [[2, 0, 2000, -2000, "empty"], [1, 1500, 2000, -500, "drawer short"]]);
+  assert.ok(reviewed.cashHistory.every((row) => row.updatedAtMs && row.managerName === "Noa"));
+  for (const countedMinor of [null, "", "0", -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(() => recordEndOfDayCashCount(db, table.managerUid, { ...filter, countedMinor }),
+      (err) => err.code === "invalid-argument");
+  }
 
   await db.collection("restaurants").doc(table.restaurantId).set({
     timezone: "Asia/Jerusalem",
@@ -226,7 +237,7 @@ emulatorTest("pilot service runs from an open table through allergy approval, ca
   });
   const closed = await closeTableSession(db, table.managerUid, { sessionId: table.sessionId, mode: "NORMAL" });
   assert.equal(closed.status, "CLOSED");
-  await performClearTable(db, table.managerUid, { tableId: table.tableId });
+  await performClearTable(db, table.managerUid, { tableId: table.tableId, clearingSessionId: table.sessionId });
   const cleared = (await db.collection("tables").doc(table.tableId).get()).data();
   assert.equal(cleared.activeTableSessionId, null);
   const report = await getEndOfDayReport(db, table.managerUid, {
@@ -235,4 +246,34 @@ emulatorTest("pilot service runs from an open table through allergy approval, ca
   assert.equal(report.cashMinor, 4000);
   assert.equal(report.vatMinor, Math.round((4000 * 18) / 118));
   assert.equal(report.dishes[0].quantity, 2);
+});
+
+emulatorTest("mixed demo/cash and reversed visits, exceptional closure and void are scoped to the selected window", async () => {
+  const db = getFirestore();
+  const { restaurantId, branchId, otherBranchId, sessionId, managerUid } = await place(db);
+  const filter = { restaurantId, branchId, date: "2026-12-12", shift: "ALL" };
+  const scope = { restaurantId, branchId, tableSessionId: sessionId };
+  const createdAt = Timestamp.fromDate(new Date("2026-12-12T04:00Z"));
+  const end = Timestamp.fromDate(new Date("2026-12-13T04:00Z"));
+  await db.collection("restaurants").doc(restaurantId).update({ dayCutoff: "04:00" });
+  for (const [method, status, when] of [["CASH", "RECORDED", createdAt], ["DEMO_CARD", "RECORDED", createdAt],
+    ["CASH", "REVERSED", createdAt], ["CASH", "RECORDED", end]]) {
+    const order = await db.collection("orders").add({ ...scope, participantAuthUid: id("diner"),
+      lines: [{ lineId: "l", quantity: 1, nameSnapshot: "Hummus", unitPriceMinor: 3200 }] });
+    await db.collection("payments").add({ ...scope, method, status, createdAt: when, billAmountMinor: 3200,
+      coverage: [{ orderId: order.id, lineId: "l", quantity: 1, unitPriceMinor: 3200 }] });
+  }
+  const event = { restaurantId, branchId, createdAt, actorId: managerUid, action: "TABLE_SESSION_CLOSED_EXCEPTIONAL",
+    detail: { sessionId, reason: "guest left", outstandingMinor: 123 } };
+  for (const row of [event, { ...event, createdAt: end }, { ...event, branchId: otherBranchId },
+    { ...event, action: "ORDER_ADJUSTED", detail: { cancelledAmountMinor: 700 } }]) {
+    await db.collection("auditLogs").add(row);
+  }
+  const report = await getEndOfDayReport(db, managerUid, filter);
+  assert.deepEqual([report.salesMinor, report.guestCount, report.vatMinor], [3200, 1, 488]);
+  assert.deepEqual(report.dishes, [{ name: "Hummus", quantity: 1, amountMinor: 3200 }]);
+  assert.equal(report.adjustments.length, 2);
+  assert.ok(report.adjustments.every((row) => row.managerName === "Noa"));
+  assert.equal(report.adjustments.find((row) => row.kind === "TABLE").reason, "guest left");
+  assert.deepEqual(report.adjustments.map((row) => row.amountMinor).sort(), [-123, -700]);
 });

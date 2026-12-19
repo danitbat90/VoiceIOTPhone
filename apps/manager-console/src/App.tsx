@@ -144,8 +144,7 @@ function PersonalApp() {
   }
 
   const profileRoute = routeForProfile(profile);
-  const kitchenScope = profileRoute.kind === "KITCHEN" || profileRoute.kind === "SHIFT_QUEUE" ? profileRoute : null;
-  if (kitchenScope && (profileRoute.kind === "KITCHEN" || window.location.pathname.includes("/kds"))) {
+  if (profileRoute.kind === "SHIFT_QUEUE" && window.location.pathname.includes("/kds")) {
     return (
       <NavigationGuardProvider>
         <div className="app">
@@ -153,7 +152,7 @@ function PersonalApp() {
             <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName}</p></div>
             <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
           </header>
-          <KitchenBoard restaurantId={kitchenScope.restaurantId} branchId={kitchenScope.branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode={stationMode} onModeChange={setStationMode} />
+          <KitchenBoard restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} locale={locale} canCook mode={stationMode} onModeChange={setStationMode} />
         </div>
       </NavigationGuardProvider>
     );

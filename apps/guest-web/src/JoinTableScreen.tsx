@@ -12,7 +12,7 @@ const labels = {
     already: "Already at the table",
     empty: "Be the first to join",
     join: "Join the table",
-    voice: "Gaia speaks by default. You can mute it at any time.",
+    voice: "GAIA speaks by default. You can mute it at any time.",
     powered: "Powered by",
     closed: "The table is not open yet",
     askStaff: "Please ask a host or staff member to open the table.",
@@ -100,7 +100,7 @@ const labels = {
     already: "Ya en la mesa",
     empty: "Todavía no se ha unido nadie",
     join: "Unirme a la mesa",
-    voice: "Gaia habla por defecto. Puedes silenciarla en cualquier momento.",
+    voice: "GAIA habla por defecto. Puedes silenciarla en cualquier momento.",
     powered: "Con tecnología de",
     closed: "La mesa aún no está abierta",
     askStaff: "Pide al personal que abra la mesa.",
@@ -122,7 +122,7 @@ const labels = {
     already: "Déjà à table",
     empty: "Personne n’a encore rejoint la table",
     join: "Rejoindre la table",
-    voice: "Gaia parle par défaut. Vous pouvez couper le son à tout moment.",
+    voice: "GAIA parle par défaut. Vous pouvez couper le son à tout moment.",
     powered: "Propulsé par",
     closed: "La table n’est pas encore ouverte",
     askStaff: "Demandez au personnel d’ouvrir la table.",
@@ -180,7 +180,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
     setNotice(null);
     try {
       services.preparePlayback?.();
-      onJoined(await services.join(publicToken, displayName));
+      onJoined(await services.join(publicToken, displayName, locale));
     } catch (error) {
       const failure = classifyGuestError(error, "join");
       setNotice(failure);

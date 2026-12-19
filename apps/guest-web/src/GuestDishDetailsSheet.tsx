@@ -1,7 +1,7 @@
 import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { GuestDrinkTiming, GuestMenuItem } from "./entryFlow";
+import type { GuestMenuItem } from "./entryFlow";
 import { formatMenuPrice } from "./entryFlow";
 import {
   DISH_NOTE_LIMIT,
@@ -23,7 +23,6 @@ export function GuestDishDetailsSheet({
   editing,
   busy,
   canShare,
-  sharedTimingChoices,
   error,
   onClose,
   onAskGaia,
@@ -36,21 +35,15 @@ export function GuestDishDetailsSheet({
   editing: boolean;
   busy: boolean;
   canShare: boolean;
-  sharedTimingChoices: ReadonlyArray<readonly [GuestDrinkTiming, string]>;
   error: string | null;
   onClose: () => void;
   onAskGaia: (name: string) => void;
-  onSubmit: (draft: DishDraft, timing?: GuestDrinkTiming) => Promise<boolean>;
+  onSubmit: (draft: DishDraft) => Promise<boolean>;
 }) {
   const { t, dir } = useI18n();
   const titleId = useId();
   const noteId = useId();
   const [draft, setDraft] = useState(initial);
-  const [sharedTiming, setSharedTiming] = useState<GuestDrinkTiming>();
-  const sharedDrink = item.isDrink && draft.forTheTable && !editing;
-  const timing = sharedDrink
-    ? sharedTimingChoices.length === 1 ? sharedTimingChoices[0][0] : sharedTimingChoices.find(([id]) => id === sharedTiming)?.[0]
-    : undefined;
   const [attempted, setAttempted] = useState(false);
   const [limitGroupId, setLimitGroupId] = useState<string | null>(null);
   const stock = dishStockState(item);
@@ -90,8 +83,8 @@ export function GuestDishDetailsSheet({
 
   async function submit() {
     setAttempted(true);
-    if (issue || busy || (sharedDrink && !timing)) return;
-    const saved = await onSubmit(draft, timing);
+    if (issue || busy) return;
+    const saved = await onSubmit(draft);
     if (saved) onClose();
   }
 
@@ -265,19 +258,10 @@ export function GuestDishDetailsSheet({
             </button>
           ) : null}
         </div>
-        {sharedDrink && sharedTimingChoices.length > 1 ? (
-          <div className="guest-drink-timing" role="group" aria-label={t.guest.drinkTiming}>
-            <p>{t.guest.drinkTiming}</p>
-            {sharedTimingChoices.map(([value, label]) =>
-              <button type="button" className="guest-chip" key={value} aria-pressed={value === timing}
-                disabled={busy} onClick={() => setSharedTiming(value)}>{label}</button>)}
-          </div>
-        ) : null}
-        {sharedDrink && !sharedTimingChoices.length && <p role="alert">{t.guest.billUnavailable}</p>}
         {attempted && issue === "required" ? <p className="guest-dish-feedback" role="alert">{t.guest.chooseRequired}</p> : null}
         {attempted && issue === "unavailable" ? <p className="guest-dish-feedback" role="alert">{t.guest.optionLimit}</p> : null}
         {error ? <p className="guest-dish-feedback" role="alert">{error}</p> : null}
-        <button type="button" className="guest-dish-submit" disabled={out || busy || (sharedDrink && !timing)} onClick={() => void submit()}>
+        <button type="button" className="guest-dish-submit" disabled={out || busy} onClick={() => void submit()}>
           {busy ? t.guest.adding : actionLabel}
         </button>
       </section>

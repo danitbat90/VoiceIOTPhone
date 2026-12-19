@@ -2,21 +2,32 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { RunnersBoard } from "./RunnersBoard";
+import { KitchenBoard } from "./KitchenBoard";
 
-const api = vi.hoisted(() => ({ floor: vi.fn(), payment: vi.fn() }));
+const api = vi.hoisted(() => ({ floor: vi.fn(), payment: vi.fn(), seating: vi.fn(), clear: vi.fn(), advance: vi.fn(),
+  snapshot: vi.fn(), stations: vi.fn() }));
 vi.mock("./firebase", () => ({ getFirebaseFunctions: () => ({}), getDb: () => ({}) }));
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_client: unknown, name: string) => {
     if (name === "getBranchFloor") return api.floor;
     if (name === "recordStaffPayment") return api.payment;
-    if (name === "listKitchenStations") return async () => ({ data: { stations: [] } });
+    if (name === "advancePreparationTask") return api.advance;
+    if (name === "listKitchenStations") return async () => ({ data: { stations: api.stations() ?? [] } });
     throw new Error(name);
   },
 }));
 vi.mock("@voice-iot-waiter/firebase-data", () => ({
   DEFAULT_STATION_TIMERS: { runnersOrange: 2, runnersRed: 5 },
   subscribeRestaurantProfile: () => () => undefined,
-  getSeatingBoard: async () => ({ tables: [] }),
+  getSeatingBoard: async () => ({ tables: api.seating() ?? [] }),
+  clearTable: api.clear,
+}));
+vi.mock("firebase/firestore", () => ({
+  query: vi.fn(), collection: vi.fn(), where: vi.fn(),
+  onSnapshot: (_query: unknown, _options: unknown, receive: (data: unknown) => void) => {
+    receive(api.snapshot());
+    return () => undefined;
+  },
 }));
 
 it("uses only server-confirmed cash corrections and reloads the replacement intent", async () => {
@@ -43,6 +54,54 @@ it("uses only server-confirmed cash corrections and reloads the replacement inte
     expect(host.querySelector(".station-done button")).toBeNull();
     await click(".station-job");
     expect(api.payment.mock.calls[2][0]).toMatchObject({ intentId: "replacement", idempotencyKey: "runner-cash-replacement" });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("never clears a table by ID alone and forwards the exact settled visit", async () => {
+  const row = { id: "t", label: "7", seatingStatus: "NEEDS_CLEARING", clearingOutstandingMinor: 0 };
+  api.floor.mockResolvedValue({ data: {} });
+  api.seating.mockReturnValueOnce([row, { ...row, id: "other", clearingSessionId: "closed" }]);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<RunnersBoard restaurantId="r" branchId="b" he={false} />));
+    const cards = host.querySelectorAll<HTMLButtonElement>(".station-job");
+    expect(cards[0].disabled).toBe(true);
+    await act(async () => cards[1].click());
+    expect(api.clear).toHaveBeenCalledExactlyOnceWith({}, { tableId: "other", clearingSessionId: "closed" });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each([
+  ["PENDING", "READY", "", false],
+  ["READY", "UNDO_READY", "ready", false],
+  ["READY", "SERVED", "ready", true],
+  ["SERVED", "UNDO_SERVED", "served", true],
+] as const)("sends one versioned card from %s to %s on a fresh tablet", async (status, action, batchId, runner) => {
+  api.advance.mockClear();
+  api.floor.mockResolvedValue({ data: {} });
+  api.stations.mockReturnValueOnce([{ id: "k", name: "Kitchen" }]);
+  api.snapshot.mockReturnValueOnce({ metadata: { fromCache: false }, docs: ["a", "b"].map((id, i) => ({
+    id, data: () => ({
+      status, tableSessionId: "s", tableLabel: "1", nameSnapshot: "Dish", quantity: 1, course: "main",
+      preparationStationId: "k", orderId: `round-${i}`, preparationVersion: i + 1,
+      readyBatchId: "ready", servedBatchId: "served", servedAt: { seconds: Math.floor(Date.now() / 1000) },
+    }),
+  })) });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(runner ? <RunnersBoard restaurantId="r" branchId="b" he={false} />
+      : <KitchenBoard restaurantId="r" branchId="b" locale="en" mode="kitchen" canCook />));
+    const cards = host.querySelectorAll<HTMLButtonElement>(action.startsWith("UNDO") ? ".station-done button" : ".station-job");
+    expect(cards).toHaveLength(1);
+    await act(async () => cards[0].click());
+    expect(api.advance).toHaveBeenCalledExactlyOnceWith({ sessionId: "s", action, batchId,
+      tasks: [{ taskId: "a", version: 1 }, { taskId: "b", version: 2 }] });
   } finally {
     act(() => root.unmount());
   }

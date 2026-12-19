@@ -4,6 +4,7 @@ import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { randomBytes } from "node:crypto";
 import { closeTableSession } from "./phoneFloor.js";
+import { resolveGuestTableScope } from "./guestExperience.js";
 import {
   parseFloorPlanRequest,
   performAddWaitlistEntry,
@@ -74,6 +75,10 @@ async function staff(db, uid, profile) {
   });
 }
 
+async function station(db, uid, { restaurantId, branchId }, mode = "HOSTESS") {
+  await db.collection("stationDevices").doc(uid).set({ active: true, restaurantId, branchId, mode });
+}
+
 function place(overrides = {}) {
   return {
     restaurantId: id("restaurant"),
@@ -117,7 +122,7 @@ test("floor plan parser rejects invalid coordinates and fields that are not layo
   });
 });
 
-emulatorTest("hostess and waiter can open a table in scope, and other roles cannot", async () => {
+emulatorTest("only a real in-scope hostess device can seat guests among workers", async () => {
   const db = emulatorDb();
   const row = place();
   const other = place();
@@ -127,10 +132,10 @@ emulatorTest("hostess and waiter can open a table in scope, and other roles cann
   const waiter = id("waiter");
   const kitchen = id("kitchen");
   const outsider = id("hostess");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
   await staff(db, kitchen, { role: "KITCHEN_EMPLOYEE", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, outsider, { role: "HOSTESS", restaurantId: other.restaurantId, branchId: other.branchId });
+  await station(db, outsider, other);
 
   await assertRejects(performOpenTableSession(db, kitchen, { tableId: row.tableId, guestLimit: 2 }), "permission-denied");
   await assertRejects(performOpenTableSession(db, outsider, { tableId: row.tableId, guestLimit: 2 }), "permission-denied");
@@ -145,9 +150,16 @@ emulatorTest("hostess and waiter can open a table in scope, and other roles cann
   assert.equal(session.status, "OPEN");
   const waiterTable = place({ restaurantId: row.restaurantId, branchId: row.branchId, label: "9" });
   await seed(db, waiterTable);
-  const byWaiter = await performOpenTableSession(db, waiter, { tableId: waiterTable.tableId, guestLimit: 2 });
-  assert.equal(byWaiter.sessionCreated, true);
-  assert.equal((await db.collection("tableSessions").doc(byWaiter.sessionId).get()).data().guestLimit, 2);
+  const legacy = id("legacy");
+  await staff(db, legacy, { role: "HOSTESS", mode: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await db.collection("stationDevices").doc(hostess).update({ active: false });
+  for (const uid of [waiter, legacy, kitchen, hostess]) {
+    await assertRejects(performOpenTableSession(db, uid, { tableId: waiterTable.tableId, guestLimit: 2 }), "permission-denied");
+    await assertRejects(performGetSeatingBoard(db, uid, row), "permission-denied");
+    await assertRejects(performUpdateGuestLimit(db, uid, { tableId: row.tableId, guestLimit: 3 }), "permission-denied");
+    await assertRejects(performAddWaitlistEntry(db, uid, { ...row, guestName: "Lia", partySize: 2 }), "permission-denied");
+  }
+  assert.equal(await openCount(db, waiterTable.tableId), 0);
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().publicToken, row.publicToken);
 });
 
@@ -156,9 +168,9 @@ emulatorTest("guest limit counts people, blocks overflow, and allows the same gu
   const row = place();
   await seed(db, row);
   const hostess = id("hostess");
-  const waiter = id("waiter");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
+  const manager = id("manager");
+  await station(db, hostess, row);
+  await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 2 });
   const first = id("guest");
   const second = id("guest");
@@ -174,13 +186,13 @@ emulatorTest("guest limit counts people, blocks overflow, and allows the same gu
   assert.equal(people.size, 2);
   assert.equal(people.docs.some((doc) => doc.id === first), true);
 
-  const increased = await performUpdateGuestLimit(db, waiter, { tableId: row.tableId, guestLimit: 4 });
+  const increased = await performUpdateGuestLimit(db, manager, { tableId: row.tableId, guestLimit: 4 });
   assert.equal(increased.guestLimit, 4);
   const decreased = await performUpdateGuestLimit(db, hostess, { tableId: row.tableId, guestLimit: 2 });
   assert.equal(decreased.guestLimit, 2);
   assert.equal(decreased.participantCount, 2);
   await assertRejects(performUpdateGuestLimit(db, hostess, { tableId: row.tableId, guestLimit: 1 }), "failed-precondition");
-  await performUpdateGuestLimit(db, waiter, { tableId: row.tableId, guestLimit: 3 });
+  await performUpdateGuestLimit(db, manager, { tableId: row.tableId, guestLimit: 3 });
   await performGuestJoin(db, anonymous(third), { publicToken: row.publicToken });
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get()).size, 3);
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get()).size, 3);
@@ -188,8 +200,8 @@ emulatorTest("guest limit counts people, blocks overflow, and allows the same gu
   const kitchen = id("kitchen");
   await staff(db, kitchen, { role: "KITCHEN_EMPLOYEE", restaurantId: row.restaurantId, branchId: row.branchId });
   await assertRejects(performUpdateGuestLimit(db, kitchen, { tableId: row.tableId, guestLimit: 4 }), "permission-denied");
-  const other = id("waiter");
-  await staff(db, other, { role: "WAITER", restaurantId: row.restaurantId, branchId: id("branch") });
+  const other = id("manager");
+  await staff(db, other, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: id("branch") });
   await assertRejects(performUpdateGuestLimit(db, other, { tableId: row.tableId, guestLimit: 4 }), "permission-denied");
 });
 
@@ -216,8 +228,13 @@ emulatorTest("a closed session rejects new guests and guest limit changes, witho
   const manager = id("manager");
   const hostess = id("hostess");
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
-  const issued = await performIssueTableEntryToken(db, manager, { tableId: row.tableId, action: "issue" });
+  await station(db, hostess, row);
+  const owner = id("owner");
+  await staff(db, owner, { role: "RESTAURANT_OWNER", restaurantIds: [row.restaurantId] });
+  const issued = await performIssueTableEntryToken(db, owner, { tableId: row.tableId, action: "issue" });
+  assert.equal((await performGetSeatingBoard(db, owner, row)).tables[0].publicToken, issued.publicToken);
+  assert.equal((await performGetSeatingBoard(db, manager, row)).tables[0].publicToken, null);
+  assert.equal((await performGetSeatingBoard(db, hostess, row)).tables[0].publicToken, null);
   const opened = await performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 2 });
   await performGuestJoin(db, anonymous(id("guest")), { publicToken: issued.publicToken });
   const closed = await closeTableSession(db, manager, { sessionId: opened.sessionId, mode: "NORMAL" });
@@ -233,7 +250,9 @@ emulatorTest("a closed session rejects new guests and guest limit changes, witho
   await assertRejects(performUpdateGuestLimit(db, hostess, { tableId: row.tableId, guestLimit: 3 }), "failed-precondition");
   await assertRejects(performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 2 }), "failed-precondition");
 
-  const cleared = await performClearTable(db, hostess, { tableId: row.tableId });
+  await assertRejects(performClearTable(db, hostess, { tableId: row.tableId }), "invalid-argument");
+  assert.equal((await performGetSeatingBoard(db, hostess, row)).tables[0].clearingSessionId, opened.sessionId);
+  const cleared = await performClearTable(db, hostess, { tableId: row.tableId, clearingSessionId: opened.sessionId });
   assert.equal(cleared.seatingStatus, "FREE");
   const afterClear = (await db.collection("tables").doc(row.tableId).get()).data();
   assert.equal(afterClear.publicToken, issued.publicToken);
@@ -241,12 +260,12 @@ emulatorTest("a closed session rejects new guests and guest limit changes, witho
   assert.equal(afterClear.seatingStatus, "FREE");
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).get()).data().status, "CLOSED");
 
-  const replaced = await performIssueTableEntryToken(db, manager, { tableId: row.tableId, action: "issue" });
+  const replaced = await performIssueTableEntryToken(db, owner, { tableId: row.tableId, action: "issue" });
   assert.notEqual(replaced.publicToken, issued.publicToken);
-  await performIssueTableEntryToken(db, manager, { tableId: row.tableId, action: "disable" });
+  await performIssueTableEntryToken(db, owner, { tableId: row.tableId, action: "disable" });
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().publicTokenState, "DISABLED");
-  await performIssueTableEntryToken(db, manager, { tableId: row.tableId, action: "enable" });
-  await performIssueTableEntryToken(db, manager, { tableId: row.tableId, action: "revoke" });
+  await performIssueTableEntryToken(db, owner, { tableId: row.tableId, action: "enable" });
+  await performIssueTableEntryToken(db, owner, { tableId: row.tableId, action: "revoke" });
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().publicTokenState, "REVOKED");
   await assertRejects(performIssueTableEntryToken(db, hostess, { tableId: row.tableId, action: "issue" }), "permission-denied");
 });
@@ -261,15 +280,145 @@ emulatorTest("clearing does not settle an unpaid balance", async () => {
   await db.collection("tableSessions").doc(opened.sessionId).update({ outstandingMinor: 1800 });
   const closed = await closeTableSession(db, manager, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" });
   assert.equal(closed.outstandingMinor, 1800);
-  await assertRejects(performClearTable(db, manager, { tableId: row.tableId }), "failed-precondition");
+  const input = { tableId: row.tableId, clearingSessionId: opened.sessionId };
+  await assertRejects(performClearTable(db, manager, input), "failed-precondition");
   const still = (await db.collection("tableSessions").doc(opened.sessionId).get()).data();
   assert.equal(still.outstandingAtCloseMinor, 1800);
   assert.equal(still.status, "CLOSED");
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().seatingStatus, "NEEDS_CLEARING");
-  await performClearTable(db, manager, { tableId: row.tableId, acknowledgeUnpaid: true });
-  assert.equal((await db.collection("tables").doc(row.tableId).get()).data().seatingStatus, "FREE");
+  await assertRejects(performClearTable(db, manager, { ...input, acknowledgeUnpaid: true }), "failed-precondition");
+  assert.equal((await db.collection("tables").doc(row.tableId).get()).data().seatingStatus, "NEEDS_CLEARING");
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).get()).data().outstandingAtCloseMinor, 1800);
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().publicToken, row.publicToken);
+});
+
+emulatorTest("runner clearing checks the exact visit, live orders, payment locks and stale retries", async () => {
+  const db = emulatorDb();
+  const row = place();
+  await seed(db, row);
+  const { tableId, restaurantId, branchId } = row;
+  const manager = id("manager");
+  const runner = id("runner");
+  await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId, branchId });
+  await station(db, runner, row, "RUNNERS");
+  async function close() {
+    const { sessionId } = await performOpenTableSession(db, manager, { tableId, guestLimit: 2 });
+    await closeTableSession(db, manager, { sessionId, mode: "NORMAL" });
+    return { tableId, clearingSessionId: sessionId };
+  }
+  const first = await close();
+  const board = await performGetSeatingBoard(db, runner, row);
+  assert.equal(board.tables[0].clearingSessionId, first.clearingSessionId);
+  assert.equal(board.tables[0].publicToken, undefined);
+  await performClearTable(db, runner, first);
+  const next = await close();
+  await assertRejects(performClearTable(db, runner, first), "failed-precondition");
+  for (const [name, status] of [["orders", "SUBMITTED"], ["orders", "SERVED"], ["preparationTasks", "HELD"],
+    ["paymentIntents", "OPEN"], ["itemPaymentAccounts", "RESERVED"]]) {
+    const ref = await db.collection(name).add({ tableId, restaurantId, branchId, tableSessionId: next.clearingSessionId,
+      status, lines: [{ quantity: 1, unitPriceMinor: status === "SERVED" ? 900 : 0 }] });
+    await assertRejects(performClearTable(db, runner, next), "failed-precondition");
+    await ref.delete();
+  }
+  const visit = db.collection("tableSessions").doc(next.clearingSessionId);
+  await visit.update({ branchId: id("other") });
+  await assertRejects(performClearTable(db, runner, next), "failed-precondition");
+  await visit.update({ branchId });
+  await db.collection("stationDevices").doc(runner).update({ active: false });
+  await assertRejects(performClearTable(db, runner, next), "permission-denied");
+  await performClearTable(db, manager, next);
+  assert.equal((await db.collection("tables").doc(tableId).get()).data().clearingSessionId, null);
+  assert.equal((await visit.get()).data().status, "CLOSED");
+});
+
+emulatorTest("hostess move carries guest access, bill, locks, drafts and live tickets, not physical QR or history", async () => {
+  const db = emulatorDb();
+  const from = place();
+  const { restaurantId, branchId, tableId } = from;
+  const to = place({ restaurantId, branchId, label: "8" });
+  await seed(db, from);
+  await seed(db, to);
+  const host = id("host");
+  await station(db, host, from);
+  const { sessionId } = await performOpenTableSession(db, host, { tableId, guestLimit: 3 });
+  const guest = anonymous(id("guest"));
+  await performGuestJoin(db, guest, { publicToken: from.publicToken, displayName: "Lia" });
+  const visit = db.collection("tableSessions").doc(sessionId);
+  const bill = { grossTotalMinor: 2500, paidMinor: 500, reservedMinor: 1000, outstandingMinor: 2000 };
+  await visit.update(bill);
+  const scope = { restaurantId, branchId, tableId, tableLabel: from.label, tableSessionId: sessionId };
+  const live = await Promise.all([
+    ["orders", "SUBMITTED"], ["orderDrafts", "DRAFT"], ["draftCarts", "DRAFT"],
+    ["preparationTasks", "PENDING"], ["preparationTasks", "READY"], ["preparationTasks", "IN_PROGRESS"],
+    ["itemPaymentAccounts", "RESERVED"], ["paymentIntents", "OPEN"],
+  ].map(([name, status]) => db.collection(name).add({ ...scope, status })));
+  const history = await Promise.all([
+    db.collection("payments").add({ ...scope, billAmountMinor: 500 }),
+    db.collection("preparationTasks").add({ ...scope, status: "SERVED" }),
+    visit.collection("serviceRequests").add({ ...scope, status: "PENDING" }),
+    visit.collection("guestMenuThreads").add({ ...scope, messages: ["hello"] }),
+  ]);
+  const before = await Promise.all(history.map(async (ref) => (await ref.get()).data()));
+  const input = { action: "MOVE_TABLE", sessionId, fromTableId: tableId, toTableId: to.tableId };
+  await performSeatWaitlistParty(db, host, input);
+  const moved = (await visit.get()).data();
+  for (const [key, value] of Object.entries(bill)) assert.equal(moved[key], value);
+  for (const ref of [visit, ...live]) {
+    const data = (await ref.get()).data();
+    assert.equal(data.tableId, to.tableId);
+    assert.equal(data.tableLabel, to.label);
+    assert.equal(data.movedFromTableId, tableId);
+    assert.equal(data.movedFromTableLabel, from.label);
+  }
+  assert.deepEqual(await Promise.all(history.map(async (ref) => (await ref.get()).data())), before);
+  assert.equal((await resolveGuestTableScope(db, guest, { sessionId })).table.id, to.tableId);
+  assert.equal((await performGuestJoin(db, guest, { publicToken: to.publicToken })).participantCreated, false);
+  await assertRejects(performGuestJoin(db, guest, { publicToken: from.publicToken }), "failed-precondition");
+  const board = await performGetSeatingBoard(db, host, from);
+  assert.equal(board.tables.find((t) => t.id === tableId).seatingStatus, "FREE");
+  assert.equal(board.tables.find((t) => t.id === to.tableId).session.sessionId, sessionId);
+  assert.equal((await db.collection("auditLogs").where("sessionId", "==", sessionId).get()).docs
+    .filter((doc) => doc.data().action === "TABLE_MOVED" && doc.data().actorId === host).length, 1);
+});
+
+emulatorTest("move rejects unauthorized, occupied, undersized and foreign targets; concurrent moves have one winner", async () => {
+  const db = emulatorDb();
+  const from = place();
+  const { restaurantId, branchId, tableId } = from;
+  const a = place({ restaurantId, branchId });
+  const b = place({ restaurantId, branchId });
+  const busy = place({ restaurantId, branchId });
+  const away = place({ restaurantId });
+  for (const row of [from, a, b, busy, away]) await seed(db, row);
+  const host = id("host");
+  const runner = id("runner");
+  const legacy = id("legacy");
+  await station(db, host, from);
+  await station(db, runner, from, "RUNNERS");
+  await staff(db, legacy, { role: "HOSTESS", restaurantId, branchId });
+  const { sessionId } = await performOpenTableSession(db, host, { tableId, guestLimit: 3 });
+  await performOpenTableSession(db, host, { tableId: busy.tableId, guestLimit: 2 });
+  const move = (target, uid = host) => performSeatWaitlistParty(db, uid, {
+    action: "MOVE_TABLE", sessionId, fromTableId: tableId, toTableId: target.tableId,
+  });
+  await assertRejects(move(a, runner), "permission-denied");
+  await assertRejects(move(a, legacy), "permission-denied");
+  await assertRejects(move(away), "permission-denied");
+  await assertRejects(move(busy), "failed-precondition");
+  const dest = db.collection("tables").doc(a.tableId);
+  await dest.update({ seats: 2 });
+  await assertRejects(move(a), "failed-precondition");
+  await dest.update({ seats: 4, seatingStatus: "NEEDS_CLEARING" });
+  await assertRejects(move(a), "failed-precondition");
+  await dest.update({ seatingStatus: "FREE" });
+  assert.equal(await openCount(db, tableId), 1);
+  const results = await Promise.allSettled([move(a), move(b)]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.find((result) => result.status === "rejected").reason.code, "failed-precondition");
+  const pointers = await db.collection("tables").where("activeTableSessionId", "==", sessionId).get();
+  assert.equal(pointers.size, 1);
+  assert.equal(pointers.docs[0].id, (await db.collection("tableSessions").doc(sessionId).get()).data().tableId);
+  assert.equal(await openCount(db, tableId), 0);
 });
 
 emulatorTest("a failed seating keeps the waitlist entry", async () => {
@@ -280,7 +429,7 @@ emulatorTest("a failed seating keeps the waitlist entry", async () => {
   await seed(db, free);
   const hostess = id("hostess");
   const waiter = id("waiter");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
   await assertRejects(performAddWaitlistEntry(db, waiter, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Noa", partySize: 4,
@@ -309,10 +458,13 @@ emulatorTest("a failed seating keeps the waitlist entry", async () => {
   const seatedTable = board.tables.find((table) => table.id === free.tableId);
   assert.equal(seatedTable.seatingStatus, "SEATED");
   assert.equal(seatedTable.session.guestLimit, 4);
-  const waiterBoard = await performGetSeatingBoard(db, waiter, { restaurantId: row.restaurantId, branchId: row.branchId });
-  assert.equal(waiterBoard.canManageWaitlist, false);
-  assert.equal(waiterBoard.waitlist.length, 0);
-  assert.equal(waiterBoard.tables.every((table) => table.publicToken == null), true);
+  await assertRejects(performGetSeatingBoard(db, waiter, row), "permission-denied");
+  const manager = id("manager");
+  await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
+  const managerBoard = await performGetSeatingBoard(db, manager, row);
+  assert.equal(managerBoard.canManageWaitlist, false);
+  assert.equal(managerBoard.waitlist.length, 0);
+  assert.equal(managerBoard.tables.every((table) => table.publicToken == null), true);
 
   const extra = await performAddWaitlistEntry(db, hostess, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Adam", partySize: 2,
@@ -350,8 +502,8 @@ emulatorTest("two hostesses cannot seat the same waitlist entry twice", async ()
   await seed(db, row);
   const first = id("hostess");
   const second = id("hostess");
-  await staff(db, first, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, second, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, first, row);
+  await station(db, second, row);
   const added = await performAddWaitlistEntry(db, first, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Noa", partySize: 2,
   });
@@ -374,7 +526,7 @@ emulatorTest("seating onto an open table keeps the waitlist entry and does not o
   const row = place();
   await seed(db, row);
   const hostess = id("hostess");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   const opened = await performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 3 });
   const added = await performAddWaitlistEntry(db, hostess, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Adam", partySize: 2,
@@ -402,7 +554,7 @@ emulatorTest("a crash after the session write rolls the waitlist seat back", asy
   const row = place();
   await seed(db, row);
   const hostess = id("hostess");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   const added = await performAddWaitlistEntry(db, hostess, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Lia", partySize: 2,
   });
@@ -436,7 +588,7 @@ emulatorTest("hostess and waiter cannot exceptionally close a table", async () =
   const hostess = id("hostess");
   const waiter = id("waiter");
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 2 });
   await assertRejects(closeTableSession(db, hostess, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "permission-denied");
@@ -485,7 +637,7 @@ emulatorTest("seating a waitlist party onto another branch is rejected without w
   await seed(db, home);
   await seed(db, away);
   const hostess = id("hostess");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: home.restaurantId, branchId: home.branchId });
+  await station(db, hostess, home);
   const added = await performAddWaitlistEntry(db, hostess, {
     restaurantId: home.restaurantId, branchId: home.branchId, guestName: "Noa", partySize: 3,
   });
@@ -502,7 +654,7 @@ emulatorTest("a legacy SEATING entry on a free table can be seated once", async 
   const row = place();
   await seed(db, row);
   const hostess = id("hostess");
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   const added = await performAddWaitlistEntry(db, hostess, {
     restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Lia", partySize: 4,
   });
@@ -529,7 +681,7 @@ emulatorTest("owner, shift manager, and kitchen cannot change the waitlist", asy
   await staff(db, owner, { role: "RESTAURANT_OWNER", restaurantIds: [row.restaurantId] });
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
   await staff(db, kitchen, { role: "KITCHEN_EMPLOYEE", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   const input = { restaurantId: row.restaurantId, branchId: row.branchId, guestName: "Noa", partySize: 2 };
   await assertRejects(performAddWaitlistEntry(db, owner, input), "permission-denied");
   await assertRejects(performAddWaitlistEntry(db, manager, input), "permission-denied");
@@ -558,7 +710,7 @@ emulatorTest("the same QR token joins the next visit after clear and open", asyn
   const closed = await closeTableSession(db, manager, { sessionId: first.sessionId, mode: "NORMAL" });
   assert.equal(closed.status, "CLOSED");
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().seatingStatus, "NEEDS_CLEARING");
-  const cleared = await performClearTable(db, manager, { tableId: row.tableId });
+  const cleared = await performClearTable(db, manager, { tableId: row.tableId, clearingSessionId: first.sessionId });
   assert.equal(cleared.seatingStatus, "FREE");
   const between = (await db.collection("tables").doc(row.tableId).get()).data();
   assert.equal(between.publicToken, row.publicToken);
@@ -597,7 +749,7 @@ emulatorTest("floor plan saves area and coordinates without changing the visit, 
   await staff(db, owner, { role: "RESTAURANT_OWNER", restaurantIds: [row.restaurantId] });
   await staff(db, otherOwner, { role: "RESTAURANT_OWNER", restaurantIds: [other.restaurantId] });
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
-  await staff(db, hostess, { role: "HOSTESS", restaurantId: row.restaurantId, branchId: row.branchId });
+  await station(db, hostess, row);
   await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
   await staff(db, admin, { role: "PLATFORM_ADMIN" });
 

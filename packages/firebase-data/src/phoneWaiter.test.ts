@@ -172,12 +172,12 @@ describe("phone waiter ledger contracts", () => {
     expect(branchAllowsNewOrders("BUSY", true)).toBe(false);
   });
 
-  test("lets a shift manager assign branch roles and not an owner", () => {
+  test("prevents a shift manager from granting personal roles", () => {
     const manager = staffActor("SHIFT_MANAGER", "restaurant-a", "branch-a");
-    expect(actorMayAssignRole(manager, "SHIFT_MANAGER", branchA)).toBe(true);
-    expect(actorMayAssignRole(manager, "WAITER", branchA)).toBe(true);
-    expect(actorMayAssignRole(manager, "HOSTESS", branchA)).toBe(true);
-    expect(actorMayAssignRole(manager, "KITCHEN_EMPLOYEE", branchA)).toBe(true);
+    expect(actorMayAssignRole(manager, "SHIFT_MANAGER", branchA)).toBe(false);
+    expect(actorMayAssignRole(manager, "WAITER", branchA)).toBe(false);
+    expect(actorMayAssignRole(manager, "HOSTESS", branchA)).toBe(false);
+    expect(actorMayAssignRole(manager, "KITCHEN_EMPLOYEE", branchA)).toBe(false);
     expect(actorMayAssignRole(manager, "RESTAURANT_OWNER", branchA)).toBe(false);
     expect(actorMayAssignRole(manager, "PLATFORM_ADMIN", branchA)).toBe(false);
     expect(actorMayAssignRole(staffActor("WAITER", "restaurant-a", "branch-a"), "WAITER", branchA)).toBe(false);
@@ -187,7 +187,11 @@ describe("phone waiter ledger contracts", () => {
     const manager = staffActor("SHIFT_MANAGER", "restaurant-a", "branch-a");
     expect(actorMayAssignRole(manager, "SHIFT_MANAGER", branchA2)).toBe(false);
     expect(actorMayAssignRole(manager, "WAITER", restaurantB)).toBe(false);
-    expect(actorMayAssignRole(staffActor("RESTAURANT_OWNER", null, null, ["restaurant-a"]), "WAITER", branchA2)).toBe(true);
+    const owner = staffActor("RESTAURANT_OWNER", null, null, ["restaurant-a"]);
+    expect(actorMayAssignRole(owner, "WAITER", branchA2)).toBe(false);
+    expect(actorMayAssignRole(owner, "SHIFT_MANAGER", branchA2)).toBe(true);
+    expect(actorMayAssignRole(owner, "RESTAURANT_OWNER", branchA2)).toBe(false);
+    expect(actorMayAssignRole(staffActor("PLATFORM_ADMIN", null, null), "RESTAURANT_OWNER", branchA)).toBe(true);
     expect(actorMayAssignRole(staffActor("RESTAURANT_OWNER", null, null, ["restaurant-a"]), "SHIFT_MANAGER", restaurantB)).toBe(false);
     expect(actorMayAssignRole(staffActor("RESTAURANT_OWNER", null, null, ["restaurant-a"]), "PLATFORM_ADMIN", branchA)).toBe(false);
     expect(actorMayAssignRole(staffActor("PLATFORM_ADMIN", null, null, ["restaurant-a"]), "WAITER", branchA)).toBe(false);
@@ -200,7 +204,7 @@ describe("phone waiter ledger contracts", () => {
     expect(mayCancelReservedItemAccount({ accountStatus: "PAID", actor: waiterA, isCreatingGuest: false, target: branchA })).toBe(false);
     expect(mayCancelReservedItemAccount({ accountStatus: "CLOSED", actor: waiterA, isCreatingGuest: false, target: branchA })).toBe(false);
     expect(mayCancelReservedItemAccount({ accountStatus: "CANCELLED", actor: waiterA, isCreatingGuest: false, target: branchA })).toBe(false);
-    expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterA, sessionStatus: "CLOSED", target: branchA })).toBe(true);
+    expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterA, sessionStatus: "CLOSED", target: branchA })).toBe(false);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: shiftManagerA, sessionStatus: "CLOSED", target: branchA })).toBe(true);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: ownerA, sessionStatus: "CLOSED", target: branchA })).toBe(true);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: guestActor, sessionStatus: "CLOSED", target: branchA })).toBe(false);
@@ -212,7 +216,7 @@ describe("phone waiter ledger contracts", () => {
   });
 
   test("limits item-account cancel and close to the actor's branch, and lets an owner cross branches in their restaurant", () => {
-    expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: waiterA, isCreatingGuest: false, target: branchA })).toBe(true);
+    expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: waiterA, isCreatingGuest: false, target: branchA })).toBe(false);
     expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: waiterOtherBranch, isCreatingGuest: false, target: branchA })).toBe(false);
     expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: waiterOtherRestaurant, isCreatingGuest: false, target: branchA })).toBe(false);
     expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: shiftManagerA, isCreatingGuest: false, target: branchA })).toBe(true);
@@ -224,7 +228,7 @@ describe("phone waiter ledger contracts", () => {
     expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: platformAdmin, isCreatingGuest: false, target: restaurantB })).toBe(true);
     expect(mayCancelReservedItemAccount({ accountStatus: "RESERVED", actor: kitchenA, isCreatingGuest: false, target: branchA })).toBe(false);
 
-    expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterA, sessionStatus: "OPEN", target: branchA })).toBe(true);
+    expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterA, sessionStatus: "OPEN", target: branchA })).toBe(false);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterOtherBranch, sessionStatus: "CLOSED", target: branchA })).toBe(false);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: waiterOtherRestaurant, sessionStatus: "OPEN", target: branchA })).toBe(false);
     expect(mayClosePaidItemAccount({ accountStatus: "PAID", actor: shiftManagerA, sessionStatus: "OPEN", target: branchA })).toBe(true);

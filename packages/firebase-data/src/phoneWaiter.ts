@@ -9,7 +9,7 @@ export type ItemPaymentAccountStatus = "RESERVED" | "PAID" | "CLOSED" | "CANCELL
 
 export type TableSessionStatus = "OPEN" | "CLOSED";
 
-export type PaymentMethod = "CASH" | "EXTERNAL_CARD_TERMINAL" | "DEMO_CARD";
+export type PaymentMethod = "CASH" | "DEMO_CARD";
 
 export type PaymentRecordingSource = "STAFF_RECORDED" | "DEMO_PROVIDER";
 
@@ -138,26 +138,22 @@ export function branchAllowsNewOrders(kitchenStatus: KitchenStatus, requiredStat
   return kitchenStatus === "OPEN" && requiredStationsActive;
 }
 
-export function shiftManagerMayAssignRole(targetRole: UserRole): boolean {
-  return targetRole === "SHIFT_MANAGER" || targetRole === "HOSTESS" || targetRole === "WAITER" || targetRole === "KITCHEN_EMPLOYEE";
+export function shiftManagerMayAssignRole(_targetRole: UserRole): boolean {
+  return false;
 }
 
 export function actorMayAssignRole(actor: StaffActorScope, targetRole: UserRole, target: BranchScope): boolean {
-  if (actor.role === "PLATFORM_ADMIN") return false;
-  if (actor.role === "RESTAURANT_OWNER") {
-    return targetRole !== "PLATFORM_ADMIN" && ownsTargetRestaurant(actor.restaurantIds, target);
+  if (targetRole === "SHIFT_MANAGER") {
+    return hasScopeId(target.restaurantId) && hasScopeId(target.branchId)
+      && (actor.role === "PLATFORM_ADMIN" || (actor.role === "RESTAURANT_OWNER" && ownsTargetRestaurant(actor.restaurantIds, target)));
   }
-  if (actor.role === "SHIFT_MANAGER") {
-    return shiftManagerMayAssignRole(targetRole) && assignedBranchMatches(actor, target);
-  }
-  return false;
+  return actor.role === "PLATFORM_ADMIN" && (targetRole === "PLATFORM_ADMIN" || targetRole === "RESTAURANT_OWNER");
 }
 
 function mayOperateOnAccount(actor: AccountActorScope, target: BranchScope): boolean {
   if (actor.role === "PLATFORM_ADMIN") return hasScopeId(target.restaurantId) && hasScopeId(target.branchId);
-  if (actor.role === "KITCHEN_EMPLOYEE" || actor.role === "HOSTESS" || actor.role === "GUEST") return false;
   if (actor.role === "RESTAURANT_OWNER") return ownsTargetRestaurant(actor.restaurantIds, target);
-  if (actor.role === "WAITER" || actor.role === "SHIFT_MANAGER") return assignedBranchMatches(actor, target);
+  if (actor.role === "SHIFT_MANAGER") return assignedBranchMatches(actor, target);
   return false;
 }
 

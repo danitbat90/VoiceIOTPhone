@@ -1,5 +1,6 @@
 import { activeDevice, deviceMatches } from "./stationDevices.js";
-import { releaseReadyDrinks } from "./courseLinks.js";
+import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
+import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { assertPayable, claimShares, isHeld, moveAllocation } from "./payments/allocations.js";
@@ -27,7 +28,7 @@ function money(value, label) {
 async function profileOf(db, uid, deviceModes = []) {
   if (!uid) fail("unauthenticated", "Staff authentication is required.");
   const snap = await db.collection("users").doc(uid).get();
-  if (snap.data()?.active === true) return snap.data();
+  if (snap.data()?.active === true && ["PLATFORM_ADMIN", "RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(snap.data().role)) return snap.data();
   if (deviceModes.length) {
     const device = activeDevice(await db.collection("stationDevices").doc(uid).get());
     if (deviceModes.includes(device?.mode)) return { ...device, role: "STATION_DEVICE" };
@@ -50,19 +51,11 @@ function isPlatformAdmin(profile) {
 function isFloor(profile, restaurantId, branchId) {
   return isPlatformAdmin(profile)
     || isOwner(profile, restaurantId)
-    || ((profile.role === "SHIFT_MANAGER" || profile.role === "WAITER") && sameBranch(profile, restaurantId, branchId));
+    || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
 }
 
-function isSeatingStaff(profile, restaurantId, branchId) {
-  return isFloor(profile, restaurantId, branchId)
-    || (profile.role === "HOSTESS" && sameBranch(profile, restaurantId, branchId));
-}
-
-function isCook(profile, restaurantId, branchId) {
-  return isPlatformAdmin(profile)
-    || isOwner(profile, restaurantId)
-    || ((profile.role === "SHIFT_MANAGER" || profile.role === "KITCHEN_EMPLOYEE") && sameBranch(profile, restaurantId, branchId));
-}
+const isSeatingStaff = isFloor;
+const isCook = isFloor;
 
 function audit(tx, db, entry) {
   tx.set(db.collection("auditLogs").doc(), {
@@ -238,7 +231,71 @@ export async function listKitchenStations(db, uid, data) {
   };
 }
 
+function cancelOrphanDrinks(tx, db, visit, food, actorId, role) {
+  const { changed, affected } = reconcileLinkedDrinks(tx, visit, food, true);
+  if (!changed.length) return;
+  for (const order of affected) {
+    refreshOrderStatus(tx, order, visit.tasks);
+    tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
+  }
+  const { restaurantId, branchId, paidMinor, reservedMinor } = visit.session;
+  const projection = projectSession(nonCancelled(visit.orders), visit.branch.serviceCharge);
+  if (projection.grossTotalMinor < Number(paidMinor ?? 0) + Number(reservedMinor ?? 0)) {
+    fail("failed-precondition", "Cancellation conflicts with existing payments.");
+  }
+  audit(tx, db, { restaurantId, branchId, actorId, role, action: "LINKED_COURSE_CANCELLED",
+    detail: { sessionId: visit.sessionRef.id, orderId: food.orderId, course: food.course, cancelledTaskIds: changed } });
+}
+
+async function advanceCard(db, uid, data) {
+  if (!uid) fail("unauthenticated", "Staff authentication is required.");
+  const card = parseCard(data);
+  const log = db.collection("auditLogs").doc();
+  const result = await db.runTransaction(async (tx) => {
+    const [visit, staff, deviceSnap] = await Promise.all([
+      loadVisit(tx, db, card.sessionId), tx.get(db.collection("users").doc(uid)), tx.get(db.collection("stationDevices").doc(uid)),
+    ]);
+    const { restaurantId, branchId } = visit.session;
+    const manager = staff.data()?.active === true && isFloor(staff.data(), restaurantId, branchId);
+    const device = manager ? null : activeDevice(deviceSnap);
+    if (!manager && (!device || !sameBranch(device, restaurantId, branchId))) {
+      fail("permission-denied", "Caller cannot operate this station.");
+    }
+    const { rows, replay } = resolveCard(visit, card, device);
+    if (replay) return { batchId: rows[0].lastCardId, unchanged: true };
+    const table = visit.tableSnap.data();
+    if (!table || !sameVisit(table, visit.session) || table.activeTableSessionId !== card.sessionId) {
+      fail("failed-precondition", "This visit is no longer active.");
+    }
+    const now = FieldValue.serverTimestamp();
+    const role = manager ? staff.data().role : "STATION_DEVICE";
+    const before = rows.map((task) => task.status);
+    applyCard(tx, rows, card, log.id, now);
+    for (const orderId of new Set(rows.map((task) => task.orderId))) {
+      const order = visit.orders.find((entry) => entry.id === orderId);
+      if (card.action === "UNDO_SERVED" && order.status === "SERVED") {
+        order.status = "SUBMITTED";
+        tx.update(order.ref, { status: order.status, updatedAt: now });
+      }
+      const task = rows.find((row) => row.orderId === orderId);
+      if (card.action === "READY") releaseReadyDrinks(tx, visit, task, now);
+      if (card.action === "UNDO_READY") reconcileLinkedDrinks(tx, visit, task, false);
+      refreshOrderStatus(tx, order, visit.tasks);
+    }
+    const projection = applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,
+      Number(visit.session.paidMinor ?? 0), Number(visit.session.reservedMinor ?? 0), activeTaskCount(visit.tasks));
+    finishSettledVisit(tx, db, visit, projection, uid, role);
+    tx.create(log, { restaurantId, branchId, actorId: uid, role, actorName: staff.data()?.displayName ?? device?.mode ?? null,
+      action: `PREPARATION_CARD_${card.action}`, createdAt: now, detail: { sessionId: card.sessionId,
+        sourceBatchId: card.batchId, changes: rows.map((task, i) => ({ taskId: task.id, before: before[i], after: task.status })) } });
+    return { batchId: log.id, unchanged: false };
+  });
+  if (!result.unchanged) await touchGuestTableView(db, card.sessionId);
+  return result;
+}
+
 export async function advancePreparationTask(db, uid, data) {
+  if (data?.action || data?.tasks) return advanceCard(db, uid, data);
   const taskId = String(data?.taskId ?? "").trim();
   const status = String(data?.status ?? "").trim();
   if (!taskId || !["PENDING", "IN_PROGRESS", "READY", "SERVED", "CANCELLED"].includes(status)) {
@@ -271,6 +328,8 @@ export async function advancePreparationTask(db, uid, data) {
       : station && !serving && !recalling && !cancelling)) {
       fail("permission-denied", "This device cannot update this preparation task.");
     }
+    if (!device && !isFloor(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot operate this branch.");
+    if (task.readyBatchId || task.servedBatchId) fail("failed-precondition", "Use the complete station card.");
     if (alreadyReady || alreadyCooking || (runner && serving && current === "SERVED")) {
       return { taskId, status: current, sessionId: String(task.tableSessionId ?? ""), unchanged: true };
     }
@@ -356,6 +415,7 @@ export async function advancePreparationTask(db, uid, data) {
     }
     tx.update(taskRef, {
       status,
+      preparationVersion: FieldValue.increment(1),
       updatedAt: FieldValue.serverTimestamp(),
       ...(markingReady ? { priorStatus: current, readyAt: FieldValue.serverTimestamp() } : {}),
       ...(unready ? { priorStatus: FieldValue.delete(), readyAt: FieldValue.delete() } : {}),
@@ -386,6 +446,8 @@ export async function advancePreparationTask(db, uid, data) {
     task.status = status;
     const tasks = visit.tasks;
     tasks.find((entry) => entry.id === taskId).status = status;
+    if (cancelling) cancelOrphanDrinks(tx, db, visit, task, uid, profile.role);
+    if (unready) reconcileLinkedDrinks(tx, visit, task, false);
     if (markingReady || cancelling) releaseReadyDrinks(tx, visit, task, FieldValue.serverTimestamp());
     refreshOrderStatus(tx, order, tasks);
     const projection = applyProjection(
@@ -517,6 +579,7 @@ export async function approveGuestOrderLine(db, uid, data) {
       }
     }
     if (rejected) {
+      cancelOrphanDrinks(tx, db, visit, selected, uid, profile.role);
       releaseReadyDrinks(tx, visit, selected, FieldValue.serverTimestamp());
       refreshOrderStatus(tx, order, visit.tasks);
       const projection = applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,
@@ -569,7 +632,11 @@ export async function getBranchFloor(db, uid, data) {
   const branchId = String(data?.branchId ?? "").trim();
   const profile = await profileOf(db, uid, ["RUNNERS"]);
   if (!deviceMatches(profile, "RUNNERS", restaurantId, branchId) && !isFloor(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot view this floor.");
-  const sessions = await db.collection("tableSessions").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).where("status", "==", "OPEN").get();
+  const [sessions, settings] = await Promise.all([
+    db.collection("tableSessions").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).where("status", "==", "OPEN").get(),
+    profile.role === "STATION_DEVICE" ? null : db.collection("restaurants").doc(restaurantId).get(),
+  ]);
+  const overdueBefore = Date.now() - (Number(settings?.data()?.stationTimers?.runnersRed) || 5) * 60000;
   const sessionRows = await Promise.all(sessions.docs.map(async (session) => {
     const [requests, intents, tasks] = await Promise.all([
       session.ref.collection("serviceRequests").get(),
@@ -578,11 +645,17 @@ export async function getBranchFloor(db, uid, data) {
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
     const cashOpen = intents.docs.some((intent) => intent.data().status === "OPEN");
+    const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen);
+    if (tasks.docs.some((doc) => doc.data().status === "READY" && doc.data().readyAt?.toMillis() <= overdueBefore)
+      || intents.docs.some((doc) => doc.data().status === "OPEN" && doc.data().createdAt?.toMillis() <= overdueBefore)
+      || requests.docs.some((doc) => doc.data().status === "PENDING" && doc.data().requestedAtMs > 0
+        && doc.data().requestedAtMs <= overdueBefore)) alerts.push("late");
     return {
       sessionId: session.id,
-      alerts: floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen),
+      alerts,
       serviceRequests: requests.docs.filter((request) => request.data().status === "PENDING").map((request) => ({
         id: request.id,
+        requestVersion: request.data().requestVersion ?? 0,
         sessionId: session.id,
         tableLabel,
         kind: request.data().kind,
@@ -591,6 +664,7 @@ export async function getBranchFloor(db, uid, data) {
       })),
       doneServiceRequests: requests.docs.filter((request) => request.data().status === "COMPLETED").map((request) => ({
         id: request.id,
+        requestVersion: request.data().requestVersion ?? 0,
         sessionId: session.id,
         tableLabel,
         kind: request.data().kind,
@@ -648,9 +722,13 @@ export async function completeGuestServiceRequest(db, uid, data) {
     if (!row || (!deviceMatches(profile, "RUNNERS", row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
     authUid = String(requestSnap.data().authUid ?? "");
-    if (requestSnap.data().status === "PENDING") {
-      tx.update(request, { status: "COMPLETED", completedAt: FieldValue.serverTimestamp() });
-    }
+    const { status, requestVersion = 0 } = requestSnap.data();
+    if (row.status !== "OPEN" || !["PENDING", "COMPLETED"].includes(status)) fail("failed-precondition", "That request is no longer active.");
+    if (status === "COMPLETED") return { ok: true };
+    if (data.requestVersion != null && data.requestVersion !== requestVersion) fail("failed-precondition", "The request changed.");
+    tx.update(request, { status: "COMPLETED", requestVersion: requestVersion + 1, completedAt: FieldValue.serverTimestamp() });
+    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, role: profile.role,
+      action: "SERVICE_REQUEST_COMPLETED", detail: { sessionId, requestId, requestVersion } });
     return { ok: true };
   });
   if (authUid) await mirrorGuestServiceRequests(db, sessionId, authUid);
@@ -674,9 +752,15 @@ export async function recallGuestServiceRequest(db, uid, data) {
       fail("permission-denied", "Caller cannot operate this table.");
     }
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
-    if (requestSnap.data().status !== "COMPLETED") fail("failed-precondition", "Only a completed request can be recalled.");
+    const { status, requestVersion = 0 } = requestSnap.data();
+    if (status === "PENDING" && data.requestVersion === requestVersion - 1) return { ok: true };
+    if (status !== "COMPLETED" || (data.requestVersion != null && data.requestVersion !== requestVersion)) {
+      fail("failed-precondition", "Only the current completed request can be recalled.");
+    }
     authUid = String(requestSnap.data().authUid ?? "");
-    tx.update(request, { status: "PENDING", completedAt: null, updatedAt: FieldValue.serverTimestamp() });
+    tx.update(request, { status: "PENDING", requestVersion: requestVersion + 1, completedAt: null, updatedAt: FieldValue.serverTimestamp() });
+    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, role: profile.role,
+      action: "SERVICE_REQUEST_RECALLED", detail: { sessionId, requestId, requestVersion } });
     return { ok: true };
   });
   if (authUid) await mirrorGuestServiceRequests(db, sessionId, authUid);
@@ -817,6 +901,7 @@ export async function createItemPaymentAccount(db, auth, data) {
     if (data?.method != null && !["CASH", "DEMO_CARD"].includes(data.method)) {
       fail("invalid-argument", "Unsupported payment method.");
     }
+    if (data.method !== "DEMO_CARD") assertCashOnly(data);
     if ((!cash && !demo) || (data?.method === "CASH" && !cash) || (data?.method === "DEMO_CARD" && !demo)) {
       fail("failed-precondition", "No matching payment method is enabled.");
     }
@@ -834,6 +919,7 @@ export async function createItemPaymentAccount(db, auth, data) {
       tableId: visit.session.tableId,
       participantAuthUid: auth.uid,
       status: "RESERVED",
+      ...(data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
       fullSelectionPriceMinor,
       billAmountMinor,
       lines: chosen,
@@ -866,10 +952,17 @@ export async function createItemPaymentAccount(db, auth, data) {
   });
 }
 
+function assertCashOnly(source) {
+  if (source?.providerId || source?.simulated || source?.simulation || source?.last4 || source?.cardLast4
+    || source?.recordingSource === "DEMO_PROVIDER" || source?.method && source.method !== "CASH") {
+    fail("invalid-argument", "A simulated payment cannot be recorded as cash.");
+  }
+}
+
 export async function createGuestPaymentRequest(db, auth, data) {
   if (!auth?.uid) fail("unauthenticated", "Guest authentication is required.");
   guestOnly(auth);
-  if (data?.method != null && data.method !== "CASH") fail("invalid-argument", "This request is for cash only.");
+  assertCashOnly(data);
   const sessionId = String(data?.sessionId ?? "").trim();
   const key = String(data?.idempotencyKey ?? "").trim();
   const billAmountMinor = money(data?.billAmountMinor, "billAmountMinor");
@@ -1045,6 +1138,7 @@ function writePayment(tx, db, {
 export async function recordStaffPayment(db, uid, data) {
   if (data?.action === "UNDO_CASH") return reverseRunnerCashPayment(db, uid, data);
   if (data?.action) fail("invalid-argument", "Unknown payment action.");
+  assertCashOnly(data);
   const sessionId = String(data?.sessionId ?? "").trim();
   const key = String(data?.idempotencyKey ?? "").trim();
   const method = String(data?.method ?? "").trim();
@@ -1064,6 +1158,7 @@ export async function recordStaffPayment(db, uid, data) {
     if (!(intentId && method === "CASH" && deviceMatches(profile, "RUNNERS", visit.session.restaurantId, visit.session.branchId)) && !isFloor(profile, visit.session.restaurantId, visit.session.branchId)) fail("permission-denied", "Caller cannot record payment.");
     const intentSnap = intentId ? await tx.get(db.collection("paymentIntents").doc(intentId)) : null;
     const intent = intentSnap?.data();
+    assertCashOnly(intent);
     if (intentId && (!intent || !sameVisit(intent, visit.session) || intent.tableSessionId !== sessionId)) {
       fail("failed-precondition", "The payment request is no longer open.");
     }
@@ -1109,6 +1204,7 @@ export async function recordStaffPayment(db, uid, data) {
     if (settledAccountId) {
       const account = visit.accounts.find((entry) => entry.id === settledAccountId);
       if (!account || account.status !== "RESERVED") fail("failed-precondition", "The item account is not waiting for payment.");
+      assertCashOnly(account);
       billAmountMinor = Number(account.billAmountMinor ?? 0);
       if (intent && (account.intentId !== intentId || intent.billAmountMinor !== billAmountMinor)) fail("failed-precondition", "The cash request changed.");
       coverage = asArray(account.lines);
@@ -1202,6 +1298,7 @@ export async function reverseRunnerCashPayment(db, uid, data) {
     const payment = original.data();
     if (!payment || !sameVisit(payment, session) || payment.tableSessionId !== sessionId
       || payment.method !== "CASH" || !payment.intentId) fail("failed-precondition", "This is not a runner collection.");
+    assertCashOnly(payment);
     if (payment.status === "REVERSED") return { paymentId, intentId: payment.replacementIntentId, alreadyReversed: true };
     const table = tableSnap.data();
     const canReopen = session.status === "CLOSED" && session.autoSettled && table?.seatingStatus === "NEEDS_CLEARING"
@@ -1209,6 +1306,8 @@ export async function reverseRunnerCashPayment(db, uid, data) {
     const active = session.status === "OPEN" && table?.activeTableSessionId === sessionId;
     const account = visit.accounts.find((row) => row.id === payment.itemPaymentAccountId);
     const intent = visit.intents.find((row) => row.id === payment.intentId);
+    assertCashOnly(intent);
+    assertCashOnly(account);
     if (!table || !sameVisit(table, session) || (!active && !canReopen) || session.lastPaymentId !== paymentId
       || payment.status !== "RECORDED" || account?.status !== "PAID" || intent?.status !== "RECORDED"
       || intent.paymentId !== paymentId || intent.accountId !== account.id || account.intentId !== intent.id

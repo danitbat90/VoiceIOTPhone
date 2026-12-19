@@ -1312,6 +1312,15 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { publicTokenState: "ACTIVE" }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { seatingStatus: "FREE" }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { clearingOutstandingMinor: 0 }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { clearingSessionId: "visit-a" }));
+    await assertFails(setDoc(doc(owner, "tables/table-marker"), {
+      restaurantId: "restaurant-a", branchId: "branch-a", label: "3", active: true, clearingSessionId: "visit-a",
+    }));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "tables/table-a"), { clearingSessionId: "visit-a" });
+    });
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { clearingSessionId: deleteField() }));
+    await assertFails(deleteDoc(doc(owner, "tables/table-a")));
     await assertFails(setDoc(doc(owner, "tables/table-status"), {
       restaurantId: "restaurant-a",
       branchId: "branch-a",

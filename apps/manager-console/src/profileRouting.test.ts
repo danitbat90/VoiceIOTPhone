@@ -28,22 +28,10 @@ describe("profile routing", () => {
     });
   });
 
-  it("routes waiters to the floor and kitchen employees to the kitchen", () => {
-    expect(routeForProfile(profile("WAITER", "restaurant-1", "branch-1"))).toEqual({
-      kind: "SHIFT_QUEUE",
-      restaurantId: "restaurant-1",
-      branchId: "branch-1",
-    });
-    expect(routeForProfile(profile("HOSTESS", "restaurant-1", "branch-1"))).toEqual({
-      kind: "SHIFT_QUEUE",
-      restaurantId: "restaurant-1",
-      branchId: "branch-1",
-    });
-    expect(routeForProfile(profile("KITCHEN_EMPLOYEE", "restaurant-1", "branch-1"))).toEqual({
-      kind: "KITCHEN",
-      restaurantId: "restaurant-1",
-      branchId: "branch-1",
-    });
+  it("rejects personal worker accounts even with matching branch assignments", () => {
+    for (const role of ["WAITER", "HOSTESS", "KITCHEN_EMPLOYEE"] as const) {
+      expect(routeForProfile(profile(role, "restaurant-1", "branch-1")).kind).toBe("INVALID");
+    }
     expect(routeForProfile(profile("KITCHEN_EMPLOYEE", "restaurant-1", null))).toMatchObject({
       kind: "INVALID",
     });

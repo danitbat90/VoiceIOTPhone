@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GuestTableBill } from "./entryFlow";
 import { billFigures, openLineSelections } from "./guestBillSummary";
+import { currentTarget, remainderKey } from "./useGuestBill";
 
 const bill: GuestTableBill = {
   currency: "ILS",
@@ -52,5 +53,33 @@ describe("guest bill summary", () => {
     expect(openLineSelections(bill, "dana")).toEqual([{ orderId: "mine", lineId: "hummus", quantity: 1 }]);
     expect(openLineSelections(bill, null)).toEqual([]);
     expect(openLineSelections(bill, "yossi")).toEqual([]);
+  });
+
+  it("preserves server rounding and rejects duplicate, stale, reserved or paid shares", () => {
+    const next = structuredClone(bill);
+    const line = next.orders[1].lines[0];
+    line.shares = [
+      { participantId: "dana", amountMinor: 101, status: "OPEN" },
+      { participantId: "ben", amountMinor: 100, status: "OPEN" },
+      { participantId: "ada", amountMinor: 100, status: "RESERVED" },
+      { participantId: "sam", amountMinor: 99, status: "PAID" },
+    ];
+    const dana = { orderId: "shared", lineId: "fries", quantity: 1, shareParticipantId: "dana" };
+    const ben = { ...dana, shareParticipantId: "ben" };
+    expect(openLineSelections(next, "dana")).toEqual([...openLineSelections(bill, "dana"), dana]);
+    expect(openLineSelections(next, "ada")).toEqual([]);
+    expect(openLineSelections(next, "sam")).toEqual([]);
+    expect(currentTarget(next, { amountMinor: 201, selections: [dana, ben] })).toBe(true);
+    expect(currentTarget(next, { amountMinor: 202, selections: [dana, dana] })).toBe(false);
+    expect(currentTarget(next, { amountMinor: 100, selections: [dana] })).toBe(false);
+    const remainder = { amountMinor: next.outstandingMinor, remainderKey: remainderKey(next) };
+    expect(currentTarget(next, remainder)).toBe(true);
+    line.shares[0].participantId = "new";
+    expect(currentTarget(next, remainder)).toBe(false);
+    expect(currentTarget(next, { amountMinor: 101, selections: [dana] })).toBe(false);
+    line.lock = "held";
+    expect(currentTarget(next, { amountMinor: next.outstandingMinor })).toBe(false);
+    expect(currentTarget(next, { amountMinor: 100, selections: [ben] })).toBe(false);
+    expect(currentTarget(next, { amountMinor: 1800, selections: openLineSelections(bill, "dana") })).toBe(true);
   });
 });

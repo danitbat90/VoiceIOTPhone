@@ -3,6 +3,13 @@ import type { Locale } from "@voice-iot-waiter/i18n";
 export function guestFlowLabels(locale: Locale) {
   const label = (en: string, he: string, ru: string, ar: string, es: string, fr: string) => ({ en, he, ru, ar, es, fr })[locale];
   return {
+    paidBy: label("Paid by", "שולם על ידי", "Плательщик", "دفع بواسطة", "Pagado por", "Payé par"),
+    forGuest: label("For", "עבור", "За кого", "عن", "Para", "Pour"),
+    viewReceipt: label("View receipt", "הצגת סיכום תשלום", "Посмотреть квитанцию", "عرض الإيصال", "Ver recibo", "Voir le reçu"),
+    summaryOnly: label("Payment summary only · Not a tax receipt", "סיכום תשלום בלבד · אינו קבלה לצורכי מס", "Сводка оплаты · Не является кассовым чеком", "ملخص الدفع فقط · ليس إيصالًا ضريبيًا", "Resumen de pago · No es un recibo fiscal", "Récapitulatif de paiement · Sans valeur fiscale"),
+    cashCollected: label("Cash collected", "המזומן התקבל", "Наличные получены", "تم استلام النقد", "Efectivo recibido", "Espèces reçues"),
+    serviceCharge: label("Service charge", "דמי שירות", "Сервисный сбор", "رسوم الخدمة", "Cargo por servicio", "Frais de service"),
+    held: label("Items awaiting approval can’t be paid yet.", "לא ניתן לשלם על מנות שממתינות לאישור.", "Блюда на согласовании пока нельзя оплатить.", "لا يمكن دفع ثمن الأصناف بانتظار الموافقة.", "No se pueden pagar platos pendientes de aprobación.", "Les plats en attente d’approbation ne peuvent pas encore être réglés."),
     quantityCheck: label("Confirm these quantities for manager approval", "אישור הכמויות הבאות לבדיקה של מנהל המשמרת", "Подтвердите количество для согласования с менеджером", "تأكيد الكميات التالية لموافقة المدير", "Confirma las cantidades para la aprobación del gerente", "Confirmez les quantités à soumettre au responsable"),
     unsentTotal: label("Unsent total", "סכום שטרם נשלח", "Итого не отправлено", "مجموع ما لم يُرسل", "Total sin enviar", "Total non envoyé"),
     stale: label("The bill changed. Review the balance before paying.", "החשבון השתנה. יש לבדוק את היתרה לפני התשלום.", "Счёт изменился. Проверьте остаток перед оплатой.", "تغير الحساب. راجع الرصيد قبل الدفع.", "La cuenta cambió. Revisa el saldo antes de pagar.", "L’addition a changé. Vérifiez le solde avant de payer."),

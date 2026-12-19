@@ -37,9 +37,9 @@ export function staffCanDecideApproval(
   role: string,
   task: Pick<ApprovalTask, "allergyFlag" | "alcoholApproval" | "quantityApproval">,
 ): boolean {
-  if (role === "SHIFT_MANAGER" || role === "RESTAURANT_OWNER" || role === "PLATFORM_ADMIN") return true;
-  if (role !== "WAITER") return false;
-  return task.alcoholApproval === true && task.allergyFlag !== true && task.quantityApproval !== true;
+  // No approval kind grants a worker exception, including first alcohol.
+  void task;
+  return role === "SHIFT_MANAGER" || role === "RESTAURANT_OWNER" || role === "PLATFORM_ADMIN";
 }
 
 export function approvalKinds(task: Pick<ApprovalTask, "allergyFlag" | "alcoholApproval" | "quantityApproval">): ApprovalKind[] {

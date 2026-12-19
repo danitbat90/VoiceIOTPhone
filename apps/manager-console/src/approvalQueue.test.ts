@@ -38,8 +38,10 @@ describe("pending approvals", () => {
     expect(queue[0]?.kinds).toEqual(["allergy", "alcohol"]);
   });
 
-  it("lets a waiter decide first alcohol, and keeps allergy and quantity with the manager", () => {
-    expect(staffCanDecideApproval("WAITER", { alcoholApproval: true })).toBe(true);
+  it("keeps first alcohol, allergy and quantity decisions with management", () => {
+    expect(staffCanDecideApproval("WAITER", { alcoholApproval: true })).toBe(false);
+    expect(staffCanDecideApproval("STATION_DEVICE", { alcoholApproval: true })).toBe(false);
+    expect(staffCanDecideApproval("SHIFT_MANAGER", { alcoholApproval: true })).toBe(true);
     expect(staffCanDecideApproval("WAITER", { alcoholApproval: true, allergyFlag: true })).toBe(false);
     expect(staffCanDecideApproval("WAITER", { quantityApproval: true })).toBe(false);
     expect(staffCanDecideApproval("WAITER", {})).toBe(false);

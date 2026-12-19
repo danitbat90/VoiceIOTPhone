@@ -1,22 +1,11 @@
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
-import { endOfDayCsv, type EndOfDayNumbers } from "./endOfDayCsv";
+import { endOfDayCsv, type CashRevision, type EndOfDayNumbers } from "./endOfDayCsv";
 import { getFirebaseFunctions } from "./firebase";
 
-interface CashCount {
-  countedMinor: number;
-  note: string;
-  managerName: string;
-  updatedAtMs: number | null;
-}
-
 interface Report extends EndOfDayNumbers {
-  timeZoneConfigured: boolean;
-  dayCutoff?: string | null;
-  shiftHoursConfigured: boolean;
-  cashCount: CashCount | null;
-  outOfStockRecorded: boolean;
-  adjustments: unknown[];
+  availableShifts: string[];
+  cashCount: CashRevision | null;
 }
 
 const COPY = {
@@ -28,15 +17,20 @@ const COPY = {
     download: "Download",
     total: "Total",
     vat: "VAT included (18%)",
-    card: "External terminal",
+    card: "Historical card sales",
     cash: "Cash",
-    refunds: "Refunds",
+    expected: "Expected cash",
+    history: "Count history",
+    date: "Business date",
+    incomplete: "Some receipts have no full item allocation. Guest and dish counts are partial.",
+    unavailable: "Unavailable",
+    kinds: { VOID: "Void", COMP: "Comp", SEAT: "Unpaid seat", TABLE: "Exceptional table closure", REMAKE: "Remake", REVERSAL: "Cash reversal", REJECTED: "Rejected item" },
     noneRecorded: "None recorded",
     tables: "Tables",
     guests: "Guests",
     average: "Per guest",
-    adjustments: "Voids, comps, remakes, and closed seats",
-    adjustmentsEmpty: "No voids, comps, remakes, refunds, or closed seats are recorded.",
+    adjustments: "Adjustments and exceptions",
+    coverage: "Only recorded events are available. Missing amounts and reasons are unknown.",
     dishes: "Top dishes",
     dishesEmpty: "No dishes in this period.",
     stock: "Out-of-stock times",
@@ -51,7 +45,7 @@ const COPY = {
     failed: "The report could not be loaded.",
     dayBoundary: "This day runs from midnight to midnight in",
     dayCutoff: "This day runs from the saved cutoff to the next cutoff in",
-    shiftsLater: "Morning and Dinner stay unavailable until shift hours are saved in Settings.",
+    shiftsLater: "Unavailable shifts need valid hours in Settings.",
   },
   he: {
     title: "דוח",
@@ -61,15 +55,20 @@ const COPY = {
     download: "הורדה",
     total: "סה״כ",
     vat: "מע״מ כלול (18%)",
-    card: "מסוף סליקה חיצוני",
+    card: "תשלומי כרטיס היסטוריים",
     cash: "מזומן",
-    refunds: "החזרים",
+    expected: "מזומן צפוי",
+    history: "היסטוריית ספירות",
+    date: "יום עסקים",
+    incomplete: "חלק מהתשלומים לא שויכו במלואם לפריטים. ספירת האורחים והמנות חלקית.",
+    unavailable: "לא זמין",
+    kinds: { VOID: "ביטול", COMP: "על חשבון הבית", SEAT: "מקום שלא שולם", TABLE: "סגירת שולחן חריגה", REMAKE: "הכנה חוזרת", REVERSAL: "ביטול גביית מזומן", REJECTED: "פריט שנדחה" },
     noneRecorded: "אין רשומות",
     tables: "שולחנות",
     guests: "אורחים",
     average: "לאורח",
-    adjustments: "ביטולים, זיכויים, מנות חוזרות וסגירת מקומות",
-    adjustmentsEmpty: "אין ביטולים, זיכויים, מנות חוזרות, החזרים או סגירת מקומות.",
+    adjustments: "התאמות וחריגים",
+    coverage: "רק אירועים שתועדו זמינים. סכומים וסיבות חסרים אינם ידועים.",
     dishes: "מנות מובילות",
     dishesEmpty: "אין מנות בתקופה הזו.",
     stock: "זמני אזילה",
@@ -84,7 +83,7 @@ const COPY = {
     failed: "לא ניתן לטעון את הדוח.",
     dayBoundary: "היום נספר מחצות עד חצות לפי",
     dayCutoff: "היום נספר משעת הסגירה השמורה עד אותה שעה למחרת לפי",
-    shiftsLater: "בוקר וערב יהיו זמינים אחרי שמירת שעות המשמרת בהגדרות.",
+    shiftsLater: "למשמרות לא זמינות יש לשמור שעות תקינות בהגדרות.",
   },
   ru: {
     title: "Отчёт",
@@ -94,15 +93,20 @@ const COPY = {
     download: "Скачать",
     total: "Итого",
     vat: "НДС включён (18%)",
-    card: "Внешний терминал",
+    card: "Архивные оплаты картой",
     cash: "Наличные",
-    refunds: "Возвраты",
+    expected: "Ожидается наличных",
+    history: "История подсчётов",
+    date: "Рабочая дата",
+    incomplete: "Часть оплат не привязана к позициям. Число гостей и блюд неполное.",
+    unavailable: "Нет данных",
+    kinds: { VOID: "Отмена", COMP: "За счёт заведения", SEAT: "Неоплаченное место", TABLE: "Исключительное закрытие стола", REMAKE: "Повторное приготовление", REVERSAL: "Отмена сбора наличных", REJECTED: "Отклонённое блюдо" },
     noneRecorded: "Нет записей",
     tables: "Столы",
     guests: "Гости",
     average: "На гостя",
-    adjustments: "Отмены, компенсации, повторные блюда и закрытые места",
-    adjustmentsEmpty: "Нет отмен, компенсаций, повторных блюд, возвратов или закрытых мест.",
+    adjustments: "Корректировки и исключения",
+    coverage: "Доступны только записанные события. Пропущенные суммы и причины неизвестны.",
     dishes: "Популярные блюда",
     dishesEmpty: "В этом периоде нет блюд.",
     stock: "Время отсутствия",
@@ -117,7 +121,7 @@ const COPY = {
     failed: "Не удалось загрузить отчёт.",
     dayBoundary: "Сутки считаются от полуночи до полуночи в",
     dayCutoff: "Сутки считаются от сохранённого закрытия до следующего закрытия в",
-    shiftsLater: "Утро и ужин появятся после сохранения часов смены в настройках.",
+    shiftsLater: "Для недоступных смен задайте корректные часы в настройках.",
   },
 } as const;
 
@@ -131,9 +135,15 @@ function shekels(minor: number): string {
   return `₪${(minor / 100).toFixed(2)}`;
 }
 
-export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantId: string; branchId: string; locale: string }) {
+type Props = { restaurantId: string; branchId: string; locale: string };
+
+export function EndOfDayReport(props: Props) {
+  return <BranchReport key={JSON.stringify([props.restaurantId, props.branchId])} {...props} />;
+}
+
+function BranchReport({ restaurantId, branchId, locale }: Props) {
   const copy = copyFor(locale);
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState("");
   const [shift, setShift] = useState("ALL");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +156,8 @@ export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantI
     let cancelled = false;
     setLoading(true);
     setError(null);
-    void httpsCallable<{ restaurantId: string; branchId: string; date: string; shift: string }, Report>(getFirebaseFunctions(), "getEndOfDayReport")({ restaurantId, branchId, date, shift })
+    setReport(null);
+    void httpsCallable<{ restaurantId: string; branchId: string; date?: string; shift: string }, Report>(getFirebaseFunctions(), "getEndOfDayReport")({ restaurantId, branchId, ...(date ? { date } : {}), shift })
       .then((result) => {
         if (cancelled) return;
         setReport(result.data);
@@ -164,15 +175,20 @@ export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantI
     return () => { cancelled = true; };
   }, [restaurantId, branchId, date, shift, copy.failed]);
 
+  const countedMinor = Math.round(Number(counted.replace(",", ".")) * 100);
+  const valid = /^\d+(?:[.,]\d{1,2})?$/.test(counted) && Number.isSafeInteger(countedMinor);
+  const timestamp = (ms: number | null) => ms === null ? copy.unavailable : new Intl.DateTimeFormat(locale, {
+    timeZone: report?.timeZone, dateStyle: "short", timeStyle: "medium",
+  }).format(ms);
+
   async function saveCount(event: React.FormEvent) {
     event.preventDefault();
-    const countedMinor = Math.round(Number(counted) * 100);
-    if (!Number.isInteger(countedMinor) || countedMinor < 0) return;
+    if (!valid || saving || loading || !report) return;
     setSaving(true);
     setError(null);
     try {
       const result = await httpsCallable<Record<string, unknown>, Report>(getFirebaseFunctions(), "recordEndOfDayCashCount")({
-        restaurantId, branchId, date, shift, countedMinor, note,
+        restaurantId, branchId, date: report.date, shift, countedMinor, note,
       });
       setReport(result.data);
     } catch (cause) {
@@ -194,20 +210,29 @@ export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantI
   }
 
   return (
-    <section className="station-board report-sheet" aria-label={copy.title}>
+    <section className="station-board report-sheet" aria-label={copy.title} dir={locale === "he" ? "rtl" : "ltr"} style={{ overflowWrap: "anywhere" }}>
       <header className="station-head">
         <h2>{copy.title}</h2>
       </header>
       <div className="report-filters">
-        <select aria-label={copy.title} value={shift} onChange={(event) => setShift(event.target.value)}>
+        <select aria-label={copy.title} value={shift} disabled={saving || loading} onChange={(event) => {
+          setDate(report?.date ?? date);
+          setReport(null);
+          setShift(event.target.value);
+        }}>
           <option value="ALL">{copy.all}</option>
-          <option value="MORNING">{copy.morning}</option>
-          <option value="DINNER">{copy.dinner}</option>
+          <option value="MORNING" disabled={!report?.availableShifts.includes("MORNING")}>{copy.morning}</option>
+          <option value="DINNER" disabled={!report?.availableShifts.includes("DINNER")}>{copy.dinner}</option>
         </select>
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-        <button type="button" className="secondary-action" disabled={!report} onClick={download}>{copy.download}</button>
+        <input type="date" aria-label={copy.date} disabled={saving} value={date || report?.date || ""} onChange={(event) => {
+          if (event.target.value !== date) {
+            setReport(null);
+            setDate(event.target.value);
+          }
+        }} />
+        <button type="button" className="secondary-action" disabled={!report || loading || saving} onClick={download}>{copy.download}</button>
       </div>
-      {report ? <p className="report-note">{report.dayCutoff ? copy.dayCutoff : copy.dayBoundary} {report.timeZone}{report.dayCutoff ? ` (${report.dayCutoff})` : ""}.{report.shiftHoursConfigured ? "" : ` ${copy.shiftsLater}`}</p> : null}
+      {report ? <p className="report-note">{report.dayCutoff ? copy.dayCutoff : copy.dayBoundary} {report.timeZone}{report.dayCutoff ? ` (${report.dayCutoff})` : ""}.{report.availableShifts.length < 3 ? ` ${copy.shiftsLater}` : ""}</p> : null}
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       {loading ? <div className="empty"><strong>{copy.loading}</strong></div> : null}
       {report && !loading ? (
@@ -215,16 +240,23 @@ export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantI
           <div className="report-totals">
             <p><span>{copy.total}</span><strong>{shekels(report.salesMinor)}</strong></p>
             <p><span>{copy.vat}</span><strong>{shekels(report.vatMinor)}</strong></p>
-            <p><span>{copy.card}</span><strong>{shekels(report.gaiaMinor)}</strong></p>
+            {report.gaiaMinor > 0 && <p><span>{copy.card}</span><strong>{shekels(report.gaiaMinor)}</strong></p>}
             <p><span>{copy.cash}</span><strong>{shekels(report.cashMinor)}</strong></p>
-            <p><span>{copy.refunds}</span><strong>{report.refundMinor === 0 ? copy.noneRecorded : shekels(report.refundMinor)}</strong></p>
-            <p><span>{copy.tables} {report.tableCount} · {copy.guests} {report.guestCount}</span><strong>{report.averagePerGuestMinor === null ? "—" : shekels(report.averagePerGuestMinor)}</strong></p>
+            <p><span>{copy.tables} {report.tableCount} · {copy.guests} {report.guestCount}</span><strong>{copy.average} {report.averagePerGuestMinor === null ? "—" : shekels(report.averagePerGuestMinor)}</strong></p>
           </div>
+          {report.incompleteAllocation && <p className="report-note">{copy.incomplete}</p>}
           {report.salesMinor === 0 ? <div className="empty"><strong>{copy.empty}</strong></div> : null}
-          <section>
-            <h3>{copy.adjustments}</h3>
-            <p className="report-note">{copy.adjustmentsEmpty}</p>
-          </section>
+          <details>
+            <summary>{copy.adjustments} · {report.adjustments ? (report.adjustments.length || copy.noneRecorded) : copy.unavailable}</summary>
+            <p className="report-note">{copy.coverage}</p>
+            <ul className="report-list">
+              {report.adjustments?.map((entry, index) => <li key={index}>
+                <span>{copy.kinds[entry.kind]} · {entry.subject && <><bdi>{entry.subject}</bdi> · </>}{timestamp(entry.atMs)}<br />
+                  <bdi>{entry.managerName || copy.unavailable}</bdi> · <bdi>{entry.reason || copy.unavailable}</bdi></span>
+                <strong dir="ltr">{entry.amountMinor === null ? copy.unavailable : shekels(entry.amountMinor)}</strong>
+              </li>)}
+            </ul>
+          </details>
           <section>
             <h3>{copy.dishes}</h3>
             {report.dishes.length === 0 ? <p className="report-note">{copy.dishesEmpty}</p> : (
@@ -235,21 +267,34 @@ export function EndOfDayReport({ restaurantId, branchId, locale }: { restaurantI
           </section>
           <section>
             <h3>{copy.stock}</h3>
-            <p className="report-note">{report.outOfStockRecorded ? "" : copy.stockEmpty}</p>
+            {report.outOfStock?.length ? <ul className="report-list">
+              {report.outOfStock.map((entry, index) => <li key={index}><bdi>{entry.name || copy.unavailable}</bdi><span>{timestamp(entry.atMs)}</span></li>)}
+            </ul> : <p className="report-note">{report.outOfStockRecorded ? copy.noneRecorded : copy.stockEmpty}</p>}
           </section>
           <form className="report-count" onSubmit={(event) => void saveCount(event)}>
             <h3>{copy.count}</h3>
+            <p className="report-note">{copy.expected}: {shekels(report.expectedCashMinor)}</p>
             <label className="field"><span>{copy.cash}</span>
-              <input inputMode="decimal" value={counted} onChange={(event) => setCounted(event.target.value)} required />
+              <input inputMode="decimal" disabled={saving} aria-invalid={Boolean(counted) && !valid} value={counted} onChange={(event) => setCounted(event.target.value)} required />
             </label>
             <label className="field"><span>{copy.note}</span>
-              <input maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} />
+              <input maxLength={200} disabled={saving} value={note} onChange={(event) => setNote(event.target.value)} />
             </label>
-            <button type="submit" disabled={saving}>{copy.save}</button>
+            <button type="submit" disabled={saving || !valid}>{copy.save}</button>
             {report.varianceMinor !== null ? (
-              <p className="report-note">{copy.variance} {shekels(report.varianceMinor)} · {copy.countedBy} {report.cashCount?.managerName || "—"}</p>
+              <p className="report-note">{copy.variance} <bdi dir="ltr">{shekels(report.varianceMinor)}</bdi> · {copy.countedBy} {report.cashCount?.managerName || "—"} · {timestamp(report.cashCount?.updatedAtMs ?? null)}</p>
             ) : null}
           </form>
+          {report.cashHistory?.length ? <details>
+            <summary>{copy.history} ({report.cashHistory.length})</summary>
+            <ul className="report-list">
+              {report.cashHistory.map((row) => <li key={row.revision}>
+                <span>{timestamp(row.updatedAtMs)} · <bdi>{row.managerName}</bdi> · <bdi>{row.note}</bdi><br />
+                  {copy.expected}: {row.expectedCashMinor === null ? copy.unavailable : shekels(row.expectedCashMinor)} · {copy.count}: {shekels(row.countedMinor)}</span>
+                <strong>{copy.variance} <bdi dir="ltr">{row.varianceMinor === null ? copy.unavailable : shekels(row.varianceMinor)}</bdi></strong>
+              </li>)}
+            </ul>
+          </details> : null}
         </>
       ) : null}
     </section>

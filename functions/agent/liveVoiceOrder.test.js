@@ -26,6 +26,28 @@ test("Live Voice add authorization rejects browsing / soft interest", () => {
   assert.equal(isLiveVoiceAddAuthorized(""), false);
 });
 
+test("R11 scenario 44: an article-free named add only authorizes the draft", () => {
+  const input = { menuItemId: "hummus", guestConfirmed: true, guestUtterance: "Add hummus" };
+  assert.equal(parseLiveVoiceAddOrderArgs(input).quantity, 1);
+  assert.equal(parseLiveVoiceAddOrderArgs({ ...input, guestUtterance: "Please add two hummus." }).quantity, 2);
+  assert.throws(() => parseLiveVoiceAddOrderArgs({ ...input, guestConfirmed: false }), /guestConfirmed/);
+  assert.throws(() => parseLiveVoiceAddOrderArgs({ ...input, quantity: 1.5 }), /quantity/);
+  assert.throws(() => parseLiveVoiceAddOrderArgs({ ...input, guestUtterance: "Add two hummus", quantity: 1 }), /quantity/);
+  for (const text of ["Add", "Add something", "Add hummus?", "Add hummus or fries", "Maybe add hummus",
+    "Don't add the hummus", "Please do not add hummus", "Can you add the hummus", "אל תוסיף חומוס"]) {
+    assert.equal(isLiveVoiceAddAuthorized(text), false, text);
+  }
+  for (const text of ["Add hummus", "Please add hummus", "Yes, add hummus", "Add hummus and send the order",
+    "Don't send the order", "Should I send the order?", "Yes, wait", "לא לשלוח למטבח"]) {
+    assert.equal(isLiveVoiceCartSubmitAuthorized(text), false, text);
+  }
+  assert.equal(isLiveVoiceUpdateQuantityAuthorized("yes, add hummus"), false);
+  assert.equal(isLiveVoiceRemoveAuthorized("please add hummus"), false);
+  assert.throws(() => parseLiveVoiceUpdateQuantityArgs({
+    lineId: "line-1", quantity: 4, guestConfirmed: true, guestUtterance: "Make it two",
+  }), /quantity/);
+});
+
 test("Live Voice remove authorization accepts remove phrasing and short confirms", () => {
   assert.equal(isLiveVoiceRemoveAuthorized("תורידי את הסטייק"), true);
   assert.equal(isLiveVoiceRemoveAuthorized("remove the burger"), true);

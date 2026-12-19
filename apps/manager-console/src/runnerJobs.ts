@@ -5,6 +5,9 @@ export interface RunnerTask {
   orderId?: string;
   isDrink?: boolean;
   orderComponentId?: string;
+  preparationStationId?: string;
+  parentNameSnapshot?: string;
+  preparationVersion?: number;
   readyBatchId?: string;
   servedBatchId?: string;
   readyAtSeconds?: number;
@@ -35,6 +38,7 @@ export interface RunnerTask {
 
 export interface RunnerServiceRequest {
   id: string;
+  requestVersion?: number;
   sessionId: string;
   tableLabel: string;
   kind: string;
@@ -46,12 +50,14 @@ export interface RunnerServiceRequest {
 export interface RunnerClearingTable {
   id: string;
   label: string;
+  clearingSessionId?: string;
   clearingOutstandingMinor: number;
   clearingSinceMs?: number;
 }
 
 export interface RunnerJobItem {
   taskId: string;
+  version: number;
   name: string;
   quantity: number;
   allergy: boolean;
@@ -73,6 +79,7 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
     const [lineId, option] = (task.orderComponentId ?? "").split(":");
     return {
       taskId: task.id,
+      version: task.preparationVersion ?? 0,
       name: task.nameSnapshot ?? "",
       quantity: Number(task.quantity ?? 0),
       allergy: Boolean(task.allergyFlag || task.hasAllergyDisclosure || task.allergyText?.trim() || task.guestAllergens?.length),
@@ -83,7 +90,7 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
       notes: task.notes ?? "",
       noteTranslations: task.noteTranslations,
       modifier: Boolean(option),
-      parentName: option ? parents.get(`${task.orderId}/${lineId}`) : undefined,
+      parentName: option ? task.parentNameSnapshot || parents.get(`${task.orderId}/${lineId}`) : undefined,
     };
   });
 }
@@ -101,6 +108,7 @@ export function taskHeading(task: RunnerTask, bar: boolean) {
 
 interface PickupJob {
   id: string;
+  batchId: string;
   kind: "food" | "drinks";
   tableLabel: string;
   sessionId: string;
@@ -117,6 +125,7 @@ interface ServiceJob {
   tableLabel: string;
   sessionId: string;
   requestId: string;
+  requestVersion: number;
   requestKind: string;
   note: string;
   noteTranslations?: Record<string, string>;
@@ -141,6 +150,7 @@ interface ClearingJob {
   kind: "clearing";
   tableLabel: string;
   tableId: string;
+  clearingSessionId?: string;
   outstandingMinor: number;
   ageSeconds: number;
   tone: RunnerTone;
@@ -157,6 +167,7 @@ export interface RunnerCashRequest {
 
 export interface DoneServiceRequest {
   id: string;
+  requestVersion?: number;
   sessionId: string;
   tableLabel: string;
   kind: string;
@@ -201,7 +212,7 @@ function pickupJobs(tasks: RunnerTask[], status: "READY" | "SERVED", nowSeconds:
     if (!sessionId) continue;
     const heading = taskHeading(task, isDrinkPickup(task));
     const batch = status === "SERVED" ? task.servedBatchId : task.readyBatchId;
-    const key = JSON.stringify([sessionId, heading, batch || task.orderId || (status === "SERVED" ? task.id : "")]);
+    const key = JSON.stringify([sessionId, heading, task.preparationStationId, batch || task.orderId || (status === "SERVED" ? task.id : "")]);
     const group = groups.get(key) ?? [];
     group.push(task);
     groups.set(key, group);
@@ -214,6 +225,7 @@ function pickupJobs(tasks: RunnerTask[], status: "READY" | "SERVED", nowSeconds:
     const items = preparationItems(group);
     return {
       id, kind: drinks ? "drinks" : "food", heading: taskHeading(first, drinks),
+      batchId: (status === "SERVED" ? first.servedBatchId : first.readyBatchId) || "",
       tableLabel: first.tableLabel ?? "", sessionId: first.tableSessionId!,
       items, ageSeconds, tone: runnerTone(ageSeconds, orangeSeconds, redSeconds),
       allergy: items.some((item) => item.allergy),
@@ -260,6 +272,7 @@ export function buildRunnerJobs(input: {
       tableLabel: request.tableLabel,
       sessionId: request.sessionId,
       requestId: request.id,
+      requestVersion: request.requestVersion ?? 0,
       requestKind: request.kind,
       note: request.note ?? "",
       noteTranslations: request.noteTranslations,
@@ -270,7 +283,8 @@ export function buildRunnerJobs(input: {
   for (const table of input.clearing) {
     const ageSeconds = table.clearingSinceMs ? ageFrom(input.nowSeconds, Math.floor(table.clearingSinceMs / 1000)) : 0;
     jobs.push({
-      id: `clearing:${table.id}`,
+      id: `clearing:${table.id}${table.clearingSessionId ? `:${table.clearingSessionId}` : ""}`,
+      clearingSessionId: table.clearingSessionId,
       kind: "clearing",
       tableLabel: table.label,
       tableId: table.id,
@@ -289,7 +303,7 @@ export function buildRunnerJobs(input: {
 
 export function recentRunnerPickups(tasks: RunnerTask[], nowSeconds: number): PickupJob[] {
   return pickupJobs(tasks, "SERVED", nowSeconds)
-    .sort((left, right) => right.ageSeconds - left.ageSeconds);
+    .sort((left, right) => left.ageSeconds - right.ageSeconds);
 }
 
 export function recentDoneServices(requests: DoneServiceRequest[], nowSeconds: number): DoneServiceRequest[] {

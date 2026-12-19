@@ -65,7 +65,10 @@ export async function redeemStationInvite(db, auth, data) {
   return db.runTransaction(async (tx) => {
     const inviteRef = db.collection("stationInvites").doc(digest(secret));
     const deviceRef = db.collection("stationDevices").doc(uid);
-    const [snap, deviceSnap] = await Promise.all([tx.get(inviteRef), tx.get(deviceRef)]);
+    const [snap, deviceSnap, userSnap] = await Promise.all([
+      tx.get(inviteRef), tx.get(deviceRef), tx.get(db.collection("users").doc(uid)),
+    ]);
+    if (userSnap.exists) fail("permission-denied", "A station requires a dedicated device identity.");
     const invite = snap.data();
     if (!invite || invite.expiresAt.toMillis() <= Date.now()) fail("failed-precondition", "This station link has expired or was used.");
     if (activeDevice(deviceSnap)) fail("failed-precondition", "This browser is already assigned to a station.");

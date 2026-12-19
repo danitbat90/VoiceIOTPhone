@@ -4,6 +4,12 @@ import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTab
 import { localizeGuestTableNames } from "./guestMenuBrowse";
 
 function paidGuestShares(item: GuestTableSharedItem): number {
+  if (item.shares?.length) {
+    return item.participantIds.filter(id => {
+      const shares = item.shares!.filter(share => share.participantId === id);
+      return shares.length && shares.every(share => share.status === "PAID");
+    }).length;
+  }
   const guests = Math.max(0, item.participantCount);
   if (guests === 0 || item.quantity <= 0 || item.paidQuantity <= 0) return 0;
   return Math.min(guests, Math.round((item.paidQuantity / item.quantity) * guests));
@@ -224,7 +230,7 @@ export function GuestTableAllocationEditor({
   onClose,
   onSave,
 }: {
-  item: GuestTableSharedItem;
+  item: Pick<GuestTableSharedItem, "orderId" | "name" | "allocationMode" | "participantIds" | "locked">;
   participants: GuestTableParticipant[];
   t: Messages;
   busy: boolean;
@@ -304,27 +310,33 @@ export function GuestTableSharedItemCard({
   const allergy = !item.allergyFlag ? null
     : namedAllergens.length ? `${t.guest.tableView.allergyFlag} (${namedAllergens.join(", ")})` : t.guest.tableView.allergyFlag;
   const price = formatMenuPrice(item.totalMinor / 100, currency, locale);
-  const eachMinor = item.participantCount > 0 ? item.totalMinor / item.participantCount : item.totalMinor;
-  const each = formatMenuPrice(eachMinor / 100, currency, locale);
+  const each = !item.shares?.length && item.participantCount > 0 && item.totalMinor % item.participantCount === 0
+    ? formatMenuPrice(item.totalMinor / item.participantCount / 100, currency, locale) : null;
+  const locked = item.locked || Boolean(item.shares?.some(share => share.status !== "OPEN"));
   return (
-    <article className="guest-shared-card" data-locked={item.locked ? "true" : "false"}>
+    <article className="guest-shared-card" data-locked={locked ? "true" : "false"}>
       <div className="guest-shared-row">
         {item.imageUrl ? <img src={item.imageUrl} alt="" /> : <span className="guest-shared-fallback" aria-hidden="true">{t.guest.tableView.noSharedImage}</span>}
         <span className="guest-shared-copy">
           <strong>{item.name}</strong>
           <span>{each ? t.guest.tableView.sharedSplit(item.participantCount, each) : t.guest.tableView.shareCount(item.participantCount)}</span>
           <span>{t.guest.tableView.paidShares(paidGuestShares(item), item.participantCount)}</span>
+          {item.shares?.map(share => <span key={`${share.lineId}:${share.participantId}`}>
+            <bdi>{participants.find(p => p.id === share.participantId)?.displayName || t.guest.tableView.guestFallback}</bdi>
+            {" · "}<bdi>{formatMenuPrice(share.amountMinor / 100, currency, locale)}</bdi>
+            {" · "}{share.status === "PAID" ? t.guest.billPaid : share.status === "RESERVED" ? t.guest.billReserved : t.guest.billOpen}
+          </span>)}
           {allergy ? <span className="guest-allergy-notice">{allergy}</span> : null}
           {item.notes ? <span>{item.notes}</span> : null}
         </span>
         {price ? <span className="guest-price-chip">{price}</span> : null}
       </div>
       <button type="button" className="guest-shared-open" onClick={() => setOpen(true)}>
-        {item.locked ? t.guest.tableView.allocationLocked : t.guest.tableView.editAllocation}
+        {locked ? t.guest.tableView.allocationLocked : t.guest.tableView.editAllocation}
       </button>
       {open ? (
         <GuestTableAllocationEditor
-          item={item}
+          item={{ ...item, locked }}
           participants={participants}
           t={t}
           busy={busy}
@@ -467,7 +479,7 @@ export function GuestTableView({
   busy: boolean;
   onRetry: () => void;
   onSaveAllocation: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
-  onAddDish: () => void;
+  onAddDish?: () => void;
   viewerId?: string | null;
 }) {
   const displayView = view ? localizeGuestTableNames(view, menuItems, locale) : null;
@@ -520,7 +532,7 @@ export function GuestTableView({
           )}
         </>
       ) : null}
-      {openGuest ? null : (
+      {openGuest || !onAddDish ? null : (
         <div className="guest-table-action">
           <button type="button" onClick={onAddDish}>{t.guest.tableView.addShared}</button>
         </div>

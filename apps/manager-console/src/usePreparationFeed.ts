@@ -19,6 +19,8 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
   return {
     id, status, tableSessionId: text("tableSessionId"), tableLabel: text("tableLabel"),
     orderId: text("orderId"), orderComponentId: text("orderComponentId"),
+    preparationStationId: text("preparationStationId"), parentNameSnapshot: text("parentNameSnapshot"),
+    preparationVersion: Number(data.preparationVersion ?? 0),
     isDrink: typeof data.isDrink === "boolean" ? data.isDrink : undefined,
     readyBatchId: text("readyBatchId"), servedBatchId: text("servedBatchId"),
     course: text("course"), releaseAt: text("releaseAt"), serviceTiming: text("serviceTiming"),
@@ -91,20 +93,9 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
   return { timers: deviceTimers ?? timers, nowSeconds, tasks: current?.tasks ?? [], state: current?.state ?? "loading" };
 }
 
-// The current callable only advances one task. Keep the exact set tapped on
-// this tablet together in history until the server supplies a batch identity.
-export function useLocalBatches(tasks: StationTask[], status: "READY" | "SERVED") {
-  const [batches, setBatches] = useState<Record<string, string>>({});
-  function remember(items: { taskId: string }[]) {
-    const batch = crypto.randomUUID();
-    setBatches((previous) => {
-      const next: Record<string, string> = {};
-      for (const task of tasks) if (task.status === status && previous[task.id]) next[task.id] = previous[task.id];
-      for (const item of items) next[item.taskId] = batch;
-      return next;
-    });
-  }
-  const field = status === "READY" ? "readyBatchId" : "servedBatchId";
-  const history = tasks.map((task) => task[field] || !batches[task.id] ? task : { ...task, [field]: batches[task.id] });
-  return { history, remember };
+export function advanceCard(action: "READY" | "SERVED" | "UNDO_READY" | "UNDO_SERVED",
+  sessionId: string, items: { taskId: string; version: number }[], batchId = "") {
+  return httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({
+    action, sessionId, batchId, tasks: items.map(({ taskId, version }) => ({ taskId, version })),
+  });
 }

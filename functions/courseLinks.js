@@ -1,5 +1,6 @@
 import { courseOf, isDrink } from "./drinkTiming.js";
 import { TableSessionError } from "./tableSession.js";
+import { FieldValue } from "firebase-admin/firestore";
 
 const diner = (order) => order.beneficiaryParticipantId || order.participantAuthUid;
 const submittedAt = (order) => order.submittedAt?.toMillis?.() ?? 0;
@@ -9,6 +10,7 @@ function courseState(tasks, orderId, course) {
   const live = tasks.filter((task) => task.orderId === orderId && courseOf(task.course) === course
     && !task.isDrink && !task.serviceOrderId && task.status !== "CANCELLED");
   return {
+    exists: live.some((task) => task.primaryComponent),
     active: live.some((task) => task.primaryComponent && task.status !== "SERVED"),
     ready: live.some((task) => task.primaryComponent)
       && live.every((task) => task.status === "READY" || task.status === "SERVED"),
@@ -48,7 +50,47 @@ export function releaseReadyDrinks(tx, visit, foodTask, timestamp) {
     task.status = task.approvalPending ? "HELD" : "PENDING";
     tx.update(task.ref, {
       status: task.status, releaseAt: "NOW", updatedAt: timestamp,
+      preparationVersion: FieldValue.increment(1),
       ...(!task.approvalPending ? { eligibleAt: timestamp } : {}),
     });
   }
+}
+
+// A cancelled course is not a Ready event. Never silently retarget its drinks
+// to a later round. Reverse only work that has not started or been paid for.
+export function reconcileLinkedDrinks(tx, visit, foodTask, cancelling) {
+  const course = courseOf(foodTask.course);
+  if (foodTask.isDrink || !["starter", "main"].includes(course)) return { changed: [], affected: [] };
+  const food = visit.orders.find((order) => order.id === foodTask.orderId);
+  const state = courseState(visit.tasks, food.id, course);
+  if (state.ready || (cancelling && state.exists)) return { changed: [], affected: [] };
+  const affected = new Set();
+  const changed = [];
+  const now = FieldValue.serverTimestamp();
+  for (const task of visit.tasks) {
+    if (task.status === "CANCELLED" || task.serviceOrderId !== food.id || task.serviceCourse !== course
+      || task.serviceParticipantId !== diner(food) || (!cancelling && task.releaseAt !== "NOW")) continue;
+    const order = visit.orders.find((entry) => entry.id === task.orderId);
+    if (!order || diner(order) !== diner(food)) continue;
+    const line = order.lines.find((entry) => entry.lineId === task.orderComponentId.split(":")[0]);
+    if (!line || !["PENDING", "HELD"].includes(task.status) || line.shares?.length
+      || [line, ...(line.modifiers ?? [])].some((entry) => entry.quantityReserved || entry.quantityPaid)) {
+      throw new TableSessionError("failed-precondition", "The linked drink has already been claimed or prepared.");
+    }
+    task.status = cancelling ? "CANCELLED" : "HELD";
+    task.releaseAt = task.serviceTiming;
+    const reason = "Linked course cancelled";
+    if (cancelling) {
+      for (const item of [line, ...(line.modifiers ?? [])]) item.quantityCancelled = item.quantity;
+      line.rejectedReason = reason;
+      task.approvalPending = false;
+      if (task.hasAllergyDisclosure) tx.delete(visit.sessionRef.firestore.collection("allergyDisclosures").doc(task.id));
+      affected.add(order);
+    }
+    tx.update(task.ref, { status: task.status, releaseAt: task.releaseAt, updatedAt: now,
+      preparationVersion: FieldValue.increment(1), eligibleAt: FieldValue.delete(),
+      ...(cancelling ? { approvalPending: false, cancelledAt: now, rejectedReason: reason, courseCancelled: true } : {}) });
+    changed.push(task.id);
+  }
+  return { changed, affected };
 }

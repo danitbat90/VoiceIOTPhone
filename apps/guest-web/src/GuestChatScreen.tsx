@@ -4,20 +4,20 @@ import type { GuestChatMessage, GuestNotice, GuestServiceKind } from "./entryFlo
 import { noticeText } from "./guestNotice";
 
 const copy = {
-  he: ["המלצנית הדיגיטלית שלך · מוכנה להזמנה", "ההזמנה שלך (טרם נשלחה)", "עריכה", "כתבו הודעה או החזיקו לדיבור...", "שליחה", "גאיה"],
-  en: ["Your digital host · Ready to order", "Your order (not sent yet)", "Edit", "Write a message or hold to talk...", "Send", "Gaia"],
-  ru: ["Ваш цифровой хостес · Готова принять заказ", "Ваш заказ (ещё не отправлен)", "Изменить", "Напишите или удерживайте для речи...", "Отправить", "Gaia"],
-  ar: ["مضيفتك الرقمية · جاهزة للطلب", "طلبك (لم يُرسل بعد)", "تعديل", "اكتب رسالة أو اضغط مطولاً للتحدث...", "إرسال", "غايا"],
-  es: ["Tu anfitriona digital · Lista para pedir", "Tu pedido (aún no enviado)", "Editar", "Escribe o mantén pulsado para hablar...", "Enviar", "Gaia"],
-  fr: ["Votre hôtesse digitale · Prête à commander", "Votre commande (pas encore envoyée)", "Modifier", "Écrivez ou maintenez pour parler...", "Envoyer", "Gaia"],
+  he: ["המארחת הדיגיטלית שלך · מוכנה להזמנה", "ההזמנה שלך (טרם נשלחה)", "עריכה", "כתבו הודעה או החזיקו לדיבור...", "שליחה"],
+  en: ["Your digital host · Ready to order", "Your order (not sent yet)", "Edit", "Write a message or hold to talk...", "Send"],
+  ru: ["Ваш цифровой помощник · Можно заказывать", "Ваш заказ (ещё не отправлен)", "Изменить", "Напишите или удерживайте для речи...", "Отправить"],
+  ar: ["مضيفتك الرقمية · جاهزة للطلب", "طلبك (لم يُرسل بعد)", "تعديل", "اكتب رسالة أو اضغط مطولاً للتحدث...", "إرسال"],
+  es: ["Tu anfitriona digital · Lista para pedir", "Tu pedido (aún no enviado)", "Editar", "Escribe o mantén pulsado para hablar...", "Enviar"],
+  fr: ["Votre hôtesse numérique · Prête à prendre votre commande", "Votre commande (pas encore envoyée)", "Modifier", "Écrivez ou maintenez pour parler...", "Envoyer"],
 } as const;
 
 const controls = {
   he: ["השתקת גאיה", "הפעלת קול", "לחיצה ממושכת לדיבור", "בקשות שירות", "ההזמנה נשלחה"],
-  en: ["Mute Gaia", "Turn sound on", "Hold to talk", "Service requests", "Order sent"],
+  en: ["Mute GAIA", "Turn sound on", "Hold to talk", "Service requests", "Order sent"],
   ru: ["Выключить звук", "Включить звук", "Удерживайте для разговора", "Запросы персоналу", "Заказ отправлен"],
   ar: ["كتم صوت غايا", "تشغيل الصوت", "اضغط مطولاً للتحدث", "طلبات الخدمة", "أُرسل الطلب"],
-  es: ["Silenciar a Gaia", "Activar sonido", "Mantén pulsado para hablar", "Solicitudes de servicio", "Pedido enviado"],
+  es: ["Silenciar a GAIA", "Activar sonido", "Mantén pulsado para hablar", "Solicitudes de servicio", "Pedido enviado"],
   fr: ["Couper le son", "Activer le son", "Maintenez pour parler", "Demandes de service", "Commande envoyée"],
 } as const;
 
@@ -90,7 +90,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   orderError: string | null;
 }) {
   const { locale, t } = useI18n();
-  const [privateChat, unsentOrder, editOrder, placeholder, send, gaia] = copy[locale];
+  const [privateChat, unsentOrder, editOrder, placeholder, send] = copy[locale];
   const confirm = { he: "אישור ושליחה", en: "Confirm and send", ru: "Подтвердить и отправить", ar: "تأكيد وإرسال", es: "Confirmar y enviar", fr: "Confirmer et envoyer" }[locale];
   const [, , hold, service, orderSent] = controls[locale];
   const serviceCopy = {
@@ -127,7 +127,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
       <header className="guest-chat-identity">
         <span className="guest-chat-avatar" aria-hidden="true">G</span>
         <div>
-          <strong>{gaia} <span className="guest-chat-ai">AI</span></strong>
+          <strong>{t.brand} <span className="guest-chat-ai">AI</span></strong>
           <p>{privateChat}</p>
         </div>
       </header>

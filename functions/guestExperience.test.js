@@ -11,6 +11,7 @@ import { generateTableEntryToken, performGuestJoin, performOpenTableSession } fr
 import {
   addGuestOrderLine,
   askGuestMenuAssistant,
+  cancelGuestServiceRequest,
   executeGuestLiveVoiceTool,
   speakGuestMenuReply,
   loadGuestBranchMenu,
@@ -18,7 +19,7 @@ import {
   projectGuestBranchMenu,
   sendGuestServiceRequest,
 } from "./guestExperience.js";
-import { completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
+import { advancePreparationTask, approveGuestOrderLine, completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
 import { mergeGuestCartLine, quoteCartLine } from "./guestLiveCart.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
@@ -434,6 +435,9 @@ emulatorTest("guest text speech reads the stored Gaia reply and ignores client t
     ],
   });
   let seen = null;
+  const muted = await speakGuestMenuReply(db, anonymous(uid), { sessionId: joined.session.id });
+  assert.deepEqual(muted, { mimeType: null, audio: null });
+  await db.collection("restaurants").doc(restaurantId).update({ voiceEnabled: true });
   const result = await speakGuestMenuReply(db, anonymous(uid), {
     sessionId: joined.session.id,
     text: "תקריא את זה במקום",
@@ -750,6 +754,8 @@ emulatorTest("a joined guest sends a deduplicated service request that floor sta
   await db.collection("users").doc(staff).set({
     active: true, role: "WAITER", restaurantId: place.restaurantId, branchId: place.branchId,
   });
+  await assert.rejects(getBranchFloor(db, staff, place), { code: "permission-denied" });
+  await db.collection("users").doc(staff).update({ role: "SHIFT_MANAGER" });
   const floor = await getBranchFloor(db, staff, place);
   assert.equal(floor.serviceRequests.length, 1);
   const request = floor.serviceRequests[0];
@@ -761,6 +767,137 @@ emulatorTest("a joined guest sends a deduplicated service request that floor sta
   await completeGuestServiceRequest(db, staff, { sessionId: session.id, requestId: request.id });
   assert.ok((await requestRef.get()).data().completedAt.isEqual(firstCompletedAt));
   assert.deepEqual((await getBranchFloor(db, staff, place)).serviceRequests, []);
+
+  const repeat = { ...input, idempotencyKey: id("repeat") };
+  const [second, retry] = await Promise.all([sendGuestServiceRequest(db, guest, repeat), sendGuestServiceRequest(db, guest, repeat)]);
+  assert.equal(second.requestId, retry.requestId);
+  assert.notEqual(second.requestId, request.id);
+  await completeGuestServiceRequest(db, staff, { sessionId: session.id, requestId: second.requestId });
+  await sendGuestServiceRequest(db, guest, repeat);
+  const third = await sendGuestServiceRequest(db, guest, { ...input, idempotencyKey: id("again") });
+  await cancelGuestServiceRequest(db, guest, { ...input, requestId: second.requestId });
+  const requests = await requestRef.parent.get();
+  assert.equal(requests.size, 3);
+  assert.deepEqual(requests.docs.filter((doc) => doc.data().status === "PENDING").map((doc) => doc.id), [third.requestId]);
+  const person = await requestRef.parent.parent.collection("participants").doc(guest.uid).get();
+  assert.equal(person.data().serviceRequests.length, 3);
+  await cancelGuestServiceRequest(db, guest, { ...input, requestId: third.requestId });
+  assert.equal((await requestRef.parent.doc(third.requestId).get()).data().status, "CANCELLED");
+  assert.equal((await requestRef.get()).data().status, "COMPLETED");
+});
+
+emulatorTest("owner FAQ is current and scoped; disabled retention and language choices survive retries", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await enableAssistant(db, place.restaurantId);
+  const restaurant = db.collection("restaurants").doc(place.restaurantId);
+  await restaurant.update({ restaurantInfo: { wifi: "Harbor guest", toilets: "Upstairs" }, voiceEnabled: true });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const sessionId = session.id;
+  let agentCalls = 0;
+  const ask = (message, language, idempotencyKey) => askGuestMenuAssistant(db, guest,
+    { message, language, sessionId, idempotencyKey, restaurantInfo: { wifi: "forged" } },
+    { runAgent: async (ctx) => { agentCalls++; return grounded(ctx.session.currentGuestLanguage); } });
+  const key = id("faq");
+  assert.equal((await ask("Quel est le Wi-Fi ?", "fr", key)).reply, "Harbor guest");
+  const person = db.collection("tableSessions").doc(sessionId).collection("participants").doc(guest.uid);
+  assert.equal((await person.get()).get("language"), "fr");
+  await restaurant.update({ "restaurantInfo.wifi": "Harbor updated" });
+  assert.equal((await ask("Quel est le Wi-Fi ?", "fr", key)).reply, "Harbor guest");
+  assert.equal((await ask("Wi-Fi?", "en")).reply, "Harbor updated");
+  assert.equal((await ask("¿Dónde están los baños?", "es")).reply, "Upstairs");
+  assert.match((await ask("أين موقف السيارات؟", "ar")).reply, /الطاقم/);
+  assert.equal(agentCalls, 0);
+  const voice = await executeGuestLiveVoiceTool(db, guest, { name: "search_knowledge", args: { query: "WiFi" }, sessionId });
+  assert.equal(voice.results[0].content, "Harbor updated");
+  assert.equal((await db.collection("tableSessions").doc(sessionId).collection("serviceRequests").get()).size, 0);
+  const thread = await threadDoc(db, sessionId, guest.uid);
+  await thread.ref.update({ messages: thread.get("messages").map((row) => ({ ...row, createdAtMs: 1 })) });
+  assert.deepEqual((await loadGuestBranchMenu(db, guest, { sessionId })).messages, []);
+  await restaurant.update({ storeTranscripts: false });
+  for (const [language, text] of [["fr", "Bonjour"], ["es", "Hola"], ["ar", "مرحبا"], ["ru", "Привет"], ["en", "Hello"], ["he", "שלום"]]) {
+    assert.equal((await ask(text, language)).reply, language);
+  }
+  assert.equal((await threadDoc(db, sessionId, guest.uid)).exists, false);
+});
+
+emulatorTest("scenario 44: grounded English add, cart retries and separate send across channels", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await enableAssistant(db, place.restaurantId);
+  const { restaurantId, branchId } = place;
+  await db.collection("restaurants").doc(restaurantId).update({ voiceEnabled: true });
+  await db.collection("branches").doc(branchId).update({ kitchenStatus: "OPEN" });
+  const stationId = id("station");
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, name: "Kitchen", status: "ACTIVE" });
+  const menuItemId = id("hummus");
+  await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "חומוס" });
+  const item = db.collection("menuItems").doc(menuItemId);
+  await item.update({ preparationStationId: stationId, courseType: "starter", localizedNames: { en: "Hummus" } });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const sessionId = session.id;
+  const add = { menuItemId, guestConfirmed: true, guestUtterance: "Add hummus", quantity: 1, modifierOptionIds: [] };
+  const call = (name, args, callId) => executeGuestLiveVoiceTool(db, guest, { sessionId, name, args, callId, language: "en" });
+  const duplicate = db.collection("menuItems").doc(id("other"));
+  await duplicate.set((await item.get()).data());
+  assert.equal((await call("add_order_item", add)).ok, false);
+  await duplicate.update({ available: false });
+  assert.equal((await call("add_order_item", { ...add, guestUtterance: "Add pizza" })).ok, false);
+  const attempt = id("call");
+  const [first, retry] = await Promise.all([call("add_order_item", add, attempt), call("add_order_item", add, attempt)]);
+  assert.equal(first.ok && retry.ok, true);
+  assert.equal(first.sentToKitchen, false);
+  const draft = () => call("get_order_draft", {});
+  assert.equal((await draft()).cart.lines[0].quantity, 1);
+  assert.equal((await call("submit_order", add)).ok, false);
+  await assert.rejects(askGuestMenuAssistant(db, guest, {
+    sessionId, message: "Yes, send the order", idempotencyKey: id("stale"),
+  }, { runAgent: async () => {
+    const lineId = (await draft()).cart.lines[0].lineId;
+    const changed = await call("update_order_item_quantity", {
+      guestUtterance: "Make it two", guestConfirmed: true, lineId, quantity: 2,
+    }, id("change"));
+    assert.equal(changed.ok, true);
+    return { ...grounded("Confirmed."), actions: [{ type: "CONFIRM_ORDER" }] };
+  } }), /cart changed/);
+  const edited = (await draft()).cart.lines[0];
+  assert.equal(edited.quantity, 2);
+  const restored = await call("update_order_item_quantity", {
+    guestUtterance: "Change the quantity to 1", guestConfirmed: true, lineId: edited.lineId, quantity: 1,
+  }, id("restore"));
+  assert.equal(restored.cart.lines[0].quantity, 1);
+  const orders = db.collection("orders").where("tableSessionId", "==", sessionId);
+  assert.equal((await orders.get()).size, 0);
+  const send = { guestConfirmed: true, guestUtterance: "Yes, send the order" };
+  const submitId = id("submit");
+  const sent = await call("submit_order", send, submitId);
+  assert.equal(sent.ok, true, sent.instruction);
+  assert.equal(sent.grossTotalMinor, 3200);
+  const ask = (message, key, action, extra = {}) => askGuestMenuAssistant(db, guest,
+    { sessionId, language: "en", message, idempotencyKey: key, ...extra },
+    { runAgent: async () => ({ ...grounded("Cart updated."), actions: [action] }) });
+  const chatKey = id("chat");
+  const chatAdd = () => ask("Add four hummus", chatKey, { type: "ADD_ITEM", menuItemId, quantity: 4 });
+  await Promise.all([chatAdd(), chatAdd()]);
+  assert.equal((await chatAdd()).unsentCart[0].quantity, 4);
+  await assert.rejects(ask("Add another", chatKey, { type: "ADD_ITEM", menuItemId, quantity: 1 }), /already used/);
+  assert.equal((await call("submit_order", send, submitId)).orderId, sent.orderId);
+  assert.equal((await draft()).cart.lines[0].quantity, 4);
+  assert.equal((await orders.get()).size, 1);
+  await assert.rejects(ask("Yes, send the order", id("send"), { type: "CONFIRM_ORDER" }), /quantities above three/);
+  const confirmId = id("send");
+  const confirm = () => ask("Yes, send the order", confirmId, { type: "CONFIRM_ORDER" }, { quantityConfirmed: true });
+  assert.equal((await confirm()).orderSubmitted, true);
+  assert.equal((await confirm()).orderSubmitted, true);
+  assert.equal((await orders.get()).size, 2);
+  const tasks = await db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get();
+  assert.equal(tasks.docs.find((row) => row.get("quantity") === 4).get("status"), "HELD");
+  const events = await db.collection("tableSessions").doc(sessionId).collection("guestEvents").get();
+  assert.doesNotMatch(JSON.stringify(events.docs.map((row) => row.data())), /Add hummus|Cart updated|guestUtterance/);
 });
 
 emulatorTest("a normal assistant turn is saved while the session is open", async () => {
@@ -1130,18 +1267,21 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   const tasks = await db.collection("preparationTasks").where("orderId", "==", after.docs[0].id).get();
   const drink = tasks.docs.map((doc) => doc.data()).find((task) => task.course === "drink");
   assert.equal(drink.serviceTiming, "WITH_MAINS");
-  assert.equal(drink.status, "PENDING");
+  assert.equal(drink.status, "HELD");
+  assert.equal(drink.serviceOrderId, after.docs[0].id);
+  const main = tasks.docs.find((doc) => doc.get("course") === "main");
+  assert.equal(main.get("status"), "PENDING");
   assert.deepEqual(after.docs[0].data().lines.map((line) => line.nameSnapshot), ["פפסי", "טרטר דג ים"]);
   const cart = await db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
   assert.deepEqual(cart.data().lines, []);
 
   await db.collection("restaurantAiConfigs").doc(restaurantId).set({ enabled: true, provider: "GEMINI" });
   const nextDrink = await call("add_order_item", {
-    menuItemId: pepsiId, quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "yes, add it",
+    menuItemId: pepsiId, quantity: 4, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "yes, add it",
   });
   assert.equal(nextDrink.ok, true);
   const confirmInChat = (drinkTiming) => askGuestMenuAssistant(db, guest, {
-    sessionId, language: "en", message: "Yes, send the order", drinkTiming,
+    sessionId, language: "en", message: "Yes, send the order", drinkTiming, quantityConfirmed: true,
   }, {
     runAgent: async () => ({
       ...grounded("The order is in."),
@@ -1158,4 +1298,14 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   assert.equal(laterOrders.size, 2);
   const laterOrder = laterOrders.docs.find((doc) => doc.id !== after.docs[0].id);
   assert.equal(laterOrder.data().drinkTiming, "WITH_MAINS");
+  const laterDrink = (await db.collection("preparationTasks").where("orderId", "==", laterOrder.id).get()).docs[0];
+  assert.equal(laterDrink.get("serviceOrderId"), after.docs[0].id);
+  assert.equal(laterDrink.get("approvalPending"), true);
+  const manager = `seat-${tableId}`;
+  await advancePreparationTask(db, manager, { taskId: main.id, status: "READY" });
+  const firstDrink = tasks.docs.find((doc) => doc.get("course") === "drink");
+  assert.equal((await firstDrink.ref.get()).get("status"), "PENDING");
+  assert.equal((await laterDrink.ref.get()).get("status"), "HELD");
+  await approveGuestOrderLine(db, manager, { sessionId, taskId: laterDrink.id, decision: "APPROVE" });
+  assert.equal((await laterDrink.ref.get()).get("status"), "PENDING");
 });

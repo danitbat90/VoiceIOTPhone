@@ -140,7 +140,7 @@ describe("guest table view", () => {
     expect(host?.textContent).toContain("Hummus • Salad");
     expect(host?.textContent).toContain("Allergy: Gluten");
     expect(host?.querySelector(".guest-person-order")?.textContent).not.toContain("Allergy");
-    expect(host?.textContent).toContain("Alcohol is waiting for a manager or waiter");
+    expect(host?.textContent).toContain("Alcohol is awaiting manager approval");
     expect(host?.textContent).toContain("Soup");
     expect(host?.textContent).toContain("Sent to bar");
     expect(host?.textContent).toContain("Confirmed");
@@ -201,7 +201,7 @@ describe("guest table view", () => {
     expect(order?.textContent).toContain("Not sent");
     expect(order?.textContent).toContain("Not sent yet");
     expect(order?.textContent).toContain("Allergy: Gluten (goes to a manager)");
-    expect(order?.textContent).toContain("Alcohol is waiting for a manager or waiter");
+    expect(order?.textContent).toContain("Alcohol is awaiting manager approval");
     expect(order?.textContent).toContain("Waiting for manager");
     expect(order?.querySelector("img")?.getAttribute("src")).toBe("https://cdn.example/hummus.jpg");
     expect(host?.textContent).not.toContain("Add a dish for the table");
@@ -312,7 +312,7 @@ describe("guest table view", () => {
     );
     const lockedOpen = host?.querySelector<HTMLButtonElement>(".guest-shared-open");
     await act(async () => { lockedOpen?.click(); });
-    expect(host?.textContent).toContain("Allocation is locked because a share was paid");
+    expect(host?.textContent).toContain("Split locked: a share is reserved or paid");
     expect(host?.querySelector("input[type='radio']")).toBeNull();
   });
 
@@ -599,8 +599,7 @@ describe("guest table actions", () => {
       ask: async () => ({ reply: "", groundingStatus: "GROUNDED", menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false, sessionClosed: false }),
       loadTableView: async () => view,
       subscribeTableView: () => () => undefined,
-      addSharedDish: async (_sessionId: string, input: unknown) => { shared = input; },
-      saveDraftCart: async () => undefined,
+      saveDraftCart: async (_sessionId: string, lines: unknown[]) => { shared = lines[0]; },
     } as unknown as GuestServices;
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -625,13 +624,21 @@ describe("guest table actions", () => {
     await act(async () => { dish?.click(); });
     const sheet = host.querySelector('[role="dialog"]');
     await act(async () => { [...(sheet?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"))?.click(); });
-    expect(shared).toMatchObject({ menuItemId: "bread", quantity: 1, allergyFlag: false, guestAllergens: [] });
+    expect(shared).toMatchObject({ menuItemId: "bread", shared: true, allocationMode: "ALL", quantity: 1, allergyFlag: false, guestAllergens: [] });
     expect(host.textContent).toContain("For the table");
+    const edit = host.querySelector<HTMLButtonElement>(".guest-unsent-line .guest-line-tools button");
+    await act(async () => { edit?.click(); });
+    await act(async () => { host?.querySelectorAll<HTMLInputElement>(".guest-allocation input[type=radio]")[1]?.click(); });
+    const ada = [...host.querySelectorAll<HTMLInputElement>(".guest-allocation input[type=checkbox]")].find(input => input.parentElement?.textContent?.includes("Ada"));
+    await act(async () => { ada?.click(); });
+    const save = [...host.querySelectorAll("button")].find(button => button.textContent === "Save split");
+    await act(async () => { save?.click(); });
+    expect(shared).toMatchObject({ allocationMode: "SUBSET", allocationParticipantIds: ["ada"] });
     const menuButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Menu");
     await act(async () => { menuButton?.click(); });
     expect(host.textContent).toContain("Bread");
     const bill = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { bill?.click(); });
-    expect(host.textContent).not.toContain("For the table");
+    expect(host.textContent).toContain("For the table · Ada");
   });
 });

@@ -7,6 +7,7 @@ import { buildResolvedModifierAddResult, buildResolvedModifierClarifyResult, bui
 import { buildResolvedBothDishesResult } from "./orderDisambiguation.js";
 import { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError } from "./evidenceRecovery.js";
 import { guestMenuAssistantPreamble, guestMenuAddedFollowUp, isGuestMenuAssistant } from "./guestMenuMode.js";
+import { menuDisplayName } from "./menuNames.js";
 
 export { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError };
 
@@ -331,12 +332,13 @@ export function completeResolvedDirectAddForGuestIfReady(context, prefetch, runt
   const completed = completeResolvedDirectAddIfReady(context, prefetch, runtime);
   if (!completed || !isGuestMenuAssistant(context)) return completed;
   const language = context.session?.currentGuestLanguage || context.session?.language || "he";
-  const name = completed.actions?.find((action) => action?.type === "ADD_ITEM")
-    ? (prefetch?.menuDetail?.item?.name ?? prefetch?.menuItemName)
-    : null;
+  const added = completed.actions?.find((action) => action?.type === "ADD_ITEM");
+  if (!added) return completed;
+  const dish = prefetch?.menuDetail?.item;
+  const name = menuDisplayName(dish?.name ?? prefetch?.menuItemName, dish?.localizedNames, language);
   return {
     ...completed,
-    reply: guestMenuAddedFollowUp(language, name),
+    reply: guestMenuAddedFollowUp(language, added.quantity > 1 ? `${name} × ${added.quantity}` : name),
   };
 }
 

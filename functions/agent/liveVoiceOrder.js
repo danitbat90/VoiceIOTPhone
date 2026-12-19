@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { resolveAgentActionsInTransaction } from "./actions.js";
 import { menuDisplayName } from "./menuNames.js";
+import { englishAddCommand, splitDishCount, uncertainOrder } from "./orderUtterance.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -12,7 +13,7 @@ function normalizeUtterance(value) {
 }
 
 function requireGuestConfirmation(rawArgs, { actionLabel, authorize }) {
-  const guestUtterance = normalizeUtterance(rawArgs.guestUtterance).slice(0, 500);
+  const guestUtterance = normalizeUtterance(rawArgs.guestUtterance);
   const guestConfirmed = rawArgs.guestConfirmed === true;
   if (!guestConfirmed) {
     throw new Error(`guestConfirmed must be true after the guest explicitly confirms the ${actionLabel}.`);
@@ -33,39 +34,35 @@ function requireGuestConfirmation(rawArgs, { actionLabel, authorize }) {
  */
 export function isLiveVoiceAddAuthorized(guestUtterance) {
   const value = normalizeUtterance(guestUtterance).toLocaleLowerCase();
-  if (!value || value.length > 500) return false;
-  if (/(תוסיף|תוסיפ|אקח|ניקח|תביא|תזמין|להוסיף|אני רוצה|אנחנו רוצים|add it|add this|add the|order the|get me|give me|i'll have|i will have|we'll have|we will have|i want|добав|закаж|хочу|возьм)/u.test(value)) {
+  if (!value || value.length > 500 || uncertainOrder(value)) return false;
+  if (/\badd\b/u.test(value)) return Boolean(englishAddCommand(value));
+  if (/^(?:תוסיף|תוסיפ|אקח|ניקח|תביא|תזמין|להוסיף|אני רוצה|אנחנו רוצים|order the |get me |give me |i'll have |i will have |we'll have |we will have |i want (?!to know|to ask)|добав|закаж|хочу|возьм|ajoute[z]? |añade |agrega |أضف )/u.test(value)) {
     return true;
   }
-  if (/^(yes|yeah|yep|ok|okay|sure|please|go ahead|כן|בטח|סבבה|בבקשה|יופי|תאשרי|תאשר|да|хорошо|давай)([!.? ]|$)/u.test(value)) {
-    return true;
-  }
-  return false;
+  return shortConfirmation(value);
+}
+
+function shortConfirmation(value) {
+  return /^(?:yes|yeah|yep|ok|okay|sure|please|go ahead|כן|בטח|סבבה|בבקשה|יופי|תאשרי|תאשר|да|хорошо|давай|oui|sí|نعم)(?:,? please)?[!.]*$/u.test(value);
 }
 
 export function isLiveVoiceRemoveAuthorized(guestUtterance) {
   const value = normalizeUtterance(guestUtterance).toLocaleLowerCase();
-  if (!value || value.length > 500) return false;
+  if (!value || value.length > 500 || /\badd\b/u.test(value) || uncertainOrder(value.replace(/^(?:don't want|לא רוצה|cancel)\s+/u, ""))) return false;
   if (/(תוריד|תסירי|תסיר|הסר|להסיר|בלי את|לא רוצה|תמחקי|תמחק|remove|delete|cancel (?:the |that |this )?|take (?:it |that |this )?off|don't want|убер|удал|отмени)/u.test(value)) {
     return true;
   }
   // Short confirmation after the waiter already proposed removing a specific line.
-  if (/^(yes|yeah|yep|ok|okay|sure|please|go ahead|כן|בטח|סבבה|בבקשה|יופי|תאשרי|תאשר|да|хорошо|давай)([!.? ]|$)/u.test(value)) {
-    return true;
-  }
-  return false;
+  return shortConfirmation(value);
 }
 
 export function isLiveVoiceUpdateQuantityAuthorized(guestUtterance) {
   const value = normalizeUtterance(guestUtterance).toLocaleLowerCase();
-  if (!value || value.length > 500) return false;
+  if (!value || value.length > 500 || uncertainOrder(value) || /\badd\b/u.test(value)) return false;
   if (/(עוד אחד|עוד שתיים|עוד שניים|שניים|שלושה|רק אחד|רק אחת|תשנה כמות|כמות|another one|make (?:it |that )?two|make (?:it |that )?three|two of|three of|quantity|change (?:the )?quantity|два|три|ещ[её])/u.test(value)) {
     return true;
   }
-  if (/^(yes|yeah|yep|ok|okay|sure|please|go ahead|כן|בטח|סבבה|בבקשה|יופי|да|хорошо|давай)([!.? ]|$)/u.test(value)) {
-    return true;
-  }
-  return false;
+  return shortConfirmation(value) || /^(?:make (?:it|that)|change (?:it|the quantity) to) (?:[1-9]|1\d|20|four|five|six|seven|eight|nine|ten)[.!]*$/u.test(value);
 }
 
 export function parseLiveVoiceAddOrderArgs(rawArgs = {}) {
@@ -74,8 +71,9 @@ export function parseLiveVoiceAddOrderArgs(rawArgs = {}) {
     actionLabel: "add/confirm",
     authorize: isLiveVoiceAddAuthorized,
   });
-  const quantityRaw = Number(rawArgs.quantity);
-  const quantity = Number.isInteger(quantityRaw) ? quantityRaw : 1;
+  const spoken = englishAddCommand(guestUtterance)?.quantity;
+  const quantity = Number(rawArgs.quantity ?? spoken ?? 1);
+  if (spoken != null && quantity !== spoken) throw new Error("Confirm the requested quantity first.");
   const modifierOptionIds = asArray(rawArgs.modifierOptionIds)
     .map((id) => String(id ?? "").trim())
     .filter(Boolean)
@@ -115,6 +113,10 @@ export function parseLiveVoiceUpdateQuantityArgs(rawArgs = {}) {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
     throw new Error("quantity must be an integer from 1 to 20.");
   }
+  const spoken = splitDishCount(guestUtterance.replace(/[.!]+$/u, "")).quantity;
+  if (spoken != null && spoken !== quantity && !/another one|עוד אחד/iu.test(guestUtterance)) {
+    throw new Error("Confirm the requested quantity first.");
+  }
   return { lineId, quantity, guestConfirmed: true, guestUtterance };
 }
 
@@ -124,12 +126,10 @@ export function parseLiveVoiceUpdateQuantityArgs(rawArgs = {}) {
  */
 export function isLiveVoiceCartSubmitAuthorized(guestUtterance) {
   const value = normalizeUtterance(guestUtterance).toLocaleLowerCase();
-  if (!value || value.length > 500) return false;
-  const sending = /(זהו|זה הכל|סיימתי|סיימנו|נגמר|תשלח|תשלחי|שלח|שלחי|למטבח|מאשרת|מאשר|אישור|that's all|that is all|that's it|that is it|i'm done|i am done|we're done|we are done|send it|send the order|place the order|confirm the order|yes send)/u.test(value);
-  const adding = /(אני רוצה|אנחנו רוצים|תוסיף|תוסיפי|להוסיף|add the|add it|i want|i'll have|i will have|get me|give me)/u.test(value);
-  if (adding && !sending) return false;
-  if (sending) return true;
-  return /^(yes|yeah|yep|ok|okay|sure|please|go ahead|כן|בטח|סבבה|יופי|בבקשה|да|хорошо|давай)([!.? ]|$)/u.test(value);
+  if (!value || value.length > 500 || uncertainOrder(value)) return false;
+  if (/\b(?:add|remove|change|cancel)\b|תוסיפ|להוסיף|תוריד|добав|ajoute|añade|أضف/u.test(value)) return false;
+  return shortConfirmation(value)
+    || /^(?:(?:yes|please|כן|אני רוצה ש|да|oui|sí|نعم)[,، ]*)?(?:זהו|זה הכל|סיימתי|סיימנו|נגמר|(?:ת?שלחי?|ת?ה?גיש|הגש|לשלוח|להגיש)(?: למטבח| לבר| את ההזמנה)?|מאשרת|מאשר|אישור|לאשר|that's all|that is all|that's it|that is it|i'm done|i am done|we're done|we are done|send(?: it| the order)?(?: to the (?:kitchen|bar))?|place the order|(?:confirm|submit)(?: the order)?|отправьте заказ|envoyer la commande|envoyez la commande|envía el pedido|أرسل الطلب)(?:,? please)?[!.]*$/u.test(value);
 }
 
 export function parseLiveVoiceSubmitOrderArgs(rawArgs = {}) {

@@ -6,12 +6,14 @@ import {
   mayEditFloorPlan,
   mayManageTableEntry,
   maySeatParty,
+  moveTable,
   openTableSession,
   removeWaitlistEntry,
   saveFloorPlan,
   seatWaitlistParty,
   updateTableGuestLimit,
   type FloorPlanTableUpdate,
+  type MoveTableInput,
   type SeatingBoardSnapshot,
   type SeatingTableView,
   type SeatingVisualStatus,
@@ -30,6 +32,15 @@ import { areaUsesFloorMap, seatingLabels } from "./seatingLabels";
 
 type AreaTab = "INSIDE" | "PATIO" | "UNASSIGNED";
 
+const visitUnavailable: Record<Locale, string> = {
+  en: "Visit unavailable. Contact the shift manager.",
+  fr: "Visite indisponible. Contactez le responsable de service.",
+  es: "Visita no disponible. Contacta con el responsable del turno.",
+  he: "הביקור לא זמין. פנו למנהל המשמרת.",
+  ar: "الزيارة غير متاحة. تواصل مع مدير الوردية.",
+  ru: "Визит недоступен. Обратитесь к менеджеру смены.",
+};
+
 function boardLabels(locale: Locale): ReturnType<typeof seatingLabels> {
   const copy = seatingLabels(locale);
   if (locale !== "ru") return copy;
@@ -44,7 +55,7 @@ function boardLabels(locale: Locale): ReturnType<typeof seatingLabels> {
     minutes: "мин", balance: "Остаток", paid: "Оплачено", orders: "Открытые заказы", noBill: "Счёта пока нет",
     open: "Открыть стол", seatedGuests: "Количество гостей", saveLimit: "Сохранить лимит",
     closeSession: "Закрыть стол", closeConfirm: "Закрыть этот стол?", clear: "Стол убран",
-    clearUnpaid: "Есть неоплаченный остаток.", move: "Пересадить", moveUnavailable: "Пересадка недоступна.",
+    clearUnpaid: "Есть неоплаченный остаток.", move: "Пересадить",
     details: "Информация о столе", guestLink: "Ссылка для гостей", waitlist: "Очередь",
     waitlistHostess: "Только хостес может менять очередь.", addParty: "Добавить в очередь",
     guestName: "Имя гостя", partySize: "Человек", phone: "Телефон", notes: "Заметки",
@@ -71,7 +82,8 @@ export interface SeatingServices {
   openTable: (input: { tableId: string; guestLimit: number }) => Promise<{ sessionId: string; sessionCreated: boolean; guestLimit?: number | null }>;
   updateLimit: (input: { tableId: string; guestLimit: number }) => Promise<unknown>;
   closeSession: (input: { sessionId: string }) => Promise<unknown>;
-  clearTable: (input: { tableId: string; acknowledgeUnpaid?: boolean }) => Promise<unknown>;
+  clearTable: (input: { tableId: string; clearingSessionId: string }) => Promise<unknown>;
+  moveTable: (input: MoveTableInput) => Promise<unknown>;
   addWaitlist: (input: { restaurantId: string; branchId: string; guestName: string; partySize: number; phone?: string; notes?: string }) => Promise<unknown>;
   removeWaitlist: (input: { entryId: string }) => Promise<unknown>;
   seatWaitlist: (input: { entryId: string; tableId: string }) => Promise<{
@@ -96,6 +108,7 @@ function defaultServices(): SeatingServices {
       await httpsCallable(functions(), "closeTableSession")({ sessionId: input.sessionId, mode: "NORMAL" });
     },
     clearTable: (input) => clearTable(functions(), input),
+    moveTable: (input) => moveTable(functions(), input),
     addWaitlist: (input) => addWaitlistEntry(functions(), input),
     removeWaitlist: (input) => removeWaitlistEntry(functions(), input),
     seatWaitlist: (input) => seatWaitlistParty(functions(), input),
@@ -162,6 +175,7 @@ export function SeatingBoard({
   const [area, setArea] = useState<AreaTab>("INSIDE");
   const areaChosen = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<{ sessionId: string; id: string } | null>(null);
   const [pendingEntry, setPendingEntry] = useState<string | null>(null);
   const [guestCount, setGuestCount] = useState("");
   const [nextLimit, setNextLimit] = useState("");
@@ -243,6 +257,12 @@ export function SeatingBoard({
   const showMap = editing ? area !== "UNASSIGNED" : mapped;
   const selected = tables.find((table) => table.id === selectedId) ?? null;
   const canSeat = !refreshStale && maySeatParty(profile, { restaurantId, branchId });
+  const partySize = Math.max(selected?.session?.guestLimit ?? 0, selected?.session?.seatedGuestCount ?? 0,
+    selected?.session?.participantCount ?? 0);
+  const destinations = selected?.session ? tables.filter((table) => table.active && table.id !== selected.id
+    && table.seatingStatus === "FREE" && !table.session && !table.clearingSessionId && table.clearingOutstandingMinor === 0
+    && (table.seats == null || table.seats >= partySize)) : [];
+  const destination = destinations.find((table) => table.id === moveTarget?.id && moveTarget.sessionId === selected?.session?.sessionId);
   const showWaitlist = board?.canManageWaitlist === true;
   const selectedTableId = selected?.id;
   useEffect(() => {
@@ -322,6 +342,7 @@ export function SeatingBoard({
       return;
     }
     setSelectedId(table.id);
+    setMoveTarget(null);
     setGuestCount("");
     setNextLimit(table.session?.guestLimit ? String(table.session.guestLimit) : "");
   }
@@ -746,6 +767,36 @@ export function SeatingBoard({
                 <button type="submit" disabled={busy}>{copy.saveLimit}</button>
               </form>
             ) : null}
+            {canSeat && selected.active && selected.session ? (
+              <form className="seating-inline" onSubmit={(event) => {
+                event.preventDefault();
+                const sessionId = selected.session?.sessionId;
+                if (busy || !sessionId || !destination) return;
+                const transfer = `${selected.label} → ${destination.label}`;
+                if (!api.confirm(`${copy.move}: ${transfer}?`)) return;
+                void run(async () => {
+                  await api.moveTable({ sessionId, fromTableId: selected.id, toTableId: destination.id });
+                  areaChosen.current = true;
+                  setArea(areaTabOf(destination));
+                  setMoveTarget(null);
+                  setSelectedId(null);
+                  return `${copy.move}: ${transfer}`;
+                });
+              }}>
+                <label className="field"><span>{copy.selectFree}</span>
+                  <select value={destination?.id ?? ""} disabled={busy || !destinations.length} required
+                    onChange={(event) => setMoveTarget({ sessionId: selected.session!.sessionId, id: event.target.value })}>
+                    <option value="">{destinations.length ? copy.selectFree : copy.full}</option>
+                    {destinations.map((table) => (
+                      <option key={table.id} value={table.id}>
+                        {labels.table} {table.label} · {table.area === "INSIDE" ? copy.inside : table.area === "PATIO" ? copy.patio : copy.unassigned}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" disabled={busy || !destination}>{copy.move}</button>
+              </form>
+            ) : null}
             <div className="device-actions">
               {canSeat && selected.session ? (
                 <button type="button" disabled={busy} onClick={() => {
@@ -759,26 +810,27 @@ export function SeatingBoard({
               {canSeat && selected.seatingStatus === "NEEDS_CLEARING" ? (
                 <form className="seating-inline" onSubmit={(event) => {
                   event.preventDefault();
-                  if (busy || selected.clearingOutstandingMinor > 0) return;
+                  const clearingSessionId = selected.clearingSessionId;
+                  if (busy || !clearingSessionId || selected.clearingOutstandingMinor !== 0) return;
                   void run(async () => {
-                    await api.clearTable({ tableId: selected.id });
+                    await api.clearTable({ tableId: selected.id, clearingSessionId });
                     return copy.cleared;
                   });
                 }}>
-                  {selected.clearingOutstandingMinor > 0 ? (
-                    <p className="table-entry-error" role="alert">{copy.balanceBlocksClose}</p>
+                  {selected.clearingOutstandingMinor !== 0 || !selected.clearingSessionId ? (
+                    <p className="table-entry-error" role="alert">
+                      {selected.clearingOutstandingMinor !== 0 ? copy.balanceBlocksClose : visitUnavailable[locale]}
+                    </p>
                   ) : null}
-                  <button type="submit" className="primary-action" disabled={busy || selected.clearingOutstandingMinor > 0}>{copy.clear}</button>
+                  <button type="submit" className="primary-action" disabled={busy || !selected.clearingSessionId || selected.clearingOutstandingMinor !== 0}>{copy.clear}</button>
                 </form>
               ) : null}
-              <button type="button" disabled title={copy.moveUnavailable}>{copy.move}</button>
               {onSetActive ? (
                 <button type="button" disabled={busy} onClick={() => onSetActive(selected.id, !selected.active)}>
                   {selected.active ? labels.disable : labels.enable}
                 </button>
               ) : null}
             </div>
-            <p className="muted-copy">{copy.moveUnavailable}</p>
             {tokenProfile && mayManageTableEntry(profile, tokenProfile) ? (
               <div className="seating-qr">
                 <h4>{copy.guestLink}</h4>
@@ -839,10 +891,10 @@ function messageFor(error: unknown, copy: ReturnType<typeof seatingLabels>, role
   if (code === "resource-exhausted") return copy.full;
   if (text.includes("not cleared") || text.includes("was not cleared")) return copy.clearUnpaid;
   if (text.includes("outstanding balance") || text.includes("unpaid")) {
-    return role === "HOSTESS" || role === "WAITER" ? copy.closeNeedsManager : copy.balanceBlocksClose;
+    return role === "HOSTESS" ? copy.closeNeedsManager : copy.balanceBlocksClose;
   }
-  if (text.includes("open order")) {
-    return role === "HOSTESS" || role === "WAITER" ? copy.closeNeedsManager : copy.ordersBlockClose;
+  if (text.includes("open order") || text.includes("payment locks")) {
+    return role === "HOSTESS" ? copy.closeNeedsManager : copy.ordersBlockClose;
   }
   if (text.includes("already open")) return copy.alreadyOpen;
   if (text.includes("already being seated") || text.includes("no longer waiting")) return copy.alreadySeating;

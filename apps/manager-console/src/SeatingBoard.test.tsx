@@ -113,9 +113,8 @@ describe("SeatingBoard", () => {
     expect(host.textContent).not.toContain("Print QR");
     expect(host.textContent).not.toContain("Copy link");
     expect(host.textContent).not.toContain("Replace guest link");
-    expect(host.textContent).toContain("Moving a table is not available yet");
-    const move = [...host.querySelectorAll("button")].find((node) => node.textContent === "Move table");
-    expect(move?.hasAttribute("disabled")).toBe(true);
+    expect(host.textContent).not.toContain("Moving a table is not available yet");
+    expect(buttonWithin(host, "Move table")).toBeUndefined();
 
     await render(profile("RESTAURANT_OWNER"), board());
     await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
@@ -193,9 +192,54 @@ describe("SeatingBoard", () => {
     expect(host.textContent).not.toContain("The table is open for guests.");
   });
 
+  it("offers only eligible destinations and confirms the exact active visit", async () => {
+    const snapshot = board();
+    const free = snapshot.tables[0];
+    snapshot.tables = [
+      { ...free, seatingStatus: "PAYING", session: {
+        sessionId: "visit", guestLimit: 3, seatedGuestCount: 3, participantCount: 1, participants: [],
+        openedAt: null, currency: "ILS", grossTotalMinor: 900, paidMinor: 100, outstandingMinor: 800,
+        openOrderCount: 1, activeTaskCount: 1,
+      } },
+      { ...free, id: "small", label: "5", seats: 2 },
+      { ...free, id: "dirty", label: "6", seatingStatus: "NEEDS_CLEARING" },
+      { ...free, id: "disabled", label: "7", active: false },
+      { ...free, id: "table-8", label: "8", seats: 3 },
+    ];
+    const moveTable = vi.fn();
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await render(profile("HOSTESS"), snapshot, { moveTable, confirm });
+    await act(async () => tableButton(host, "4")!.click());
+    const select = host.querySelector<HTMLSelectElement>('[role="dialog"] select')!;
+    expect([...select.options].map((option) => option.value)).toEqual(["", "table-8"]);
+    expect(buttonWithin(host, "Move table")?.disabled).toBe(true);
+    await act(async () => {
+      select.value = "table-8";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => buttonWithin(host, "Move table")!.click());
+    expect(moveTable).not.toHaveBeenCalled();
+    await act(async () => buttonWithin(host, "Move table")!.click());
+    expect(moveTable).toHaveBeenCalledWith({ fromTableId: "table-4", toTableId: "table-8", sessionId: "visit" });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it.each([null, "closed-visit"])("requires the displayed clearing visit (%s)", async (clearingSessionId) => {
+    const snapshot = board();
+    Object.assign(snapshot.tables[0], { seatingStatus: "NEEDS_CLEARING", clearingSessionId });
+    const clearTable = vi.fn();
+    await render(profile("HOSTESS"), snapshot, { clearTable });
+    await act(async () => tableButton(host, "4")!.click());
+    const clear = buttonWithin(host, "Clear table")!;
+    expect(clear.disabled).toBe(!clearingSessionId);
+    await act(async () => clear.click());
+    if (clearingSessionId) expect(clearTable).toHaveBeenCalledWith({ tableId: "table-4", clearingSessionId });
+    else expect(clearTable).not.toHaveBeenCalled();
+  });
+
   it("keeps map edge positions inside the bounds, blocks unpaid clearing and restores dialog focus", async () => {
     const snapshot = board();
-    Object.assign(snapshot.tables[0], { posX: 0, posY: 0, area: "INSIDE", seatingStatus: "NEEDS_CLEARING", clearingOutstandingMinor: 500 });
+    Object.assign(snapshot.tables[0], { posX: 0, posY: 0, area: "INSIDE", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "unpaid", clearingOutstandingMinor: 500 });
     const clearTable = vi.fn();
     await render(profile("HOSTESS"), snapshot, { clearTable });
     const table = host.querySelector<HTMLButtonElement>(".seating-map-bounds .seating-table")!;

@@ -1,27 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GuestServices, GuestTableBill } from "./entryFlow";
+import type { GuestServices, GuestTableBill, PaySelection } from "./entryFlow";
+import { allocationKey, billRows, hasHeld } from "./guestBillSummary";
 
-export type PaySelection = { orderId: string; lineId: string; quantity: number };
-export type PaymentTarget = { amountMinor: number; selections?: PaySelection[]; accountId?: string };
+export type PaymentTarget = { amountMinor: number; selections?: PaySelection[]; accountId?: string; remainderKey?: string };
+
+export function remainderKey(bill: GuestTableBill) {
+  return JSON.stringify(billRows(bill).filter(row => row.available)
+    .map(row => [row.key, row.available, row.unitMinor]).sort());
+}
 
 /** Validate the exact reviewed allocation again whenever the server publishes a new bill. */
 export function currentTarget(bill: GuestTableBill, target: PaymentTarget) {
-  if (target.amountMinor <= 0) return false;
+  if (!Number.isSafeInteger(target.amountMinor) || target.amountMinor <= 0) return false;
   if (target.accountId) {
-    return bill.accounts?.some((a) => a.accountId === target.accountId && a.status === "RESERVED"
+    return !hasHeld(bill) && bill.accounts?.some((a) => a.accountId === target.accountId && a.status === "RESERVED"
       && a.billAmountMinor === target.amountMinor)
       && !bill.cashRequests?.some((r) => r.accountId === target.accountId);
   }
   const payable = bill.sharedPayableMinor ?? bill.outstandingMinor;
-  if (!target.selections?.length) return target.amountMinor === payable && !bill.hasHeldItems;
+  if (!target.selections?.length) return target.amountMinor === payable && !hasHeld(bill)
+    && (!target.remainderKey || target.remainderKey === remainderKey(bill));
+  const rows = new Map(billRows(bill).map(row => [row.key, row]));
   let total = 0;
   for (const selection of target.selections) {
-    const line = bill.orders.find((ticket) => ticket.orderId === selection.orderId)?.lines
-      .find((row) => row.lineId === selection.lineId);
-    if (!line || (line.lock && line.lock !== "open") || (line.availableQuantity ?? line.quantity) < selection.quantity) return false;
-    total += line.shares?.length
-      ? line.shares.reduce((sum, share) => sum + (share.status === "OPEN" ? share.amountMinor : 0), 0)
-      : ((line.unitPriceMinor ?? 0) + (line.extrasMinor ?? 0)) * selection.quantity;
+    const key = allocationKey(selection);
+    const row = rows.get(key);
+    if (!row || !Number.isInteger(selection.quantity) || selection.quantity < 1 || row.available < selection.quantity) return false;
+    rows.delete(key);
+    total += row.unitMinor * selection.quantity;
   }
   return total === target.amountMinor && total <= payable;
 }

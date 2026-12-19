@@ -22,11 +22,13 @@ export interface StationTicket {
 
 export interface ReadyTable {
   id: string;
+  sessionId: string;
+  batchId: string;
   tableLabel: string;
   heading: string;
   summary: string;
   readyAtSeconds?: number;
-  tasks: Array<{ taskId: string; priorStatus: "PENDING" | "IN_PROGRESS" }>;
+  tasks: Array<{ taskId: string; version: number; priorStatus: "PENDING" | "IN_PROGRESS" }>;
 }
 
 const KITCHEN_ORANGE_MINUTES = 10;
@@ -58,13 +60,12 @@ export function buildStationTickets(
     barOrange: BAR_ORANGE_MINUTES,
     barRed: BAR_RED_MINUTES,
   },
-  assignedStation = false,
 ): StationTicket[] {
-  const active = tasks.filter((task) => !task.approvalPending && !task.approvalRejected && (task.status === "PENDING" || task.status === "IN_PROGRESS") && (assignedStation || onThisScreen(task, mode)));
+  const active = tasks.filter((task) => !task.approvalPending && !task.approvalRejected && (task.status === "PENDING" || task.status === "IN_PROGRESS") && onThisScreen(task, mode));
   const groups = new Map<string, StationTask[]>();
   for (const task of active) {
     const heading = taskHeading(task, mode === "bar");
-    const key = `${task.tableSessionId}:${heading}`;
+    const key = `${task.tableSessionId}:${heading}${task.preparationStationId ? `:${task.preparationStationId}` : ""}`;
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]) => {
@@ -84,21 +85,24 @@ export function buildStationTickets(
   }).sort((left, right) => right.ageSeconds - left.ageSeconds || left.tableLabel.localeCompare(right.tableLabel));
 }
 
-export function readyTables(tasks: StationTask[], mode: StationMode, assignedStation = false): ReadyTable[] {
-  const ready = tasks.filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected && (assignedStation || onThisScreen(task, mode)));
+export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable[] {
+  const ready = tasks.filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected && onThisScreen(task, mode));
   const groups = new Map<string, StationTask[]>();
   for (const task of ready) {
-    const key = JSON.stringify([task.tableSessionId, taskHeading(task, mode === "bar"), task.readyBatchId || task.orderId || task.id]);
+    const key = JSON.stringify([task.tableSessionId, taskHeading(task, mode === "bar"), task.preparationStationId, task.readyBatchId || task.orderId || task.id]);
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]): ReadyTable => ({
     id,
+    sessionId: items[0].tableSessionId,
+    batchId: items[0].readyBatchId || "",
     tableLabel: items[0].tableLabel ?? "",
     heading: taskHeading(items[0], mode === "bar"),
     summary: items.map((item) => [item.guestDisplayName, item.nameSnapshot].filter(Boolean).join(" · ")).join(", "),
     readyAtSeconds: items[0].readyAtSeconds,
     tasks: items.map((item) => ({
       taskId: item.id,
+      version: item.preparationVersion ?? 0,
       priorStatus: item.priorStatus === "IN_PROGRESS" ? "IN_PROGRESS" : "PENDING",
     })),
   })).sort((a, b) => (b.readyAtSeconds ?? 0) - (a.readyAtSeconds ?? 0));

@@ -3,8 +3,13 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonicalOrder.js";
 import { mapAiConfig } from "./agent/context.js";
-import { buildLiveVoiceRequiredModifierResult } from "./agent/liveVoiceOrder.js";
-import { createAgentToolRuntime } from "./agent/tools.js";
+import { buildLiveVoiceRequiredModifierResult, isLiveVoiceCartSubmitAuthorized } from "./agent/liveVoiceOrder.js";
+import { createAgentToolRuntime, loadCatalog } from "./agent/tools.js";
+import { exactNamedTargetMatches } from "./agent/conversationReference.js";
+import { englishAddCommand } from "./agent/orderUtterance.js";
+import { restaurantInfoAnswer } from "./agent/restaurantInfo.js";
+import { resolveRestaurantTranscriptPrivacy, MS_PER_RETENTION_DAY } from "./agent/transcriptPrivacy.js";
+import { guestEvent, guestMutationDb, RepeatedGuestEvent } from "./guestEvent.js";
 import { synthesizeGeminiSpeech } from "./providers/geminiTts.js";
 import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
 import {
@@ -20,7 +25,6 @@ import {
   addGuestChatCartItem,
   addGuestLiveCartItem,
   readGuestCartLines,
-  readGuestCartState,
   readGuestLiveCart,
   removeGuestChatCartItem,
   removeGuestLiveCartItem,
@@ -34,7 +38,7 @@ import { activeFoodCourses, guestCourseTasks } from "./drinkTiming.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
-const GUEST_LANGUAGES = new Set(["he", "en", "ru"]);
+const GUEST_LANGUAGES = new Set(["he", "en", "ru", "ar", "es", "fr"]);
 const CART_MUTATING_ACTIONS = new Set(["ADD_ITEM", "REMOVE_ITEM", "UPDATE_QUANTITY", "CONFIRM_ORDER"]);
 
 function fail(code, message) {
@@ -70,7 +74,7 @@ function guestLanguage(requested, restaurant) {
 
 /** Typed language wins over the join-screen language. "Hi" then "what meat" stays English. */
 function resolveGuestTurnLanguage(question, requested, restaurant) {
-  const fromText = languageFromGuestText(question);
+  const fromText = languageFromGuestText(question, requested);
   if (fromText && GUEST_LANGUAGES.has(fromText)) return fromText;
   return guestLanguage(requested, restaurant);
 }
@@ -131,21 +135,22 @@ function serviceNote(value) {
 }
 
 export async function mirrorGuestServiceRequests(db, sessionId, authUid) {
-  const base = db.collection("tableSessions").doc(sessionId).collection("serviceRequests");
-  const snaps = await Promise.all(GUEST_SERVICE_KINDS.map((kind) => base.doc(`${authUid}_${kind}`).get()));
-  const serviceRequests = snaps.flatMap((snap) => {
-    if (!snap.exists) return [];
-    const data = snap.data();
-    if (data.status !== "PENDING" && data.status !== "COMPLETED") return [];
-    return [{
-      kind: data.kind,
-      status: data.status,
-      requestedAtMs: Number(data.requestedAtMs ?? Date.now()),
-      note: String(data.note ?? ""),
-    }];
+  const session = db.collection("tableSessions").doc(sessionId);
+  const participant = session.collection("participants").doc(authUid);
+  await db.runTransaction(async (tx) => {
+    const person = await tx.get(participant);
+    if (!person.exists || person.data().authUid !== authUid) return;
+    const snaps = await tx.get(session.collection("serviceRequests").where("authUid", "==", authUid));
+    const serviceRequests = snaps.docs.flatMap((snap) => {
+      const data = snap.data();
+      if (!["PENDING", "COMPLETED"].includes(data.status)) return [];
+      return [{
+        requestId: snap.id, kind: data.kind, status: data.status,
+        requestedAtMs: Number(data.requestedAtMs ?? 0), note: String(data.note ?? ""),
+      }];
+    }).sort((a, b) => b.requestedAtMs - a.requestedAtMs);
+    tx.update(participant, { serviceRequests });
   });
-  await db.collection("tableSessions").doc(sessionId).collection("participants").doc(authUid)
-    .set({ serviceRequests }, { merge: true });
 }
 
 export async function sendGuestServiceRequest(db, auth, data) {
@@ -159,13 +164,21 @@ export async function sendGuestServiceRequest(db, auth, data) {
     fail("failed-precondition", "This request is turned off.");
   }
   const session = db.collection("tableSessions").doc(scope.sessionId);
-  const request = session.collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
-  await db.runTransaction(async (tx) => {
-    const [current, existing] = await Promise.all([tx.get(session), tx.get(request)]);
+  const event = guestEvent(db, scope, "service", data.idempotencyKey ?? data.clientMutationId, [kind, note]);
+  const requests = session.collection("serviceRequests");
+  const request = requests.doc();
+  const requestId = await db.runTransaction(async (tx) => {
+    const [current, prior] = await Promise.all([tx.get(session), event?.read(tx)]);
     if (current.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-    if (existing.exists && existing.data().status === "PENDING") {
-      if (note && note !== String(existing.data().note ?? "")) tx.update(request, { note, requestedAtMs: Date.now() });
-      return;
+    if (prior) return prior.requestId;
+    if (!event) {
+      // Old clients have no event key. Serialize concurrent taps for the same kind.
+      const pointer = session.collection("guestServiceHeads").doc(`${scope.authUid}_${kind}`);
+      const head = await tx.get(pointer);
+      const last = await tx.get(requests.doc(head.data()?.requestId ?? `${scope.authUid}_${kind}`));
+      if (last.data()?.status === "PENDING" && last.data().authUid === scope.authUid && last.data().note === note) return last.id;
+      tx.set(pointer, { restaurantId: scope.restaurant.id, branchId: scope.branch.id, tableSessionId: scope.sessionId,
+        authUid: scope.authUid, kind, requestId: request.id });
     }
     tx.set(request, {
       restaurantId: scope.restaurant.id,
@@ -179,20 +192,28 @@ export async function sendGuestServiceRequest(db, auth, data) {
       requestedAtMs: Date.now(),
       createdAt: FieldValue.serverTimestamp(),
     });
+    event?.save(tx, { requestId: request.id });
+    return request.id;
   });
   await mirrorGuestServiceRequests(db, scope.sessionId, scope.authUid);
-  return { ok: true };
+  return { ok: true, requestId };
 }
 
 export async function cancelGuestServiceRequest(db, auth, data) {
   const kind = data?.kind;
   if (!GUEST_SERVICE_KINDS.includes(kind)) fail("invalid-argument", "Unknown service request.");
   const scope = await resolveGuestTableScope(db, auth, data);
-  const request = db.collection("tableSessions").doc(scope.sessionId).collection("serviceRequests").doc(`${scope.authUid}_${kind}`);
+  const session = db.collection("tableSessions").doc(scope.sessionId);
+  const requests = session.collection("serviceRequests");
+  const requestId = data.requestId == null ? null : normalizeSessionId(data.requestId);
   await db.runTransaction(async (tx) => {
-    const existing = await tx.get(request);
-    if (!existing.exists || existing.data().authUid !== scope.authUid || existing.data().status !== "PENDING") return;
-    tx.update(request, { status: "CANCELLED", cancelledAt: FieldValue.serverTimestamp() });
+    if ((await tx.get(session)).data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    const rows = requestId ? [await tx.get(requests.doc(requestId))]
+      : (await tx.get(requests.where("authUid", "==", scope.authUid))).docs;
+    const pending = rows.filter((row) => row.exists && row.data().authUid === scope.authUid
+      && row.data().kind === kind && row.data().status === "PENDING");
+    if (pending.length > 1) fail("failed-precondition", "Choose the specific request to cancel.");
+    if (pending.length) tx.update(pending[0].ref, { status: "CANCELLED", cancelledAt: FieldValue.serverTimestamp() });
   });
   await mirrorGuestServiceRequests(db, scope.sessionId, scope.authUid);
   return { ok: true };
@@ -245,9 +266,11 @@ export async function resolveGuestTableScope(db, auth, data) {
     authUid,
     sessionId,
     session,
-    restaurant: { id: restaurantSnap.id, ...restaurant },
-    branch: { id: branchSnap.id, ...branch },
-    table: { id: tableSnap.id, ...table },
+    language: guestLanguage(data?.language ?? participant.language, restaurant),
+    preferredLanguage: GUEST_LANGUAGES.has(languageCode(data?.language)) ? languageCode(data.language) : null,
+    restaurant: { ...restaurant, id: restaurantSnap.id },
+    branch: { ...branch, id: branchSnap.id },
+    table: { ...table, id: tableSnap.id },
   };
 }
 
@@ -306,7 +329,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
 
   const projected = [];
   for (const item of items) {
-    if (item.restaurantId !== restaurantId) continue;
+    if (item.restaurantId !== restaurantId || (item.branchId && item.branchId !== branchId)) continue;
     const menu = menuById.get(item.menuId);
     const category = categoryById.get(item.categoryId);
     if (!menu || !category || category.menuId !== item.menuId) continue;
@@ -368,11 +391,19 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
   };
 }
 
-function threadMessages(snap) {
+function storedThread(snap, restaurant) {
+  const policy = resolveRestaurantTranscriptPrivacy(restaurant);
+  if (!policy.storeTranscripts) return [];
   const rows = snap.exists && Array.isArray(snap.data()?.messages) ? snap.data().messages : [];
-  return rows.filter((row) => row && (row.role === "GUEST" || row.role === "ASSISTANT") && typeof row.text === "string")
-    .slice(-20)
-    .map((row) => ({
+  const cutoff = Date.now() - policy.transcriptRetentionDays * MS_PER_RETENTION_DAY;
+  const legacyTime = snap.data()?.updatedAt?.toMillis?.() ?? snap.updateTime?.toMillis?.() ?? 0;
+  return rows.filter((row) => row && (row.role === "GUEST" || row.role === "ASSISTANT") && typeof row.text === "string"
+    && (row.createdAtMs ?? legacyTime) > cutoff).slice(-20)
+    .map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? legacyTime }));
+}
+
+function threadMessages(snap, restaurant) {
+  return storedThread(snap, restaurant).map((row) => ({
       role: row.role,
       text: String(row.text).slice(0, 1000),
       menuInformationUnavailable: row.menuInformationUnavailable === true,
@@ -488,7 +519,7 @@ export async function loadGuestBranchMenu(db, auth, data) {
     ]);
     return {
       ...projectGuestBranchMenu(scope, menus, categories, items, branchSettings, modifierGroups),
-      messages: threadMessages(threadSnap),
+      messages: threadMessages(threadSnap, scope.restaurant),
       order,
     };
   } catch (error) {
@@ -525,6 +556,9 @@ function guestCartOrderDraft(scope, cartState, described) {
       menuItemId: String(line.menuItemId ?? ""),
       name: displayText(line.name),
       quantity: Number(line.quantity ?? 0),
+      ...(line.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+      ...(line.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
+      stationName: line.stationName ?? "",
       unitPrice: Number(line.unitPrice ?? 0),
       lineTotal: Number(line.lineTotal ?? 0),
       modifiers: [],
@@ -636,8 +670,14 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
   };
 }
 
-async function applyGuestChatOrderActions(db, auth, scope, result, drinkTiming) {
+async function applyGuestChatOrderActions(db, auth, scope, result, data, event, cartSnap) {
   const actions = Array.isArray(result?.actions) ? result.actions : [];
+  const changes = actions.filter((action) => CART_MUTATING_ACTIONS.has(action?.type));
+  const sending = changes.some((action) => action.type === "CONFIRM_ORDER");
+  if (sending && (changes.length !== 1 || !isLiveVoiceCartSubmitAuthorized(data.message))) {
+    fail("failed-precondition", "Confirm the reviewed order separately.");
+  }
+  const writer = guestMutationDb(db, event, changes[0]?.type ?? "REQUEST_ORDER_CONFIRMATION", cartSnap);
   let orderSubmitted = false;
   let orderConfirmationRequested = false;
   let needsDrinkTiming = false;
@@ -645,7 +685,7 @@ async function applyGuestChatOrderActions(db, auth, scope, result, drinkTiming) 
   for (const action of actions) {
     if (!action || typeof action !== "object") continue;
     if (action.type === "ADD_ITEM") {
-      await addGuestChatCartItem(db, scope, {
+      await addGuestChatCartItem(writer, scope, {
         menuItemId: action.menuItemId,
         quantity: action.quantity,
         modifierOptionIds: action.modifierOptionIds,
@@ -653,26 +693,28 @@ async function applyGuestChatOrderActions(db, auth, scope, result, drinkTiming) 
       continue;
     }
     if (action.type === "REMOVE_ITEM") {
-      await removeGuestChatCartItem(db, scope, action.lineId);
+      await removeGuestChatCartItem(writer, scope, action.lineId);
       continue;
     }
     if (action.type === "UPDATE_QUANTITY") {
-      await updateGuestChatCartQuantity(db, scope, action.lineId, action.quantity);
+      await updateGuestChatCartQuantity(writer, scope, action.lineId, action.quantity);
       continue;
     }
-    if (action.type === "REQUEST_ORDER_CONFIRMATION") {
-      await setGuestCartPendingConfirmation(db, scope, true);
+    if (action.type === "REQUEST_ORDER_CONFIRMATION" && !sending) {
+      await setGuestCartPendingConfirmation(writer, scope, true);
       orderConfirmationRequested = true;
       continue;
     }
     if (action.type === "CONFIRM_ORDER") {
-      const submitted = await submitGuestLiveCart(db, scope, auth, {
+      const submitted = await submitGuestLiveCart(writer, scope, auth, {
         guestConfirmed: true,
-        guestUtterance: "כן",
-        drinkTiming,
+        guestUtterance: data.message,
+        drinkTiming: data.drinkTiming,
+        quantityConfirmed: data.quantityConfirmed === true,
       }, submitGuestOrder);
       orderSubmitted = submitted?.sentToKitchen === true || submitted?.ok === true;
       needsDrinkTiming = !orderSubmitted && Array.isArray(submitted?.drinkTimingOptions);
+      if (!orderSubmitted && !needsDrinkTiming) fail("failed-precondition", "Review the cart before sending.");
       if (needsDrinkTiming) orderConfirmationRequested = true;
     }
   }
@@ -685,24 +727,46 @@ async function applyGuestChatOrderActions(db, auth, scope, result, drinkTiming) 
   };
 }
 
-async function rememberTurn(db, scope, question, answer) {
+async function rememberTurn(db, scope, question, answer, event) {
   const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
   const threadRef = sessionRef.collection("guestMenuThreads").doc(scope.authUid);
   return db.runTransaction(async (tx) => {
     const sessionSnap = await tx.get(sessionRef);
     const threadSnap = await tx.get(threadRef);
+    const person = await tx.get(sessionRef.collection("participants").doc(scope.authUid));
+    const restaurant = await tx.get(db.collection("restaurants").doc(scope.restaurant.id));
+    const receipt = await event?.read(tx);
+    if (receipt?.complete) throw new RepeatedGuestEvent(receipt);
     const session = sessionSnap.exists ? sessionSnap.data() : null;
     if (!session
       || session.status !== "OPEN"
       || session.restaurantId !== scope.restaurant.id
+      || !restaurant.exists || restaurant.data().active === false
+      || person.data()?.authUid !== scope.authUid
       || session.branchId !== scope.branch.id) {
       return false;
     }
+    if (event) {
+      const { reply, unsentCart, ...flags } = answer;
+      if (receipt) tx.update(event.ref, { complete: true, flags });
+      else event.save(tx, { complete: true, flags });
+    }
+    if (scope.preferredLanguage && person.data().language !== scope.preferredLanguage) {
+      tx.update(person.ref, { language: scope.preferredLanguage });
+    }
+    const policy = resolveRestaurantTranscriptPrivacy(restaurant.data());
+    if (!policy.storeTranscripts) {
+      if (threadSnap.exists) tx.delete(threadRef);
+      return true;
+    }
+    const createdAtMs = Date.now();
     const messages = [
-      ...threadMessages(threadSnap),
-      { role: "GUEST", text: question, menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false },
+      ...storedThread(threadSnap, restaurant.data()),
+      { role: "GUEST", createdAtMs, text: question, menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false },
       {
         role: "ASSISTANT",
+        createdAtMs,
+        ...(event ? { eventId: event.ref.id } : {}),
         text: answer.reply,
         menuInformationUnavailable: answer.menuInformationUnavailable,
         orderingUnavailable: answer.orderingUnavailable,
@@ -715,6 +779,7 @@ async function rememberTurn(db, scope, question, answer) {
       tableSessionId: scope.sessionId,
       authUid: scope.authUid,
       messages,
+      expiresAt: Timestamp.fromMillis(createdAtMs + policy.transcriptRetentionDays * MS_PER_RETENTION_DAY),
       updatedAt: Timestamp.now(),
     });
     return true;
@@ -724,21 +789,39 @@ async function rememberTurn(db, scope, question, answer) {
 export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
   const question = normalizeQuestion(data?.message);
-  const language = resolveGuestTurnLanguage(question, data?.language, scope.restaurant);
+  const language = resolveGuestTurnLanguage(question, scope.language, scope.restaurant);
+  const event = guestEvent(db, scope, "chat", data.idempotencyKey, [question, data.language, data.drinkTiming, data.quantityConfirmed === true]);
+  try {
+    const prior = await event?.read();
+    if (prior) throw new RepeatedGuestEvent(prior);
+    return await answerGuestTurn(db, auth, data, deps, scope, question, language, event);
+  } catch (error) {
+    if (!(error instanceof RepeatedGuestEvent)) throw error;
+    const thread = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
+    const entry = storedThread(thread, scope.restaurant).find((row) => row.eventId === event.ref.id);
+    const { flags, orderId } = error.receipt;
+    return publicAnswer(entry?.text ?? guestMenuUnverifiedReply(language), {
+      ...flags, orderSubmitted: Boolean(orderId), unsentCart: await readGuestCartLines(db, scope),
+    });
+  }
+}
+
+async function answerGuestTurn(db, auth, data, deps, scope, question, language, event) {
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
-  const history = threadMessages(threadSnap);
-  const messageId = randomBytes(8).toString("hex");
-  const cartState = await readGuestCartState(db, scope);
+  const history = threadMessages(threadSnap, scope.restaurant);
+  const messageId = event?.ref.id ?? randomBytes(8).toString("hex");
+  const cartSnap = await db.collection("draftCarts").doc(`${scope.sessionId}_${scope.authUid}`).get();
+  const cartState = { lines: cartSnap.data()?.lines ?? [], pendingConfirmation: cartSnap.data()?.pendingConfirmation === true };
   const describedCart = cartState.lines.length
     ? await readGuestLiveCart(db, scope).then((payload) => payload.cart).catch(() => null)
     : null;
   const context = buildGuestMenuContext(scope, history, question, messageId, language, aiConfig, cartState, describedCart);
-  let result;
+  let result = restaurantInfoAnswer(question, scope.restaurant.restaurantInfo, language);
   if (!aiConfig.enabled) {
     result = { assistantUnavailable: true };
-  } else {
+  } else if (!result) {
     const runAgent = deps.runAgent ?? runConfiguredAgentProvider;
     try {
       result = await runAgent(context, { db });
@@ -767,7 +850,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
     CART_MUTATING_ACTIONS.has(action.type) || action.type === "REQUEST_ORDER_CONFIRMATION"
   ))) {
     try {
-      applied = await applyGuestChatOrderActions(db, auth, scope, result, data?.drinkTiming);
+      applied = await applyGuestChatOrderActions(db, auth, scope, result, data, event, cartSnap);
       if (applied.needsDrinkTiming) {
         const prompts = {
           he: "מתי תרצו לקבל את המשקאות? בחרו תזמון ואשרו את ההזמנה.",
@@ -780,13 +863,15 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
         result = { ...result, reply: prompts[language] ?? prompts.en };
       }
     } catch (error) {
+      if (error instanceof RepeatedGuestEvent) throw error;
       if (error?.modifierResult) {
         const answer = presentGuestMenuAnswer({
-          reply: String(error.modifierResult.instruction || guestMenuUnverifiedReply(language)),
+          reply: error.modifierResult.requiredModifierGroups.flatMap((group) => group.options.map((option) => option.name)).join(" / ")
+            || guestMenuUnverifiedReply(language),
           groundingStatus: "NEEDS_CLARIFICATION",
           actions: [{ type: "NOOP" }],
         }, language, { unsentCart: await readGuestCartLines(db, scope) });
-        await rememberTurn(db, scope, question, answer).catch(() => false);
+        await rememberTurn(db, scope, question, answer, event);
         return answer;
       }
       if (error instanceof TableSessionError) throw error;
@@ -795,7 +880,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
         language,
         { unsentCart: await readGuestCartLines(db, scope) },
       );
-      await rememberTurn(db, scope, question, answer).catch(() => false);
+      await rememberTurn(db, scope, question, answer, event);
       return answer;
     }
   }
@@ -806,13 +891,7 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
     orderConfirmationRequested: applied.orderConfirmationRequested === true,
     orderingUnavailable: applied.orderingUnavailable === true,
   });
-  let saved = false;
-  try {
-    saved = await rememberTurn(db, scope, question, answer);
-  } catch (error) {
-    if (error instanceof TableSessionError) throw error;
-    return answer;
-  }
+  const saved = await rememberTurn(db, scope, question, answer, event);
   if (!saved) {
     return publicAnswer(guestMenuSessionClosedReply(language), {
       groundingStatus: "NEEDS_HUMAN",
@@ -836,18 +915,19 @@ function latestAssistantSpeech(messages) {
 /** Speak the stored assistant reply. Client text is ignored so only Gaia's turn is read. */
 export async function speakGuestMenuReply(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
+  if (scope.restaurant.voiceEnabled !== true) return { mimeType: null, audio: null };
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   if (!aiConfig.enabled) return { mimeType: null, audio: null };
   const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
-  const text = latestAssistantSpeech(threadMessages(threadSnap));
+  const text = latestAssistantSpeech(threadMessages(threadSnap, scope.restaurant));
   if (!text) return { mimeType: null, audio: null };
   const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const synthesize = deps.synthesize ?? synthesizeGeminiSpeech;
   return synthesize(apiKey, text, {
     voice: aiConfig.realtimeVoice,
-    language: guestLanguage(data?.language, scope.restaurant),
+    language: scope.language,
   });
 }
 
@@ -1028,7 +1108,8 @@ async function canonicalGuestLine(tx, db, scope, rawLine) {
   const menuItemId = String(rawLine?.menuItemId ?? "").trim();
   if (!menuItemId) fail("invalid-argument", "menuItemId is required.");
   const itemSnap = await tx.get(db.collection("menuItems").doc(menuItemId));
-  if (!itemSnap.exists || itemSnap.data().restaurantId !== scope.restaurant.id) {
+  if (!itemSnap.exists || itemSnap.data().restaurantId !== scope.restaurant.id
+    || (itemSnap.data().branchId && itemSnap.data().branchId !== scope.branch.id)) {
     fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
   }
   const item = { id: itemSnap.id, ...itemSnap.data() };
@@ -1165,7 +1246,7 @@ export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
   if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
-  const language = guestLanguage(data?.language, scope.restaurant);
+  const language = scope.language;
   const createSecret = deps.createSecret ?? createGeminiRealtimeClientSecret;
   return createSecret(apiKey, {
     ...aiConfig,
@@ -1183,14 +1264,35 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");
   if (name === "get_order_draft") return readGuestLiveCart(db, scope);
   if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "submit_order") {
+    const event = guestEvent(db, scope, "voice", data.idempotencyKey ?? data.callId,
+      [name, rawArgs.menuItemId, rawArgs.lineId, rawArgs.quantity, rawArgs.modifierOptionIds, rawArgs.guestConfirmed,
+        rawArgs.guestUtterance, rawArgs.drinkTiming, rawArgs.quantityConfirmed]);
     try {
+      const prior = await event?.read();
+      if (prior) throw new RepeatedGuestEvent(prior);
+      const writer = guestMutationDb(db, event, name);
       if (name === "add_order_item") {
-        return await addGuestLiveCartItem(db, scope, rawArgs, (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine));
+        const command = englishAddCommand(String(rawArgs.guestUtterance ?? ""));
+        if (command && !/^(?:it|this|that|this one|that one)$/u.test(command.target)) {
+          const catalog = await loadCatalog(db, scope);
+          const matches = exactNamedTargetMatches(command.target, catalog.filter((dish) => dish.available));
+          if (matches.length !== 1 || matches[0].id !== rawArgs.menuItemId) {
+            fail("failed-precondition", "Ask the guest to clarify the exact available dish.");
+          }
+        }
+        return await addGuestLiveCartItem(writer, scope, rawArgs, (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine));
       }
-      if (name === "remove_order_item") return await removeGuestLiveCartItem(db, scope, rawArgs);
-      if (name === "update_order_item_quantity") return await updateGuestLiveCartQuantity(db, scope, rawArgs);
-      return await submitGuestLiveCart(db, scope, auth, rawArgs, submitGuestOrder);
+      if (name === "remove_order_item") return await removeGuestLiveCartItem(writer, scope, rawArgs);
+      if (name === "update_order_item_quantity") return await updateGuestLiveCartQuantity(writer, scope, rawArgs);
+      return await submitGuestLiveCart(writer, scope, auth, rawArgs, submitGuestOrder);
     } catch (error) {
+      if (error instanceof RepeatedGuestEvent) {
+        const { orderId, grossTotalMinor } = error.receipt;
+        if (orderId) return { ok: true, trust: "CANONICAL", sentToKitchen: true, orderId, grossTotalMinor,
+          instruction: "This order was already submitted. Do not submit again or claim held items are being prepared." };
+        return { ...await readGuestLiveCart(db, scope),
+          instruction: "This call was already processed. Read the current cart; do not repeat the change." };
+      }
       if (error?.modifierResult) return error.modifierResult;
       if (error instanceof TableSessionError && ["permission-denied", "unauthenticated"].includes(error.code)) throw error;
       const message = error instanceof Error ? error.message : "The cart was not changed.";
@@ -1198,10 +1300,18 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
     }
   }
   if (!GUEST_LIVE_READ_TOOLS.has(name)) fail("permission-denied", "This Live voice tool is not allowed.");
+  if (name === "search_knowledge") {
+    const info = restaurantInfoAnswer(liveToolArgs(name, rawArgs).query, scope.restaurant.restaurantInfo, scope.language);
+    if (info) return {
+      trust: info.groundingStatus === "GROUNDED" ? "CANONICAL" : "UNVERIFIED",
+      results: info.groundingStatus === "GROUNDED" ? [{ source: "RESTAURANT_INFO", content: info.reply }] : [],
+      instruction: info.groundingStatus === "GROUNDED" ? "Use only the supplied restaurant information." : info.reply,
+    };
+  }
   const order = await readGuestOrder(db, scope);
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
-  const language = guestLanguage(data?.language, scope.restaurant);
+  const language = scope.language;
   const context = buildGuestMenuContext(scope, [], "menu", "guest-live-tool", language, aiConfig);
   context.recentMessages = [];
   context.session.channel = "VOICE";

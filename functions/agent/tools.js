@@ -61,7 +61,7 @@ async function queryRestaurantCollection(db, collectionName, restaurantId) {
   return snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 }
 
-async function loadCatalog(db, context) {
+export async function loadCatalog(db, context) {
   const restaurantId = context.restaurant.id;
   const branchId = context.branch.id;
   const [menus, categories, items, modifiers, branchSettings, stations] = await Promise.all([
@@ -94,6 +94,7 @@ async function loadCatalog(db, context) {
       menu?.active !== false
       && category?.active !== false
       && category?.menuId === item.menuId
+      && (!item.branchId || item.branchId === branchId)
       && (menuBranches.length === 0 || menuBranches.includes(branchId))
       && item.available !== false
       && setting?.available !== false
@@ -539,6 +540,8 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
               name: String(line.name ?? ""),
               guestName: menuDisplayName(dish?.name || line.name, dish?.localizedNames, language),
               quantity: Number(line.quantity ?? 0),
+              ...(line.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+              ...(line.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
               unitPrice: Number(line.unitPrice ?? 0),
               modifiers: asArray(line.modifiers),
               specialInstructions: String(line.specialInstructions ?? ""),

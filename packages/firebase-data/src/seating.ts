@@ -31,6 +31,8 @@ export interface SeatingTableView {
   posX: number | null;
   posY: number | null;
   seatingStatus: SeatingVisualStatus;
+  clearingSessionId?: string | null;
+  seats?: number | null;
   clearingOutstandingMinor: number;
   publicToken: string | null;
   publicTokenState: TableEntryTokenState | null;
@@ -145,6 +147,9 @@ function normalizeTable(value: unknown): SeatingTableView | null {
     posX: percent(row.posX),
     posY: percent(row.posY),
     seatingStatus: status,
+    clearingSessionId: status === "NEEDS_CLEARING" && typeof row.clearingSessionId === "string"
+      ? row.clearingSessionId.trim() || null : null,
+    seats: row.seats == null ? null : whole(row.seats),
     clearingOutstandingMinor: Math.max(0, whole(row.clearingOutstandingMinor) ?? 0),
     publicToken: typeof row.publicToken === "string" ? row.publicToken : null,
     publicTokenState: tokenState,
@@ -234,9 +239,19 @@ export async function updateTableGuestLimit(
 
 export async function clearTable(
   functionsClient: Functions,
-  input: { tableId: string; acknowledgeUnpaid?: boolean },
+  input: { tableId: string; clearingSessionId: string },
 ): Promise<{ seatingStatus: string }> {
   return call(functionsClient, "clearTable", input);
+}
+
+export interface MoveTableInput {
+  sessionId: string;
+  fromTableId: string;
+  toTableId: string;
+}
+
+export async function moveTable(functionsClient: Functions, input: MoveTableInput): Promise<MoveTableInput> {
+  return call(functionsClient, "seatWaitlistParty", { ...input, action: "MOVE_TABLE" });
 }
 
 export async function addWaitlistEntry(
