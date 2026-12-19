@@ -8,6 +8,7 @@ type Timing = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
 type Changes = {
   quantity?: number; notes?: string; modifierOptionIds?: string[];
   allergyFlag?: boolean; allergyText?: string; guestAllergens?: string[];
+  shared?: boolean; allocationMode?: "ALL" | "SUBSET"; allocationParticipantIds?: string[];
 };
 
 export const code = (name: string) => ({ code: `functions/${name}` });

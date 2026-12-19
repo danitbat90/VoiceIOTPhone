@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRunnerJobs, isDrinkPickup, recentRunnerPickups, runnerTone } from "./runnerJobs";
+import { buildRunnerJobs, isDrinkPickup, nextRecalledPickups, recentRunnerPickups, runnerTone } from "./runnerJobs";
 
 const now = 1_700_000_000;
 
@@ -96,5 +96,31 @@ describe("runner jobs", () => {
     expect(remake.kind === "food" && remake.remake && remake.remakeReason).toBe("wrong dish");
     expect(moved.kind === "food" && moved.movedFromTableLabel).toBe("4");
     expect(moved.kind === "food" && moved.movedFromTableId).toBe("t4");
+  });
+
+  it("keeps a kitchen undo visible as Recalled until the pickup is ready again", () => {
+    const ready = buildRunnerJobs({
+      nowSeconds: now,
+      requests: [],
+      clearing: [],
+      tasks: [{ id: "soup", status: "READY", tableSessionId: "s1", tableLabel: "5", nameSnapshot: "Soup", quantity: 1, course: "starter", readyAtSeconds: now - 20, guestDisplayName: "Dana" }],
+    }).filter((job): job is Extract<typeof job, { kind: "food" | "drinks" }> => job.kind === "food" || job.kind === "drinks");
+    const recalled = nextRecalledPickups({
+      previousReady: ready,
+      currentReady: [],
+      previousRecalled: [],
+      nowSeconds: now,
+      tasks: [{ id: "soup", status: "PENDING", tableSessionId: "s1", tableLabel: "5", nameSnapshot: "Soup", quantity: 1, course: "starter" }],
+    });
+    expect(recalled).toHaveLength(1);
+    expect(recalled[0]?.recalled).toBe(true);
+    expect(recalled[0]?.items[0]?.guestName).toBe("Dana");
+    expect(nextRecalledPickups({
+      previousReady: [],
+      currentReady: ready,
+      previousRecalled: recalled,
+      nowSeconds: now,
+      tasks: [{ id: "soup", status: "READY", tableSessionId: "s1", tableLabel: "5", nameSnapshot: "Soup", quantity: 1, course: "starter", readyAtSeconds: now }],
+    })).toEqual([]);
   });
 });

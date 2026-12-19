@@ -59,6 +59,33 @@ it("uses only server-confirmed cash corrections and reloads the replacement inte
   }
 });
 
+it("blocks unpaid clearing and does not reverse the same cash payment twice", async () => {
+  api.clear.mockClear();
+  api.payment.mockClear();
+  api.floor.mockResolvedValue({ data: { doneCashRequests: [{ sessionId: "s", paymentId: "payment", tableLabel: "3", billAmountMinor: 5050, completedAtMs: Date.now() }] } });
+  api.seating.mockReturnValue([{ id: "t", label: "7", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "closed", clearingOutstandingMinor: 1800 }]);
+  api.payment.mockResolvedValue({ data: { alreadyReversed: true } });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<RunnersBoard restaurantId="r" branchId="b" he={false} />));
+    const clearing = host.querySelector<HTMLButtonElement>(".station-job");
+    expect(clearing?.disabled).toBe(true);
+    expect(clearing?.textContent).toContain("₪18.00");
+    await act(async () => clearing?.click());
+    expect(api.clear).not.toHaveBeenCalled();
+    const undo = host.querySelector<HTMLButtonElement>(".station-done button");
+    expect(undo?.textContent).toContain("₪50.50");
+    await act(async () => undo?.click());
+    expect(api.payment).toHaveBeenCalledExactlyOnceWith({ action: "UNDO_CASH", paymentId: "payment", sessionId: "s" });
+    await act(async () => host.querySelector<HTMLButtonElement>(".station-done button")?.click());
+    expect(api.payment).toHaveBeenCalledTimes(1);
+    api.seating.mockReturnValue([]);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("never clears a table by ID alone and forwards the exact settled visit", async () => {
   const row = { id: "t", label: "7", seatingStatus: "NEEDS_CLEARING", clearingOutstandingMinor: 0 };
   api.floor.mockResolvedValue({ data: {} });

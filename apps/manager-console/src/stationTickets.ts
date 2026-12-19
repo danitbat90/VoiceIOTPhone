@@ -2,9 +2,14 @@ import { isDrinkPickup, movedFromLabel, preparationItems, storedRemake, taskHead
 
 export type StationMode = "kitchen" | "bar";
 export type TicketTone = "normal" | "orange" | "red";
+export type DrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
 
 export interface StationTask extends RunnerTask {
   tableSessionId: string;
+  originalTiming?: string;
+  serviceCourse?: string;
+  serviceOrderId?: string;
+  serviceParticipantId?: string;
 }
 
 export type StationTicketItem = RunnerJobItem;
@@ -41,13 +46,50 @@ const KITCHEN_ORANGE_MINUTES = 10;
 const KITCHEN_RED_MINUTES = 15;
 const BAR_ORANGE_MINUTES = 4;
 const BAR_RED_MINUTES = 7;
+const DRINK_COURSES = new Set(["drink", "drinks", "beverage"]);
+const FOOD_COURSES = new Set(["starter", "starters", "main", "mains", "dessert", "desserts"]);
+const ACTIONABLE = new Set(["PENDING", "IN_PROGRESS"]);
+const COURSE_GATES = new Set(["WITH_STARTERS", "WITH_MAINS"]);
 
-export function isBarTask(task: { course?: string; preparationStationNameSnapshot?: string }): boolean {
+export function recordedDrinkTiming(task: {
+  originalTiming?: string; serviceTiming?: string; releaseAt?: string;
+}): DrinkTiming {
+  for (const value of [task.originalTiming, task.serviceTiming, task.releaseAt]) {
+    const timing = String(value ?? "").trim();
+    if (timing === "NOW" || timing === "WITH_STARTERS" || timing === "WITH_MAINS") return timing;
+  }
+  return "NOW";
+}
+
+function courseKey(task: { course?: string }): string {
+  return String(task.course ?? "").trim().toLowerCase();
+}
+
+export function isBarTask(task: {
+  isDrink?: boolean; course?: string; preparationStationNameSnapshot?: string;
+}): boolean {
+  if (task.isDrink === true) return true;
+  if (DRINK_COURSES.has(courseKey(task))) return true;
+  if (task.isDrink === false || FOOD_COURSES.has(courseKey(task))) return false;
   return isDrinkPickup(task);
+}
+
+function heldForCourse(task: StationTask): boolean {
+  return COURSE_GATES.has(String(task.releaseAt ?? "").trim());
+}
+
+function actionable(task: StationTask): boolean {
+  return ACTIONABLE.has(String(task.status ?? ""))
+    && !task.approvalPending
+    && !task.approvalRejected;
 }
 
 function onThisScreen(task: StationTask, mode: StationMode): boolean {
   return mode === "bar" ? isBarTask(task) : !isBarTask(task);
+}
+
+function ticketHeading(task: StationTask, mode: StationMode): string {
+  return mode === "bar" ? recordedDrinkTiming(task) : taskHeading(task, false);
 }
 
 function toneFor(ageSeconds: number, orangeMinutes: number, redMinutes: number): TicketTone {
@@ -67,10 +109,11 @@ export function buildStationTickets(
     barRed: BAR_RED_MINUTES,
   },
 ): StationTicket[] {
-  const active = tasks.filter((task) => !task.approvalPending && !task.approvalRejected && (task.status === "PENDING" || task.status === "IN_PROGRESS") && onThisScreen(task, mode));
+  const active = tasks.filter((task) => actionable(task) && onThisScreen(task, mode)
+    && (mode !== "bar" || !heldForCourse(task)));
   const groups = new Map<string, StationTask[]>();
   for (const task of active) {
-    const heading = taskHeading(task, mode === "bar");
+    const heading = ticketHeading(task, mode);
     const key = `${task.tableSessionId}:${heading}${task.preparationStationId ? `:${task.preparationStationId}` : ""}`;
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
@@ -84,7 +127,7 @@ export function buildStationTickets(
       id,
       tableSessionId: items[0].tableSessionId,
       tableLabel: items[0].tableLabel ?? "",
-      heading: taskHeading(items[0], mode === "bar"),
+      heading: ticketHeading(items[0], mode),
       ageSeconds,
       tone: toneFor(ageSeconds, mode === "bar" ? timers.barOrange : timers.kitchenOrange, mode === "bar" ? timers.barRed : timers.kitchenRed),
       allergy: lines.some((line) => line.allergy),
@@ -101,7 +144,7 @@ export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable
   const ready = tasks.filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected && onThisScreen(task, mode));
   const groups = new Map<string, StationTask[]>();
   for (const task of ready) {
-    const key = JSON.stringify([task.tableSessionId, taskHeading(task, mode === "bar"), task.preparationStationId, task.readyBatchId || task.orderId || task.id]);
+    const key = JSON.stringify([task.tableSessionId, ticketHeading(task, mode), task.preparationStationId, task.readyBatchId || task.orderId || task.id]);
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]): ReadyTable => ({
@@ -109,7 +152,7 @@ export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable
     sessionId: items[0].tableSessionId,
     batchId: items[0].readyBatchId || "",
     tableLabel: items[0].tableLabel ?? "",
-    heading: taskHeading(items[0], mode === "bar"),
+    heading: ticketHeading(items[0], mode),
     summary: items.map((item) => [item.guestDisplayName, item.nameSnapshot].filter(Boolean).join(" · ")).join(", "),
     readyAtSeconds: items[0].readyAtSeconds,
     movedFromTableLabel: movedFromLabel(items.find((item) => movedFromLabel(item)) ?? items[0]),

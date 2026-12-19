@@ -3,11 +3,9 @@ import {
   createBranch,
   createRestaurant,
   createTable,
-  createUserProfile,
   guestTableEntryUrl,
   setBranchActive,
   setTableActive,
-  setUserActive,
   subscribeRestaurantResources,
   subscribeRestaurants,
   subscribeRestaurantUsers,
@@ -21,10 +19,14 @@ import {
   type WeeklyOperatingHours,
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n, type Locale } from "@voice-iot-waiter/i18n";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { entryQrSvg } from "./entryQr";
-import { getDb, provisionAuthUser } from "./firebase";
+import { downloadBytes, tableQrPdf } from "./qrPdf";
+import { getDb } from "./firebase";
+import { httpsCallable } from "firebase/functions";
+import { getFirebaseFunctions } from "./firebase";
+import { AuditHistory } from "./AuditHistory";
 import { retainControlledValue, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { RestaurantOperations } from "./RestaurantOperations";
@@ -35,7 +37,7 @@ import { AdminSettings } from "./AdminSettings";
 import { ThemeSettings } from "./ThemeSettings";
 import { useRestaurantThemeId } from "./useRestaurantTheme";
 
-type Section = "overview" | "profile" | "menu" | "settings" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team";
+type Section = "overview" | "profile" | "menu" | "settings" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team" | "audit";
 type FormKind = "restaurant" | "branch" | "table" | "user" | null;
 type RestaurantRole = "RESTAURANT_OWNER" | "SHIFT_MANAGER";
 
@@ -63,6 +65,9 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const [tableRows, setTables] = useState<TableProfile[]>([]);
   const [seatingBranchId, setSeatingBranchId] = useState("");
   const [userRows, setUsers] = useState<UserProfile[]>([]);
+  const [invites, setInvites] = useState<Array<{ id: string; email: string; displayName: string; role: string; branchId: string | null }>>([]);
+  const [inviteLink, setInviteLink] = useState("");
+  const [auditBranchId, setAuditBranchId] = useState("");
   const [section, setSection] = useState<Section>("overview");
   const [form, setForm] = useState<FormKind>(null);
   const [busy, setBusy] = useState(false);
@@ -100,10 +105,31 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     );
   }, [selectedId]);
 
+  const refreshStaff = useCallback(async (restaurantId = selectedId) => {
+    if (!restaurantId) {
+      setUsers([]);
+      return;
+    }
+    const { data } = await httpsCallable<{ restaurantId: string }, { users: UserProfile[] }>(
+      getFirebaseFunctions(),
+      "listRestaurantStaff",
+    )({ restaurantId });
+    setUsers(data.users);
+  }, [selectedId]);
+
   useEffect(() => {
     if (!selectedId) {
       setUsers([]);
       return;
+    }
+    if (profile.role === "PLATFORM_ADMIN" || profile.role === "RESTAURANT_OWNER") {
+      let cancelled = false;
+      void refreshStaff(selectedId).catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load staff.");
+      });
+      return () => {
+        cancelled = true;
+      };
     }
     return subscribeRestaurantUsers(
       getDb(),
@@ -112,7 +138,29 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       setUsers,
       (err) => setError(err.message),
     );
-  }, [profile, selectedId]);
+  }, [profile, refreshStaff, selectedId]);
+
+  const refreshInvites = useCallback(async (restaurantId = selectedId) => {
+    if (!restaurantId) {
+      setInvites([]);
+      return;
+    }
+    const { data } = await httpsCallable<{ restaurantId: string }, { invites: Array<{ id: string; email: string; displayName: string; role: string; branchId: string | null }> }>(
+      getFirebaseFunctions(),
+      "listStaffInvites",
+    )({ restaurantId });
+    setInvites(data.invites);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!selectedId || (profile.role !== "PLATFORM_ADMIN" && profile.role !== "RESTAURANT_OWNER")) {
+      setInvites([]);
+      return;
+    }
+    void refreshInvites(selectedId).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Unable to load invitations.");
+    });
+  }, [profile.role, refreshInvites, selectedId]);
 
   const selected = restaurants.find((row) => row.id === selectedId) ?? null;
   useRestaurantThemeId(selected?.themeId);
@@ -189,37 +237,27 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const role = data.get("role");
-    if (role !== "SHIFT_MANAGER" && !(role === "RESTAURANT_OWNER" && profile.role === "PLATFORM_ADMIN")) return;
+    if (role !== "SHIFT_MANAGER" && role !== "RESTAURANT_OWNER") return;
     const branchId = role === "SHIFT_MANAGER" ? String(data.get("branchId") ?? "") : null;
     if (role === "SHIFT_MANAGER" && !branches.some((branch) => branch.id === branchId)) return;
     const email = String(data.get("email") ?? "").trim().toLowerCase();
-    const temporaryPassword = String(data.get("password") ?? "");
     setBusy(true);
     setError(null);
-    const provisioned = await provisionAuthUser(email, temporaryPassword).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Unable to create the login.");
-      return null;
-    });
-    if (!provisioned) {
-      setBusy(false);
-      return;
-    }
     try {
-      await createUserProfile(getDb(), {
-        uid: provisioned.uid,
+      const created = await httpsCallable<Record<string, unknown>, { token: string }>(getFirebaseFunctions(), "createStaffInvite")({
+        restaurantId: selectedId,
         role,
         displayName: String(data.get("displayName") ?? "").trim(),
         email,
-        restaurantIds: role === "RESTAURANT_OWNER" ? [selectedId] : [],
-        restaurantId: role === "SHIFT_MANAGER" ? selectedId : null,
         branchId,
       });
-      await provisioned.complete();
-      setNotice(labels.userCreated);
+      const link = `${window.location.origin}${window.location.pathname}#invite=${created.data.token}`;
+      setInviteLink(link);
+      setNotice(labels.inviteCreated);
       setForm(null);
+      await refreshInvites();
     } catch (err) {
-      await provisioned.rollback();
-      setError(err instanceof Error ? err.message : "Unable to create the user profile.");
+      setError(err instanceof Error ? err.message : "Unable to create the invitation.");
     } finally {
       setBusy(false);
     }
@@ -243,6 +281,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     { id: "branches", label: labels.branches, count: branches.length },
     { id: "tables", label: labels.tables, count: tables.length },
     { id: "team", label: labels.team, count: users.length },
+    { id: "audit", label: locale === "he" ? "ביקורת" : locale === "ru" ? "Аудит" : "Audit" },
   ];
 
   return (
@@ -449,16 +488,65 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
             )}
 
             {section === "team" && (
-              <ResourceSection title={labels.team} action={labels.addUser} onAction={() => begin("user")} disabled={branches.length === 0 && profile.role !== "PLATFORM_ADMIN"}>
-                {users.every((user) => user.uid === profile.uid) && <div className="info-panel"><strong>{profile.role === "PLATFORM_ADMIN" ? labels.owner : labels.manager}</strong><p>{profile.role === "PLATFORM_ADMIN" ? "Create an owner for this restaurant or a manager for one of its branches." : "Create shift-manager access for a branch in this restaurant."}</p></div>}
+              <ResourceSection title={labels.team} action={labels.inviteUser} onAction={() => { void refreshInvites(); begin("user"); }}>
+                {inviteLink ? <div className="info-panel"><strong>{labels.inviteLink}</strong><p><bdi>{inviteLink}</bdi></p><button type="button" onClick={() => void navigator.clipboard.writeText(inviteLink).then(() => setNotice(labels.entryCopied)).catch(() => setError(labels.entryCopyFailed))}>{labels.entryCopy}</button></div> : null}
+                {users.every((user) => user.uid === profile.uid) && invites.length === 0 && <div className="info-panel"><strong>{profile.role === "PLATFORM_ADMIN" ? labels.owner : labels.manager}</strong><p>{labels.inviteHint}</p></div>}
+                {invites.map((invite) => (
+                  <article className="resource-card" key={invite.id}>
+                    <div><h3>{invite.displayName}</h3><p>{invite.email} · {invite.role === "SHIFT_MANAGER" ? labels.manager : labels.owner}{invite.branchId ? ` · ${branchMap.get(invite.branchId)?.name ?? ""}` : ""} · {labels.pendingInvite}</p></div>
+                    <div className="device-actions">
+                      <button type="button" disabled={busy} onClick={() => void submit(async () => {
+                        const resent = await httpsCallable<{ restaurantId: string; inviteId: string }, { token: string }>(getFirebaseFunctions(), "resendStaffInvite")({ restaurantId: selectedId, inviteId: invite.id });
+                        setInviteLink(`${window.location.origin}${window.location.pathname}#invite=${resent.data.token}`);
+                        await refreshInvites();
+                      }, labels.inviteResent)}>{labels.resendInvite}</button>
+                      <button type="button" disabled={busy} onClick={() => void submit(async () => {
+                        await httpsCallable(getFirebaseFunctions(), "cancelStaffInvite")({ restaurantId: selectedId, inviteId: invite.id });
+                        await refreshInvites();
+                      }, labels.inviteCancelled)}>{labels.cancelInvite}</button>
+                    </div>
+                  </article>
+                ))}
                 {users.map((user) => (
                   <article className="resource-card" key={user.uid}>
                     <div><h3>{user.displayName}</h3><p>{user.email} · {user.role === "SHIFT_MANAGER" ? labels.manager : labels.owner}{user.branchId ? ` · ${branchMap.get(user.branchId)?.name ?? ""}` : ""}</p></div>
                     <span className={`status-chip ${user.active ? "online" : "offline"}`}>{user.active ? labels.entryActive : labels.disabled}</span>
-                    {user.role === "SHIFT_MANAGER" && <button type="button" disabled={busy} onClick={() => void submit(() => setUserActive(getDb(), user.uid, !user.active), user.active ? labels.disabled : labels.entryActive)}>{user.active ? labels.disable : labels.enable}</button>}
+                    <div className="device-actions">
+                      {user.role === "SHIFT_MANAGER" ? (
+                        <button type="button" disabled={busy} onClick={() => void submit(async () => {
+                          await httpsCallable(getFirebaseFunctions(), "changeStaffRole")({ restaurantId: selectedId, uid: user.uid, role: "RESTAURANT_OWNER" });
+                          await refreshStaff();
+                        }, labels.roleChanged)}>{labels.makeOwner}</button>
+                      ) : user.uid !== profile.uid ? (
+                        <button type="button" disabled={busy || branches.length === 0} onClick={() => void submit(async () => {
+                          await httpsCallable(getFirebaseFunctions(), "changeStaffRole")({ restaurantId: selectedId, uid: user.uid, role: "SHIFT_MANAGER", branchId: branches[0]?.id });
+                          await refreshStaff();
+                        }, labels.roleChanged)}>{labels.makeManager}</button>
+                      ) : null}
+                      {user.uid !== profile.uid ? (
+                        <button type="button" disabled={busy} onClick={() => void submit(async () => {
+                          await httpsCallable(getFirebaseFunctions(), "setStaffActive")({ restaurantId: selectedId, uid: user.uid, active: !user.active });
+                          await refreshStaff();
+                        }, user.active ? labels.disabled : labels.entryActive)}>{user.active ? labels.disable : labels.enable}</button>
+                      ) : null}
+                    </div>
                   </article>
                 ))}
               </ResourceSection>
+            )}
+
+            {section === "audit" && selectedId && (
+              <section className="resource-section">
+                <div className="resource-section-head"><h2>{locale === "he" ? "ביקורת" : "Audit"}</h2></div>
+                <label className="field">
+                  <span>{labels.branch}</span>
+                  <select value={auditBranchId} onChange={(event) => setAuditBranchId(event.currentTarget.value)}>
+                    <option value="">{locale === "he" ? "כל הסניפים" : "All branches"}</option>
+                    {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                  </select>
+                </label>
+                <AuditHistory restaurantId={selectedId} branchId={auditBranchId || null} locale={locale} />
+              </section>
             )}
           </Fragment>
         )}
@@ -470,7 +558,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
             {form === "restaurant" && <RestaurantForm labels={labels} busy={busy} onSubmit={handleRestaurant} onCancel={() => setForm(null)} />}
             {form === "branch" && <BranchForm labels={labels} busy={busy} timezone={selected?.timezone ?? "Asia/Jerusalem"} onSubmit={handleBranch} onCancel={() => setForm(null)} />}
             {form === "table" && <TableForm labels={labels} busy={busy} branches={branches} onSubmit={handleTable} onCancel={() => setForm(null)} />}
-            {form === "user" && <UserForm labels={labels} busy={busy} profile={profile} branches={branches} onSubmit={handleUser} onCancel={() => setForm(null)} />}
+            {form === "user" && <UserForm labels={labels} busy={busy} branches={branches} onSubmit={handleUser} onCancel={() => setForm(null)} />}
           </div>
         </div>
       )}
@@ -578,21 +666,20 @@ function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProp
     </form>
   );
 }
-function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: BasicFormProps & { profile: UserProfile; branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
-  const [role, setRole] = useState<RestaurantRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER");
+function UserForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProps & { branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const [role, setRole] = useState<RestaurantRole>("RESTAURANT_OWNER");
   const needsBranch = role === "SHIFT_MANAGER";
   return (
     <form onSubmit={onSubmit}>
-      <h2>{labels.addUser}</h2>
+      <h2>{labels.inviteUser}</h2>
       <Field label={labels.role}>
         <select name="role" value={role} onChange={(event) => setRole(event.target.value as RestaurantRole)}>
-          {profile.role === "PLATFORM_ADMIN" ? <option value="RESTAURANT_OWNER">{labels.owner}</option> : null}
+          <option value="RESTAURANT_OWNER">{labels.owner}</option>
           <option value="SHIFT_MANAGER">{labels.manager}</option>
         </select>
       </Field>
       <Field label={labels.displayName}><input name="displayName" required /></Field>
       <Field label={labels.email}><input name="email" type="email" required /></Field>
-      <Field label={labels.temporaryPassword}><input name="password" type="password" minLength={12} required /></Field>
       {needsBranch ? <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field> : null}
       <FormActions labels={labels} busy={busy} onCancel={onCancel} />
     </form>
@@ -606,6 +693,8 @@ function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Loc
   const labels = platformLabels(locale);
   const active = tables.filter((table) => table.active && table.publicTokenState === "ACTIVE" && table.publicToken);
   const title = locale === "he" ? "הדפסת כל הקודים הפעילים" : locale === "ru" ? "Печать всех активных QR-кодов" : "Print all active QR codes";
+  const pdfTitle = locale === "he" ? "הורדת כל הקודים כ־PDF" : locale === "ru" ? "Скачать все коды в PDF" : "Download all QR codes as PDF";
+  const svgTitle = locale === "he" ? "הורדת כל הקודים כ־SVG" : locale === "ru" ? "Скачать все коды в SVG" : "Download all QR codes as SVG";
   useEffect(() => {
     if (!sheet) return;
     try {
@@ -616,15 +705,19 @@ function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Loc
     }
   }, [sheet]);
 
+  async function collect() {
+    return Promise.all(active.map(async (table) => {
+      const url = guestTableEntryUrl(window.location.origin, table.publicToken ?? "");
+      if (!url) throw new Error(labels.entryFailed);
+      return { id: table.id, label: table.label, svg: await entryQrSvg(url) };
+    }));
+  }
+
   async function prepare() {
     setFailed(false);
     setBusy(true);
     try {
-      const rows = await Promise.all(active.map(async (table) => {
-        const url = guestTableEntryUrl(window.location.origin, table.publicToken ?? "");
-        if (!url) throw new Error(labels.entryFailed);
-        return { id: table.id, label: table.label, svg: await entryQrSvg(url) };
-      }));
+      const rows = await collect();
       document.querySelectorAll(".table-entry-sheet.is-print-target").forEach((node) => node.classList.remove("is-print-target"));
       setSheet(rows);
     } catch {
@@ -633,10 +726,36 @@ function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Loc
     }
   }
 
+  async function downloadAll(kind: "pdf" | "svg") {
+    setFailed(false);
+    setBusy(true);
+    try {
+      const rows = await collect();
+      if (kind === "pdf") {
+        const bytes = await tableQrPdf(rows.map((row) => ({ title: `${labels.table} ${row.label}`, svg: row.svg })));
+        downloadBytes("table-qr-codes.pdf", bytes, "application/pdf");
+      } else {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg">${rows.map((row, index) =>
+          `<g transform="translate(0 ${index * 320})"><text y="20">${labels.table} ${row.label}</text>${row.svg}</g>`).join("")}</svg>`;
+        downloadBytes("table-qr-codes.svg", new TextEncoder().encode(svg), "image/svg+xml");
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <button type="button" className="secondary-action" disabled={!active.length || busy} onClick={() => void prepare()}>
         {busy ? labels.entryWorking : title} ({active.length})
+      </button>
+      <button type="button" className="secondary-action" disabled={!active.length || busy} onClick={() => void downloadAll("pdf")}>
+        {pdfTitle} ({active.length})
+      </button>
+      <button type="button" className="secondary-action" disabled={!active.length || busy} onClick={() => void downloadAll("svg")}>
+        {svgTitle} ({active.length})
       </button>
       {failed && <p className="table-entry-error" role="alert">{labels.entryFailed}</p>}
       {sheet && createPortal(

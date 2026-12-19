@@ -74,3 +74,32 @@ test("station invitations are branch-scoped, expire, can only be redeemed once, 
   await db.collection("stationInvites").doc(hash).update({ expiresAt: Timestamp.fromMillis(1) });
   await assert.rejects(redeemStationInvite(db, second, { secret: expired.secret }), { code: "failed-precondition" });
 });
+
+test("replacement ends old station access and unused invites without dropping tickets", { skip: !emulator }, async () => {
+  const db = getFirestore();
+  const restaurantId = randomUUID();
+  const branchId = randomUUID();
+  const stationId = randomUUID();
+  const manager = { uid: randomUUID(), token: { firebase: { sign_in_provider: "password" } } };
+  const first = { uid: randomUUID(), token: { firebase: { sign_in_provider: "anonymous" } } };
+  const second = { uid: randomUUID(), token: { firebase: { sign_in_provider: "anonymous" } } };
+  await Promise.all([
+    db.collection("users").doc(manager.uid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId }),
+    db.collection("branches").doc(branchId).set({ restaurantId, active: true }),
+    db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, status: "ACTIVE" }),
+    db.collection("preparationTasks").doc("ticket-keep").set({
+      restaurantId, branchId, preparationStationId: stationId, status: "PENDING", nameSnapshot: "Steak",
+    }),
+  ]);
+  const scope = { restaurantId, branchId, stationId, mode: "KITCHEN" };
+  const original = await createStationInvite(db, manager, scope);
+  await redeemStationInvite(db, first, original);
+  const unused = await createStationInvite(db, manager, scope);
+  const replaced = await createStationInvite(db, manager, { ...scope, replace: true });
+  await assert.rejects(getStationAppearance(db, first), { code: "permission-denied" });
+  await assert.rejects(redeemStationInvite(db, second, { secret: unused.secret }), { code: "failed-precondition" });
+  await redeemStationInvite(db, second, replaced);
+  assert.equal((await getStationAppearance(db, second)).themeId, null);
+  assert.equal((await db.collection("preparationTasks").doc("ticket-keep").get()).data().status, "PENDING");
+  assert.deepEqual((await listStationDevices(db, manager, scope)).devices.map((device) => device.id), [second.uid]);
+});

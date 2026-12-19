@@ -132,3 +132,32 @@ it("requires explicit timing per mixed drink and diner confirmation above three 
   }
 });
 
+it("does not send mixed drinks until each drink has an explicit timing", async () => {
+  const { host, root, click, change, onSubmitted, close, send } = setup();
+  const select = (index: number) => host.querySelectorAll("select")[index];
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+    await change(select(0), "first");
+    await change(select(1), "soup");
+    await click("Add to order");
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(send()?.disabled).toBe(true);
+    expect(host.textContent).toContain("Choose timing");
+    await act(async () => send()?.click());
+    expect(submit).not.toHaveBeenCalled();
+    await change(select(2), "WITH_MAINS");
+    expect(send()?.disabled).toBe(false);
+    submit.mockResolvedValueOnce({ data: { participantId: "first" } });
+    await click("Confirm and send");
+    expect(submit.mock.calls[0][0].lines).toEqual([
+      expect.objectContaining({ menuItemId: "soup" }),
+      expect.objectContaining({ menuItemId: "juice", drinkTiming: "WITH_MAINS" }),
+    ]);
+    expect(submit.mock.calls[0][0].lines[1].drinkTiming).not.toBe("NOW");
+  } finally {
+    close();
+  }
+});
+

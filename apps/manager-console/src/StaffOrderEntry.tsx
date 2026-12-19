@@ -178,6 +178,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
 
   async function submit() {
     if (blockSend) return;
+    if (lines.some((line) => line.isDrink && timingOptions.length > 1 && !line.drinkTiming)) return;
     const payload = {
       sessionId, participantId, displayName: participantId ? "" : displayName.trim(),
       ...(large.length ? { quantityConfirmed: checkedQuantity } : {}),

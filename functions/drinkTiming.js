@@ -31,3 +31,26 @@ export function drinkTimingOptions(lines, activeCourses) {
   return DRINK_TIMINGS.filter((timing) => timing === "NOW"
     || activeCourses.includes(timing === "WITH_STARTERS" ? "starter" : "main"));
 }
+
+export function courseForDrinkTiming(timing) {
+  if (timing === "WITH_STARTERS") return "starter";
+  if (timing === "WITH_MAINS") return "main";
+  return null;
+}
+
+export function recordedDrinkTiming(task) {
+  for (const value of [task?.originalTiming, task?.serviceTiming, task?.drinkTiming, task?.releaseAt]) {
+    const timing = String(value ?? "").trim();
+    if (DRINK_TIMINGS.includes(timing)) return timing;
+  }
+  return "NOW";
+}
+
+export function isCourseTimedDrink(task) {
+  return recordedDrinkTiming(task) !== "NOW";
+}
+
+export function drinkHeldForCourse(task) {
+  const releaseAt = String(task?.releaseAt ?? "").trim();
+  return releaseAt === "WITH_STARTERS" || releaseAt === "WITH_MAINS";
+}

@@ -173,6 +173,10 @@ function remainingQuantity(component) {
     - Number(component?.quantityPaid ?? 0));
 }
 
+export function billedQuantity(line) {
+  return Math.max(0, Number(line?.quantity ?? 0) - Number(line?.quantityCancelled ?? 0));
+}
+
 export function guestBillIdentity(order, names = new Map()) {
   const nameOf = (id) => {
     const named = names.get(id);
@@ -199,27 +203,33 @@ function publicBill(session, orders) {
     paidMinor: Number(session.paidMinor ?? 0),
     outstandingMinor: Number(session.outstandingMinor ?? 0),
     sharedPayableMinor: Number(session.sharedPayableMinor ?? 0),
-    orders: orders.map((order) => ({
-      orderId: order.id,
-      status: order.status,
-      subtotalMinor: Number(order.subtotalMinor ?? 0),
-      lines: asArray(order.lines).map((line) => {
+    orders: orders.flatMap((order) => {
+      const lines = asArray(order.lines).flatMap((line) => {
+        const quantity = billedQuantity(line);
+        if (quantity <= 0) return [];
         const modifiers = asArray(line.modifiers);
         const availableQuantity = modifiers.reduce(
           (min, modifier) => Math.min(min, remainingQuantity(modifier)),
           remainingQuantity(line),
         );
-        return {
+        return [{
           lineId: String(line.lineId ?? ""),
           name: String(line.nameSnapshot ?? ""),
-          quantity: Number(line.quantity ?? 0),
+          quantity,
           availableQuantity,
           unitPriceMinor: Number(line.unitPriceMinor ?? 0),
           extrasMinor: modifiers.reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0),
           modifiers: modifiers.map((modifier) => String(modifier.nameSnapshot ?? "")),
-        };
-      }),
-    })),
+        }];
+      });
+      if (!lines.length) return [];
+      return [{
+        orderId: order.id,
+        status: order.status,
+        subtotalMinor: Number(order.subtotalMinor ?? 0),
+        lines,
+      }];
+    }),
   };
 }
 
@@ -248,7 +258,7 @@ export async function getGuestTableBill(db, auth, data) {
   const visitTasks = tasksSnap.docs.map((doc) => doc.data()).filter(sameVisit);
   const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
   bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || task.courseCancelled || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
-    .map((task) => ({ name: task.nameSnapshot, approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
+    .map((task) => ({ name: task.nameSnapshot, menuItemId: String(task.menuItemId ?? ""), approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
       rejectedReason: task.rejectedReason ?? null, courseCancelled: task.courseCancelled === true,
       approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
   const ownCourses = guestCourseTasks(orders, visitTasks, auth.uid);

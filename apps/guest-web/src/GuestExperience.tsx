@@ -29,6 +29,7 @@ import { GuestDishCard } from "./GuestDishCard";
 import { GuestDishDetailsSheet } from "./GuestDishDetailsSheet";
 import { GuestServiceScreen } from "./GuestServiceScreen";
 import { GuestTableAllocationEditor, GuestTableView } from "./GuestTableView";
+import { groundedSafeAlternative } from "./guestRejection";
 import { useGuestTableView } from "./useGuestTableView";
 import {
   blankDraft,
@@ -117,11 +118,40 @@ function revealMenu() {
   if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "start" });
 }
 
+function billedTicketCount(ticket: GuestTableBill["orders"][number]): number {
+  if (ticket.status === "CANCELLED") return 0;
+  return ticket.lines.reduce((sum, line) => sum + Math.max(0, line.quantity || 0), 0);
+}
+
+function staleRejectedBillCount(bill: GuestTableBill | null, view: { participants: Array<{ dishes: Array<{ name: string; quantity: number; approvalRejected?: boolean }> }> } | null): number {
+  if (!bill || !view) return 0;
+  const rejected = new Map<string, number>();
+  for (const person of view.participants) {
+    for (const dish of person.dishes) {
+      if (!dish.approvalRejected) continue;
+      const name = dish.name.trim();
+      if (!name) continue;
+      rejected.set(name, (rejected.get(name) ?? 0) + Math.max(0, dish.quantity || 0));
+    }
+  }
+  let drop = 0;
+  for (const ticket of bill.orders) {
+    if (ticket.status === "CANCELLED") continue;
+    for (const line of ticket.lines) {
+      const name = line.name.trim();
+      const rejectedQty = rejected.get(name) ?? 0;
+      const take = Math.min(Math.max(0, line.quantity || 0), rejectedQty);
+      drop += take;
+      rejected.set(name, rejectedQty - take);
+    }
+  }
+  return drop;
+}
+
 function guestOrderCount(cart: GuestCartLine[], order: GuestOrder | null, bill: GuestTableBill | null): number {
   const draft = cart.reduce((sum, line) => sum + (line.quantity || 0), 0);
-  const billed = bill?.orders.reduce((sum, ticket) => sum + ticket.lines.reduce((inner, line) => inner + (line.quantity || 0), 0), 0) ?? 0;
-  if (billed > 0) return draft + billed;
-  const live = order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
+  if (bill) return draft + bill.orders.reduce((sum, ticket) => sum + billedTicketCount(ticket), 0);
+  const live = order?.status === "CANCELLED" ? 0 : order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
   return draft + live;
 }
 
@@ -278,7 +308,12 @@ export function GuestExperience({
   const [tableReload, setTableReload] = useState(0);
   const compact = guestShellCompact(viewportWidth);
   const tableState = useGuestTableView(tableOpen || chatOpen || orderOpen ? sessionId : null, services, tableReload);
-  const rows = bill ? billRows(bill) : [];
+  useEffect(() => {
+    if (!tableState.view?.participants.some((person) => person.dishes.some((dish) => dish.approvalRejected))) return;
+    void refreshBill();
+  }, [tableState.view, refreshBill]);
+  const rows = bill ? billRows(bill).filter(({ ticket, line }) => ticket.status !== "CANCELLED" && (line.quantity || 0) > 0) : [];
+  const billedOrders = bill?.orders.filter((ticket) => billedTicketCount(ticket) > 0) ?? [];
   const splitSelection = rows.flatMap(row => {
     const quantity = Math.min(splitQty[row.key] ?? 0, row.available);
     if (quantity < 1) return [];
@@ -530,7 +565,7 @@ export function GuestExperience({
     if (!text.trim()) return;
     if (role === "GUEST") {
       const timing = matchingTiming(text);
-      if (timing) void chooseTiming(timing);
+      if (timing) applyChannelTiming(timing);
     }
     setChatOpen(true);
     setMessages((current) => placeLiveChatLine(current, role, text, turn));
@@ -802,7 +837,7 @@ export function GuestExperience({
     if (!text || chatBusy || savingTiming || submitting || chatPending.current) return;
     const typedTiming = matchingTiming(text);
     if (typedTiming) {
-      void chooseTiming(typedTiming);
+      applyChannelTiming(typedTiming);
       setDraft("");
       return;
     }
@@ -882,6 +917,7 @@ export function GuestExperience({
   const staleTiming = drinkLines.some((line) => line.drinkTiming && !availableTiming(line));
   const automaticNow = !staleTiming && drinkTimingChoices.length === 1 && !billUnavailable && (bill || !services.loadBill);
   const timingRequired = hasDrinks && !automaticNow && drinkLines.some((line) => !availableTiming(line));
+  const perDrinkTimingNeeded = drinkLines.length > 1 && (drinkTimingChoices.length > 1 || staleTiming) && Boolean(services.saveDraftCart);
   const drinkTimingForCart = automaticNow ? "NOW" : !timingRequired && new Set(drinkLines.map(availableTiming)).size === 1
     ? availableTiming(drinkLines[0]) : undefined;
   const largeItems = [...new Set(cart.map((line) => line.menuItemId))]
@@ -920,26 +956,68 @@ export function GuestExperience({
     }
   }
 
-  const drinkTimingControls = drinkTimingChoices.length > 1 || staleTiming ? (
-    <div className="guest-drink-timing" role="group" aria-label={t.guest.drinkTiming}>
-      <p>{t.guest.drinkTiming}</p>
+  function applyChannelTiming(timing: GuestDrinkTiming) {
+    if (!perDrinkTimingNeeded) {
+      void chooseTiming(timing);
+      return;
+    }
+    const remaining = drinkLines.filter((line) => !availableTiming(line));
+    if (remaining.length === 1 && remaining[0].lineId) void chooseTiming(timing, remaining[0].lineId);
+  }
+
+  const timingBusy = savingTiming || submitting || chatBusy || Boolean(addingId);
+  const drinkTimingShortcut = drinkTimingChoices.length > 1 || staleTiming ? (
+    <div className="guest-drink-timing" role="group" aria-label={perDrinkTimingNeeded ? t.guest.drinkTimingAll : t.guest.drinkTiming}>
+      <p>{perDrinkTimingNeeded ? t.guest.drinkTimingAll : t.guest.drinkTiming}</p>
       {drinkTimingChoices.map(([timing, label]) => (
         <button key={timing} type="button" className="guest-chip"
-          disabled={savingTiming || submitting || chatBusy || Boolean(addingId)}
+          disabled={timingBusy}
           aria-pressed={drinkTimingForCart === timing} onClick={() => void chooseTiming(timing)}>
           {label}
         </button>
       ))}
     </div>
   ) : null;
+  function lineTimingControls(line: GuestCartLine, lineItem: GuestMenuItem | undefined) {
+    if (!lineItem?.isDrink || !perDrinkTimingNeeded) return null;
+    const name = dishLabel(lineItem);
+    return (
+      <div className="guest-drink-timing guest-line-timing" role="group" aria-label={`${name} · ${t.guest.drinkTiming}`}>
+        <p>{name}</p>
+        {drinkTimingChoices.map(([timing, label]) => (
+          <button key={timing} type="button" className="guest-chip"
+            disabled={timingBusy}
+            aria-pressed={availableTiming(line) === timing}
+            onClick={() => void chooseTiming(timing, line.lineId)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  const perDrinkTimingControls = perDrinkTimingNeeded ? (
+    <div className="guest-drink-timing-each">
+      <p>{t.guest.drinkTimingEach}</p>
+      {drinkLines.map((line) => lineTimingControls(line, cartItems[cart.findIndex((entry) => entry.lineId === line.lineId)]))}
+    </div>
+  ) : null;
+  const drinkTimingControls = <>
+    {drinkTimingShortcut}
+    {perDrinkTimingControls}
+  </>;
+  const quantityCheck = largeItems.length > 0 ? <label className="guest-quantity-check">
+    <input type="checkbox" checked={quantityChecked} disabled={submitting}
+      onChange={(event) => { setOrderError(null); setCheckedCart(event.target.checked ? cartIdentity : null); }} />
+    <span>{labels.quantityCheck}: {largeItems.map(({ id, quantity }) =>
+      `${quantity} × ${cartLineLabel(cart.find((line) => line.menuItemId === id)!)}`).join(", ")}</span>
+  </label> : null;
   const orderChecks = <>
+    {drinkTimingShortcut}
+    {quantityCheck}
+  </>;
+  const chatOrderChecks = <>
     {drinkTimingControls}
-    {largeItems.length > 0 ? <label className="guest-quantity-check">
-      <input type="checkbox" checked={quantityChecked} disabled={submitting}
-        onChange={(event) => { setOrderError(null); setCheckedCart(event.target.checked ? cartIdentity : null); }} />
-      <span>{labels.quantityCheck}: {largeItems.map(({ id, quantity }) =>
-        `${quantity} × ${cartLineLabel(cart.find((line) => line.menuItemId === id)!)}`).join(", ")}</span>
-    </label> : null}
+    {quantityCheck}
   </>;
   const order = orderOverride ?? menu?.order ?? null;
   const visitId = flow.step === "ready" || flow.step === "menu" ? flow.visit.session.id : null;
@@ -980,12 +1058,12 @@ export function GuestExperience({
     }
   }
   const screen = flow.step === "ready" ? "ready" : flow.step === "menu-error" ? "menu-error" : "loading";
-  const itemCount = guestOrderCount(cart, order, bill);
+  const itemCount = Math.max(0, guestOrderCount(cart, order, bill) - staleRejectedBillCount(bill, tableState.view));
   const canOrder = Boolean(visit && (services.addOrderLine || services.saveDraftCart));
   const draftCount = cartItemCount(cart);
   const draftTotal = menu ? cartTotalAmount(cart, menu.items) : null;
-  const orderCount = order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
-  const billCount = bill?.orders.reduce((sum, ticket) => sum + ticket.lines.reduce((inner, line) => inner + (line.quantity || 0), 0), 0) ?? 0;
+  const orderCount = order?.status === "CANCELLED" ? 0 : order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
+  const billCount = bill?.orders.reduce((sum, ticket) => sum + billedTicketCount(ticket), 0) ?? 0;
   const barCount = draftCount > 0 ? draftCount : orderCount > 0 ? orderCount : billCount;
   const barTotalLabel = draftCount > 0
     ? (draftTotal !== null && menu ? formatMenuPrice(draftTotal, menu.currency, locale) : null)
@@ -1375,7 +1453,7 @@ export function GuestExperience({
             </section>
           ) : <>
             <div className="guest-order-head">
-              <h2 tabIndex={-1}>{cart.length || !bill?.orders.length ? t.guest.yourOrder : t.guest.tableBill}</h2>
+              <h2 tabIndex={-1}>{cart.length || !billedOrders.length ? t.guest.yourOrder : t.guest.tableBill}</h2>
               <button type="button" className="guest-sheet-close" aria-label={t.guest.closeChat} onClick={closeOrder}>×</button>
             </div>
               {cart.length > 0 ? (
@@ -1395,13 +1473,7 @@ export function GuestExperience({
                             {line.quantity} × {unsentLineName(line, menu.items, order, locale)}
                             {optionNames.length ? ` (${optionNames.join(", ")})` : ""}
                             {unit != null ? <bdi className="guest-line-price">{formatMenuPrice(unit * line.quantity, menu.currency, locale)}</bdi> : null}
-                            {lineItem?.isDrink && drinkLines.length > 1 && drinkTimingChoices.length > 1 && services.saveDraftCart ? (
-                              <select aria-label={`${dishLabel(lineItem)} · ${t.guest.drinkTiming}`} value={availableTiming(line) ?? ""}
-                                onChange={(event) => void chooseTiming(event.target.value as GuestDrinkTiming, line.lineId)}>
-                                <option value="" disabled>{t.guest.drinkTiming}</option>
-                                {drinkTimingChoices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                              </select>
-                            ) : lineItem?.isDrink && drinkTimingForCart ? <em className="guest-line-note">{timingLabels.find(([value]) => value === drinkTimingForCart)?.[1]}</em> : null}
+                            {lineTimingControls(line, lineItem) ?? (lineItem?.isDrink && drinkTimingForCart ? <em className="guest-line-note">{timingLabels.find(([value]) => value === drinkTimingForCart)?.[1]}</em> : null)}
                             {line.notes.trim() ? <em className="guest-line-note">{line.notes}</em> : null}
                             {line.allergyText ? <em className="guest-line-note">{t.guest.allergyTextLabel}: {line.allergyText}</em> : null}
                       {line.guestAllergens?.length ? (
@@ -1491,7 +1563,7 @@ export function GuestExperience({
                   ) : null}
                 </fieldset>
               ) : null}
-              {bill && bill.orders.length > 0 ? (
+              {bill && billedOrders.length > 0 ? (
                 <>
                   {cart.length ? <h3>{t.guest.tableBill}</h3> : null}
                   {figures ? (
@@ -1740,7 +1812,7 @@ export function GuestExperience({
                     ) : null}
                   </ul>
                 </>
-              ) : order && order.items.length > 0 ? (
+              ) : !bill && order && order.status !== "CANCELLED" && order.items.length > 0 ? (
                 <ul>
                   {order.items.map((line) => (
                     <li key={line.lineId}>
@@ -1795,12 +1867,19 @@ export function GuestExperience({
           displayName={visit.displayName}
           held={held}
           sent={submittedInChat}
-          heldItems={(bill?.heldItems ?? []).map((item) => ({
-            ...item,
-            name: shownDishName(item.name, menu?.items ?? [], locale),
-          }))}
+          heldItems={(bill?.heldItems ?? []).map((item) => {
+            const alternative = item.approvalRejected ? groundedSafeAlternative({
+              menuItemId: item.menuItemId,
+              name: item.name,
+            }, menu?.items ?? []) : null;
+            return {
+              ...item,
+              name: shownDishName(item.name, menu?.items ?? [], locale),
+              alternativeName: alternative ? shownDishName(alternative.name, menu?.items ?? [], locale, alternative.id) : null,
+            };
+          })}
           orderError={billUnavailable && hasDrinks ? t.guest.billUnavailable : orderError}
-          drinkTimingControls={orderChecks}
+          drinkTimingControls={chatOrderChecks}
           onConfirm={services.submitOrder && cart.length ? () => void submitCart(visit.session.id, drinkTimingForCart) : undefined}
           confirming={submitBlocked}
           onHold={services.startVoice && bill?.voiceEnabled !== false ? () => {

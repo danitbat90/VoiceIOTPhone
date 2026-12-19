@@ -29,6 +29,8 @@ import {
 import { setSharedDishAllocation } from "./guestTableView.js";
 import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
+import { demoCheckoutAllowed, parseDemoAttempt } from "./demoCheckout.js";
+import { nextPaymentFailure, paymentFailureIncidentId, paymentFailureView } from "./paymentFailureAlerts.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR) process.env.GAIA_DEMO_CHECKOUT = "true";
@@ -44,6 +46,39 @@ test("floor alerts use held allergy, alcohol, quantity, and open cash only", () 
     { primaryComponent: true, approvalPending: false, allergyFlag: true },
   ], true).sort(), ["alcohol", "allergy", "cash", "quantity"]);
   assert.deepEqual(floorAlerts([], false), []);
+  assert.deepEqual(floorAlerts([], false, false, true), ["payment"]);
+});
+
+test("demo checkout stays gated and production invocation is denied", () => {
+  assert.equal(demoCheckoutAllowed({}), false);
+  assert.equal(demoCheckoutAllowed({ GAIA_DEMO_CHECKOUT: "true" }), false);
+  assert.equal(demoCheckoutAllowed({ GAIA_DEMO_CHECKOUT: "true", GCLOUD_PROJECT: "demo-example" }), true);
+  assert.equal(demoCheckoutAllowed({ GAIA_DEMO_CHECKOUT: "true", GAIA_ENVIRONMENT: "test" }), true);
+  assert.equal(demoCheckoutAllowed({ FUNCTIONS_EMULATOR: "true" }), true);
+  assert.equal(demoCheckoutAllowed({ FUNCTIONS_EMULATOR: "true", GAIA_ENVIRONMENT: "production" }), false);
+  assert.equal(demoCheckoutAllowed({ GAIA_DEMO_CHECKOUT: "true", GAIA_ENVIRONMENT: "production", GCLOUD_PROJECT: "demo-example" }), false);
+  assert.equal(parseDemoAttempt({}).declined, false);
+  assert.equal(parseDemoAttempt({ last4: "4242" }).declined, false);
+  assert.equal(parseDemoAttempt({ last4: "0000" }).declined, true);
+  assert.equal(parseDemoAttempt({ simulateFailure: true, last4: "4242" }).declined, true);
+  assert.throws(() => parseDemoAttempt({ last4: "12" }), (error) => error instanceof TableSessionError && error.code === "invalid-argument");
+});
+
+test("payment failure incidents reuse one open row and hide resolved alerts", () => {
+  assert.equal(paymentFailureIncidentId("s1", "g1"), "s1__g1");
+  const first = nextPaymentFailure(null, {
+    restaurantId: "r", branchId: "b", tableSessionId: "s1", tableLabel: "7",
+    participantAuthUid: "g1", guestName: "Mia", billAmountMinor: 2000, outstandingMinor: 2000,
+  });
+  const again = nextPaymentFailure(first, { ...first, billAmountMinor: 2000, outstandingMinor: 2000 });
+  assert.equal(first.failureCount, 1);
+  assert.equal(again.failureCount, 2);
+  assert.equal(again.status, "OPEN");
+  assert.deepEqual(paymentFailureView({ ...again, id: "s1__g1" }), {
+    incidentId: "s1__g1", sessionId: "s1", tableLabel: "7", guestName: "Mia",
+    participantAuthUid: "g1", accountId: null, billAmountMinor: 2000, outstandingMinor: 2000, failureCount: 2,
+  });
+  assert.equal(paymentFailureView({ ...again, status: "RESOLVED" }), null);
 });
 
 test("settling open units marks unpaid quantity and leaves a reserved unit", () => {
@@ -1390,4 +1425,61 @@ emulatorTest("a shift manager can close one unpaid seat without inventing a paym
     .find((doc) => doc.data().detail.sessionId === table.sessionId);
   assert.equal(audit.data().detail.reason, "guest left");
   assert.equal(audit.data().detail.unpaidMinor, 4000);
+});
+
+emulatorTest("simulated demo failure alerts once, keeps the bill, and retry settles once", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 20 });
+  await db.collection("restaurants").doc(table.restaurantId).set({ paymentProviderId: "demo" }, { merge: true });
+  await db.collection("tableSessions").doc(table.sessionId).collection("participants").doc(table.guest.uid)
+    .set({ displayName: "Mia" }, { merge: true });
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const payload = {
+    sessionId: table.sessionId, providerId: "demo", billAmountMinor: 2000,
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }],
+  };
+  await assert.rejects(
+    () => completeGuestCheckout(db, table.guest, { ...payload, simulateFailure: true, idempotencyKey: key("fail-1") }),
+    (error) => error instanceof TableSessionError && /declined/.test(error.message),
+  );
+  await assert.rejects(
+    () => completeGuestCheckout(db, table.guest, { ...payload, last4: "0000", idempotencyKey: key("fail-2") }),
+    /declined/,
+  );
+  const unpaid = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+  assert.equal(unpaid.paidMinor, 0);
+  assert.equal(unpaid.outstandingMinor, 2000);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 0);
+  const floor = await getBranchFloor(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.branchId });
+  assert.equal(floor.tables.find((row) => row.sessionId === table.sessionId)?.alerts.includes("payment"), true);
+  assert.equal(floor.paymentFailures.length, 1);
+  assert.equal(floor.paymentFailures[0].guestName, "Mia");
+  assert.equal(floor.paymentFailures[0].tableLabel, "7");
+  assert.equal(floor.paymentFailures[0].failureCount, 2);
+  const detail = await getTableFloor(db, table.managerUid, { sessionId: table.sessionId });
+  assert.equal(detail.paymentFailures[0].guestName, "Mia");
+  const env = process.env.GAIA_ENVIRONMENT;
+  process.env.GAIA_ENVIRONMENT = "production";
+  try {
+    await assert.rejects(
+      () => completeGuestCheckout(db, table.guest, { ...payload, last4: "4242", idempotencyKey: key("prod") }),
+      (error) => error instanceof TableSessionError && error.code === "failed-precondition",
+    );
+  } finally {
+    if (env === undefined) delete process.env.GAIA_ENVIRONMENT;
+    else process.env.GAIA_ENVIRONMENT = env;
+  }
+  assert.equal((await getGuestTableBill(db, table.guest, { sessionId: table.sessionId })).paidMinor, 0);
+  const retryKey = key("retry");
+  const paid = await completeGuestCheckout(db, table.guest, { ...payload, last4: "4242", idempotencyKey: retryKey });
+  const replay = await completeGuestCheckout(db, table.guest, { ...payload, last4: "4242", idempotencyKey: retryKey });
+  assert.equal(paid.outstandingMinor, 0);
+  assert.equal(replay.alreadyRecorded, true);
+  assert.equal(replay.paymentId, paid.paymentId);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 1);
+  const incident = (await db.collection("paymentFailureIncidents").doc(`${table.sessionId}__${table.guest.uid}`).get()).data();
+  assert.equal(incident.status, "RESOLVED");
+  const cleared = await getBranchFloor(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.branchId });
+  assert.equal((cleared.paymentFailures ?? []).some((row) => row.sessionId === table.sessionId), false);
 });

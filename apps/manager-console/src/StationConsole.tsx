@@ -4,6 +4,7 @@ import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { DEFAULT_STATION_TIMERS, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { LanguageSwitcher, useI18n } from "@voice-iot-waiter/i18n";
+import { stationDir } from "./StationLine";
 import { getDb, getFirebaseAuth, getFirebaseFunctions, initFirebase } from "./firebase";
 import { KitchenBoard } from "./KitchenBoard";
 import { RunnersBoard } from "./RunnersBoard";
@@ -22,8 +23,21 @@ interface Device {
   stationId?: string;
 }
 
+const STATION_LOCALE_KEY = "gaia-station-locale";
+
+function readStationLocale(fallback: string): string {
+  try {
+    const stored = localStorage.getItem(STATION_LOCALE_KEY);
+    if (stored === "he" || stored === "en" || stored === "ar") return stored;
+  } catch {
+    // Ignore private-mode storage failures.
+  }
+  return fallback === "en" || fallback === "ar" || fallback === "he" ? fallback : "he";
+}
+
 export function StationConsole() {
   const { locale, dir } = useI18n();
+  const [stationLocale, setStationLocale] = useState(() => readStationLocale(locale));
   const t = stationText(locale);
   const [secret, setSecret] = useState(() => new URLSearchParams(location.hash.slice(1)).get("station") ?? "");
   const [device, setDevice] = useState<Device | null | undefined>(undefined);
@@ -244,6 +258,14 @@ export function StationConsole() {
   }
 
   const blocked = offline || assignmentStale;
+  const kitchenBar = device?.mode === "KITCHEN" || device?.mode === "BAR";
+  const boardLocale = kitchenBar ? stationLocale : locale;
+  const boardDir = kitchenBar ? stationDir(stationLocale) : dir;
+  const boardText = stationText(boardLocale);
+  const changeStationLocale = (next: string) => {
+    setStationLocale(next);
+    try { localStorage.setItem(STATION_LOCALE_KEY, next); } catch { /* Ignore private-mode storage failures. */ }
+  };
   if (!device) return (
     <div className="login-screen" dir={dir}>
       <section className="login">
@@ -262,43 +284,46 @@ export function StationConsole() {
   const scope = { restaurantId: device.restaurantId, branchId: device.branchId };
   return (
     <NavigationGuardProvider>
-      <div className="app station-kiosk" dir={dir} lang={locale}>
+      <div className="app station-kiosk" dir={boardDir} lang={boardLocale}>
         <header className="platform-topbar">
           <h1 className="brand">Gaia</h1>
           <div className="topbar-actions">
             {document.fullscreenEnabled ? <button type="button" className="secondary-action"
               onClick={() => void document.documentElement.requestFullscreen().then(() => setFullscreenFailed(false)).catch(() => setFullscreenFailed(true))}>
-              {t("Full screen", "מסך מלא", "ملء الشاشة", "Полный экран")}
+              {boardText("Full screen", "מסך מלא", "ملء الشاشة", "Полный экран")}
             </button> : null}
             {!sound && typeof AudioContext !== "undefined" ? <button type="button" className="secondary-action" onClick={() => void enableSound()}>
-              {t("Enable sounds", "הפעל צלילים", "تفعيل الأصوات", "Включить звуки")}
+              {boardText("Enable sounds", "הפעל צלילים", "تفعيل الأصوات", "Включить звуки")}
             </button> : null}
             {wakeFailed ? <button type="button" className="secondary-action" onClick={() => setWakeRetry((n) => n + 1)}>
-              {t("Retry keeping screen on", "נסו שוב להשאיר את המסך פעיל", "إعادة محاولة إبقاء الشاشة مضاءة", "Повторить запрет сна")}
+              {boardText("Retry keeping screen on", "נסו שוב להשאיר את המסך פעיל", "إعادة محاولة إبقاء الشاشة مضاءة", "Повторить запрет сна")}
             </button> : null}
-            <LanguageSwitcher />
+            {kitchenBar ? null : <LanguageSwitcher />}
           </div>
         </header>
         {(!navigator.wakeLock || !document.fullscreenEnabled || fullscreenFailed || typeof AudioContext === "undefined" || soundFailed) ?
           <p role="status" className="station-limitations">
-            {!navigator.wakeLock ? t("Screen may sleep. ", "המסך עלול לכבות. ", "قد تنطفئ الشاشة. ", "Экран может погаснуть. ") : null}
-            {!document.fullscreenEnabled || fullscreenFailed ? t("Full screen unavailable. ", "מסך מלא לא זמין. ", "ملء الشاشة غير متاح. ", "Полный экран недоступен. ") : null}
-            {typeof AudioContext === "undefined" || soundFailed ? t("Sound unavailable.", "צלילים לא זמינים.", "الصوت غير متاح.", "Звук недоступен.") : null}
+            {!navigator.wakeLock ? boardText("Screen may sleep. ", "המסך עלול לכבות. ", "قد تنطفئ الشاشة. ", "Экран может погаснуть. ") : null}
+            {!document.fullscreenEnabled || fullscreenFailed ? boardText("Full screen unavailable. ", "מסך מלא לא זמין. ", "ملء الشاشة غير متاح. ", "Полный экран недоступен. ") : null}
+            {typeof AudioContext === "undefined" || soundFailed ? boardText("Sound unavailable.", "צלילים לא זמינים.", "الصوت غير متاح.", "Звук недоступен.") : null}
           </p> : null}
         {device.mode === "HOSTESS" && !blocked && lastSync ? <span className="station-live">
           <i />{t("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(locale), { hour: "2-digit", minute: "2-digit" })}
         </span> : null}
+        {kitchenBar && !blocked && lastSync ? <span className="station-live">
+          <i />{boardText("online", "מחובר", "متصل", "в сети")} · {device.mode === "BAR" ? boardText("Bar", "בר", "البار", "Бар") : boardText("Kitchen", "מטבח", "المطبخ", "Кухня")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
+        </span> : null}
         {blocked ? <p className="login-error" role="alert">
-          {t("Station offline. The display will refresh on reconnect.", "התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "المحطة غير متصلة. سيتم التحديث عند عودة الاتصال.", "Станция вне сети. Экран обновится при подключении.")}
-          {lastSync ? ` ${t("Last sync", "סנכרון אחרון", "آخر مزامنة", "Последнее обновление")}: ${new Date(lastSync).toLocaleTimeString(stationClockLocale(locale))}` : null}
+          {boardText("Station offline. The display will refresh on reconnect.", "התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "المحطة غير متصلة. سيتم التحديث عند عودة الاتصال.", "Станция вне сети. Экран обновится при подключении.")}
+          {lastSync ? ` ${boardText("Last sync", "סנכרון אחרון", "آخر مزامنة", "Последнее обновление")}: ${new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale))}` : null}
           {" "}
           <button type="button" className="secondary-action" onClick={() => setAppearanceRetry((version) => version + 1)}>
-            {t("Retry connection", "נסו להתחבר שוב", "إعادة محاولة الاتصال", "Повторить подключение")}
+            {boardText("Retry connection", "נסו להתחבר שוב", "إعادة محاولة الاتصال", "Повторить подключение")}
           </button>
         </p> : null}
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
-          <KitchenBoard {...scope} locale={locale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} />
+          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} />
         ) : device.mode === "RUNNERS" ? (
           <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} onChime={chime} />
         ) : (

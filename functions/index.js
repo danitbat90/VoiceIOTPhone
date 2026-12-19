@@ -1,4 +1,6 @@
 import * as stationDevices from "./stationDevices.js";
+import * as staffAccounts from "./staffAccounts.js";
+import { getAuth } from "firebase-admin/auth";
 import { initializeApp } from "firebase-admin/app";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
@@ -1130,6 +1132,7 @@ function mapCodedError(error, fallback) {
   if (code === "permission-denied") throw new HttpsError("permission-denied", message);
   if (code === "failed-precondition") throw new HttpsError("failed-precondition", message);
   if (code === "resource-exhausted") throw new HttpsError("resource-exhausted", message);
+  if (code === "already-exists") throw new HttpsError("already-exists", message);
   return null;
 }
 
@@ -1408,6 +1411,29 @@ function stationDeviceCallable(handler) {
     catch (error) { mapTableSessionError(error); }
   });
 }
+
+function staffAccountCallable(handler) {
+  return onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+    try { return await handler(db, request.auth, request.data ?? {}); }
+    catch (error) { mapTableSessionError(error); }
+  });
+}
+
+export const createStaffInvite = staffAccountCallable(staffAccounts.createStaffInvite);
+export const listRestaurantStaff = staffAccountCallable(staffAccounts.listRestaurantStaff);
+export const listStaffInvites = staffAccountCallable(staffAccounts.listStaffInvites);
+export const resendStaffInvite = staffAccountCallable(staffAccounts.resendStaffInvite);
+export const cancelStaffInvite = staffAccountCallable(staffAccounts.cancelStaffInvite);
+export const changeStaffRole = staffAccountCallable(staffAccounts.changeStaffRole);
+export const setStaffActive = staffAccountCallable(staffAccounts.setStaffActive);
+export const previewStaffInvite = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await staffAccounts.previewStaffInvite(db, request.data ?? {}); }
+  catch (error) { mapTableSessionError(error); }
+});
+export const redeemStaffInvite = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await staffAccounts.redeemStaffInvite(db, getAuth(), request.data ?? {}); }
+  catch (error) { mapTableSessionError(error); }
+});
 
 export const createStationInvite = stationDeviceCallable(stationDevices.createStationInvite);
 export const redeemStationInvite = stationDeviceCallable(stationDevices.redeemStationInvite);

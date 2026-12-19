@@ -10,12 +10,22 @@ type Responses = {
   openTableSession: { sessionId: string; sessionCreated: boolean };
   joinOrCreateTableSession: { session: { id: string }; participantCreated: boolean };
   getGuestTablePreview: { status: string; joinedGuests: string[] };
-  getGuestTableBill: { outstandingMinor: number; paidMinor: number; grossTotalMinor: number; checkout: { mode: string }; orders: unknown[] };
+  getGuestTableBill: {
+    outstandingMinor: number; paidMinor: number; grossTotalMinor: number; reservedMinor?: number;
+    sharedDraftsEnabled?: boolean; checkout: { mode: string };
+    orders: { orderId: string; shared?: boolean; lines: { lineId: string; shares?: { participantId: string; amountMinor: number; status: string }[] }[] }[];
+    cashRequests?: { intentId: string; billAmountMinor: number }[];
+  };
   submitGuestOrder: { orderId: string; alreadySubmitted: boolean };
   submitStaffOrder: { orderId: string };
   createGuestPaymentRequest: { intentId: string };
   completeGuestCheckout: { paymentId: string; outstandingMinor: number };
-  recordStaffPayment: { paymentId: string };
+  recordStaffPayment: { paymentId: string; alreadyReversed?: boolean; intentId?: string };
+  requestGuestComplaint: { requestId: string; remakeId: string | null; taskId: string | null };
+  requestRemake: { requestId: string; remakeId: string | null; taskId: string | null };
+  priceRemake: { remakeId: string; charge: string; chargeMinor: number; alreadyPriced: boolean };
+  setSharedDishAllocation: { orderId: string; mode: string; participantIds: string[] };
+  seatWaitlistParty: { sessionId: string; fromTableId: string; toTableId: string };
   getEndOfDayReport: { cashMinor: number; salesMinor: number; vatMinor: number; dishes: unknown[] };
   createStationInvite: { secret: string };
   executeGuestLiveVoiceTool: { ok: boolean; sentToKitchen: boolean; cart?: { lines: unknown[] } };

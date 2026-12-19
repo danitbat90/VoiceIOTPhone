@@ -144,6 +144,24 @@ test("a shared dish attributes only the actual real shares, not the whole dish o
   assert.deepEqual(report.dishes, [{ name: "Hummus", quantity: 0.5, amountMinor: 1600 }]);
 });
 
+test("void, comp, remake and unpaid-seat rows keep manager, reason and financial impact", async () => {
+  const scope = { restaurantId: "r", branchId: "b" };
+  const logs = [
+    { action: "ORDER_LINE_VOIDED", actorName: "Noa", detail: { nameSnapshot: "Soup", reason: "wrong dish", impactMinor: -1500 } },
+    { action: "ORDER_LINE_COMPED", actorName: "Noa", detail: { nameSnapshot: "Tea", reason: "guest complaint", impactMinor: -800 } },
+    { action: "REMAKE_PRICED", actorName: "Noa", detail: { remakeId: "r1", dishName: "Fish", reason: "cold", chargeMinor: 0 } },
+    { action: "UNPAID_SEAT_CLOSED", actorName: "Noa", detail: { guestName: "Dana", reason: "left", unpaidMinor: 2200 } },
+    { action: "ORDER_LINE_VOIDED", actorName: "Demo", synthetic: true, detail: { nameSnapshot: "Demo soup", reason: "sim", impactMinor: -9999 } },
+  ];
+  const result = await reportExceptions(logs, scope, () => [], () => 50);
+  assert.deepEqual(result.adjustments.map((row) => [row.kind, row.managerName, row.reason, row.amountMinor, row.subject]), [
+    ["VOID", "Noa", "wrong dish", -1500, "Soup"],
+    ["COMP", "Noa", "guest complaint", -800, "Tea"],
+    ["REMAKE", "Noa", "cold", 0, "Fish"],
+    ["SEAT", "Noa", "left", -2200, "Dana"],
+  ]);
+});
+
 test("exception evidence is branch scoped, reconstructs rejected extras and keeps unknown impacts distinct from zero", async () => {
   const scope = { restaurantId: "r", branchId: "b" };
   const task = { ...scope, tableSessionId: "s", orderId: "o", id: "t", nameSnapshot: "Soup",

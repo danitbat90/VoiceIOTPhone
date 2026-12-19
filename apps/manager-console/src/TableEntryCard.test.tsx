@@ -135,6 +135,7 @@ describe("TableEntryCard", () => {
     expect(host.textContent).toContain(url);
     expect(host.querySelector(".table-entry-qr")?.innerHTML).toContain(url);
     expect(host.querySelector("a[download]")?.getAttribute("download")).toBe("table-4.svg");
+    expect(button("QR code for this table · PDF")).toBeDefined();
     expect(host.textContent).not.toContain("table-4");
     await act(async () => { button("Copy link")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(copyText).toHaveBeenCalledWith(url);
@@ -225,6 +226,41 @@ describe("TableEntryCard", () => {
     await renderCard(table(), profile({ role: "WAITER" as UserProfile["role"], restaurantId: "restaurant-a", branchId: "branch-a" }), { openTable });
     expect(host.textContent).toBe("");
     expect(openTable).toHaveBeenCalledTimes(2);
+  });
+
+  it("downloads a table QR PDF and keeps print available for the owner", async () => {
+    const downloadPdf = vi.fn();
+    const print = vi.fn();
+    const buildPdf = vi.fn(async (pages: Array<{ title: string; svg: string }>) => {
+      expect(pages[0]?.title).toContain("4");
+      expect(pages[0]?.svg).toContain("<svg");
+      return new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+    });
+    await renderCard(table({ publicToken: TOKEN, publicTokenState: "ACTIVE" }), profile(), {
+      createQrSvg: async (url) => `<svg data-url="${url}"></svg>`,
+      copyText: async () => undefined,
+      downloadPdf,
+      buildPdf,
+      print,
+    });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { button("Print QR")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(print).toHaveBeenCalledTimes(1);
+    await act(async () => { button("QR code for this table · PDF")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(buildPdf).toHaveBeenCalledTimes(1);
+    expect(downloadPdf).toHaveBeenCalledWith("table-4.pdf", expect.any(Uint8Array));
+  });
+
+  it("hides PDF and SVG export from a shift manager", async () => {
+    await renderCard(table({ publicToken: TOKEN, publicTokenState: "ACTIVE" }), profile({
+      role: "SHIFT_MANAGER",
+      restaurantIds: [],
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+    }), { issue: vi.fn(), copyText: vi.fn(), createQrSvg: vi.fn(), downloadPdf: vi.fn(), buildPdf: vi.fn() });
+    expect(host.querySelector("a[download]")).toBeNull();
+    expect(button("QR code for this table · PDF")).toBeUndefined();
+    expect(button("Replace guest link")).toBeUndefined();
   });
 
   it("uses Russian labels for the same actions", () => {

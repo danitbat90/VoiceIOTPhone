@@ -15,6 +15,7 @@ import {
   performSeatWaitlistParty,
   performUpdateGuestLimit,
   setSeatWaitlistAfterSessionWriteForTests,
+  visualStatus,
 } from "./seating.js";
 import {
   generateTableEntryToken,
@@ -89,6 +90,15 @@ function place(overrides = {}) {
     ...overrides,
   };
 }
+
+test("floor states distinguish free, seated, paying, needs clearing and needs attention", () => {
+  assert.equal(visualStatus({ seatingStatus: "FREE" }, null, false), "FREE");
+  assert.equal(visualStatus({}, { status: "OPEN", outstandingMinor: 0, paidMinor: 0, reservedMinor: 0 }, false), "SEATED");
+  assert.equal(visualStatus({}, { status: "OPEN", outstandingMinor: 800, paidMinor: 100, reservedMinor: 0 }, false), "PAYING");
+  assert.equal(visualStatus({}, { status: "OPEN", outstandingMinor: 800, paidMinor: 0, reservedMinor: 800 }, false), "PAYING");
+  assert.equal(visualStatus({ seatingStatus: "NEEDS_CLEARING" }, null, false), "NEEDS_CLEARING");
+  assert.equal(visualStatus({}, { status: "OPEN", outstandingMinor: 0, paidMinor: 0, reservedMinor: 0 }, true), "NEEDS_ATTENTION");
+});
 
 test("floor plan parser rejects invalid coordinates and fields that are not layout", () => {
   const rejects = (data) => assert.throws(

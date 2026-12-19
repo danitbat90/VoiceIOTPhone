@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { entryQrSvg } from "./entryQr";
 import { getFirebaseFunctions } from "./firebase";
 import type { PlatformLabels } from "./platformLabels";
+import { downloadBytes, tableQrPdf } from "./qrPdf";
 
 export interface TableEntryServices {
   origin: string;
@@ -25,6 +26,8 @@ export interface TableEntryServices {
   createQrSvg: (url: string) => Promise<string>;
   confirm: (message: string) => boolean;
   print: () => void;
+  downloadPdf: (filename: string, bytes: Uint8Array) => void;
+  buildPdf: (pages: Array<{ title: string; svg: string }>) => Promise<Uint8Array>;
 }
 
 function openFailureText(error: unknown, labels: PlatformLabels): string {
@@ -73,6 +76,8 @@ export function TableEntryCard({
   });
   const confirm = services?.confirm ?? ((message: string) => window.confirm(message));
   const print = services?.print ?? (() => window.print());
+  const downloadPdf = services?.downloadPdf ?? ((filename: string, bytes: Uint8Array) => downloadBytes(filename, bytes, "application/pdf"));
+  const buildPdf = services?.buildPdf ?? tableQrPdf;
 
   const [pending, setPending] = useState<TableEntryTokenResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,6 +198,18 @@ export function TableEntryCard({
     print();
   }
 
+  async function downloadQrPdf() {
+    if (!qr || busy) return;
+    setError(null);
+    try {
+      const bytes = await buildPdf([{ title: `${labels.table} ${table.label}`, svg: qr }]);
+      downloadPdf(`table-${table.label}.pdf`, bytes);
+      setNotice(labels.entryQrLabel);
+    } catch {
+      setError(labels.entryFailed);
+    }
+  }
+
   return (
     <section className="table-entry-sheet" aria-label={`${labels.table} ${table.label}`}>
       <div className="table-entry-heading">
@@ -267,6 +284,9 @@ export function TableEntryCard({
             <a download={`table-${table.label}.svg`} href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`}>
               {labels.entryQrLabel} · SVG
             </a>
+            <button type="button" disabled={busy} onClick={() => void downloadQrPdf()}>
+              {labels.entryQrLabel} · PDF
+            </button>
           </>
         ) : null}
       </div>

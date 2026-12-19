@@ -17,6 +17,7 @@ const COPY = {
     bar: "Bar",
     runners: "Runners",
     reminder: "Approval reminder (minutes)",
+    reminderNote: "Unresolved approvals re-alert the manager after this interval.",
     shifts: "Shift hours",
     morning: "Morning",
     dinner: "Dinner",
@@ -49,6 +50,7 @@ const COPY = {
     bar: "בר",
     runners: "רצים",
     reminder: "תזכורת אישור (דקות)",
+    reminderNote: "אישורים שלא נפתרו מתריעים שוב למנהל אחרי המרווח הזה.",
     shifts: "שעות משמרת",
     morning: "בוקר",
     dinner: "ערב",
@@ -81,6 +83,7 @@ const COPY = {
     bar: "Бар",
     runners: "Раннеры",
     reminder: "Напоминание об одобрении (минуты)",
+    reminderNote: "Незакрытые подтверждения снова оповещают менеджера через этот интервал.",
     shifts: "Часы смены",
     morning: "Утро",
     dinner: "Ужин",
@@ -221,6 +224,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
           </label>
         </fieldset>
         <label className="field"><span>{copy.reminder}</span><input name="reminder" type="number" min="1" max="180" defaultValue={restaurant.approvalReminderMinutes} required /></label>
+        <p className="muted-copy">{copy.reminderNote}</p>
         <fieldset className="report-count">
           <legend>{copy.shifts}</legend>
           <label className="field"><span>{copy.morning}</span>

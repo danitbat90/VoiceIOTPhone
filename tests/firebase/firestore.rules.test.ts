@@ -6,6 +6,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   getApprovalHistory,
+  getAuditHistory,
   getUserProfile,
   RESTAURANT_THEME_IDS,
   subscribeRestaurants,
@@ -1036,6 +1037,45 @@ describe("phone waiter phase 1 access", () => {
     }
     await assertFails(getApprovalHistory(dbFor("manager-a"), "restaurant-a", "branch-b"));
     await assertFails(getApprovalHistory(dbFor("owner-a"), "restaurant-b", "branch-b"));
+  });
+
+  test("owners and shift managers can list recent audit events only inside their tenant", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "auditLogs/void-a"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", action: "ORDER_LINE_VOIDED",
+        actorId: "manager-a", actorName: "Noa", role: "SHIFT_MANAGER", createdAt: serverTimestamp(),
+        detail: { orderId: "order-a", reason: "wrong dish", before: { quantity: 1 }, after: { quantity: 0 } },
+      });
+      await setDoc(doc(db, "auditLogs/void-b"), {
+        restaurantId: "restaurant-b", branchId: "branch-b", action: "ORDER_LINE_VOIDED",
+        actorId: "owner-b", createdAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, "staffInvites/invite-a"), {
+        restaurantId: "restaurant-a", email: "new@example.com", status: "PENDING",
+      });
+    });
+    const dbFor = (uid: string) => environment.authenticatedContext(uid).firestore() as unknown as Firestore;
+    const managerHistory = await assertSucceeds(getAuditHistory(dbFor("manager-a"), "restaurant-a", "branch-a"));
+    expect(managerHistory.rows.some((row) => row.action === "ORDER_LINE_VOIDED" && row.reason === "wrong dish")).toBe(true);
+    const ownerHistory = await assertSucceeds(getAuditHistory(dbFor("owner-a"), "restaurant-a"));
+    expect(ownerHistory.rows.some((row) => row.actorName === "Noa")).toBe(true);
+    await assertFails(getAuditHistory(dbFor("manager-a"), "restaurant-a", "branch-b"));
+    await assertFails(getAuditHistory(dbFor("owner-a"), "restaurant-b"));
+    await assertFails(getAuditHistory(dbFor("waiter-a"), "restaurant-a", "branch-a"));
+    await assertFails(getDocs(collection(dbFor("owner-a"), "staffInvites")));
+    await assertSucceeds(getDoc(doc(dbFor("owner-a"), "users/owner-a")));
+    await assertFails(getDocs(query(
+      collection(dbFor("owner-a"), "users"),
+      where("restaurantIds", "array-contains", "restaurant-a"),
+      where("role", "==", "RESTAURANT_OWNER"),
+    )));
+    await assertFails(getDocs(query(
+      collection(dbFor("owner-a"), "users"),
+      where("restaurantIds", "array-contains", "restaurant-b"),
+      where("role", "==", "RESTAURANT_OWNER"),
+    )));
+    await assertFails(getDoc(doc(dbFor("owner-a"), "users/owner-b")));
   });
 
   test("limits a station tablet to its own task scope and denies revoked devices", async () => {

@@ -28,7 +28,7 @@ import { useUnsavedNavigationGuard } from "./navigationGuard";
 import { TableEntryCard } from "./TableEntryCard";
 import { getFirebaseFunctions } from "./firebase";
 import type { PlatformLabels } from "./platformLabels";
-import { areaUsesFloorMap, seatingLabels } from "./seatingLabels";
+import { seatingLabels } from "./seatingLabels";
 
 type AreaTab = "INSIDE" | "PATIO" | "UNASSIGNED";
 
@@ -39,6 +39,24 @@ const visitUnavailable: Record<Locale, string> = {
   he: "הביקור לא זמין. פנו למנהל המשמרת.",
   ar: "الزيارة غير متاحة. تواصل مع مدير الوردية.",
   ru: "Визит недоступен. Обратитесь к менеджеру смены.",
+};
+
+const unpaidBill: Record<Locale, string> = {
+  en: "Unpaid bill",
+  fr: "Addition impayée",
+  es: "Cuenta pendiente",
+  he: "חשבון לא שולם",
+  ar: "فاتورة غير مدفوعة",
+  ru: "Счёт не оплачен",
+};
+
+const unplacedFallback: Record<Locale, string> = {
+  en: "These tables have no saved floor position, so they are listed below the map.",
+  fr: "Ces tables n'ont pas de position enregistrée, elles sont listées sous le plan.",
+  es: "Estas mesas no tienen una posición guardada, así que aparecen debajo del plano.",
+  he: "לשולחנות האלה אין מיקום שמור, ולכן הם מופיעים מתחת למפה.",
+  ar: "هذه الطاولات بلا موضع محفوظ، لذلك تظهر أسفل المخطط.",
+  ru: "У этих столов нет сохранённой позиции, поэтому они показаны под картой.",
 };
 
 function boardLabels(locale: Locale): ReturnType<typeof seatingLabels> {
@@ -265,8 +283,11 @@ export function SeatingBoard({
   const pendingLayout = changedFloorPlacements(tables, editing ? drafts : {});
   const dirty = pendingLayout.length > 0;
   const visible = tables.filter((table) => areaTabOf(table) === area);
-  const mapped = areaUsesFloorMap(visible.map((table) => placementOf(table)));
-  const showMap = editing ? area !== "UNASSIGNED" : mapped;
+  const anyPlaced = visible.some((table) => {
+    const pos = placementOf(table);
+    return pos.posX !== null && pos.posY !== null;
+  });
+  const showMap = editing ? area !== "UNASSIGNED" : anyPlaced;
   const selected = tables.find((table) => table.id === selectedId) ?? null;
   const canSeat = !refreshStale && maySeatParty(profile, { restaurantId, branchId });
   const partySize = Math.max(selected?.session?.guestLimit ?? 0, selected?.session?.seatedGuestCount ?? 0,
@@ -542,7 +563,9 @@ export function SeatingBoard({
       >
         <strong>{table.label}</strong>
         <span>{copy.status[table.seatingStatus]}</span>
-        {table.session?.guestLimit ? <small>{table.session.participantCount}/{table.session.guestLimit}</small> : null}
+        {table.session ? <small>{table.session.participantCount}/{table.seats ?? table.session.guestLimit ?? "—"}</small> : null}
+        {(table.session?.outstandingMinor ?? 0) > 0 || table.clearingOutstandingMinor > 0
+          ? <small>{unpaidBill[locale]}</small> : null}
       </button>
     );
   }
@@ -622,7 +645,7 @@ export function SeatingBoard({
               ))}
             </div>
           ) : null}
-          {!editing && !mapped && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
+          {!editing && !anyPlaced && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
           {visible.length === 0 ? <div className="empty"><strong>{copy.emptyArea}</strong></div> : showMap ? (
             <>
               <div className={editing ? "seating-map is-editing" : "seating-map"}>
@@ -630,9 +653,9 @@ export function SeatingBoard({
                   {placed.map((table) => renderTable(table, true))}
                 </div>
               </div>
-              {editing && unplaced.length > 0 ? (
+              {unplaced.length > 0 ? (
                 <div className="seating-unplaced">
-                  <p className="muted-copy">{copy.unplaced}</p>
+                  <p className="muted-copy">{editing ? copy.unplaced : unplacedFallback[locale]}</p>
                   {unplaced.map((table) => renderTable(table, false))}
                 </div>
               ) : null}
@@ -738,6 +761,8 @@ export function SeatingBoard({
               <div><dt>{copy.limit}</dt><dd>{selected.session?.guestLimit ?? "—"}</dd></div>
               <div><dt>{copy.seatedFor}</dt><dd>{selected.session ? seatedDuration(selected.session.openedAt, copy.minutes, locale) : "—"}</dd></div>
               <div><dt>{copy.balance}</dt><dd>{selected.session && selected.session.outstandingMinor > 0 ? money(selected.session.outstandingMinor, selected.session.currency, locale) : selected.session ? copy.noBill : selected.clearingOutstandingMinor > 0 ? money(selected.clearingOutstandingMinor, "ILS", locale) : "—"}</dd></div>
+              {(selected.session?.outstandingMinor ?? 0) > 0 || selected.clearingOutstandingMinor > 0
+                ? <div><dt>{unpaidBill[locale]}</dt><dd>{copy.clearUnpaid}</dd></div> : null}
               <div><dt>{copy.orders}</dt><dd>{selected.session?.openOrderCount ?? 0}</dd></div>
             </dl>
             {selected.session && selected.session.participants.length > 0 ? (

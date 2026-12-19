@@ -4,6 +4,7 @@ import { LanguageSwitcher, ThemeToggle, useI18n } from "@voice-iot-waiter/i18n";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { useEffect, useRef, useState } from "react";
 import { ControlDashboard } from "./ControlDashboard";
+import { InviteAccept, inviteTokenFromHash } from "./InviteAccept";
 import { KitchenBoard } from "./KitchenBoard";
 import { getDb, getFirebaseAuth, initFirebase, sendResetEmail } from "./firebase";
 import { ManagerQueue } from "./ManagerQueue";
@@ -90,6 +91,13 @@ function PersonalApp() {
     };
   }, []);
 
+  const [inviteToken, setInviteToken] = useState(() => inviteTokenFromHash());
+  useEffect(() => {
+    const syncInvite = () => setInviteToken(inviteTokenFromHash());
+    window.addEventListener("hashchange", syncInvite);
+    return () => window.removeEventListener("hashchange", syncInvite);
+  }, []);
+
   async function login(event: React.FormEvent) {
     event.preventDefault();
     setLoginError(null);
@@ -120,6 +128,10 @@ function PersonalApp() {
 
   if (booting) {
     return <div className="login-screen"><p className="brand">{t.brand}</p><p className="sub">{t.manager.connecting}</p></div>;
+  }
+
+  if (inviteToken) {
+    return <InviteAccept token={inviteToken} />;
   }
 
   if (!profile) {

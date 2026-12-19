@@ -25,7 +25,7 @@ vi.mock("firebase/functions", () => ({
             openOrderCount: 1,
             activeTaskCount: 1,
             currency: "ILS",
-            alerts: ["allergy", "alcohol", "quantity", "cash"],
+            alerts: ["allergy", "alcohol", "quantity", "cash", "remake", "complaint", "late", "failedPayment"],
           }],
         },
       };
@@ -72,8 +72,10 @@ describe("floor alerts", () => {
     expect(alerts).toContain("Alcohol");
     expect(alerts).toContain("Quantity");
     expect(alerts).toContain("Cash");
-    expect(alerts).not.toContain("Remake");
-    expect(alerts).not.toContain("Complaint");
+    expect(alerts).toContain("Remake");
+    expect(alerts).toContain("Complaint");
+    expect(alerts).toContain("Late");
+    expect(alerts).toContain("Failed payment");
   });
 
   it.each(["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN", "WAITER", "HOSTESS", "KITCHEN_EMPLOYEE"])(
@@ -108,6 +110,8 @@ describe("floor alerts", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
     expect(host.textContent).toContain("Void item");
     expect(host.textContent).toContain("Comp item");
+    expect(host.textContent).toContain("Edit item");
+    expect(host.textContent).toContain("Void quantity");
     expect(host.textContent).toContain("Charge once");
     expect(host.textContent).toContain("Close unpaid seat");
     expect(host.textContent).toContain("cold");

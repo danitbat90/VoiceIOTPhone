@@ -735,6 +735,246 @@ describe("guest experience", () => {
     expect(timing).toBe("WITH_MAINS");
   });
 
+  it("lets each drink keep its own timing and does not rewrite a later round onto the first", async () => {
+    const mixed: GuestMenuResult = {
+      ...menu,
+      items: [
+        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
+        { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
+      ],
+    };
+    let saved: GuestCartLine[] = [
+      { lineId: "hummus-1", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "tea-1", menuItemId: "tea", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "wine-1", menuItemId: "wine", quantity: 1, notes: "", modifierOptionIds: [] },
+    ];
+    let submittedTiming: string | undefined;
+    const firstBill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0,
+      orders: [], activeFoodCourses: [],
+    };
+    let bill = firstBill;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: mixed }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => mixed, ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: saved }),
+      saveDraftCart: async (_, next) => { saved = next; },
+      loadBill: async () => bill,
+      submitOrder: async (_id, _key, drinkTiming) => {
+        submittedTiming = drinkTiming;
+        bill = {
+          ...firstBill,
+          orders: [{
+            orderId: "round-1", status: "SUBMITTED", subtotalMinor: 6400, guestName: "Dana", guestId: "dana",
+            lines: saved.filter((line) => line.menuItemId !== "item-hidden").map((line) => ({
+              lineId: line.lineId, name: line.menuItemId === "tea" ? "Tea" : "Wine", quantity: 1, unitPriceMinor: 3200,
+              drinkTiming: line.drinkTiming, modifiers: [], availableQuantity: 1,
+            })),
+          }],
+        };
+        saved = [];
+        return { orderId: "round-1", grossTotalMinor: 6400 };
+      },
+    }} />);
+    await click("Review");
+    expect(host?.querySelector("[aria-label='Tea · When should the drinks arrive?']")).toBeTruthy();
+    expect(host?.querySelector("[aria-label='Wine · When should the drinks arrive?']")).toBeTruthy();
+    expect(host?.textContent).toContain("Apply one timing to every drink (optional)");
+    expect(button("Confirm and send").disabled).toBe(true);
+    const teaNow = [...(host?.querySelectorAll<HTMLButtonElement>("[aria-label='Tea · When should the drinks arrive?'] button") ?? [])]
+      .find((node) => node.textContent === "Now");
+    const wineMains = [...(host?.querySelectorAll<HTMLButtonElement>("[aria-label='Wine · When should the drinks arrive?'] button") ?? [])]
+      .find((node) => node.textContent === "With mains");
+    await act(async () => { teaNow?.click(); });
+    expect(button("Confirm and send").disabled).toBe(true);
+    await act(async () => { wineMains?.click(); });
+    expect(saved.filter((line) => line.menuItemId !== "item-hidden").map((line) => line.drinkTiming)).toEqual(["NOW", "WITH_MAINS"]);
+    expect(button("Confirm and send").disabled).toBe(false);
+    await click("Confirm and send");
+    expect(submittedTiming).toBeUndefined();
+    expect(host?.textContent).toContain("Now");
+    expect(host?.textContent).toContain("With mains");
+
+    saved = [{ lineId: "tea-2", menuItemId: "tea", quantity: 1, notes: "", modifierOptionIds: [], drinkTiming: undefined }];
+    bill = { ...bill, activeFoodCourses: ["main"] };
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: mixed }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => mixed, ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: "round-1", status: "SUBMITTED", currency: "ILS", items: [], subtotal: 0, unsentCart: saved }),
+      saveDraftCart: async (_, next) => { saved = next; },
+      loadBill: async () => bill,
+      submitOrder: async (_id, _key, drinkTiming) => {
+        submittedTiming = drinkTiming;
+        return { orderId: "round-2", grossTotalMinor: 9600 };
+      },
+    }} />);
+    await click("Review");
+    await click("Now");
+    await click("Confirm and send");
+    expect(submittedTiming).toBe("NOW");
+    expect(bill.orders[0]?.lines.map((line) => line.drinkTiming)).toEqual(["NOW", "WITH_MAINS"]);
+  });
+
+  it("shows the recorded rejection reason on held chat items", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+        heldItems: [{ name: "Hummus", menuItemId: "item-hidden", approvalPending: false, approvalRejected: true, rejectedReason: "Cannot confirm ingredients" }],
+      }),
+    }} />);
+    expect(host?.textContent).toContain("Hummus declined by the manager");
+    expect(host?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.textContent).toContain("This item was not approved. You can ask staff.");
+    expect(host?.textContent).not.toContain("From the menu:");
+    expect(host?.querySelector(".guest-log")?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.querySelector(".guest-chat-notice")?.textContent).toContain("This item was not approved. You can ask staff.");
+    expect(host?.querySelector(".guest-bubble.is-assistant")).toBeNull();
+  });
+
+  it("does not count a fully rejected line on the Bill badge or Bill screen", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
+      loadOrder: async () => ({
+        orderId: "order-hummus", status: "CANCELLED", currency: "ILS", subtotal: 0,
+        items: [{ lineId: "line-hummus", menuItemId: "item-hidden", name: "Hummus", quantity: 1, unitPrice: 32, lineTotal: 32, modifiers: [], participantAuthUid: "dana" }],
+      }),
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0,
+        orders: [{
+          orderId: "order-hummus", status: "CANCELLED", subtotalMinor: 0,
+          lines: [{ lineId: "line-hummus", name: "Hummus", quantity: 1, availableQuantity: 0, unitPriceMinor: 3200, extrasMinor: 0, modifiers: [] }],
+        }],
+        heldItems: [{ name: "Hummus", menuItemId: "item-hidden", approvalPending: false, approvalRejected: true, rejectedReason: "Cannot confirm ingredients" }],
+      }),
+    }} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const billTab = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
+    expect(billTab?.querySelector(".guest-tab-count")).toBeNull();
+    expect(billTab?.textContent).not.toMatch(/Bill\s*1/);
+    await act(async () => { billTab?.click(); });
+    expect(host?.querySelector("#guest-order")?.textContent).toContain("No items yet");
+    expect(host?.querySelector("#guest-order")?.textContent).not.toContain("1 × Hummus");
+    expect(host?.textContent).not.toContain("Pay remaining");
+  });
+
+  it("shows per-drink timing in chat when more than one drink still needs a choice", async () => {
+    const mixed: GuestMenuResult = {
+      ...menu,
+      items: [
+        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
+        { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
+      ],
+    };
+    const saved: GuestCartLine[] = [
+      { lineId: "hummus-1", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "tea-1", menuItemId: "tea", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "wine-1", menuItemId: "wine", quantity: 1, notes: "", modifierOptionIds: [] },
+    ];
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: mixed }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => mixed, ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: saved }),
+      saveDraftCart: async () => undefined,
+      submitOrder: async () => ({ orderId: "round", grossTotalMinor: 9600 }),
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+      }),
+    }} />);
+    expect(host?.textContent).toContain("Choose timing for each drink");
+    expect(host?.querySelector("[aria-label='Tea · When should the drinks arrive?']")).toBeTruthy();
+    expect(host?.querySelector("[aria-label='Wine · When should the drinks arrive?']")).toBeTruthy();
+    expect(host?.querySelector(".guest-chat-order-timing")).toBeTruthy();
+    expect(host?.querySelector(".guest-chat-confirm")).toBeTruthy();
+    expect(host?.querySelector(".guest-chat-composer")).toBeTruthy();
+    expect(host?.querySelector("#guest-question")).toBeTruthy();
+    expect(host?.querySelector(".guest-chat-actions")?.textContent).toContain("More");
+    expect(button("Confirm and send").disabled).toBe(true);
+  });
+
+  it("does not let one typed or spoken chip label overwrite every drink that still needs a choice", async () => {
+    const mixed: GuestMenuResult = {
+      ...menu,
+      items: [
+        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
+        { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
+      ],
+    };
+    let saved: GuestCartLine[] = [
+      { lineId: "hummus-1", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "tea-1", menuItemId: "tea", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "wine-1", menuItemId: "wine", quantity: 1, notes: "", modifierOptionIds: [] },
+    ];
+    let handlers: GuestVoiceHandlers = {};
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: mixed }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => mixed, ask: async () => { throw Error(); },
+      startVoice: async (_, __, next) => { handlers = next; },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: saved }),
+      saveDraftCart: async (_, next) => { saved = next; },
+      submitOrder: async () => ({ orderId: "round", grossTotalMinor: 9600 }),
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+      }),
+    }} />);
+    const drinkTimings = () => saved.filter((line) => line.menuItemId === "tea" || line.menuItemId === "wine").map((line) => line.drinkTiming ?? null);
+    const lineChip = (drink: string, label: string) => [...(host?.querySelectorAll<HTMLButtonElement>(`[aria-label='${drink} · When should the drinks arrive?'] button`) ?? [])]
+      .find((node) => node.textContent === label);
+    const input = host?.querySelector("textarea");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "With mains");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { input?.form?.requestSubmit(); });
+    expect(drinkTimings()).not.toEqual(["WITH_MAINS", "WITH_MAINS"]);
+    expect(drinkTimings()).toEqual([null, null]);
+    expect(lineChip("Tea", "With mains")?.getAttribute("aria-pressed")).toBe("false");
+    expect(lineChip("Wine", "With mains")?.getAttribute("aria-pressed")).toBe("false");
+    expect(button("Confirm and send").disabled).toBe(true);
+
+    await act(async () => {
+      host?.querySelector(".guest-chat-mic")?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+    });
+    await act(async () => { handlers.onGuestTranscript?.("With mains."); });
+    expect(drinkTimings()).toEqual([null, null]);
+    expect(button("Confirm and send").disabled).toBe(true);
+
+    await act(async () => { lineChip("Tea", "Now")?.click(); });
+    expect(saved.find((line) => line.menuItemId === "tea")?.drinkTiming).toBe("NOW");
+    expect(button("Confirm and send").disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "With mains");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { input?.form?.requestSubmit(); });
+    expect(saved.find((line) => line.menuItemId === "tea")?.drinkTiming).toBe("NOW");
+    expect(saved.find((line) => line.menuItemId === "wine")?.drinkTiming).toBe("WITH_MAINS");
+    expect(button("Confirm and send").disabled).toBe(false);
+
+    saved = [
+      { lineId: "hummus-1", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "tea-1", menuItemId: "tea", quantity: 1, notes: "", modifierOptionIds: [] },
+      { lineId: "wine-1", menuItemId: "wine", quantity: 1, notes: "", modifierOptionIds: [] },
+    ];
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: mixed }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => mixed, ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: saved }),
+      saveDraftCart: async (_, next) => { saved = next; },
+      submitOrder: async () => ({ orderId: "round", grossTotalMinor: 9600 }),
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+      }),
+    }} />);
+    const applyAll = [...(host?.querySelectorAll<HTMLButtonElement>("[aria-label='Apply one timing to every drink (optional)'] button") ?? [])]
+      .find((node) => node.textContent === "With mains");
+    await act(async () => { applyAll?.click(); });
+    expect(saved.filter((line) => line.menuItemId === "tea" || line.menuItemId === "wine").map((line) => line.drinkTiming)).toEqual(["WITH_MAINS", "WITH_MAINS"]);
+    expect(button("Confirm and send").disabled).toBe(false);
+  });
+
   it("sends a drinks-only cart immediately when this guest has no open food course", async () => {
     const available: GuestMenuResult = {
       ...menu,

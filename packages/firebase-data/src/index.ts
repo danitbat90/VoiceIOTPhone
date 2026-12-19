@@ -3,6 +3,7 @@ export * from "./gaiaSettings";
 export * from "./restaurantTheme";
 export * from "./languages";
 export * from "./management";
+export * from "./auditHistory";
 export * from "./menuOrders";
 export * from "./conversations";
 export * from "./guestVisits";

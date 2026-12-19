@@ -334,6 +334,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin: 0.6rem 0;
 }
 .guest-drink-timing p { flex-basis: 100%; margin: 0; }
+.guest-drink-timing-each {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.4rem 0 0.6rem;
+}
+.guest-drink-timing-each > p { margin: 0; }
+.guest-line-timing { margin: 0.45rem 0 0; }
 .guest-chip-row {
   display: flex;
   flex-wrap: nowrap;
@@ -1484,8 +1491,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   flex: 0 1 auto;
   min-height: 0;
   min-width: 0;
-  max-height: 58%;
+  max-height: 68%;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .guest-chat-dock > .guest-chat-held,
 .guest-chat-dock > .guest-error-inline,
@@ -1537,10 +1546,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .guest-chat-order {
   display: flex;
   flex-direction: column;
-  flex: none;
+  flex: 1 1 auto;
   gap: .2rem;
   min-height: 0;
   min-width: 0;
+  max-height: 100%;
   overflow: hidden;
   padding: .7rem .8rem .55rem;
   border: 1px solid var(--color-border);
@@ -1573,8 +1583,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   margin: 0;
   padding: 0;
   list-style: none;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
+  max-height: 4.8rem;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1584,7 +1595,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   grid-template-columns: 2.35rem minmax(0, 1fr) auto;
   gap: .55rem;
   align-items: center;
-  padding-block: .4rem;
+  padding-block: .28rem;
   border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
 }
 .guest-chat-order li:first-child { border-top: 0; }
@@ -1598,6 +1609,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .guest-chat-line { display: grid; min-width: 0; }
 .guest-chat-line small { color: var(--color-text-secondary); font-size: .75rem; }
 .guest-chat-price { font-weight: 700; white-space: nowrap; }
+.guest-chat-order-timing {
+  flex: 1 1 auto;
+  min-height: 11rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.guest-chat-order .guest-drink-timing,
+.guest-chat-order .guest-drink-timing-each {
+  margin-block: .2rem;
+}
+.guest-chat-order .guest-line-timing { margin: .15rem 0 0; }
 .guest-chat-confirm {
   flex: none;
   margin-top: .35rem;
@@ -1608,6 +1631,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   color: var(--color-on-primary);
   font: inherit;
   font-weight: 700;
+}
+.guest-chat-notice {
+  margin: 0;
+  align-self: start;
+  max-width: 86%;
+  padding: .7rem .85rem;
+  border: 1px solid color-mix(in srgb, var(--color-status-warning) 45%, var(--color-border));
+  border-radius: .9rem;
+  background: color-mix(in srgb, var(--color-status-warning) 16%, var(--color-surface));
+  color: var(--color-text-primary);
+  font-size: .88rem;
+  line-height: 1.4;
 }
 
 .guest-chat-held {
@@ -2751,5 +2786,8 @@ body:has(.guest-dish-backdrop[open]) { overflow: hidden; }
   .guest-shell[data-chat-open="true"] .guest-chat-screen { overflow-y: auto; }
   .guest-chat-screen .guest-chat-body { min-height: 5rem; }
   .guest-chat-screen .guest-chat-dock { min-height: 6rem; }
+  .guest-chat-screen .guest-chat-dock { max-height: 62%; }
+  .guest-chat-order ul { max-height: 3.6rem; }
+  .guest-chat-order-timing { min-height: 7.5rem; }
 }
 

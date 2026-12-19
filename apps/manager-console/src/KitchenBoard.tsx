@@ -1,9 +1,16 @@
 import type { StationTimers } from "@voice-iot-waiter/firebase-data";
+import { LOCALE_META } from "@voice-iot-waiter/i18n";
 import { useStationChime } from "./useStationChime";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildStationTickets, readyTables, type ReadyTable, type StationMode, type StationTicket } from "./stationTickets";
 import { StationLine, StationAge, StationMoveBadge, StationRemakeBadge, stationClockLocale, stationDir, stationHeading, stationText } from "./StationLine";
 import { usePreparationFeed, advanceCard } from "./usePreparationFeed";
+
+const BOARD_LOCALES = ["he", "en", "ar"] as const;
+
+function boardLocale(value: string): string {
+  return value === "en" || value === "ar" || value === "ru" || value === "he" ? value : "he";
+}
 
 export function KitchenBoard({
   restaurantId,
@@ -12,6 +19,7 @@ export function KitchenBoard({
   canCook,
   mode,
   onModeChange,
+  onLocaleChange,
   deviceTimers,
   onChime,
 }: {
@@ -23,8 +31,14 @@ export function KitchenBoard({
   onChime?: () => void;
   mode: StationMode;
   onModeChange?: (mode: StationMode) => void;
+  onLocaleChange?: (locale: string) => void;
 }) {
-  const t = stationText(locale);
+  const [boardLang, setBoardLang] = useState(() => boardLocale(locale));
+  const switched = useRef(false);
+  useEffect(() => {
+    if (!switched.current) setBoardLang(boardLocale(locale));
+  }, [locale]);
+  const t = stationText(boardLang);
   const copy = {
     kitchen: t("Kitchen", "מטבח", "المطبخ", "Кухня"),
     bar: t("Bar", "בר", "البار", "Бар"),
@@ -32,6 +46,8 @@ export function KitchenBoard({
     undo: t("tap to undo", "הקשה לביטול", "اضغط للتراجع", "нажмите, чтобы вернуть"),
     empty: mode === "bar" ? t("No drinks", "אין משקאות", "لا مشروبات", "Нет напитков") : t("No dishes", "אין מנות", "لا أطباق", "Нет блюд"),
     failed: t("Update failed", "העדכון נכשל", "فشل التحديث", "Не удалось обновить"),
+    language: t("Station language", "שפת התחנה", "لغة المحطة", "Язык станции"),
+    missing: t("Check with manager", "יש לבדוק עם המנהל", "راجع المدير", "Уточните у менеджера"),
   };
   const { tasks, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
   const live = state === "live";
@@ -43,7 +59,13 @@ export function KitchenBoard({
     ...(ticket.tone === "red" ? [`red:${ticket.id}`] : []),
   ]), live ? onChime : undefined);
   const done = readyTables(tasks, mode);
-  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(stationClockLocale(locale), { hour: "2-digit", minute: "2-digit" });
+  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(stationClockLocale(boardLang), { hour: "2-digit", minute: "2-digit" });
+
+  function switchLanguage(next: string) {
+    switched.current = true;
+    setBoardLang(next);
+    onLocaleChange?.(next);
+  }
 
   async function markReady(ticket: StationTicket) {
     if (!canCook || !live || busyId) return;
@@ -72,13 +94,21 @@ export function KitchenBoard({
   }
 
   return (
-    <section className="station-board" dir={stationDir(locale)} lang={locale} aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
+    <section className="station-board" dir={stationDir(boardLang)} lang={boardLang} aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
       <header className="station-head">
         <h2>{mode === "bar" ? copy.bar : copy.kitchen}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
         {live ? <span className="station-live"><i />{t("online", "מחובר", "متصل", "в сети")}</span>
           : state === "loading" ? <span role="status">{t("Loading", "טוען", "جارٍ التحميل", "Загрузка")}</span>
             : <span role="alert">{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>}
+        <div className="lang-switch" role="group" aria-label={copy.language}>
+          {BOARD_LOCALES.map((code) => (
+            <button key={code} type="button" className={boardLang === code ? "lang-btn is-active" : "lang-btn"}
+              aria-pressed={boardLang === code} onClick={() => switchLanguage(code)}>
+              {LOCALE_META[code].nativeLabel}
+            </button>
+          ))}
+        </div>
       </header>
       {onModeChange ? (
         <div className="station-switch" role="group" aria-label={copy.kitchen}>
@@ -89,16 +119,25 @@ export function KitchenBoard({
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-ticket-grid">
         {live && tickets.length === 0 ? <div className="empty" role="status"><strong>{copy.empty}</strong></div> : tickets.map((ticket) => {
+          const guests = [...new Set(ticket.items.map((item) => item.guestName).filter(Boolean))];
+          const allergyLines = ticket.items.filter((item) => item.allergy);
           const body = (
             <>
               <span className="station-job-main">
-                <strong>T{ticket.tableLabel} {stationHeading(locale, ticket.heading)}</strong>
-                <StationMoveBadge locale={locale} movedFromTableLabel={ticket.movedFromTableLabel} movedFromTableId={ticket.movedFromTableId} />
-                <StationRemakeBadge locale={locale} remake={ticket.remake} remakeReason={ticket.remakeReason} />
+                <strong>T{ticket.tableLabel} {stationHeading(boardLang, ticket.heading)}</strong>
+                {guests.length ? <span>{guests.map((name) => <bdi key={name}>{name}</bdi>)}</span> : null}
+                <StationMoveBadge locale={boardLang} movedFromTableLabel={ticket.movedFromTableLabel} movedFromTableId={ticket.movedFromTableId} />
+                <StationRemakeBadge locale={boardLang} remake={ticket.remake} remakeReason={ticket.remakeReason} />
                 {canCook ? <span className="station-sr">{copy.ready}</span> : null}
               </span>
-              <StationAge locale={locale} ageSeconds={ticket.ageSeconds} tone={ticket.tone} />
-              {ticket.items.map((item) => <StationLine key={item.taskId} item={item} locale={locale} />)}
+              <StationAge locale={boardLang} ageSeconds={ticket.ageSeconds} tone={ticket.tone} />
+              {allergyLines.map((item) => (
+                <span key={`allergy-${item.taskId}`} className="prep-allergy">
+                  <strong>⚠ {t("ALLERGY", "אלרגיה", "حساسية", "АЛЛЕРГИЯ")} · <bdi>{item.guestName || copy.missing}</bdi></strong>
+                  <span>{t("Approved by", "אישר", "وافق عليه", "Подтвердил")}: <bdi>{item.approvedByName || copy.missing}</bdi></span>
+                </span>
+              ))}
+              {ticket.items.map((item) => <StationLine key={item.taskId} item={item} locale={boardLang} />)}
             </>
           );
           const className = `station-job is-${ticket.tone}${ticket.allergy ? " is-allergy" : ""}${ticket.remake ? " is-remake" : ""}`;
@@ -115,10 +154,10 @@ export function KitchenBoard({
         <span>{copy.ready}</span>
         {live && done.length === 0 ? <span>{copy.empty}</span> : done.map((table) => (
           <button key={table.id} type="button" className="text-button" disabled={!live || !canCook || busyId !== null} onClick={() => void undoTable(table)}>
-            T{table.tableLabel} · {stationHeading(locale, table.heading)} · <bdi>{table.summary}</bdi>
-            {table.movedFromTableLabel ? <> · <StationMoveBadge locale={locale} movedFromTableLabel={table.movedFromTableLabel} /></> : null}
-            {table.remake ? <> · <StationRemakeBadge locale={locale} remake /></> : null}
-            {table.readyAtSeconds ? ` · ${new Date(table.readyAtSeconds * 1000).toLocaleTimeString(stationClockLocale(locale))}` : null}
+            T{table.tableLabel} · {stationHeading(boardLang, table.heading)} · <bdi>{table.summary}</bdi>
+            {table.movedFromTableLabel ? <> · <StationMoveBadge locale={boardLang} movedFromTableLabel={table.movedFromTableLabel} /></> : null}
+            {table.remake ? <> · <StationRemakeBadge locale={boardLang} remake /></> : null}
+            {table.readyAtSeconds ? ` · ${new Date(table.readyAtSeconds * 1000).toLocaleTimeString(stationClockLocale(boardLang))}` : null}
             <span> · {copy.undo}</span>
           </button>
         ))}
