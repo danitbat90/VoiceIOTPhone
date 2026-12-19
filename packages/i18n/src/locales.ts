@@ -24,6 +24,14 @@ export function isLocale(value: string): value is Locale {
   return (LOCALES as readonly string[]).includes(value);
 }
 
+export function preferredGuestLocale(languages: readonly string[]): Locale {
+  for (const language of languages) {
+    const primary = language.toLowerCase().split(/[-_]/)[0];
+    if (isLocale(primary)) return primary;
+  }
+  return DEFAULT_LOCALE;
+}
+
 export function readStoredLocale(fallback: Locale = DEFAULT_LOCALE): Locale {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

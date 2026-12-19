@@ -17,10 +17,6 @@ const COPY = {
     bar: "Bar",
     runners: "Runners",
     reminder: "Approval reminder (minutes)",
-    memory: "Returning-guest memory",
-    memoryNote: "Stored only. Guest memory is not active.",
-    autoOpen: "Auto-open free tables on scan",
-    autoNote: "Stored only. Tables still open from the hostess.",
     shifts: "Shift hours",
     morning: "Morning",
     dinner: "Dinner",
@@ -53,10 +49,6 @@ const COPY = {
     bar: "בר",
     runners: "רצים",
     reminder: "תזכורת אישור (דקות)",
-    memory: "זיכרון אורח חוזר",
-    memoryNote: "נשמר בלבד. זיכרון האורח לא פעיל.",
-    autoOpen: "פתיחה אוטומטית בסריקה",
-    autoNote: "נשמר בלבד. השולחן עדיין נפתח מהמארחת.",
     shifts: "שעות משמרת",
     morning: "בוקר",
     dinner: "ערב",
@@ -89,10 +81,6 @@ const COPY = {
     bar: "Бар",
     runners: "Раннеры",
     reminder: "Напоминание об одобрении (минуты)",
-    memory: "Память постоянного гостя",
-    memoryNote: "Только сохраняется. Память гостя не включена.",
-    autoOpen: "Открывать свободный стол по QR",
-    autoNote: "Только сохраняется. Стол по-прежнему открывает хостес.",
     shifts: "Часы смены",
     morning: "Утро",
     dinner: "Ужин",
@@ -165,8 +153,6 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
         supportedLanguages: Array.from(new Set([language, ...restaurant.supportedLanguages])),
         ...(String(data.get("timezone") ?? "").trim() ? { timezone: String(data.get("timezone") ?? "").trim() } : {}),
         approvalReminderMinutes: Number(data.get("reminder")),
-        guestMemoryEnabled: data.get("memory") === "on",
-        autoOpenOnScan: data.get("autoOpen") === "on",
         shiftHours: shiftHours ?? { morningStart: "", morningEnd: "", dinnerStart: "", dinnerEnd: "" },
         dayCutoff: String(data.get("dayCutoff") ?? ""),
         stationTimers: {
@@ -235,10 +221,6 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
           </label>
         </fieldset>
         <label className="field"><span>{copy.reminder}</span><input name="reminder" type="number" min="1" max="180" defaultValue={restaurant.approvalReminderMinutes} required /></label>
-        <label className="checkbox-field"><input name="memory" type="checkbox" defaultChecked={restaurant.guestMemoryEnabled} />{copy.memory}</label>
-        <p className="report-note">{copy.memoryNote}</p>
-        <label className="checkbox-field"><input name="autoOpen" type="checkbox" defaultChecked={restaurant.autoOpenOnScan} />{copy.autoOpen}</label>
-        <p className="report-note">{copy.autoNote}</p>
         <fieldset className="report-count">
           <legend>{copy.shifts}</legend>
           <label className="field"><span>{copy.morning}</span>

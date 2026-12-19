@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
-import { activeFoodCourses, drinkTimingOptions, guestCourseTasks } from "./drinkTiming.js";
+import { activeFoodCourses, drinkTimingOptions, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import {
@@ -28,7 +28,7 @@ function cartSignature(line) {
     ? line.guestAllergens.map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean).sort()
     : [];
   const notes = String(line?.notes ?? "").trim();
-  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}|${String(line?.allergyText ?? "").trim()}`;
+  return `${String(line?.menuItemId ?? "").trim()}|${modifiers.join(",")}|${allergy}|${allergens.join(",")}|${notes}|${String(line?.allergyText ?? "").trim()}|${line?.drinkTiming ?? ""}|${line?.serviceOrderId ?? ""}`;
 }
 
 export function quoteCartLine(item, line, groups = []) {
@@ -128,6 +128,8 @@ async function describeLines(db, lines) {
       stationName: stationNames.get(String(item?.preparationStationId ?? "")) || "",
       course: String(item?.courseType ?? ""),
       alcohol: menuItemIsAlcohol(item, categories),
+      ...(line.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+      ...(line.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
       quantity,
       modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
       unitPrice: quoted.unitPrice,
@@ -180,6 +182,8 @@ export async function readGuestCartLines(db, scope) {
     quantity: Number(line.quantity ?? 0),
     modifierOptionIds: Array.isArray(line.modifierOptionIds) ? line.modifierOptionIds.map(String) : [],
     notes: String(line.notes ?? ""),
+    ...(line.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+    ...(line.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
     allergyFlag: line.allergyFlag === true,
     ...(line.allergyText ? { allergyText: line.allergyText } : {}),
     guestAllergens: Array.isArray(line.guestAllergens) ? line.guestAllergens.map((id) => String(id)) : [],
@@ -357,7 +361,8 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
   const described = await describeLines(db, lines);
   const drinkTimingOptions = await timingOptionsForCart(db, scope, described);
   const drinkTiming = rawArgs.drinkTiming ?? (drinkTimingOptions.length <= 1 ? "NOW" : null);
-  if (drinkTimingOptions.length && !drinkTimingOptions.includes(drinkTiming)) {
+  const drinks = described.lines.filter(isDrink);
+  if (drinks.some((line) => !drinkTimingOptions.includes(line.drinkTiming ?? drinkTiming))) {
     return {
       ok: false,
       sentToKitchen: false,
@@ -365,11 +370,16 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
       instruction: "Nothing has been sent. Ask the guest to choose only from drinkTimingOptions, using their language. Then confirm the reviewed order and call submit_order with the selected drinkTiming.",
     };
   }
+  const version = snap.updateTime;
+  const cartKey = createHash("sha256").update(`${snap.ref.path}:${version.seconds}:${version.nanoseconds}`).digest("hex");
   const submitted = await submitOrder(db, auth, {
     sessionId: scope.sessionId,
-    idempotencyKey: `live${randomBytes(12).toString("hex")}`,
-    ...(drinkTimingOptions.length ? { drinkTiming } : {}),
+    idempotencyKey: `live${cartKey}`,
+    cartVersion: version,
+    quantityConfirmed: rawArgs.quantityConfirmed === true,
+    ...(drinks.length && drinkTiming ? { drinkTiming } : {}),
   });
+  const timings = new Set(drinks.map((line) => line.drinkTiming ?? drinkTiming));
   return {
     ok: true,
     trust: "CANONICAL",
@@ -377,9 +387,9 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
     orderId: submitted.orderId,
     grossTotalMinor: submitted.grossTotalMinor,
     cart: described,
-    ...(drinkTimingOptions.length ? { drinkTiming } : {}),
+    ...(timings.size === 1 ? { drinkTiming: [...timings][0] } : {}),
     instruction: described.lines.some((line) => line.alcohol)
-      ? "The order is in. Alcohol stays held until a manager or a waiter approves it. Do not say those drinks are already being prepared. Confirm any selected drink timing, and name only the stations and dishes listed here."
+      ? "The order is in. First alcohol needs manager approval. Confirm selected timing; do not claim held drinks are already being prepared."
       : "The order is in. Confirm the selected drink timing if present. Items may wait for their course or an approval. Name only the stations and dishes listed here, and do not claim held items are already being prepared.",
   };
 }

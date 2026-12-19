@@ -11,7 +11,10 @@ test("only an explicit demo provider opens demo checkout", () => {
   assert.equal(resolvePaymentProvider("demo", {}).id, "none");
   assert.equal(resolvePaymentProvider("demo", {}).checkout, "none");
   assert.equal(resolvePaymentProvider("demo", { NODE_ENV: "test" }).checkout, "none");
-  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true" }).checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true" }).checkout, "none");
+  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true", GCLOUD_PROJECT: "demo-example" }).checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true", GAIA_ENVIRONMENT: "test" }).checkout, "demo_card");
+  assert.equal(resolvePaymentProvider("demo", { GAIA_DEMO_CHECKOUT: "true", GAIA_ENVIRONMENT: "production" }).checkout, "none");
   assert.equal(resolvePaymentProvider("demo", { FUNCTIONS_EMULATOR: "true" }).checkout, "demo_card");
   assert.equal(resolvePaymentProvider("none", { FUNCTIONS_EMULATOR: "true" }).checkout, "none");
   assert.equal(resolvePaymentProvider("none").id, "none");
@@ -33,6 +36,7 @@ test("card numbers and codes are rejected before a charge exists", () => {
 });
 
 test("a demo charge approves the amount without a provider reference from the card", () => {
+  assert.throws(() => approveDemoCharge({ last4: "0000", amountMinor: 1800 }), /declined/);
   const charge = approveDemoCharge({ last4: "4242", amountMinor: 1800 });
   assert.equal(charge.status, "APPROVED");
   assert.equal(charge.providerId, "demo");

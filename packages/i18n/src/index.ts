@@ -7,6 +7,7 @@ export {
   STORAGE_KEY,
   applyDocumentLocale,
   isLocale,
+  preferredGuestLocale,
   readStoredLocale,
   writeStoredLocale,
 } from "./locales";

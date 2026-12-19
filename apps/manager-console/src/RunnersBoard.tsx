@@ -1,127 +1,96 @@
-import { type StationTimers, clearTable, DEFAULT_STATION_TIMERS, getSeatingBoard, subscribeRestaurantProfile } from "@voice-iot-waiter/firebase-data";
-import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
+import { type StationTimers, clearTable, getSeatingBoard } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
 import { useStationChime } from "./useStationChime";
-import { useEffect, useMemo, useState } from "react";
-import { getDb, getFirebaseFunctions } from "./firebase";
-import { allergenList } from "./allergenNames";
-import { buildRunnerJobs, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type RunnerCashRequest, type RunnerJob, type RunnerServiceRequest, type RunnerTask } from "./runnerJobs";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getFirebaseFunctions } from "./firebase";
+import { StationAge, StationLine, StationNote, stationHeading, stationText } from "./StationLine";
+import { useLocalBatches, usePreparationFeed } from "./usePreparationFeed";
+import { buildRunnerJobs, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
-interface Station { id: string; name: string }
-
-const SERVICE_LABELS: Record<string, { he: string; en: string }> = {
-  CUTLERY: { he: "סכו״ם", en: "Cutlery" },
-  NAPKINS: { he: "מפיות", en: "Napkins" },
-  WATER: { he: "מים", en: "Water" },
-  STAFF: { he: "איש צוות", en: "Call staff" },
-  TAKEAWAY: { he: "קופסה לדרך", en: "Takeaway box" },
-  HIGH_CHAIR: { he: "כיסא תינוק", en: "High chair" },
-  BILL: { he: "חשבון", en: "Bill" },
-  MISSING_ITEM: { he: "פריט חסר", en: "Missing item" },
-  RETURN_DISH: { he: "להחזיר את המנה", en: "Return the dish" },
-  OTHER: { he: "אחר", en: "Other" },
-};
-
-function secondsOf(value: unknown): number | undefined {
-  const stamp = value as Timestamp | undefined;
-  return typeof stamp?.seconds === "number" ? stamp.seconds : undefined;
+interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }
+interface DoneCash { sessionId: string; paymentId: string; tableLabel: string; billAmountMinor: number; completedAtMs: number }
+interface Floor {
+  serviceRequests?: RunnerServiceRequest[];
+  doneServiceRequests?: DoneServiceRequest[];
+  cashRequests?: RunnerCashRequest[];
+  doneCashRequests?: DoneCash[];
 }
 
-function minutes(ageSeconds: number): string {
-  return `${Math.floor(ageSeconds / 60)}m`;
+export function RunnersBoard(props: Props) {
+  return <RunnerQueue key={`${props.restaurantId}/${props.branchId}`} {...props} />;
 }
 
-export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers, onChime }: { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }) {
+function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime }: Props) {
   const language = locale ?? (he ? "he" : "en");
-  const [stations, setStations] = useState<Station[]>([]);
-  const [tasksByStation, setTasksByStation] = useState<Record<string, RunnerTask[]>>({});
+  const t = stationText(language);
+  const title = t("Runners", "רצים", "طاقم الخدمة", "Раннеры");
+  const failed = t("Update failed", "העדכון נכשל", "فشل التحديث", "Не удалось обновить");
+  const undo = t("tap to undo", "הקשה לביטול", "اضغط للتراجع", "нажмите, чтобы вернуть");
+  const services: Record<string, string> = {
+    CUTLERY: t("Cutlery", "סכו״ם", "أدوات المائدة", "Приборы"),
+    NAPKINS: t("Napkins", "מפיות", "مناديل", "Салфетки"),
+    WATER: t("Water", "מים", "ماء", "Вода"),
+    STAFF: t("Call staff", "איש צוות", "طلب موظف", "Позвать сотрудника"),
+    TAKEAWAY: t("Takeaway box", "קופסה לדרך", "علبة سفري", "Контейнер с собой"),
+    HIGH_CHAIR: t("High chair", "כיסא תינוק", "كرسي أطفال", "Детский стул"),
+    BILL: t("Bill", "חשבון", "الحساب", "Счёт"),
+    MISSING_ITEM: t("Missing item", "פריט חסר", "صنف ناقص", "Не хватает блюда"),
+    RETURN_DISH: t("Return the dish", "להחזיר את המנה", "إرجاع الطبق", "Возврат блюда"),
+    OTHER: t("Other", "אחר", "أخرى", "Другое"),
+  };
+  const { tasks, timers, nowSeconds, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
+  const { history, remember } = useLocalBatches(tasks, "SERVED");
+  const [floorState, setFloorState] = useState<"loading" | "live" | "stale">("loading");
+  const revision = useRef(0);
   const [requests, setRequests] = useState<RunnerServiceRequest[]>([]);
   const [cashRequests, setCashRequests] = useState<RunnerCashRequest[]>([]);
   const [doneServices, setDoneServices] = useState<DoneServiceRequest[]>([]);
-  const [clearing, setClearing] = useState<{ id: string; label: string; clearingOutstandingMinor: number }[]>([]);
-  const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
+  const [doneCash, setDoneCash] = useState<DoneCash[]>([]);
+  const [reload, setReload] = useState(0);
+  const [clearing, setClearing] = useState<RunnerClearingTable[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [runnerMinutes, setRunnerMinutes] = useState({ orange: DEFAULT_STATION_TIMERS.runnersOrange, red: DEFAULT_STATION_TIMERS.runnersRed });
-
-  useEffect(() => {
-    if (deviceTimers) { setRunnerMinutes({ orange: deviceTimers.runnersOrange, red: deviceTimers.runnersRed }); return; }
-    return subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
-      const timers = restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS;
-      setRunnerMinutes({ orange: timers.runnersOrange, red: timers.runnersRed });
-    });
-  }, [restaurantId, deviceTimers]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 15000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    const callable = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations");
-    void callable({ restaurantId, branchId }).then((result) => {
-      setStations(result.data.stations);
-    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : (he ? "רצים לא זמינים" : "Runners unavailable")));
-  }, [restaurantId, branchId, he]);
-
-  useEffect(() => {
-    const stops = stations.map((station) => onSnapshot(query(
-      collection(getDb(), "preparationTasks"),
-      where("restaurantId", "==", restaurantId),
-      where("branchId", "==", branchId),
-      where("preparationStationId", "==", station.id),
-    ), (snap) => {
-      setTasksByStation((current) => ({
-        ...current,
-        [station.id]: snap.docs.map((entry) => {
-          const data = entry.data();
-          return {
-            id: entry.id,
-            status: String(data.status ?? ""),
-            nameSnapshot: String(data.nameSnapshot ?? ""),
-            quantity: Number(data.quantity ?? 0),
-            tableLabel: String(data.tableLabel ?? ""),
-            tableSessionId: String(data.tableSessionId ?? ""),
-            preparationStationNameSnapshot: String(data.preparationStationNameSnapshot ?? station.name),
-            course: String(data.course ?? ""),
-            allergyFlag: data.allergyFlag === true,
-            guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map((id) => String(id)) : [],
-            guestDisplayName: typeof data.guestDisplayName === "string" ? data.guestDisplayName : null,
-            createdAtSeconds: secondsOf(data.createdAt),
-            servedAtSeconds: secondsOf(data.servedAt),
-          };
-        }),
-      }));
-    }, (cause) => setError(cause.message)));
-    return () => stops.forEach((stop) => stop());
-  }, [stations, restaurantId, branchId]);
+  const live = state === "live" && floorState === "live";
+  const stale = state === "stale" || floorState === "stale";
 
   useEffect(() => {
     let cancelled = false;
+    let loading = false;
     async function loadFloor() {
+      if (loading) return;
+      const version = revision.current;
+      loading = true;
       try {
         const [floor, seating] = await Promise.all([
-          httpsCallable<{ restaurantId: string; branchId: string }, { serviceRequests?: RunnerServiceRequest[]; doneServiceRequests?: DoneServiceRequest[]; cashRequests?: RunnerCashRequest[] }>(getFirebaseFunctions(), "getBranchFloor")({ restaurantId, branchId })
+          httpsCallable<{ restaurantId: string; branchId: string }, Floor>(getFirebaseFunctions(), "getBranchFloor", { timeout: 10000 })({ restaurantId, branchId })
             .then((result) => result.data)
             .catch(() => null),
           getSeatingBoard(getFirebaseFunctions(), { restaurantId, branchId })
             .then((result) => result.tables)
             .catch(() => null),
         ]);
-        if (cancelled) return;
+        if (cancelled || version !== revision.current) return;
+        setFloorState(floor && seating ? "live" : "stale");
         if (floor) {
           setRequests(floor.serviceRequests ?? []);
           setCashRequests(floor.cashRequests ?? []);
+          setDoneCash(floor.doneCashRequests ?? []);
           setDoneServices(floor.doneServiceRequests ?? []);
         }
         if (seating) {
-          setClearing(seating
+          const observedAt = Date.now();
+          setClearing((previous) => seating
             .filter((table) => table.seatingStatus === "NEEDS_CLEARING")
-            .map((table) => ({ id: table.id, label: table.label, clearingOutstandingMinor: table.clearingOutstandingMinor })));
+            .map((table) => ({
+              id: table.id, label: table.label, clearingOutstandingMinor: table.clearingOutstandingMinor,
+              clearingSinceMs: "clearingSinceMs" in table && typeof table.clearingSinceMs === "number" ? table.clearingSinceMs
+                : previous.find((row) => row.id === table.id)?.clearingSinceMs ?? observedAt,
+            })));
         }
-        if (!floor && !seating) setError(he ? "רצים לא זמינים" : "Runners unavailable");
-      } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : (he ? "רצים לא זמינים" : "Runners unavailable"));
+      } catch {
+        if (!cancelled) setFloorState("stale");
+      } finally {
+        loading = false;
       }
     }
     void loadFloor();
@@ -130,23 +99,40 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [restaurantId, branchId, he]);
+  }, [restaurantId, branchId, reload]);
 
-  const tasks = useMemo(() => Object.values(tasksByStation).flat(), [tasksByStation]);
   const jobs = useMemo(() => buildRunnerJobs({
     tasks, requests, cash: cashRequests, clearing, nowSeconds,
-    orangeMinutes: runnerMinutes.orange,
-    redMinutes: runnerMinutes.red,
-  }), [tasks, requests, cashRequests, clearing, nowSeconds, runnerMinutes]);
-  const done = useMemo(() => recentRunnerPickups(tasks, nowSeconds), [tasks, nowSeconds]);
-  useStationChime(jobs.flatMap((job) => [job.id, ...(job.tone === "red" ? [`red:${job.id}`] : [])]), onChime);
+    orangeMinutes: timers.runnersOrange,
+    redMinutes: timers.runnersRed,
+  }), [tasks, requests, cashRequests, clearing, nowSeconds, timers]);
+  const done = recentRunnerPickups(history, nowSeconds);
+  useStationChime(jobs.flatMap((job) => [job.id, ...(job.tone === "red" ? [`red:${job.id}`] : [])]), live ? onChime : undefined);
   const doneRequests = useMemo(() => recentDoneServices(doneServices, nowSeconds), [doneServices, nowSeconds]);
+
+  function refreshFloor() {
+    revision.current++;
+    setFloorState("loading");
+    setReload((version) => version + 1);
+  }
+
+  async function recallCash({ paymentId, sessionId }: DoneCash) {
+    setBusyId(paymentId);
+    setError(null);
+    try {
+      await httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ action: "UNDO_CASH", paymentId, sessionId });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : failed);
+    } finally {
+      // A correction may reopen a settled visit and replaces the original intent.
+      refreshFloor();
+      setBusyId(null);
+    }
+  }
 
   async function complete(job: RunnerJob) {
     if (job.kind === "clearing" && job.outstandingMinor > 0) {
-      setError(he
-        ? "לשולחן נשארה יתרה. הפינוי נשאר במסך המארחת עד שהיתרה מאושרת."
-        : "This table still has a balance. Clear it from the hostess screen after the balance is acknowledged.");
+      setError(t("Unpaid balance. Contact the manager.", "נותרה יתרה. יש לפנות למנהל.", "رصيد مستحق. تواصل مع المدير.", "Есть долг. Обратитесь к менеджеру."));
       return;
     }
     setBusyId(job.id);
@@ -155,6 +141,7 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
       switch (job.kind) {
         case "food":
         case "drinks":
+          remember(job.items);
           for (const item of job.items) {
             await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "SERVED" });
           }
@@ -181,8 +168,10 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
           break;
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+      setError(cause instanceof Error ? cause.message : failed);
     } finally {
+      if (job.kind === "cash" || job.kind === "clearing") refreshFloor();
+      else revision.current++;
       setBusyId(null);
     }
   }
@@ -195,7 +184,7 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
         await httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: item.taskId, status: "READY" });
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+      setError(cause instanceof Error ? cause.message : failed);
     } finally {
       setBusyId(null);
     }
@@ -207,10 +196,11 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
     try {
       await httpsCallable(getFirebaseFunctions(), "recallTableServiceRequest")({ sessionId: request.sessionId, requestId: request.id });
       setDoneServices((current) => current.filter((entry) => entry.id !== request.id || entry.sessionId !== request.sessionId));
-      setRequests((current) => [...current, { id: request.id, sessionId: request.sessionId, tableLabel: request.tableLabel, kind: request.kind }]);
+      refreshFloor();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+      setError(cause instanceof Error ? cause.message : failed);
     } finally {
+      revision.current++;
       setBusyId(null);
     }
   }
@@ -218,16 +208,15 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
   function jobLabel(job: RunnerJob): string {
     switch (job.kind) {
       case "food":
-        return he ? "איסוף מטבח" : "Kitchen pickup";
+        return t("Kitchen pickup", "איסוף מטבח", "استلام من المطبخ", "Забрать с кухни");
       case "drinks":
-        return he ? "איסוף בר" : "Drinks pickup";
+        return t("Drinks pickup", "איסוף בר", "استلام المشروبات", "Забрать напитки");
       case "cash":
-        return he ? "מזומן" : "Cash";
+        return t("Cash", "מזומן", "نقدًا", "Наличные");
       case "clearing":
-        return he ? "פינוי" : "Needs clearing";
+        return t("Needs clearing", "פינוי", "تحتاج للتنظيف", "Убрать стол");
       case "service": {
-        const label = SERVICE_LABELS[job.requestKind];
-        return label ? (he ? label.he : label.en) : job.requestKind;
+        return services[job.requestKind] ?? job.requestKind;
       }
     }
   }
@@ -235,64 +224,59 @@ export function RunnersBoard({ restaurantId, branchId, he, locale, deviceTimers,
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(he ? "he-IL" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
   return (
-    <section className="station-board" aria-label={he ? "רצים" : "Runners"}>
+    <section className="station-board" aria-label={title}>
       <header className="station-head">
-        <h2>{he ? "רצים" : "Runners"}</h2>
+        <h2>{title}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
+        {live ? <span className="station-live"><i />{t("online", "מחובר", "متصل", "в сети")}</span>
+          : stale ? <span role="alert">{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>
+            : <span role="status">{t("Loading", "טוען", "جارٍ التحميل", "Загрузка")}</span>}
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-list">
-        {jobs.length === 0 ? <div className="empty"><strong>{he ? "אין משימות" : "No jobs"}</strong></div> : jobs.map((job) => (
+        {live && jobs.length === 0 ? <div className="empty" role="status"><strong>{t("No jobs", "אין משימות", "لا مهام", "Нет задач")}</strong></div> : jobs.map((job) => (
           <button
             key={job.id}
             type="button"
-            className={`station-job is-${job.tone}`}
-            disabled={busyId !== null}
+            className={`station-job is-${job.tone}${"allergy" in job && job.allergy ? " is-allergy" : ""}`}
+            aria-busy={busyId === job.id}
+            disabled={!live || busyId !== null}
             onClick={() => void complete(job)}
           >
             <span className="station-job-main">
               <strong>{job.tableLabel}</strong>
-              <span>{jobLabel(job)}</span>
-              {job.kind === "food" || job.kind === "drinks" ? job.items.map((item) => (
-                <span key={item.taskId}>
-                  {item.quantity} × {item.name}
-                  {item.guestName ? ` · ${item.guestName}` : ""}
-                </span>
-              )) : null}
-              {job.kind === "service" && job.note ? <span>{job.note}</span> : null}
+              <span>{jobLabel(job)}{"heading" in job ? ` · ${stationHeading(language, job.heading)}` : ""}</span>
+              <span className="station-sr">{job.kind === "cash" ? t("Record payment", "רישום תשלום", "تسجيل الدفع", "Записать оплату") : t("Mark done", "סימון כבוצע", "تأكيد الإنجاز", "Завершить")}</span>
+              {job.kind === "service" ? <StationNote notes={job.note} translations={job.noteTranslations} locale={language} /> : null}
               {job.kind === "cash" ? <span>{job.guestName ? `${job.guestName} · ` : ""}₪{(job.billAmountMinor / 100).toFixed(2)}</span> : null}
               {job.kind === "clearing" && job.outstandingMinor > 0 ? (
-                <span>{he ? "יתרה" : "Balance"} ₪{(job.outstandingMinor / 100).toFixed(2)}</span>
+                <span>{t("Balance", "יתרה", "الرصيد", "Остаток")} ₪{(job.outstandingMinor / 100).toFixed(2)}</span>
               ) : null}
             </span>
-            <span className="station-job-meta">
-              {minutes(job.ageSeconds)}
-              {job.tone === "normal" ? null : <em>{job.tone === "red" ? (he ? " אדום" : " RED") : (he ? " כתום" : " ORANGE")}</em>}
-            </span>
-            {(job.kind === "food" || job.kind === "drinks") && job.allergy ? (
-              <span className="prep-allergy">
-                <strong>{language === "he" ? "אלרגיה" : language === "ru" ? "АЛЛЕРГИЯ" : "ALLERGY"}</strong>
-                {allergenList(language, [...new Set(job.items.flatMap((item) => item.guestAllergens))]) ? (
-                  <span>{allergenList(language, [...new Set(job.items.flatMap((item) => item.guestAllergens))])}</span>
-                ) : null}
-              </span>
-            ) : null}
+            <StationAge locale={language} ageSeconds={job.ageSeconds} tone={job.tone} />
+            {"items" in job ? job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />) : null}
           </button>
         ))}
       </div>
       <div className="station-done">
-        <span>{he ? "בוצע" : "Done"}</span>
-        {done.length === 0 && doneRequests.length === 0 ? <span>{he ? "אין" : "None"}</span> : null}
+        <span>{t("Done", "בוצע", "تم", "Готово")}</span>
+        {live && done.length === 0 && doneRequests.length === 0 && doneCash.length === 0 ? <span>{t("None", "אין", "لا شيء", "Нет")}</span> : null}
+        {doneCash.map((payment) => (
+          <button key={payment.paymentId} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallCash(payment)}>
+            {payment.tableLabel} · {t("Cash", "מזומן", "نقدًا", "Наличные")} <bdi>₪{(payment.billAmountMinor / 100).toFixed(2)}</bdi>
+            {payment.completedAtMs ? ` · ${new Date(payment.completedAtMs).toLocaleTimeString(language)}` : null} · {undo}
+          </button>
+        ))}
         {done.map((job) => (
-          <button key={job.id} type="button" className="text-button" disabled={busyId !== null} onClick={() => void recallPickup(job)}>
-            {job.tableLabel} · {job.kind === "drinks" ? (he ? "שתייה" : "Drinks") : (he ? "אוכל" : "Food")}
+          <button key={job.id} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallPickup(job)}>
+            {job.tableLabel} · {stationHeading(language, job.heading)} · <bdi>{job.items.map((item) => [item.guestName, item.name].filter(Boolean).join(" · ")).join(", ")}</bdi> · {undo}
           </button>
         ))}
         {doneRequests.map((request) => {
-          const label = SERVICE_LABELS[request.kind];
+          const label = services[request.kind];
           return (
-            <button key={`${request.sessionId}/${request.id}`} type="button" className="text-button" disabled={busyId !== null} onClick={() => void recallService(request)}>
-              {request.tableLabel} · {label ? (he ? label.he : label.en) : request.kind}
+            <button key={`${request.sessionId}/${request.id}`} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallService(request)}>
+              {request.tableLabel} · {label ?? request.kind} · {undo}
             </button>
           );
         })}

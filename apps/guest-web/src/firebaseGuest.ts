@@ -1,5 +1,5 @@
 import { GeminiLiveVoiceProvider, primeGeminiPlaybackContext, type RealtimeClientSecret, type VoiceProviderHandlers } from "@voice-iot-waiter/ai-providers";
-import { normalizePaletteId } from "@voice-iot-waiter/i18n";
+import { normalizePaletteId, readStoredLocale } from "@voice-iot-waiter/i18n";
 import { signInAnonymously } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -85,6 +85,8 @@ function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartL
   return {
     lineId: text(line?.lineId),
     menuItemId: text(line?.menuItemId),
+    ...(line?.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+    ...(line?.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
     quantity: Number(line?.quantity ?? 1) || 1,
     modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],
     notes: text(line?.notes),
@@ -165,8 +167,8 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       return (await callable({ publicToken })).data;
     },
     join: async (publicToken: string, displayName?: string) => {
-      const callable = httpsCallable<ReturnType<typeof joinPayload>, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
-      const result = await callable(joinPayload(publicToken, displayName));
+      const callable = httpsCallable<ReturnType<typeof joinPayload> & { language: string }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
+      const result = await callable({ ...joinPayload(publicToken, displayName), language: readStoredLocale() });
       return toJoinResult(result.data);
     },
     loadMenu: async (sessionId: string) => {
@@ -174,9 +176,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable(menuPayload(sessionId));
       return toMenuResult(result.data);
     },
-    ask: async (sessionId, message, language, drinkTiming) => {
-      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming }, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
-      const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}) });
+    ask: async (sessionId, message, language, drinkTiming, idempotencyKey) => {
+      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming; idempotencyKey?: string }, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
+      const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
       return toAnswer(result.data);
     },
     speakReply: async (sessionId: string) => {
@@ -220,12 +222,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "saveGuestDraftCart");
       await callable({ sessionId, lines });
     },
-    startMains: async (sessionId) => {
-      await httpsCallable(getFirebaseFunctions(), "startGuestMains")({ sessionId });
-    },
-    submitOrder: async (sessionId, idempotencyKey, drinkTiming) => {
-      const callable = httpsCallable<{ sessionId: string; idempotencyKey: string; drinkTiming?: import("./entryFlow").GuestDrinkTiming }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
-      const result = await callable({ sessionId, idempotencyKey, ...(drinkTiming ? { drinkTiming } : {}) });
+    submitOrder: async (sessionId, idempotencyKey, drinkTiming, quantityConfirmed) => {
+      const callable = httpsCallable<{ sessionId: string; idempotencyKey: string; drinkTiming?: import("./entryFlow").GuestDrinkTiming; quantityConfirmed?: boolean }, { orderId: string; grossTotalMinor: number }>(getFirebaseFunctions(), "submitGuestOrder");
+      const result = await callable({ sessionId, idempotencyKey, ...(drinkTiming ? { drinkTiming } : {}), ...(quantityConfirmed ? { quantityConfirmed } : {}) });
       return result.data;
     },
     loadBill: async (sessionId: string) => {
@@ -255,6 +254,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         sessionId,
         shared: true,
         idempotencyKey: input.idempotencyKey,
+        ...(input.drinkTiming ? { drinkTiming: input.drinkTiming } : {}),
         lines: [{
           lineId: input.lineId,
           menuItemId: input.menuItemId,
@@ -323,11 +323,16 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
           return result.data;
         },
         executeTool: async (input) => {
+          const review = input.name === "submit_order" ? handlers.reviewSubmission?.() : undefined;
+          if (review?.blocked) {
+            handlers.onOrderChanged?.();
+            return { ok: false, sentToKitchen: false, instruction: "Nothing sent. Ask the guest to review drink timing and quantities in the cart and confirm there." };
+          }
           const callable = httpsCallable(getFirebaseFunctions(), "executeGuestLiveVoiceTool");
           const result = await callable({
             sessionId: input.sessionId,
             name: input.name,
-            args: input.args,
+            args: review ? { ...input.args, drinkTiming: review.drinkTiming ?? null, quantityConfirmed: review.quantityConfirmed === true } : input.args,
             voiceTurnId: input.voiceTurnId ?? null,
             callId: input.callId ?? null,
             language,

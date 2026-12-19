@@ -1,54 +1,74 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { getFirebaseFunctions } from "./firebase";
 import { offlineStationGroups, type StationDeviceStatus } from "./StationPairing";
+import { stationText } from "./StationLine";
 
 export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
   restaurantId: string;
   branchId: string;
   locale: string;
 }) {
-  const [devices, setDevices] = useState<StationDeviceStatus[]>([]);
+  const [snapshot, setSnapshot] = useState<{ scope: string; devices: StationDeviceStatus[] }>();
+  const [stale, setStale] = useState(false);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const notified = useRef(new Set<string>());
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
-  const label = tr("תחנה מנותקת", "Station offline", "Станция вне сети");
-  const stationName = {
-    KITCHEN: tr("מטבח", "Kitchen", "Кухня"), BAR: tr("בר", "Bar", "Бар"),
-    RUNNERS: tr("ראנרים", "Runners", "Раннеры"), HOSTESS: tr("מארחת", "Hostess", "Хостес"),
-  };
-  const offline = offlineStationGroups(devices);
+  const t = stationText(locale);
+  const label = t("Station offline", "תחנה מנותקת", "المحطة غير متصلة", "Станция вне сети");
+  const scope = `${restaurantId}/${branchId}`;
+  const stationName = useMemo(() => {
+    const tr = stationText(locale);
+    return {
+      KITCHEN: tr("Kitchen", "מטבח", "المطبخ", "Кухня"), BAR: tr("Bar", "בר", "البار", "Бар"),
+      RUNNERS: tr("Runners", "ראנרים", "طاقم الخدمة", "Раннеры"), HOSTESS: tr("Hostess", "מארחת", "الاستقبال", "Хостес"),
+    };
+  }, [locale]);
+  const offline = useMemo(() => offlineStationGroups(snapshot?.scope === scope ? snapshot.devices : []), [snapshot, scope]);
 
   useEffect(() => {
     let active = true;
+    let pending = false;
     const query = httpsCallable<{ restaurantId: string; branchId: string }, { devices: StationDeviceStatus[] }>(
-      getFirebaseFunctions(), "listStationDevices",
+      getFirebaseFunctions(), "listStationDevices", { timeout: 10000 },
     );
-    const refresh = () => void query({ restaurantId, branchId }).then(({ data }) => {
-      if (active) setDevices(data.devices ?? []);
-    }).catch(() => undefined);
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const { data } = await query({ restaurantId, branchId });
+        if (!active) return;
+        setSnapshot({ scope, devices: data.devices ?? [] });
+        setStale(false);
+      } catch {
+        if (active) setStale(true);
+      } finally {
+        pending = false;
+      }
+    };
     refresh();
     const timer = window.setInterval(refresh, 6000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [restaurantId, branchId]);
+  }, [restaurantId, branchId, scope]);
 
   useEffect(() => {
-    if (permission !== "granted") return;
+    if (permission !== "granted" || stale) return;
     for (const [key, group] of offline) {
-      if (notified.current.has(key)) continue;
-      try { new Notification(label, { body: stationName[group.mode], tag: `gaia-${branchId}-${key}` }); }
+      if (notified.current.has(`${scope}/${key}`)) continue;
+      try { new Notification(label, { body: stationName[group.mode], tag: `gaia-${scope}-${key}` }); }
       catch { /* The in-app alert remains available on browsers without a notification constructor. */ }
     }
-    notified.current = new Set(offline.map(([key]) => key));
-  }, [offline, permission, label, stationName, branchId]);
+    notified.current = new Set(offline.map(([key]) => `${scope}/${key}`));
+  }, [offline, permission, label, stationName, scope, stale]);
 
   return <>
     {permission === "default" ? <button type="button" className="secondary-action"
       onClick={() => void Notification.requestPermission().then(setPermission).catch(() => setPermission("denied"))}>
-      {tr("הפעל התראות תחנה", "Enable station alerts", "Включить уведомления станций")}
+      {t("Enable station alerts", "הפעל התראות תחנה", "تفعيل تنبيهات المحطة", "Включить уведомления станций")}
     </button> : null}
+    {stale ? <p role="alert" className="login-error">{t("Station status unavailable · retrying", "מצב התחנות לא זמין · מנסה שוב", "حالة المحطات غير متاحة · إعادة المحاولة", "Статус станций недоступен · повтор")}</p> : null}
     {offline.map(([key, group]) => <p className="login-error" role="alert" key={key}>
       {label} · {stationName[group.mode]}
+      {group.lastSeenMs ? <> · {t("Last seen", "נראה לאחרונה", "آخر اتصال", "Последняя связь")}: <time dateTime={new Date(group.lastSeenMs).toISOString()}>{new Date(group.lastSeenMs).toLocaleString(locale)}</time></> : null}
     </p>)}
   </>;
 }

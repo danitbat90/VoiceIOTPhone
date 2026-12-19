@@ -3,11 +3,15 @@ import {
   arrayUnion,
   collection,
   doc,
+  documentId,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
@@ -23,12 +27,12 @@ import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { assertGaiaSettingsPatch, readDayCutoff, readRestaurantInfo, readServiceButtons, readShiftHours, readStationTimers } from "./gaiaSettings";
 import { mapTableEntryFields } from "./tableEntry";
 import type {
+  AccountRole,
   BranchProfile,
   KitchenStatus,
   RestaurantProfile,
   TableProfile,
   UserProfile,
-  UserRole,
   WeeklyOperatingHours,
 } from "./types";
 
@@ -36,15 +40,20 @@ const EMPTY_WEEKLY_HOURS: WeeklyOperatingHours = {
   sun: [], mon: [], tue: [], wed: [], thu: [], fri: [], sat: [],
 };
 
-function mapUser(uid: string, data: Record<string, unknown>): UserProfile {
+function isAccountRole(value: unknown): value is AccountRole {
+  return value === "PLATFORM_ADMIN" || value === "RESTAURANT_OWNER" || value === "SHIFT_MANAGER";
+}
+
+function mapUser(uid: string, data: Record<string, unknown>): UserProfile | null {
+  if (!isAccountRole(data.role)) return null;
   return {
     uid,
-    role: data.role as UserRole,
+    role: data.role,
     displayName: String(data.displayName ?? ""),
     email: String(data.email ?? ""),
-    active: Boolean(data.active),
+    active: data.active === true,
     restaurantIds: Array.isArray(data.restaurantIds)
-      ? data.restaurantIds.map(String)
+      ? data.restaurantIds.filter((id): id is string => typeof id === "string" && !!id && !id.includes("/"))
       : [],
     restaurantId: data.restaurantId ? String(data.restaurantId) : null,
     branchId: data.branchId ? String(data.branchId) : null,
@@ -112,8 +121,6 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     transcriptRetentionDays: normalizeTranscriptRetentionDays(data.transcriptRetentionDays),
     timezoneConfigured: String(data.timezone ?? "").trim().length > 0,
     cashPaymentsEnabled: data.cashPaymentsEnabled !== false,
-    guestMemoryEnabled: data.guestMemoryEnabled === true,
-    autoOpenOnScan: data.autoOpenOnScan === true,
     approvalReminderMinutes: Number.isInteger(Number(data.approvalReminderMinutes)) ? Number(data.approvalReminderMinutes) : 3,
     shiftHours: storedShiftHours(data.shiftHours),
     dayCutoff: storedDayCutoff(data.dayCutoff),
@@ -200,19 +207,28 @@ export function subscribeRestaurants(
   onChange: (rows: RestaurantProfile[]) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
-  if (profile.role === "SHIFT_MANAGER" && profile.restaurantId) {
-    return onSnapshot(
-      doc(db, "restaurants", profile.restaurantId),
-      (snap) => onChange(snap.exists() ? [mapRestaurant(snap.id, snap.data())] : []),
-      (error) => onError?.(error),
-    );
+  if (!profile.active || profile.role !== "PLATFORM_ADMIN") {
+    // The profile is authoritative. Document listeners also work before a
+    // restaurant's optional ownerIds backlink is populated.
+    const ids = !profile.active ? [] : profile.role === "RESTAURANT_OWNER"
+      ? [...new Set(profile.restaurantIds)]
+      : profile.role === "SHIFT_MANAGER" && profile.restaurantId ? [profile.restaurantId] : [];
+    const rows = new Map<string, RestaurantProfile | null>();
+    if (!ids.length) onChange([]);
+    const update = (id: string, row: RestaurantProfile | null) => {
+      rows.set(id, row);
+      if (rows.size === ids.length) {
+        onChange([...rows.values()].filter((item): item is RestaurantProfile => !!item)
+          .sort((a, b) => a.name.localeCompare(b.name)));
+      }
+    };
+    const listeners = ids.map((id) => subscribeRestaurantProfile(db, id,
+      (row) => update(id, row),
+      (error) => { update(id, null); onError?.(error); }));
+    return () => listeners.forEach((stop) => stop());
   }
-  const source =
-    profile.role === "PLATFORM_ADMIN"
-      ? query(collection(db, "restaurants"), orderBy("name"))
-      : query(collection(db, "restaurants"), where("ownerIds", "array-contains", profile.uid));
   return onSnapshot(
-    source,
+    query(collection(db, "restaurants"), orderBy("name")),
     (snap) => onChange(snap.docs.map((row) => mapRestaurant(row.id, row.data()))),
     (error) => onError?.(error),
   );
@@ -313,10 +329,10 @@ export function subscribeRestaurantUsers(
       query(
         collection(db, "users"),
         where("restaurantId", "==", restaurantId),
-        where("role", "in", ["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]),
+        where("role", "==", "SHIFT_MANAGER"),
       ),
       (snap) => {
-        managers = snap.docs.map((row) => mapUser(row.id, row.data()));
+        managers = snap.docs.map((row) => mapUser(row.id, row.data())).filter((user): user is UserProfile => user !== null);
         emit();
       },
       (error) => onError?.(error),
@@ -327,7 +343,7 @@ export function subscribeRestaurantUsers(
       onSnapshot(
         query(collection(db, "users"), where("restaurantIds", "array-contains", restaurantId)),
         (snap) => {
-          owners = snap.docs.map((row) => mapUser(row.id, row.data()));
+          owners = snap.docs.map((row) => mapUser(row.id, row.data())).filter((user): user is UserProfile => user?.role === "RESTAURANT_OWNER");
           emit();
         },
         (error) => onError?.(error),
@@ -516,7 +532,7 @@ export async function createUserProfile(
   db: Firestore,
   input: {
     uid: string;
-    role: UserRole;
+    role: AccountRole;
     displayName: string;
     email: string;
     restaurantIds?: string[];
@@ -524,6 +540,7 @@ export async function createUserProfile(
     branchId?: string | null;
   },
 ): Promise<void> {
+  if (!isAccountRole(input.role)) throw new Error("Unsupported account role.");
   const batch = writeBatch(db);
   batch.set(doc(db, "users", input.uid), {
     role: input.role,
@@ -552,4 +569,49 @@ export async function setUserActive(db: Firestore, uid: string, active: boolean)
     active,
     updatedAt: serverTimestamp(),
   });
+}
+
+export interface ApprovalHistoryEntry {
+  id: string;
+  actorName: string;
+  actorId: string;
+  role: string;
+  approved: boolean;
+  orderId: string;
+  taskId: string;
+  reason: string;
+  at: number | null;
+}
+
+/** Use stored attribution even when the actor has since left the restaurant. */
+export async function getApprovalHistory(
+  db: Firestore,
+  restaurantId: string,
+  branchId: string,
+  cursor?: string,
+): Promise<{ rows: ApprovalHistoryEntry[]; next?: string }> {
+  const pageSize = 50;
+  const page = await getDocs(query(collection(db, "auditLogs"),
+    where("restaurantId", "==", restaurantId),
+    where("branchId", "==", branchId),
+    where("action", "in", ["ORDER_LINE_APPROVED", "ORDER_LINE_REJECTED"]),
+    orderBy(documentId()),
+    ...(cursor ? [startAfter(cursor)] : []),
+    limit(pageSize)));
+  const rows = page.docs.map((snapshot) => {
+    const record = snapshot.data();
+    const at = record.createdAt ?? record.at;
+    return {
+      id: snapshot.id,
+      actorName: String(record.actorName ?? ""),
+      actorId: String(record.actorId ?? ""),
+      role: String(record.role ?? record.actorRole ?? ""),
+      approved: record.action === "ORDER_LINE_APPROVED",
+      orderId: String(record.detail?.orderId ?? ""),
+      taskId: String(record.detail?.taskId ?? ""),
+      reason: String(record.detail?.reason ?? ""),
+      at: typeof at?.toMillis === "function" ? Number(at.toMillis()) : null,
+    };
+  });
+  return { rows, next: rows.length === pageSize ? rows.at(-1)?.id : undefined };
 }

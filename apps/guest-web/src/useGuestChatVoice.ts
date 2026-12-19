@@ -1,14 +1,15 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { isPrivateLanHostname } from "@voice-iot-waiter/firebase-data/emulatorHost";
-import type { GuestChatMessage, GuestJoinResult, GuestServices, GuestVoiceVisual } from "./entryFlow";
+import type { GuestChatMessage, GuestJoinResult, GuestServices, GuestVoiceHandlers, GuestVoiceVisual } from "./entryFlow";
 
-export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit }: {
+export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit, reviewSubmission }: {
   services: GuestServices;
   setOrderError: (error: string | null) => void;
   setChatOpen: (open: boolean) => void;
   rememberLiveLine: (role: GuestChatMessage["role"], text: string, turn: number) => void;
   refreshVisit: (sessionId: string) => Promise<unknown>;
+  reviewSubmission: NonNullable<GuestVoiceHandlers["reviewSubmission"]>;
 }) {
   const { t, locale } = useI18n();
   const [voiceVisual, setVoiceVisual] = useState<GuestVoiceVisual>("idle");
@@ -23,15 +24,18 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   const voiceEpoch = useRef(0);
   /** One hold is one exchange. Echo during the reply must not open a second turn. */
   const utteranceOpenRef = useRef(false);
+  const latest = useRef({ rememberLiveLine, reviewSubmission });
+  useEffect(() => { latest.current = { rememberLiveLine, reviewSubmission }; });
 
   function speakAssistant(sessionId: string) {
     if (mutedRef.current) return;
-    void services.speakReply?.(sessionId);
+    void services.speakReply?.(sessionId).catch(() => setOrderError(t.guest.voiceFailed));
   }
 
   async function stopVoice() {
     voiceEpoch.current += 1;
     holding.current = false;
+    utteranceOpenRef.current = false;
     setHeld(false);
     services.stopSpeech?.();
     setVoiceVisual("idle");
@@ -87,11 +91,15 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
         },
         onAssistantTranscript: (text) => {
           setVoiceCaption(text);
-          if (text) rememberLiveLine("ASSISTANT", text, voiceTurnRef.current);
+          if (text && epoch === voiceEpoch.current) latest.current.rememberLiveLine("ASSISTANT", text, voiceTurnRef.current);
         },
-        onGuestTranscript: (text) => rememberLiveLine("GUEST", text, voiceTurnRef.current),
+        onGuestTranscript: (text) => {
+          if (epoch === voiceEpoch.current) latest.current.rememberLiveLine("GUEST", text, voiceTurnRef.current);
+        },
+        reviewSubmission: () => epoch === voiceEpoch.current ? latest.current.reviewSubmission() : { blocked: true },
         onOrderChanged: () => { void refreshVisit(visit.session.id); },
         onError: (error) => {
+          if (epoch !== voiceEpoch.current) return;
           setVoiceVisual("unavailable");
           setOrderError(error.message || t.guest.voiceFailed);
         },

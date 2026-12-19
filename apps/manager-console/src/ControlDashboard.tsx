@@ -4,6 +4,7 @@ import {
   createRestaurant,
   createTable,
   createUserProfile,
+  guestTableEntryUrl,
   setBranchActive,
   setTableActive,
   setUserActive,
@@ -17,11 +18,12 @@ import {
   type RestaurantProfile,
   type TableProfile,
   type UserProfile,
-  type UserRole,
   type WeeklyOperatingHours,
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n, type Locale } from "@voice-iot-waiter/i18n";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { entryQrSvg } from "./entryQr";
 import { getDb, provisionAuthUser } from "./firebase";
 import { retainControlledValue, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
@@ -35,6 +37,7 @@ import { useRestaurantThemeId } from "./useRestaurantTheme";
 
 type Section = "overview" | "profile" | "menu" | "settings" | "conversations" | "knowledge" | "branches" | "tables" | "theme" | "team";
 type FormKind = "restaurant" | "branch" | "table" | "user" | null;
+type RestaurantRole = "RESTAURANT_OWNER" | "SHIFT_MANAGER";
 
 interface Props {
   profile: UserProfile;
@@ -56,10 +59,10 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const requestNavigation = useRequestNavigation();
   const [restaurants, setRestaurants] = useState<RestaurantProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
-  const [branches, setBranches] = useState<BranchProfile[]>([]);
-  const [tables, setTables] = useState<TableProfile[]>([]);
+  const [branchRows, setBranches] = useState<BranchProfile[]>([]);
+  const [tableRows, setTables] = useState<TableProfile[]>([]);
   const [seatingBranchId, setSeatingBranchId] = useState("");
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [userRows, setUsers] = useState<UserProfile[]>([]);
   const [section, setSection] = useState<Section>("overview");
   const [form, setForm] = useState<FormKind>(null);
   const [busy, setBusy] = useState(false);
@@ -113,6 +116,12 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
 
   const selected = restaurants.find((row) => row.id === selectedId) ?? null;
   useRestaurantThemeId(selected?.themeId);
+  const branches = useMemo(() => branchRows.filter((row) => row.restaurantId === selectedId), [branchRows, selectedId]);
+  const tables = tableRows.filter((row) => row.restaurantId === selectedId);
+  const users = userRows.filter((row) => (row.role === "SHIFT_MANAGER" && row.restaurantId === selectedId)
+    || (row.role === "RESTAURANT_OWNER" && row.restaurantIds.includes(selectedId)));
+  if (profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(selectedId)
+    && !users.some((user) => user.uid === profile.uid)) users.unshift(profile);
   const branchMap = useMemo(() => new Map(branches.map((row) => [row.id, row])), [branches]);
 
   function begin(kind: FormKind) {
@@ -179,7 +188,10 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   async function handleUser(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const role = String(data.get("role") ?? "SHIFT_MANAGER") as UserRole;
+    const role = data.get("role");
+    if (role !== "SHIFT_MANAGER" && !(role === "RESTAURANT_OWNER" && profile.role === "PLATFORM_ADMIN")) return;
+    const branchId = role === "SHIFT_MANAGER" ? String(data.get("branchId") ?? "") : null;
+    if (role === "SHIFT_MANAGER" && !branches.some((branch) => branch.id === branchId)) return;
     const email = String(data.get("email") ?? "").trim().toLowerCase();
     const temporaryPassword = String(data.get("password") ?? "");
     setBusy(true);
@@ -193,15 +205,13 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       return;
     }
     try {
-      const branchScoped = BRANCH_STAFF_ROLES.has(role);
-      const branchId = branchScoped ? String(data.get("branchId") ?? "") : null;
       await createUserProfile(getDb(), {
         uid: provisioned.uid,
         role,
         displayName: String(data.get("displayName") ?? "").trim(),
         email,
         restaurantIds: role === "RESTAURANT_OWNER" ? [selectedId] : [],
-        restaurantId: branchScoped ? selectedId : null,
+        restaurantId: role === "SHIFT_MANAGER" ? selectedId : null,
         branchId,
       });
       await provisioned.complete();
@@ -220,7 +230,8 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     requestNavigation(() => setSection(next));
   }
 
-  const branchValue = seatingBranchId || branches[0]?.id || "";
+  const branchValue = branchMap.has(seatingBranchId) ? seatingBranchId : branches[0]?.id ?? "";
+  const branchTables = tables.filter((table) => table.branchId === branchValue);
   const navigation: Array<{ id: Section; label: string; count?: number }> = [
     { id: "overview", label: labels.restaurants, count: restaurants.length },
     { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : "Restaurant profile" },
@@ -281,7 +292,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
         ) : !selected ? (
           <div className="empty"><strong>{labels.selectRestaurant}</strong></div>
         ) : (
-          <>
+          <Fragment key={selectedId}>
             <div className="section-heading">
               <div className="section-heading-identity">
                 <span className="section-heading-icon" aria-hidden="true">
@@ -416,14 +427,17 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                         {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                       </select>
                     </label>
+                    {profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(selectedId) && (
+                      <BranchQrPrint key={branchValue} tables={branchTables} locale={locale} />
+                    )}
                     <SeatingBoard
                       restaurantId={selectedId}
-                      branchId={seatingBranchId || branches[0]?.id || ""}
+                      branchId={branchValue}
                       profile={profile}
                       locale={locale}
                       dir={dir}
                       labels={labels}
-                      tokenTables={tables.filter((table) => table.branchId === (seatingBranchId || branches[0]?.id))}
+                      tokenTables={branchTables}
                       onSetActive={(tableId, active) => void submit(
                         () => setTableActive(getDb(), tableId, active),
                         locale === "he" ? (active ? "השולחן הופעל." : "השולחן הושבת.") : (active ? "Table enabled." : "Table disabled."),
@@ -436,16 +450,17 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
 
             {section === "team" && (
               <ResourceSection title={labels.team} action={labels.addUser} onAction={() => begin("user")} disabled={branches.length === 0 && profile.role !== "PLATFORM_ADMIN"}>
-                {users.length === 0 && <div className="info-panel"><strong>{profile.role === "PLATFORM_ADMIN" ? labels.owner : labels.manager}</strong><p>{profile.role === "PLATFORM_ADMIN" ? "Create an owner for this restaurant or a manager for one of its branches." : "Create shift-manager access for a branch in this restaurant."}</p></div>}
+                {users.every((user) => user.uid === profile.uid) && <div className="info-panel"><strong>{profile.role === "PLATFORM_ADMIN" ? labels.owner : labels.manager}</strong><p>{profile.role === "PLATFORM_ADMIN" ? "Create an owner for this restaurant or a manager for one of its branches." : "Create shift-manager access for a branch in this restaurant."}</p></div>}
                 {users.map((user) => (
                   <article className="resource-card" key={user.uid}>
-                    <div><h3>{user.displayName}</h3><p>{user.email} · {user.role.replaceAll("_", " ")}{user.branchId ? ` · ${branchMap.get(user.branchId)?.name ?? ""}` : ""}</p></div>
-                    <button type="button" onClick={() => void submit(() => setUserActive(getDb(), user.uid, !user.active))}>{user.active ? labels.disable : labels.enable}</button>
+                    <div><h3>{user.displayName}</h3><p>{user.email} · {user.role === "SHIFT_MANAGER" ? labels.manager : labels.owner}{user.branchId ? ` · ${branchMap.get(user.branchId)?.name ?? ""}` : ""}</p></div>
+                    <span className={`status-chip ${user.active ? "online" : "offline"}`}>{user.active ? labels.entryActive : labels.disabled}</span>
+                    {user.role === "SHIFT_MANAGER" && <button type="button" disabled={busy} onClick={() => void submit(() => setUserActive(getDb(), user.uid, !user.active), user.active ? labels.disabled : labels.entryActive)}>{user.active ? labels.disable : labels.enable}</button>}
                   </article>
                 ))}
               </ResourceSection>
             )}
-          </>
+          </Fragment>
         )}
       </section>
 
@@ -563,16 +578,14 @@ function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProp
     </form>
   );
 }
-const BRANCH_STAFF_ROLES = new Set<UserRole>(["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]);
-
 function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: BasicFormProps & { profile: UserProfile; branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
-  const [role, setRole] = useState<UserRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER");
-  const needsBranch = BRANCH_STAFF_ROLES.has(role);
+  const [role, setRole] = useState<RestaurantRole>(profile.role === "PLATFORM_ADMIN" ? "RESTAURANT_OWNER" : "SHIFT_MANAGER");
+  const needsBranch = role === "SHIFT_MANAGER";
   return (
     <form onSubmit={onSubmit}>
       <h2>{labels.addUser}</h2>
       <Field label={labels.role}>
-        <select name="role" value={role} onChange={(event) => setRole(event.target.value as UserRole)}>
+        <select name="role" value={role} onChange={(event) => setRole(event.target.value as RestaurantRole)}>
           {profile.role === "PLATFORM_ADMIN" ? <option value="RESTAURANT_OWNER">{labels.owner}</option> : null}
           <option value="SHIFT_MANAGER">{labels.manager}</option>
         </select>
@@ -583,5 +596,59 @@ function UserForm({ labels, busy, profile, branches, onSubmit, onCancel }: Basic
       {needsBranch ? <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field> : null}
       <FormActions labels={labels} busy={busy} onCancel={onCancel} />
     </form>
+  );
+}
+
+function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Locale }) {
+  const [sheet, setSheet] = useState<Array<{ id: string; label: string; svg: string }> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const labels = platformLabels(locale);
+  const active = tables.filter((table) => table.active && table.publicTokenState === "ACTIVE" && table.publicToken);
+  const title = locale === "he" ? "הדפסת כל הקודים הפעילים" : locale === "ru" ? "Печать всех активных QR-кодов" : "Print all active QR codes";
+  useEffect(() => {
+    if (!sheet) return;
+    try {
+      window.print();
+    } finally {
+      setSheet(null);
+      setBusy(false);
+    }
+  }, [sheet]);
+
+  async function prepare() {
+    setFailed(false);
+    setBusy(true);
+    try {
+      const rows = await Promise.all(active.map(async (table) => {
+        const url = guestTableEntryUrl(window.location.origin, table.publicToken ?? "");
+        if (!url) throw new Error(labels.entryFailed);
+        return { id: table.id, label: table.label, svg: await entryQrSvg(url) };
+      }));
+      document.querySelectorAll(".table-entry-sheet.is-print-target").forEach((node) => node.classList.remove("is-print-target"));
+      setSheet(rows);
+    } catch {
+      setFailed(true);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="secondary-action" disabled={!active.length || busy} onClick={() => void prepare()}>
+        {busy ? labels.entryWorking : title} ({active.length})
+      </button>
+      {failed && <p className="table-entry-error" role="alert">{labels.entryFailed}</p>}
+      {sheet && createPortal(
+        <div className="table-entry-sheet is-print-target">
+          {sheet.map((row) => (
+            <section key={row.id} style={{ breakInside: "avoid" }}>
+              <h3>{labels.table} {row.label}</h3>
+              <div className="table-entry-qr" dangerouslySetInnerHTML={{ __html: row.svg }} />
+            </section>
+          ))}
+        </div>, document.body,
+      )}
+    </>
   );
 }

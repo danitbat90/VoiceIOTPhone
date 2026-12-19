@@ -1,6 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { TableSessionError } from "./tableSession.js";
+import { sharesFor } from "./payments/allocations.js";
 
 function fail(code, message) {
   throw new TableSessionError(code, message);
@@ -69,16 +70,12 @@ export function courseProgress(tasks, session) {
   const mainTasks = tasks.filter((task) => courseOf(task.course) === "main" && task.primaryComponent === true && task.status !== "CANCELLED");
   const dessertTasks = tasks.filter((task) => courseOf(task.course) === "dessert" && task.primaryComponent === true && task.status !== "CANCELLED");
   const finished = (list) => list.length > 0 && list.every((task) => task.status === "SERVED" || task.status === "CANCELLED");
-  const mainsReady = starterTasks.length > 0
-    && starterTasks.every((task) => task.status === "SERVED" || task.status === "CANCELLED")
-    && tasks.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS");
   let course = "starter";
   if (finished(starterTasks) && mainTasks.length && !finished(mainTasks)) course = "main";
   else if ((finished(mainTasks) || (!starterTasks.length && !mainTasks.length)) && dessertTasks.length && !finished(dessertTasks)) course = "dessert";
   else if (!starterTasks.length && mainTasks.length) course = "main";
   let phase = "waiting";
-  if (mainsReady) phase = "mainsPrompt";
-  else if (course === "dessert") phase = "dessert";
+  if (course === "dessert") phase = "dessert";
   else if (course === "main" && mainTasks.some((task) => ["PENDING", "IN_PROGRESS", "READY", "SERVED"].includes(task.status))) phase = "mains";
   else if (starterTasks.some((task) => ["PENDING", "IN_PROGRESS", "READY", "SERVED"].includes(task.status))) phase = "starters";
   else phase = "waiting";
@@ -86,7 +83,7 @@ export function courseProgress(tasks, session) {
     course,
     phase,
     startersFired,
-    mainsReady,
+    mainsReady: false,
   };
 }
 
@@ -99,9 +96,10 @@ export function orderingConfirmation(participants, orders) {
 
 function allocationLocked(order, accounts) {
   const paidOnOrder = asArray(order.lines).some((line) => Number(line.quantityPaid ?? 0) > 0
+    || Number(line.quantityReserved ?? 0) > 0 || line.shares?.some((share) => share.status !== "OPEN")
     || asArray(line.modifiers).some((modifier) => Number(modifier.quantityPaid ?? 0) > 0));
   if (paidOnOrder) return true;
-  return accounts.some((account) => (account.status === "PAID" || account.status === "CLOSED")
+  return accounts.some((account) => ["PAID", "CLOSED", "RESERVED"].includes(account.status)
     && asArray(account.lines).some((line) => line.orderId === order.id));
 }
 
@@ -216,7 +214,9 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
   const sharedItems = visitOrders.filter((order) => order.shared === true && order.status !== "CANCELLED").map((order) => {
     const lines = asArray(order.lines);
     const mode = order.allocationMode === "SUBSET" ? "SUBSET" : "ALL";
-    const participantIds = asArray(order.allocationParticipantIds).map((id) => String(id)).filter((id) => people.some((participant) => participant.id === id));
+    const members = people.map((participant) => participant.id);
+    const shares = lines.flatMap((line) => sharesFor(order, line, members).map((share) => ({ ...share, lineId: line.lineId ?? "" })));
+    const participantIds = [...new Set(shares.map((share) => share.participantId))];
     const task = visitTasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true);
     const imageUrl = lines.map((line) => httpsUrl(line.imageUrl)).find(Boolean) ?? null;
     return {
@@ -228,7 +228,8 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       quantity: lines.reduce((sum, line) => sum + Number(line.quantity ?? 0), 0),
       allocationMode: mode,
       participantIds,
-      participantCount: mode === "ALL" ? people.length : participantIds.length,
+      participantCount: participantIds.length,
+      shares,
       locked: allocationLocked(order, visitAccounts),
       paidQuantity: lines.reduce((sum, line) => sum + Number(line.quantityPaid ?? 0), 0),
       status: String(task?.status ?? order.status ?? ""),
@@ -263,39 +264,7 @@ async function loadGuestTableRecords(db, sessionId) {
   const participants = participantsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const drafts = draftsSnap.docs.map((doc) => doc.data()).filter((draft) => sameVisit(draft, session));
   const orders = ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-  const gated = tasksSnap.docs.filter((doc) => {
-    const task = doc.data();
-    return task.restaurantId === session.restaurantId && task.releaseAt === "COURSE_GATE" && task.status === "HELD";
-  });
-  if (gated.length) {
-    const batch = db.batch();
-    let releasedStarter = false;
-    for (const doc of gated) {
-      const task = doc.data();
-      if (courseOf(task.course) === "starter") releasedStarter = true;
-      batch.update(doc.ref, {
-        releaseAt: "NOW",
-        status: task.approvalPending === true ? "HELD" : "PENDING",
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
-    if (releasedStarter && session.startersFired !== true) {
-      batch.set(sessionRef, { startersFired: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-      session.startersFired = true;
-    }
-    await batch.commit();
-  }
-  const tasks = tasksSnap.docs.map((doc) => {
-    const data = doc.data();
-    const released = gated.some((entry) => entry.id === doc.id);
-    if (!released) return { id: doc.id, ...data };
-    return {
-      id: doc.id,
-      ...data,
-      releaseAt: "NOW",
-      status: data.approvalPending === true ? "HELD" : "PENDING",
-    };
-  });
+  const tasks = tasksSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const orderDrafts = orderDraftsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
   const menuIds = [...new Set([

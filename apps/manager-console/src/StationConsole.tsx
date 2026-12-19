@@ -11,6 +11,7 @@ import { SeatingBoard } from "./SeatingBoard";
 import { NavigationGuardProvider } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { useRestaurantThemeId } from "./useRestaurantTheme";
+import { stationText } from "./StationLine";
 
 export type DeviceMode = "KITCHEN" | "BAR" | "RUNNERS" | "HOSTESS";
 interface Device {
@@ -18,18 +19,25 @@ interface Device {
   mode: DeviceMode;
   restaurantId: string;
   branchId: string;
+  stationId?: string;
 }
 
 export function StationConsole() {
   const { locale, dir } = useI18n();
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const t = stationText(locale);
   const [secret, setSecret] = useState(() => new URLSearchParams(location.hash.slice(1)).get("station") ?? "");
   const [device, setDevice] = useState<Device | null | undefined>(undefined);
   const [theme, setTheme] = useState<string | null>(null);
   const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState(() => !navigator.onLine);
+  const [assignmentStale, setAssignmentStale] = useState(false);
+  const [wakeFailed, setWakeFailed] = useState(false);
+  const [fullscreenFailed, setFullscreenFailed] = useState(false);
+  const [soundFailed, setSoundFailed] = useState(false);
+  const [wakeRetry, setWakeRetry] = useState(0);
+  const [lastSync, setLastSync] = useState<number | null>(null);
   const [resync, setResync] = useState(0);
   const connectionLost = useRef(false);
   const audio = useRef<AudioContext | null>(null);
@@ -47,7 +55,12 @@ export function StationConsole() {
     oscillator.start();
     oscillator.stop(context.currentTime + 0.24);
   }, []);
-  useEffect(() => () => { void audio.current?.close(); }, []);
+  useEffect(() => () => {
+    if (audio.current) {
+      audio.current.onstatechange = null;
+      void audio.current.close();
+    }
+  }, []);
   useRestaurantThemeId(theme);
 
   useEffect(() => {
@@ -55,8 +68,15 @@ export function StationConsole() {
     let stopDevice: (() => void) | undefined;
     const stopAuth = onAuthStateChanged(getFirebaseAuth(), (user) => {
       stopDevice?.();
+      setDevice(undefined);
       if (!user?.isAnonymous) { setDevice(null); return; }
-      stopDevice = onSnapshot(doc(getDb(), "stationDevices", user.uid), (snapshot) => {
+      stopDevice = onSnapshot(doc(getDb(), "stationDevices", user.uid), { includeMetadataChanges: true }, (snapshot) => {
+        setAssignmentStale(snapshot.metadata.fromCache);
+        if (snapshot.metadata.fromCache) {
+          connectionLost.current = true;
+          setOffline(true);
+          return;
+        }
         const assignment = snapshot.data() as Device | undefined;
         setDevice(assignment?.active ? assignment : null);
       }, (cause) => { setDevice(null); setError(cause.message); });
@@ -68,19 +88,24 @@ export function StationConsole() {
     if (!device?.active) return;
     let alive = true;
     let syncing = false;
+    let generation = 0;
     const lostConnection = () => {
       if (!alive) return;
+      generation++;
+      syncing = false;
       connectionLost.current = true;
       setOffline(true);
     };
     const loadAppearance = () => {
-      if (!navigator.onLine) { lostConnection(); return; }
+      if (!alive || !navigator.onLine) { lostConnection(); return; }
       if (syncing) return;
       syncing = true;
+      const version = generation;
       void httpsCallable<Record<string, never>, { themeId: string | null; stationTimers: StationTimers | null }>(
       getFirebaseFunctions(), "getStationAppearance", { timeout: 10000 },
     )({}).then(({ data }) => {
-      if (!alive) return;
+      if (!alive || generation !== version) return;
+      setLastSync(Date.now());
       setTheme(data.themeId);
       setTimers(data.stationTimers ?? DEFAULT_STATION_TIMERS);
       if (connectionLost.current) {
@@ -88,7 +113,14 @@ export function StationConsole() {
         setOffline(false);
         setResync((version) => version + 1);
       }
-    }).catch(lostConnection).finally(() => { syncing = false; });
+    }).catch((cause: unknown) => {
+      if (!alive || generation !== version) return;
+      if (cause && typeof cause === "object" && "code" in cause && ["functions/permission-denied", "functions/unauthenticated"].includes(String(cause.code))) {
+        setDevice(null);
+        return;
+      }
+      lostConnection();
+    }).finally(() => { if (version === generation) syncing = false; });
     };
     loadAppearance();
     const timer = window.setInterval(loadAppearance, 15000);
@@ -100,7 +132,7 @@ export function StationConsole() {
       window.removeEventListener("online", loadAppearance);
       window.removeEventListener("offline", lostConnection);
     };
-  }, [device?.active, device?.restaurantId, device?.branchId]);
+  }, [device?.active, device?.restaurantId, device?.branchId, device?.stationId, device?.mode]);
 
   useEffect(() => {
     if (!device?.active || !navigator.wakeLock) return;
@@ -111,9 +143,13 @@ export function StationConsole() {
       try {
         const requested = await navigator.wakeLock.request("screen");
         if (stopped) await requested.release();
-        else lock = requested;
+        else {
+          lock = requested;
+          setWakeFailed(false);
+          lock.addEventListener("release", () => { if (!stopped) setWakeFailed(true); }, { once: true });
+        }
       } catch {
-        // Visibility changes allow another attempt when the platform releases the lock.
+        if (!stopped) setWakeFailed(true);
       }
     }
     void keepScreenOn();
@@ -123,16 +159,19 @@ export function StationConsole() {
       document.removeEventListener("visibilitychange", keepScreenOn);
       void lock?.release();
     };
-  }, [device?.active]);
+  }, [device?.active, wakeRetry]);
 
   async function enableSound() {
     try {
       audio.current ??= new AudioContext();
+      audio.current.onstatechange = () => setSound(audio.current?.state === "running");
       await audio.current.resume();
-      setSound(true);
+      setSound(audio.current.state === "running");
+      setSoundFailed(audio.current.state !== "running");
       chime();
     } catch {
       setSound(false);
+      setSoundFailed(true);
     }
   }
 
@@ -142,7 +181,7 @@ export function StationConsole() {
     try {
       const auth = getFirebaseAuth();
       if (auth.currentUser && !auth.currentUser.isAnonymous) {
-        throw new Error(tr("פתחו את הקישור בדפדפן הטאבלט", "Open this link in the tablet browser.", "Откройте ссылку в браузере планшета."));
+        throw new Error(t("Open this link in the tablet browser.", "פתחו את הקישור בדפדפן הטאבלט", "افتح الرابط في متصفح الجهاز اللوحي.", "Откройте ссылку в браузере планшета."));
       }
       if (!auth.currentUser) await signInAnonymously(auth);
       await httpsCallable(getFirebaseFunctions(), "redeemStationInvite")({ secret });
@@ -155,17 +194,18 @@ export function StationConsole() {
     }
   }
 
+  const blocked = offline || assignmentStale;
   if (!device) return (
     <div className="login-screen" dir={dir}>
       <section className="login">
         <LanguageSwitcher />
-        <h1>{tr("מסך תחנה", "Station display", "Экран станции")}</h1>
+        <h1>{t("Station display", "מסך תחנה", "شاشة المحطة", "Экран станции")}</h1>
         {error ? <p role="alert">{error}</p> : null}
-        {device === undefined ? <p role="status">{tr("מתחבר", "Connecting", "Подключение")}</p> : null}
+        {device === undefined ? <p role="status">{offline ? t("Station offline", "תחנה מנותקת", "المحطة غير متصلة", "Станция вне сети") : t("Connecting", "מתחבר", "جارٍ الاتصال", "Подключение")}</p> : null}
         {device === null && secret ? <button type="button" disabled={busy} onClick={() => void pair()}>
-          {tr("חבר טאבלט לתחנה", "Connect this tablet", "Подключить планшет")}
+          {t("Connect this tablet", "חבר טאבלט לתחנה", "توصيل هذا الجهاز", "Подключить планшет")}
         </button> : null}
-        {device === null && !secret ? <p>{tr("יש לפתוח קישור תחנה חדש מהמנהל", "Open a new station link from your manager.", "Откройте новую ссылку от управляющего.")}</p> : null}
+        {device === null && !secret ? <p>{t("Open a new station link from your manager.", "יש לפתוח קישור תחנה חדש מהמנהל", "افتح رابط محطة جديدًا من المدير.", "Откройте новую ссылку от управляющего.")}</p> : null}
       </section>
     </div>
   );
@@ -173,24 +213,37 @@ export function StationConsole() {
   const scope = { restaurantId: device.restaurantId, branchId: device.branchId };
   return (
     <NavigationGuardProvider>
-      <div className="app" dir={dir}>
+      <div className="app station-kiosk" dir={dir} lang={locale}>
         <header className="platform-topbar">
           <h1 className="brand">Gaia</h1>
           <div className="topbar-actions">
             {document.fullscreenEnabled ? <button type="button" className="secondary-action"
-              onClick={() => void document.documentElement.requestFullscreen().catch(() => undefined)}>
-              {tr("מסך מלא", "Full screen", "Полный экран")}
+              onClick={() => void document.documentElement.requestFullscreen().then(() => setFullscreenFailed(false)).catch(() => setFullscreenFailed(true))}>
+              {t("Full screen", "מסך מלא", "ملء الشاشة", "Полный экран")}
             </button> : null}
             {!sound && typeof AudioContext !== "undefined" ? <button type="button" className="secondary-action" onClick={() => void enableSound()}>
-              {tr("הפעל צלילים", "Enable sounds", "Включить звуки")}
+              {t("Enable sounds", "הפעל צלילים", "تفعيل الأصوات", "Включить звуки")}
+            </button> : null}
+            {wakeFailed ? <button type="button" className="secondary-action" onClick={() => setWakeRetry((n) => n + 1)}>
+              {t("Retry keeping screen on", "נסו שוב להשאיר את המסך פעיל", "إعادة محاولة إبقاء الشاشة مضاءة", "Повторить запрет сна")}
             </button> : null}
             <LanguageSwitcher />
           </div>
         </header>
-        {offline ? <p className="login-error" role="alert">
-          {tr("התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "Station offline. The display will refresh on reconnect.", "Станция вне сети. Экран обновится при подключении.")}
+        {(!navigator.wakeLock || !document.fullscreenEnabled || fullscreenFailed || typeof AudioContext === "undefined" || soundFailed) ?
+          <p role="status" className="station-limitations">
+            {!navigator.wakeLock ? t("Screen may sleep. ", "המסך עלול לכבות. ", "قد تنطفئ الشاشة. ", "Экран может погаснуть. ") : null}
+            {!document.fullscreenEnabled || fullscreenFailed ? t("Full screen unavailable. ", "מסך מלא לא זמין. ", "ملء الشاشة غير متاح. ", "Полный экран недоступен. ") : null}
+            {typeof AudioContext === "undefined" || soundFailed ? t("Sound unavailable.", "צלילים לא זמינים.", "الصوت غير متاح.", "Звук недоступен.") : null}
+          </p> : null}
+        {device.mode === "HOSTESS" && !blocked && lastSync ? <span className="station-live">
+          <i />{t("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+        </span> : null}
+        {blocked ? <p className="login-error" role="alert">
+          {t("Station offline. The display will refresh on reconnect.", "התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "المحطة غير متصلة. سيتم التحديث عند عودة الاتصال.", "Станция вне сети. Экран обновится при подключении.")}
+          {lastSync ? ` ${t("Last sync", "סנכרון אחרון", "آخر مزامنة", "Последнее обновление")}: ${new Date(lastSync).toLocaleTimeString(locale)}` : null}
         </p> : null}
-        <div key={resync} ref={(element) => { if (element) element.inert = offline; }}>
+        <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
           <KitchenBoard {...scope} locale={locale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} />
         ) : device.mode === "RUNNERS" ? (

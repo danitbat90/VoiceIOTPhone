@@ -345,8 +345,7 @@ function countOrNull(value: number | undefined): number | null {
 
 type CourseBanner =
   | { state: "pending"; title: string; note: string; confirmed: number; ordering: number }
-  | { state: "success"; title: string; confirmed: number | null; ordering: number | null; showCount: boolean }
-  | { state: "prompt"; title: string };
+  | { state: "success"; title: string; confirmed: number | null; ordering: number | null; showCount: boolean };
 
 /** Banner copy follows the published course phase. A missing count never becomes a completed confirmation. */
 export function courseBannerState(view: GuestTableView, t: Messages): CourseBanner | null {
@@ -354,9 +353,6 @@ export function courseBannerState(view: GuestTableView, t: Messages): CourseBann
   const ordering = countOrNull(view.course.orderingGuests);
   const confirmedRaw = countOrNull(view.course.confirmedGuests);
   const confirmed = ordering != null && confirmedRaw != null ? Math.min(confirmedRaw, ordering) : null;
-  if (view.course.mainsReady || view.course.phase === "mainsPrompt") {
-    return { state: "prompt", title: labels.mainsPrompt };
-  }
   if (view.course.phase === "dessert") return { state: "success", title: labels.dessertKitchen, confirmed, ordering, showCount: false };
   if (view.course.phase === "mains") return { state: "success", title: labels.mainsKitchen, confirmed, ordering, showCount: false };
   if (view.course.phase === "starters") return { state: "success", title: labels.startersKitchen, confirmed, ordering, showCount: true };
@@ -369,18 +365,14 @@ export function GuestCourseBanner({
   loading,
   error,
   t,
-  busy,
-  onStartMains,
 }: {
   view: GuestTableView | null;
   loading: boolean;
   error: boolean;
   t: Messages;
-  busy: boolean;
-  onStartMains?: () => void;
 }) {
   if (loading || error || !view) return null;
-  const banner = onStartMains ? { state: "prompt" as const, title: t.guest.tableView.mainsPrompt } : courseBannerState(view, t);
+  const banner = courseBannerState(view, t);
   if (!banner) return null;
   const counted = banner.state === "pending" || (banner.state === "success" && banner.showCount)
     ? banner.confirmed != null && banner.ordering != null && banner.ordering > 0
@@ -413,9 +405,6 @@ export function GuestCourseBanner({
         </div>
       ) : null}
       {banner.state === "pending" ? <p className="guest-course-message">{banner.note}</p> : null}
-      {banner.state === "prompt" && onStartMains ? (
-        <button type="button" className="guest-course" disabled={busy} onClick={onStartMains}>{t.guest.tableView.startMains}</button>
-      ) : null}
     </section>
   );
 }
@@ -465,7 +454,6 @@ export function GuestTableView({
   t,
   busy,
   onRetry,
-  onStartMains,
   onSaveAllocation,
   onAddDish,
   viewerId,
@@ -478,7 +466,6 @@ export function GuestTableView({
   t: Messages;
   busy: boolean;
   onRetry: () => void;
-  onStartMains?: () => void;
   onSaveAllocation: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
   onAddDish: () => void;
   viewerId?: string | null;
@@ -513,8 +500,6 @@ export function GuestTableView({
             loading={loading}
             error={error}
             t={t}
-            busy={busy}
-            onStartMains={onStartMains}
           />
           <GuestTableParticipants
             participants={displayView.participants}

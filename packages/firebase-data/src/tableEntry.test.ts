@@ -60,8 +60,8 @@ describe("table entry token contract", () => {
     expect(guestTableEntryUrl("https://voiceiotwaiter.web.app", "table-4")).toBeNull();
   });
 
-  it("limits management to admin, the owning restaurant, and the shift manager's branch", () => {
-    expect(mayManageTableEntry(profile({ role: "PLATFORM_ADMIN", restaurantIds: [] }), table)).toBe(true);
+  it("limits QR management to the active restaurant owner", () => {
+    expect(mayManageTableEntry(profile({ role: "PLATFORM_ADMIN", restaurantIds: [] }), table)).toBe(false);
     expect(mayManageTableEntry(profile(), table)).toBe(true);
     expect(mayManageTableEntry(profile({ restaurantIds: ["restaurant-b"] }), table)).toBe(false);
     expect(mayManageTableEntry(profile({
@@ -69,15 +69,16 @@ describe("table entry token contract", () => {
       restaurantIds: [],
       restaurantId: "restaurant-a",
       branchId: "branch-a",
-    }), table)).toBe(true);
+    }), table)).toBe(false);
     expect(mayManageTableEntry(profile({
       role: "SHIFT_MANAGER",
       restaurantIds: [],
       restaurantId: "restaurant-a",
       branchId: "branch-b",
     }), table)).toBe(false);
-    expect(mayManageTableEntry(profile({ role: "WAITER", restaurantId: "restaurant-a", branchId: "branch-a" }), table)).toBe(false);
-    expect(mayManageTableEntry(profile({ role: "KITCHEN_EMPLOYEE", restaurantId: "restaurant-a", branchId: "branch-a" }), table)).toBe(false);
+    for (const role of ["WAITER", "HOSTESS", "KITCHEN_EMPLOYEE"]) {
+      expect(mayManageTableEntry(profile({ role: role as UserProfile["role"], ...table }), table)).toBe(false);
+    }
     expect(mayManageTableEntry(profile({ active: false }), table)).toBe(false);
   });
 

@@ -9,7 +9,7 @@ const h = vi.hoisted(() => {
   return {
     auth: { currentUser: null as typeof anonymous | null }, anonymous,
     authChanged: null as ((value: typeof anonymous | null) => void) | null,
-    deviceChanged: null as ((snapshot: { data: () => unknown }) => void) | null,
+    deviceChanged: null as ((snapshot: { data: () => unknown; metadata?: { fromCache: boolean } }) => void) | null,
     redeemed: vi.fn(),
   };
 });
@@ -29,10 +29,11 @@ vi.mock("firebase/auth", () => ({
 }));
 vi.mock("firebase/firestore", () => ({
   doc: (_db: unknown, name: string, id: string) => ({ name, id }),
-  onSnapshot: (ref: { name: string; id: string }, callback: typeof h.deviceChanged) => {
+  onSnapshot: (ref: { name: string; id: string }, options: unknown, callback: typeof h.deviceChanged) => {
     expect(ref).toEqual({ name: "stationDevices", id: "station-a" });
-    h.deviceChanged = callback;
-    callback?.({ data: () => undefined });
+    expect(options).toEqual({ includeMetadataChanges: true });
+    h.deviceChanged = (snapshot) => callback?.({ metadata: { fromCache: false }, ...snapshot });
+    h.deviceChanged({ data: () => undefined });
     return () => { h.deviceChanged = null; };
   },
 }));
@@ -71,10 +72,14 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     const board = Array.from(host.querySelectorAll("p")).find((node) => node.textContent === "Station bar r1 b1");
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Station offline");
+    expect(board?.parentElement?.inert).toBe(true);
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(board?.isConnected).toBe(false);
     expect(host.textContent).toContain("Station bar r1 b1");
+    await act(async () => { h.deviceChanged?.({ metadata: { fromCache: true }, data: () => ({ active: true, mode: "KITCHEN" }) }); });
+    expect(host.textContent).toContain("Station offline");
+    expect(host.textContent).not.toContain("Station kitchen");
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
     expect(host.textContent).toContain("Open a new station link from your manager");
     expect(host.textContent).not.toContain("Station bar r1 b1");

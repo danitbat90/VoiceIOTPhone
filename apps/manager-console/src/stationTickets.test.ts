@@ -33,13 +33,12 @@ describe("kitchen and bar tickets", () => {
     expect(tickets[0].items[1].notes).toBe("no salt");
     expect(tickets[1].tone).toBe("orange");
     expect(tickets[1].allergy).toBe(true);
-    expect(tickets[1].allergyAllergens).toEqual(["gluten", "egg"]);
     expect(tickets[1].items[0]?.guestAllergens).toEqual(["gluten", "egg"]);
     expect(tickets.flatMap((ticket) => ticket.items).some((item) => item.taskId === "held")).toBe(false);
-    expect(tickets[1].guestName).toBe("Dana");
-    expect(tickets[1].approvedByName).toBe("Noa");
-    expect(readyTables([task({ id: "ready", status: "READY", priorStatus: "PENDING" })], "kitchen")).toEqual([
-      { id: "s1", tableLabel: "7", tasks: [{ taskId: "ready", priorStatus: "PENDING" }] },
+    expect(tickets[1].items[0].guestName).toBe("Dana");
+    expect(tickets[1].items[0].approvedByName).toBe("Noa");
+    expect(readyTables([task({ id: "ready", status: "READY", priorStatus: "PENDING" })], "kitchen")).toMatchObject([
+      { heading: "main", tableLabel: "7", tasks: [{ taskId: "ready", priorStatus: "PENDING" }] },
     ]);
   });
 
@@ -58,8 +57,31 @@ describe("kitchen and bar tickets", () => {
     expect(readyTables([
       task({ id: "food", status: "READY", course: "main" }),
       task({ id: "cola", status: "READY", course: "drink", preparationStationNameSnapshot: "Bar", priorStatus: "IN_PROGRESS" }),
-    ], "bar")).toEqual([
-      { id: "s1", tableLabel: "7", tasks: [{ taskId: "cola", priorStatus: "IN_PROGRESS" }] },
+    ], "bar")).toMatchObject([
+      { heading: "NOW", tableLabel: "7", tasks: [{ taskId: "cola", priorStatus: "IN_PROGRESS" }] },
     ]);
+  });
+
+  it("recalls only a single ready tap, including prior states, not earlier rounds or courses", () => {
+    const ready = { status: "READY", orderId: "round", readyBatchId: "a" };
+    const groups = readyTables([
+      task({ ...ready, id: "one" }),
+      task({ ...ready, id: "extra", priorStatus: "IN_PROGRESS" }),
+      task({ ...ready, id: "two", readyBatchId: "b" }),
+      task({ ...ready, id: "three", course: "starter" }),
+      task({ id: "four", status: "READY", orderId: "another" }),
+    ], "kitchen");
+    expect(new Set(groups.map((entry) => entry.id)).size).toBe(4);
+    expect(groups.map((entry) => entry.tasks.map((item) => item.taskId))).toEqual([["one", "extra"], ["two"], ["three"], ["four"]]);
+    expect(groups[0].tasks[1].priorStatus).toBe("IN_PROGRESS");
+  });
+
+  it("starts urgency at release and excludes pending or rejected approvals", () => {
+    const tickets = buildStationTickets([
+      task({ id: "pending", approvalPending: true }),
+      task({ id: "rejected", approvalRejected: true }),
+      task({ id: "released", eligibleAtSeconds: now - 30, createdAtSeconds: now - 3600 }),
+    ], "kitchen", now);
+    expect(tickets).toMatchObject([{ ageSeconds: 30, tone: "normal", items: [{ taskId: "released" }] }]);
   });
 });

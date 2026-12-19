@@ -1,4 +1,4 @@
-import type { BranchProfile, RestaurantProfile, UserProfile } from "@voice-iot-waiter/firebase-data";
+import type { BranchProfile, RestaurantProfile, TableProfile, UserProfile } from "@voice-iot-waiter/firebase-data";
 import { I18nProvider, STORAGE_KEY, ThemeProvider } from "@voice-iot-waiter/i18n";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -50,14 +50,15 @@ const harness = vi.hoisted(() => {
     branch,
     loads: [] as Array<{ restaurantId: string; branchId: string }>,
     staff: [] as UserProfile[],
+    tables: [] as TableProfile[],
     saveFloorPlan: vi.fn(async (functions?: unknown, input?: unknown) => {
       void functions;
       void input;
       return { updated: 1 };
     }),
-    createUserProfile: vi.fn(async (..._args: unknown[]) => undefined),
-    setUserActive: vi.fn(async (..._args: unknown[]) => undefined),
-    provisionAuthUser: vi.fn(async (..._args: unknown[]) => ({
+    createUserProfile: vi.fn<(db: unknown, input: unknown) => Promise<void>>(async () => undefined),
+    setUserActive: vi.fn<(db: unknown, uid: unknown, active: unknown) => Promise<void>>(async () => undefined),
+    provisionAuthUser: vi.fn<typeof import("./firebase").provisionAuthUser>(async () => ({
       uid: "staff-new",
       complete: async () => undefined,
       rollback: async () => undefined,
@@ -93,7 +94,7 @@ vi.mock("./firebase", () => ({
   getFirebaseFunctions: () => ({}),
   initFirebase: () => undefined,
   sendResetEmail: vi.fn(),
-  provisionAuthUser: (email: unknown, password: unknown) => harness.provisionAuthUser(email, password),
+  provisionAuthUser: (email: string, password: string) => harness.provisionAuthUser(email, password),
 }));
 
 vi.mock("firebase/auth", () => ({
@@ -146,10 +147,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange([harbor, hill]);
       return () => undefined;
     },
-    subscribeRestaurantResources: (_db: unknown, restaurantId: string, onChange: (data: { branches: BranchProfile[]; tables: [] }) => void) => {
+    subscribeRestaurantResources: (_db: unknown, restaurantId: string, onChange: (data: { branches: BranchProfile[]; tables: TableProfile[] }) => void) => {
       onChange(restaurantId === "restaurant-b"
         ? { branches: [summit], tables: [] }
-        : { branches: [port, ridge], tables: [] });
+        : { branches: [port, ridge], tables: harness.tables });
       return () => undefined;
     },
     subscribeRestaurantUsers: (_db: unknown, _profile: unknown, restaurantId: string, onChange: (rows: UserProfile[]) => void) => {
@@ -183,6 +184,7 @@ describe("floor plan navigation guard", () => {
     harness.staff.length = 0;
     harness.saveFloorPlan.mockClear();
     harness.createUserProfile.mockClear();
+    harness.tables.length = 0;
     harness.setUserActive.mockClear();
     harness.provisionAuthUser.mockClear();
     harness.signOut.mockClear();
@@ -306,6 +308,24 @@ describe("floor plan navigation guard", () => {
     );
     return onOpenBranch;
   }
+
+  it("prints active QR codes only for the selected branch", async () => {
+    const table = { ...harness.snapshot.tables[0], restaurantId: "restaurant-a", branchId: "branch-a" };
+    harness.tables.push(table, { ...table, id: "paused", publicTokenState: "DISABLED" },
+      { ...table, id: "other", branchId: "branch-b" }, { ...table, id: "inactive", active: false });
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      expect(document.querySelectorAll(".is-print-target .table-entry-qr svg")).toHaveLength(1);
+    });
+    try {
+      await renderDashboard();
+      await openTables();
+      await click(buttonNamed(host, "Print all active QR codes (1)"));
+      await waitFor(() => print.mock.calls.length === 1, "QR sheet was not printed");
+      expect(document.querySelector(".is-print-target")).toBeNull();
+    } finally {
+      print.mockRestore();
+    }
+  });
 
   it("keeps the draft when a section change is declined and leaves only after discard", async () => {
     await renderDashboard();
@@ -452,10 +472,10 @@ describe("floor plan navigation guard", () => {
     expect(harness.saveFloorPlan).toHaveBeenCalledTimes(1);
   });
 
-  it("creates a branch-scoped shift manager and still lets the owner disable a legacy profile", async () => {
+  it("creates and disables branch-scoped shift managers without offering worker logins or disabling the owner", async () => {
     harness.staff.push({
-      uid: "waiter-1",
-      role: "WAITER",
+      uid: "manager-1",
+      role: "SHIFT_MANAGER",
       displayName: "Nadav",
       email: "nadav@example.com",
       active: true,
@@ -463,17 +483,23 @@ describe("floor plan navigation guard", () => {
       restaurantId: "restaurant-a",
       branchId: "branch-a",
     });
+    harness.staff.push({ ...harness.staff[0], role: "WAITER", uid: "worker-1", displayName: "Legacy worker" });
     await renderDashboard();
     await click(navButton("Team"));
 
-    const card = host.querySelector(".resource-card");
+    expect(host.textContent).not.toContain("Legacy worker");
+    const cards = host.querySelectorAll(".resource-card");
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain("Restaurant owner");
+    expect(cards[0].querySelector("button")).toBeNull();
+    const card = cards[1];
     expect(card?.textContent).toContain("Nadav");
-    expect(card?.textContent).toContain("WAITER");
+    expect(card?.textContent).toContain("Shift manager");
     expect(card?.textContent).toContain("Port");
     expect(card?.querySelector("select, input")).toBeNull();
     await click(buttonNamed(card ?? host, "Disable"));
     await settle();
-    expect(harness.setUserActive).toHaveBeenCalledWith(expect.anything(), "waiter-1", false);
+    expect(harness.setUserActive).toHaveBeenCalledWith(expect.anything(), "manager-1", false);
     expect(harness.createUserProfile).not.toHaveBeenCalled();
 
     await click(buttonNamed(host, "+ Add user"));

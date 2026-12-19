@@ -4,6 +4,8 @@ import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCo
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
+import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
+import { linkDrink } from "./courseLinks.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { TableSessionError } from "./tableSession.js";
 
@@ -61,14 +63,18 @@ function audit(tx, db, { restaurantId, branchId, actorId, role, action, detail }
 }
 
 function cartLines(rawLines) {
-  const lines = asArray(rawLines).slice(0, 20);
+  const lines = asArray(rawLines);
+  if (lines.length > 20) fail("invalid-argument", "The cart contains too many lines.");
+  const seen = new Set();
   return lines.map((line) => {
     const lineId = String(line?.lineId ?? "").trim().slice(0, 80);
     const menuItemId = String(line?.menuItemId ?? "").trim().slice(0, 200);
     const quantity = Number(line?.quantity);
     const notes = String(line?.notes ?? "").trim().slice(0, 500);
     const modifierOptionIds = asArray(line?.modifierOptionIds).map((id) => String(id ?? "").trim()).filter(Boolean).slice(0, 30);
-    if (!lineId || !menuItemId) fail("invalid-argument", "Each cart line needs a lineId and menuItemId.");
+    if (!lineId || !menuItemId || lineId.includes(":") || seen.has(lineId)) fail("invalid-argument", "A unique lineId and menuItemId are required.");
+    seen.add(lineId);
+    if (line.drinkTiming != null && !DRINK_TIMINGS.includes(line.drinkTiming)) fail("invalid-argument", "Drink timing is invalid.");
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) fail("invalid-argument", "Cart quantity must be an integer from 1 to 20.");
     if (line?.allergyFlag !== undefined && typeof line.allergyFlag !== "boolean") {
       fail("invalid-argument", "allergyFlag must be a boolean.");
@@ -85,6 +91,8 @@ function cartLines(rawLines) {
       menuItemId,
       quantity,
       modifierOptionIds,
+      ...(line.drinkTiming ? { drinkTiming: line.drinkTiming } : {}),
+      ...(line.serviceOrderId ? { serviceOrderId: String(line.serviceOrderId) } : {}),
       notes,
       allergyFlag: allergens.allergyFlag,
       guestAllergens: allergens.guestAllergens,
@@ -100,19 +108,16 @@ export async function saveGuestDraftCart(db, auth, data) {
   const lines = cartLines(data?.lines);
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const participantRef = sessionRef.collection("participants").doc(auth.uid);
-  const [sessionSnap, participantSnap] = await Promise.all([sessionRef.get(), participantRef.get()]);
-  if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-  if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
-  const session = sessionSnap.data();
   const cartRef = db.collection("draftCarts").doc(`${sessionId}_${auth.uid}`);
-  await cartRef.set({
-    restaurantId: session.restaurantId,
-    branchId: session.branchId,
-    tableSessionId: sessionId,
-    tableId: session.tableId,
-    authUid: auth.uid,
-    lines,
-    updatedAt: FieldValue.serverTimestamp(),
+  await db.runTransaction(async (tx) => {
+    const [sessionSnap, participantSnap] = await Promise.all([tx.get(sessionRef), tx.get(participantRef)]);
+    if (sessionSnap.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
+    const session = sessionSnap.data();
+    tx.set(cartRef, {
+      restaurantId: session.restaurantId, branchId: session.branchId, tableSessionId: sessionId,
+      tableId: session.tableId, authUid: auth.uid, lines, updatedAt: FieldValue.serverTimestamp(),
+    });
   });
   await touchGuestTableView(db, sessionId);
   return { lines };
@@ -213,13 +218,14 @@ export async function getGuestTableBill(db, auth, data) {
   const sessionId = String(data?.sessionId ?? "").trim();
   if (!sessionId) fail("invalid-argument", "sessionId is required.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
-  const [sessionSnap, participantSnap, ordersSnap, tasksSnap, accountsSnap, intentsSnap] = await Promise.all([
+  const [sessionSnap, participantSnap, ordersSnap, tasksSnap, accountsSnap, intentsSnap, paymentsSnap] = await Promise.all([
     sessionRef.get(),
     sessionRef.collection("participants").doc(auth.uid).get(),
     db.collection("orders").where("tableSessionId", "==", sessionId).get(),
     db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
     db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
     db.collection("paymentIntents").where("tableSessionId", "==", sessionId).get(),
+    db.collection("payments").where("tableSessionId", "==", sessionId).get(),
   ]);
   if (!sessionSnap.exists) fail("failed-precondition", "This table session is not open.");
   if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
@@ -232,15 +238,19 @@ export async function getGuestTableBill(db, auth, data) {
   const visitTasks = tasksSnap.docs.map((doc) => doc.data()).filter(sameVisit);
   const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
   bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
-    .map((task) => ({ name: task.nameSnapshot, approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true, approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
+    .map((task) => ({ name: task.nameSnapshot, approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
+      rejectedReason: task.rejectedReason ?? null, approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
   const ownCourses = guestCourseTasks(orders, visitTasks, auth.uid);
   bill.activeFoodCourses = activeFoodCourses(ownCourses);
-  const starters = ownCourses.filter((task) => courseOf(task.course) === "starter");
-  bill.canStartMains = starters.length > 0 && starters.every((task) => ["SERVED", "CANCELLED"].includes(task.status))
-    && visitTasks.some((task) => task.status === "HELD" && task.releaseAt === "WITH_MAINS" && ownOrders.has(task.orderId));
+  bill.canStartMains = false;
+  bill.sessionStatus = session.status;
+  bill.hasHeldItems = visitTasks.some(isHeld);
+  bill.activeCourseTargets = ownCourses.filter((task) => !["CANCELLED", "SERVED"].includes(task.status))
+    .map((task) => ({ orderId: task.orderId, course: courseOf(task.course) }));
   const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
+  bill.voiceEnabled = restaurant.voiceEnabled === true;
   bill.checkout = { providerId: provider.id, mode: provider.checkout };
-  bill.cashEnabled = restaurant.cashPaymentsEnabled !== false;
+  bill.cashEnabled = restaurantSnap.exists && restaurant.cashPaymentsEnabled !== false;
   bill.serviceButtons = {
     WATER: restaurant.serviceButtons?.WATER !== false,
     NAPKINS: restaurant.serviceButtons?.NAPKINS !== false,
@@ -269,6 +279,19 @@ export async function getGuestTableBill(db, auth, data) {
   const participantsSnap = await sessionRef.collection("participants").get();
   const guestNames = new Map(participantsSnap.docs.map((doc) => [doc.id, String(doc.data().displayName ?? "").trim()]));
   const ordersById = new Map(orders.map((order) => [order.id, order]));
+  bill.payments = paymentsSnap.docs.filter((doc) => sameVisit(doc.data()) && doc.data().status === "RECORDED").map((doc) => {
+    const payment = doc.data();
+    const account = rawAccounts.find((row) => row.id === payment.itemPaymentAccountId);
+    return {
+      paymentId: doc.id, method: payment.method, amountMinor: payment.billAmountMinor,
+      payerId: payment.participantAuthUid ?? null, payerName: guestNames.get(payment.participantAuthUid) ?? null,
+      coverage: asArray(account?.lines ?? payment.coverage).map((row) => ({
+        orderId: row.orderId, lineId: row.lineId, quantity: row.quantity, name: row.nameSnapshot,
+        guestId: row.shareParticipantId ?? ordersById.get(row.orderId)?.participantAuthUid ?? null,
+        amountMinor: row.unitPriceMinor * row.quantity,
+      })),
+    };
+  });
   for (const ticket of bill.orders) {
     Object.assign(ticket, guestBillIdentity(ordersById.get(ticket.orderId), guestNames));
   }
@@ -280,6 +303,19 @@ export async function getGuestTableBill(db, auth, data) {
       const paid = Number(source?.quantityPaid ?? 0);
       const open = source ? remainingQuantity(source) : line.availableQuantity;
       const key = `${ticket.orderId}:${line.lineId}`;
+      line.drinkTiming = source?.drinkTiming ?? null;
+      if (ticket.shared) {
+        line.shares = sharesFor(sourceOrder, source, [...guestNames.keys()]);
+        if (source?.shares?.length) {
+          const due = line.shares.filter((share) => share.status === "OPEN").reduce((sum, share) => sum + share.amountMinor, 0);
+          line.remainingShareMinor = due;
+        }
+      }
+      if (lineHeld(visitTasks, ticket.orderId, line.lineId)) {
+        line.availableQuantity = 0;
+        line.lock = "held";
+        continue;
+      }
       line.lock = open === 0 && cashKeys.has(key) && reserved > 0 ? "waiting_for_runner"
         : open === 0 && reserved > 0 ? "reserved"
           : open === 0 && paid > 0 ? "paid"
@@ -291,6 +327,7 @@ export async function getGuestTableBill(db, auth, data) {
     intentId: intent.id,
     billAmountMinor: Number(intent.billAmountMinor ?? 0),
     accountId: intent.accountId ? String(intent.accountId) : null,
+    participantAuthUid: intent.participantAuthUid ?? null,
   }));
   bill.accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((account) => ({
     accountId: account.id,
@@ -353,8 +390,8 @@ export async function submitStaffOrder(db, auth, data) {
 }
 
 async function submitOrder(db, participantId, data, staff = null) {
-  const drinkTiming = data?.drinkTiming ?? "NOW";
-  if (!DRINK_TIMINGS.includes(drinkTiming)) fail("invalid-argument", "Drink timing is invalid.");
+  const drinkTiming = data?.drinkTiming;
+  if (drinkTiming != null && !DRINK_TIMINGS.includes(drinkTiming)) fail("invalid-argument", "Drink timing is invalid.");
   const sessionId = String(data?.sessionId ?? "").trim();
   const idempotencyKey = String(data?.idempotencyKey ?? "").trim();
   if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
@@ -370,7 +407,7 @@ async function submitOrder(db, participantId, data, staff = null) {
       tx.get(cartRef),
       tx.get(idemRef),
     ]);
-    if (!sessionSnap.exists || sessionSnap.data().status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (!sessionSnap.exists) fail("failed-precondition", "This table session is not open.");
     const session = sessionSnap.data();
     let staffProfile;
     if (staff) {
@@ -380,7 +417,7 @@ async function submitOrder(db, participantId, data, staff = null) {
       ]);
       staffProfile = profile.data();
       assertStaffOrderRole(staffProfile, session);
-      if (!table.exists || table.data().activeTableSessionId !== sessionId
+      if (!table.exists || (!idemSnap.exists && table.data().activeTableSessionId !== sessionId)
         || table.data().restaurantId !== session.restaurantId || table.data().branchId !== session.branchId) {
         fail("failed-precondition", "This table session is no longer active.");
       }
@@ -393,11 +430,16 @@ async function submitOrder(db, participantId, data, staff = null) {
     if (idemSnap.exists) {
       const prior = idemSnap.data();
       if (prior.authUid !== participantId || (staff ? prior.staffUid !== staff.uid : prior.staffUid)) fail("permission-denied", "This order update does not belong to this guest.");
+      if (!prior.orderId) fail("failed-precondition", "This request key has already been used for a different action.");
       const existing = await tx.get(db.collection("orders").doc(String(prior.orderId)));
       if (!existing.exists) fail("failed-precondition", "The submitted order could not be reloaded.");
       return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
     }
-    const shared = !staff && data?.shared === true;
+    if (session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    const shared = data?.shared === true;
+    if (!staff && !shared && data?.cartVersion && !cartSnap.updateTime?.isEqual(data.cartVersion)) {
+      fail("failed-precondition", "The draft changed. Review it before sending.");
+    }
     const lines = cartLines(staff || shared ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
     if (staff?.createParticipant && participant) fail("already-exists", "This diner already exists.");
     if (staff?.createParticipant && Number.isInteger(session.guestLimit) && session.guestLimit > 0) {
@@ -430,6 +472,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
       }
       const item = { id: snap.id, ...snap.data() };
+      if (shared && (item.shareable === false || item.isShareable === false)) fail("failed-precondition", "This dish cannot be shared.");
       if (item.available === false || branchSettings.get(snap.id)?.available === false) {
         fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
       }
@@ -443,6 +486,9 @@ async function submitOrder(db, participantId, data, staff = null) {
     const menus = new Map(menuSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
     for (const item of items.values()) {
       const menu = menus.get(String(item.menuId));
+      if (item.menuId && (!menu || menu.active === false || menu.restaurantId !== session.restaurantId)) {
+        fail("failed-precondition", "This menu is unavailable.");
+      }
       const branches = asArray(menu?.branchIds).map(String);
       if (!item.branchId && branches.length && !branches.includes(session.branchId)) {
         fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
@@ -530,13 +576,27 @@ async function submitOrder(db, participantId, data, staff = null) {
     const priorOrders = ordersSnap.docs
       .map((doc) => ({ id: doc.id, ...doc.data() }))
       .filter((order) => order.restaurantId === session.restaurantId && order.branchId === session.branchId && order.status !== "CANCELLED");
-    const ownCourses = guestCourseTasks(priorOrders, tasksSnap.docs.map((doc) => doc.data())
-      .filter((task) => task.restaurantId === session.restaurantId && task.branchId === session.branchId), participantId);
-    const activeCourses = shared ? [] : activeFoodCourses(ownCourses);
+    const priorTasks = tasksSnap.docs.map((doc) => doc.data())
+      .filter((task) => task.restaurantId === session.restaurantId && task.branchId === session.branchId);
+    const ownCourses = guestCourseTasks(priorOrders, priorTasks, participantId);
+    const activeCourses = activeFoodCourses(ownCourses);
     const timingOptions = drinkTimingOptions(built, activeCourses);
-    if (timingOptions.length && !timingOptions.includes(drinkTiming)) {
-      fail("failed-precondition", "That drink timing is no longer available. Review the current courses before sending.");
-    }
+    const orderRef = db.collection("orders").doc();
+    const links = new Map();
+    built.forEach((line, index) => {
+      if (!isDrink(line)) return;
+      const timing = lines[index].drinkTiming ?? drinkTiming ?? (timingOptions.length === 1 ? "NOW" : null);
+      if (!timingOptions.includes(timing)) fail("failed-precondition", "Choose an available drink timing before sending.");
+      const link = linkDrink(timing, participantId, orderRef.id, built, priorOrders, priorTasks,
+        lines[index].serviceOrderId ?? data?.serviceOrderId);
+      links.set(line.lineId, link);
+      line.drinkTiming = timing;
+      if (link.serviceOrderId) {
+        line.serviceOrderId = link.serviceOrderId;
+        line.serviceCourse = link.serviceCourse;
+      }
+    });
+    const timings = new Set([...links.values()].map((link) => link.serviceTiming));
     const subtotalMinor = orderGrossMinor({ lines: built });
     const order = {
       restaurantId: session.restaurantId,
@@ -552,7 +612,7 @@ async function submitOrder(db, participantId, data, staff = null) {
       currency: /^[A-Z]{3}$/.test(String(session.currency ?? "")) ? session.currency : "ILS",
       subtotalMinor,
       lines: built.map(({ allergyText, ...line }) => line),
-      ...(timingOptions.length ? { drinkTiming } : {}),
+      ...(timings.size === 1 ? { drinkTiming: [...timings][0] } : {}),
       ...(shared ? { shared: true, allocationMode: "ALL", allocationParticipantIds: [] } : {}),
     };
     const projection = projectSession(
@@ -564,37 +624,23 @@ async function submitOrder(db, participantId, data, staff = null) {
       Number(session.paymentsWithTipsCount ?? 0),
       Number(session.activeTaskCount ?? 0),
     );
-    const paceMains = built.some((line) => line.course === "starter") || activeCourses.includes("starter");
     const quantityByItem = new Map();
     for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
+    if ([...quantityByItem.values()].some((count) => count > 3) && data?.quantityConfirmed !== true) {
+      fail("failed-precondition", "Confirm quantities above three with the diner before sending.");
+    }
     const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
       || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
     const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
-    const courseIsHeld = (course) => {
-      const prior = shared ? [] : ownCourses.filter((task) => courseOf(task.course) === course
-        && !["SERVED", "CANCELLED"].includes(task.status));
-      const current = built.filter((line) => line.course === course);
-      return (prior.length > 0 || current.length > 0)
-        && prior.every((task) => task.status === "HELD")
-        && current.every((line) => needsApproval(line) || (course === "main" && paceMains));
-    };
-    const orderRef = db.collection("orders").doc();
     const taskWrites = [];
     for (const line of built) {
-      const drink = isDrink(line);
-      let releaseAt = "NOW";
-      if (drink && drinkTiming !== "NOW") {
-        const target = drinkTiming === "WITH_STARTERS" ? "starter" : "main";
-        if (courseIsHeld(target)) releaseAt = drinkTiming;
-      } else if (!drink && line.course === "main" && paceMains) {
-        releaseAt = "WITH_MAINS";
-      }
       const alcoholApproval = line.alcohol && session.alcoholApproved !== true;
       const approvalPending = needsApproval(line);
       const release = {
         course: line.course,
-        releaseAt,
-        serviceTiming: drink ? drinkTiming : releaseAt,
+        isDrink: isDrink(line),
+        ...(links.get(line.lineId) ?? { releaseAt: "NOW", serviceTiming: "NOW" }),
+        allergenReview: line.allergenReview,
         alcoholApproval,
         approvalPending,
         allergyFlag: line.allergyFlag === true,
@@ -665,6 +711,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         orderId: orderRef.id,
         ...task,
         status: task.approvalPending || task.releaseAt !== "NOW" ? "HELD" : "PENDING",
+        ...(!task.approvalPending && task.releaseAt === "NOW" ? { eligibleAt: FieldValue.serverTimestamp() } : {}),
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });

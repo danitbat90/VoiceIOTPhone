@@ -1,7 +1,7 @@
 import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
 import { useI18n } from "@voice-iot-waiter/i18n";
-import { useEffect, useId, useState } from "react";
-import type { GuestMenuItem } from "./entryFlow";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { GuestDrinkTiming, GuestMenuItem } from "./entryFlow";
 import { formatMenuPrice } from "./entryFlow";
 import {
   DISH_NOTE_LIMIT,
@@ -23,6 +23,7 @@ export function GuestDishDetailsSheet({
   editing,
   busy,
   canShare,
+  sharedTimingChoices,
   error,
   onClose,
   onAskGaia,
@@ -35,15 +36,21 @@ export function GuestDishDetailsSheet({
   editing: boolean;
   busy: boolean;
   canShare: boolean;
+  sharedTimingChoices: ReadonlyArray<readonly [GuestDrinkTiming, string]>;
   error: string | null;
   onClose: () => void;
   onAskGaia: (name: string) => void;
-  onSubmit: (draft: DishDraft) => Promise<boolean>;
+  onSubmit: (draft: DishDraft, timing?: GuestDrinkTiming) => Promise<boolean>;
 }) {
   const { t, dir } = useI18n();
   const titleId = useId();
   const noteId = useId();
   const [draft, setDraft] = useState(initial);
+  const [sharedTiming, setSharedTiming] = useState<GuestDrinkTiming>();
+  const sharedDrink = item.isDrink && draft.forTheTable && !editing;
+  const timing = sharedDrink
+    ? sharedTimingChoices.length === 1 ? sharedTimingChoices[0][0] : sharedTimingChoices.find(([id]) => id === sharedTiming)?.[0]
+    : undefined;
   const [attempted, setAttempted] = useState(false);
   const [limitGroupId, setLimitGroupId] = useState<string | null>(null);
   const stock = dishStockState(item);
@@ -57,13 +64,18 @@ export function GuestDishDetailsSheet({
     : (totalLabel ? t.guest.addToOrderPriced(totalLabel) : t.guest.addToOrder);
   const baseLabel = formatMenuPrice(item.price, item.currency || currency, locale);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    const opener = document.activeElement;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    dialog.querySelector<HTMLHeadingElement>("h2")?.focus();
+    return () => {
+      dialog.close?.();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   function choose(groupId: string, optionId: string) {
     const group = (item.modifierGroups ?? []).find((candidate) => candidate.id === groupId);
@@ -78,18 +90,31 @@ export function GuestDishDetailsSheet({
 
   async function submit() {
     setAttempted(true);
-    if (issue || busy) return;
-    const saved = await onSubmit(draft);
+    if (issue || busy || (sharedDrink && !timing)) return;
+    const saved = await onSubmit(draft, timing);
     if (saved) onClose();
   }
 
   return (
-    <div className="guest-dish-backdrop" onClick={onClose}>
+    <dialog ref={dialogRef} className="guest-dish-backdrop" data-stock={stock} dir={dir} role="dialog" aria-labelledby={titleId} aria-modal="true"
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.preventDefault(); if (!busy) onClose(); }
+        if (event.key !== "Tab") return;
+        const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)");
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && (event.target === first || event.target === document.getElementById(titleId))) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && event.target === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }}
+      onClick={() => { if (!busy) onClose(); }}>
       <section
         className="guest-dish-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
         dir={dir}
         data-stock={stock}
         onClick={(event) => event.stopPropagation()}
@@ -97,16 +122,16 @@ export function GuestDishDetailsSheet({
         <header className="guest-dish-head">
           <DishPhoto src={item.imageUrl} alt={title} />
           <div className="guest-dish-copy">
-            <h2 id={titleId}>{title}</h2>
+            <h2 id={titleId} tabIndex={-1}>{title}</h2>
             {item.description ? <p>{item.description}</p> : null}
             <div className="guest-dish-meta">
               {baseLabel ? <span className="guest-dish-price">{baseLabel}</span> : null}
-              <button type="button" className="guest-dish-ask" onClick={() => onAskGaia(title)}>
+              <button type="button" className="guest-dish-ask" disabled={busy} onClick={() => onAskGaia(title)}>
                 {t.guest.askGaia}
               </button>
             </div>
           </div>
-          <button type="button" className="guest-dish-close" aria-label={t.guest.closeChat} onClick={onClose}>×</button>
+          <button type="button" className="guest-dish-close" disabled={busy} aria-label={t.guest.closeChat} onClick={onClose}>×</button>
         </header>
         {out ? <p className="guest-dish-feedback" role="status">{t.guest.dishOutOfStock}</p> : null}
         {(item.modifierGroups ?? []).map((group) => {
@@ -116,11 +141,11 @@ export function GuestDishDetailsSheet({
             ? (rule.min === rule.max ? t.guest.requiredChoice(rule.min) : t.guest.requiredChoiceRange(rule.min, rule.max))
             : t.guest.optionalChoice;
           return (
-            <fieldset key={group.id} className="guest-dish-group" disabled={out}>
-              <div className="guest-dish-group-head">
-                <legend>{group.name || t.guest.options}</legend>
+            <fieldset key={group.id} className="guest-dish-group" disabled={out || busy}>
+              <legend className="guest-dish-group-head">
+                <span>{group.name || t.guest.options}</span>
                 <span className="guest-dish-badge">{badge}</span>
-              </div>
+              </legend>
               <div className={rule.control === "choice" ? "guest-dish-choices" : "guest-dish-checks"}>
                 {group.options.map((option) => {
                   const on = selected.has(option.id);
@@ -138,6 +163,7 @@ export function GuestDishDetailsSheet({
                         onClick={() => choose(group.id, option.id)}
                       >
                         <span>{option.name}</span>
+                        {price ? <span className="guest-dish-extra">+{price}</span> : null}
                         {on ? <span aria-hidden="true">✓</span> : null}
                       </button>
                     );
@@ -239,14 +265,23 @@ export function GuestDishDetailsSheet({
             </button>
           ) : null}
         </div>
+        {sharedDrink && sharedTimingChoices.length > 1 ? (
+          <div className="guest-drink-timing" role="group" aria-label={t.guest.drinkTiming}>
+            <p>{t.guest.drinkTiming}</p>
+            {sharedTimingChoices.map(([value, label]) =>
+              <button type="button" className="guest-chip" key={value} aria-pressed={value === timing}
+                disabled={busy} onClick={() => setSharedTiming(value)}>{label}</button>)}
+          </div>
+        ) : null}
+        {sharedDrink && !sharedTimingChoices.length && <p role="alert">{t.guest.billUnavailable}</p>}
         {attempted && issue === "required" ? <p className="guest-dish-feedback" role="alert">{t.guest.chooseRequired}</p> : null}
         {attempted && issue === "unavailable" ? <p className="guest-dish-feedback" role="alert">{t.guest.optionLimit}</p> : null}
         {error ? <p className="guest-dish-feedback" role="alert">{error}</p> : null}
-        <button type="button" className="guest-dish-submit" disabled={out || busy} onClick={() => void submit()}>
+        <button type="button" className="guest-dish-submit" disabled={out || busy || (sharedDrink && !timing)} onClick={() => void submit()}>
           {busy ? t.guest.adding : actionLabel}
         </button>
       </section>
-    </div>
+    </dialog>
   );
 }
 

@@ -1574,7 +1574,6 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
     <section className="operations-section">
       <Notice message={message} error={error} />
       <h2>{he ? "פרופיל המסעדה" : "Restaurant profile"}</h2>
-      <p className="muted-copy">{he ? "המידע שישמש בהמשך את הסוכן להמלצות מדויקות." : "The context a future agent will use for recommendations."}</p>
       <form
         className="profile-form"
         onSubmit={(event) => {
@@ -1597,7 +1596,6 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
             supportedLanguages: csv(data.get("languages")),
             currency: String(data.get("currency")),
             operatingMode: String(data.get("mode")) as RestaurantProfile["operatingMode"],
-            paymentProviderId: String(data.get("paymentProviderId") ?? "") === "demo" ? "demo" : "none",
             active: data.get("active") === "on",
             orderingEnabled: data.get("orderingEnabled") === "on",
             voiceEnabled: data.get("voiceEnabled") === "on",
@@ -1631,15 +1629,6 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
           : "GAIA opens Live Voice in this language (first greeting) until the guest explicitly asks to switch. Must be one of the supported languages."}</p>
         <Field label={he ? "מטבע" : "Currency"}><input name="currency" defaultValue={restaurant.currency} /></Field>
         <Field label={he ? "מצב הפעלה" : "Operating mode"}><select name="mode" defaultValue={restaurant.operatingMode}><option value="SIMULATION">Simulation</option><option value="PILOT">Pilot</option><option value="PRODUCTION">Production</option></select></Field>
-        <Field label={he ? "ספק סליקה" : "Card checkout"}>
-          <select name="paymentProviderId" defaultValue={restaurant.paymentProviderId === "demo" ? "demo" : "none"}>
-            <option value="demo">{he ? "דמו — מסך כרטיס לדוגמה" : "Demo — sample card screen"}</option>
-            <option value="none">{he ? "בלי סליקה — המלצר רושם תשלום" : "No checkout — the waiter records payment"}</option>
-          </select>
-        </Field>
-        <p className="field-help">{he
-          ? "הדמו מראה מסך הזנת אשראי וסוגר את הסכום ששולם. מספר הכרטיס לא נשמר. ספק אמיתי יתווסף לאותה רשימה."
-          : "Demo shows a card screen and settles the amount paid. The card number is not stored. A real provider will be added to this same list."}</p>
         <label className="checkbox-field"><input name="active" type="checkbox" defaultChecked={restaurant.active} />{he ? "המסעדה פעילה" : "Restaurant active"}</label>
         <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={restaurant.orderingEnabled} />{he ? "הזמנות פעילות" : "Ordering enabled"}</label>
         <label className="checkbox-field"><input name="voiceEnabled" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{he ? "שיחה קולית פעילה" : "Voice enabled"}</label>

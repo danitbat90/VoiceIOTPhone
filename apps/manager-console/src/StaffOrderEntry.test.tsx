@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { StaffOrderEntry } from "./StaffOrderEntry";
 
 const { submit } = vi.hoisted(() => ({ submit: vi.fn() }));
@@ -10,17 +10,22 @@ vi.mock("firebase/functions", () => ({
     if (name === "submitStaffOrder") return submit(input);
     return { data: {
       currency: "ILS",
-      participants: submit.mock.calls.length > 1 ? [{
-        id: "staff-created-diner", displayName: "Ada", activeFoodCourses: [], canStartMains: false,
-      }] : [],
-      items: [{ id: "soup", name: "Soup", price: 30, available: true, modifierGroups: [] }],
+      participants: [
+        { id: "first", displayName: "Ben", activeFoodCourses: ["main"] },
+        { id: "second", displayName: "Chen", activeFoodCourses: [] },
+        ...(submit.mock.calls.length > 1 ? [{ id: "staff-created-diner", displayName: "Ada", activeFoodCourses: [] }] : []),
+      ],
+      items: [
+        { id: "soup", name: "Soup", price: 30, available: true, modifierGroups: [] },
+        { id: "juice", name: "Juice", price: 10, isDrink: true, available: true, modifierGroups: [] },
+      ],
     } };
   },
 }));
 
-it("retries the same order key and keeps the created diner selected", async () => {
-  submit.mockRejectedValueOnce(new Error("Disconnected"));
-  submit.mockResolvedValueOnce({ data: { participantId: "staff-created-diner" } });
+beforeEach(() => { submit.mockReset(); });
+
+function setup() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -34,8 +39,17 @@ it("retries the same order key and keeps the created diner selected", async () =
     Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(target, value);
     await act(async () => { target.dispatchEvent(new Event(target.tagName === "SELECT" ? "change" : "input", { bubbles: true })); });
   };
+  const onSubmitted = vi.fn(async () => undefined);
+  const close = () => { act(() => root.unmount()); host.remove(); };
+  const send = () => Array.from(host.querySelectorAll("button")).find((node) => node.textContent === "Confirm and send");
+  return { host, root, click, change, onSubmitted, close, send };
+}
+
+it("retries the same order key and keeps the created diner selected", async () => {
+  submit.mockRejectedValueOnce(new Error("Disconnected"));
+  submit.mockResolvedValueOnce({ data: { participantId: "staff-created-diner" } });
+  const { host, root, click, change, onSubmitted, close } = setup();
   try {
-    const onSubmitted = vi.fn(async () => undefined);
     await act(async () => { root.render(<StaffOrderEntry sessionId="session-1" locale="en" onSubmitted={onSubmitted} />); });
     await click("Order for a diner without a phone");
     await change(host.querySelector<HTMLInputElement>("input")!, "Ada");
@@ -52,8 +66,69 @@ it("retries the same order key and keeps the created diner selected", async () =
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Order accepted");
     expect(onSubmitted).toHaveBeenCalledTimes(1);
   } finally {
-    act(() => root.unmount());
-    host.remove();
+    close();
+  }
+});
+
+it("isolates drafts and timing by diner and resets them when changing visits", async () => {
+  const { host, root, click, change, onSubmitted, close, send } = setup();
+  const render = async (sessionId: string) => {
+    await act(async () => root.render(<StaffOrderEntry sessionId={sessionId} locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+  };
+  const select = (index: number) => host.querySelectorAll("select")[index];
+  try {
+    await render("a");
+    await change(select(0), "first");
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(send()?.disabled).toBe(true);
+    expect([...select(2).options].map((option) => option.value)).toEqual(["", "NOW", "WITH_MAINS"]);
+    await change(select(2), "WITH_MAINS");
+    await change(select(0), "second");
+    expect(send()).toBeUndefined();
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(select(2)).toBeUndefined();
+    expect(send()?.disabled).toBe(false);
+    await change(select(0), "first");
+    expect(select(2).value).toBe("WITH_MAINS");
+    await render("b");
+    expect(select(0).value).toBe("");
+    expect(send()).toBeUndefined();
+  } finally {
+    close();
+  }
+});
+
+it("requires explicit timing per mixed drink and diner confirmation above three across repeated lines", async () => {
+  const { host, root, click, change, onSubmitted, close, send } = setup();
+  submit.mockResolvedValueOnce({ data: { participantId: "first" } });
+  const select = (index: number) => host.querySelectorAll("select")[index];
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+    await change(select(0), "first");
+    await change(select(1), "soup");
+    await click("Add to order");
+    await change(select(1), "juice");
+    await change(host.querySelector<HTMLInputElement>('input[type="number"]')!, "3");
+    await click("Add to order");
+    await change(select(2), "NOW");
+    expect(send()?.disabled).toBe(false);
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(send()?.disabled).toBe(true);
+    await change(select(3), "WITH_STARTERS");
+    expect(send()?.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>(".staff-quantity-check input")?.click());
+    await click("Confirm and send");
+    expect(submit.mock.calls[0][0]).toMatchObject({
+      participantId: "first", quantityConfirmed: true,
+      lines: [{ menuItemId: "soup" }, { quantity: 3, drinkTiming: "NOW" }, { quantity: 1, drinkTiming: "WITH_STARTERS" }],
+    });
+  } finally {
+    close();
   }
 });
 

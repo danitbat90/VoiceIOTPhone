@@ -192,12 +192,14 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
     setError(null);
   }, [restaurant.id]);
 
+  const savedProvider = config?.voiceProvider;
+  const savedVoice = config?.realtimeVoice;
   useEffect(() => {
-    if (!config) return;
-    setVoiceProviderDraft(config.voiceProvider);
-    setRealtimeVoiceDraft(config.realtimeVoice || defaultRealtimeVoice(config.voiceProvider));
+    if (!savedProvider) return;
+    setVoiceProviderDraft(savedProvider);
+    setRealtimeVoiceDraft(savedVoice || defaultRealtimeVoice(savedProvider));
     // Sync only when the saved config identity changes, not on every snapshot object.
-  }, [config?.restaurantId, config?.updatedAt, config?.voiceProvider, config?.realtimeVoice]);
+  }, [config?.restaurantId, config?.updatedAt, savedProvider, savedVoice]);
 
   useEffect(() => subscribeRestaurantKnowledge(getDb(), restaurant.id, setEntries, (err) => setError(err.message)), [restaurant.id]);
   useEffect(() => subscribeRestaurantAiConfig(getDb(), restaurant.id, setConfig, (err) => setError(err.message)), [restaurant.id]);

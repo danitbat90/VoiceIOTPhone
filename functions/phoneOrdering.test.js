@@ -4,7 +4,7 @@ import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { loadStaffOrderEntry } from "./guestExperience.js";
-import { readGuestCartLines } from "./guestLiveCart.js";
+import { readGuestCartLines, submitGuestLiveCart } from "./guestLiveCart.js";
 import { advancePreparationTask, approveGuestOrderLine, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
   getGuestTableBill,
@@ -219,7 +219,7 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   const task = (name) => pacedTasks.docs.find((doc) => doc.data().nameSnapshot === name).ref;
   const status = async (name) => (await task(name).get()).data().status;
   assert.equal(await status("Starter"), "PENDING");
-  assert.equal(await status("Main"), "HELD");
+  assert.equal(await status("Main"), "PENDING");
   assert.equal(await status("Wine"), "HELD");
   await assert.rejects(releaseGuestMains(db, guest, { sessionId }), { code: "failed-precondition" });
   await assert.rejects(approveGuestOrderLine(db, guest.uid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" }), { code: "permission-denied" });
@@ -241,13 +241,46 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   await submitGuestOrder(db, secondGuest, { sessionId, idempotencyKey: "secondGuest-starter-now" });
 
   await saveGuestDraftCart(db, guest, { sessionId, lines: [drinkLine] });
+  await assert.rejects(submitGuestOrder(db, guest, { sessionId, idempotencyKey: "later-unresolved-timing" }), { code: "failed-precondition" });
   const later = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "later-drinks-with-mains", drinkTiming: "WITH_MAINS" });
   assert.equal((await waterTask(later.orderId)).status, "HELD");
   assert.equal((await waterTask(later.orderId)).serviceTiming, "WITH_MAINS");
   await advancePreparationTask(db, managerUid, { taskId: task("Starter").id, status: "SERVED" });
   assert.deepEqual((await getGuestTableBill(db, guest, { sessionId })).activeFoodCourses, ["main"]);
-  await releaseGuestMains(db, guest, { sessionId });
+  await assert.rejects(releaseGuestMains(db, guest, { sessionId }), { code: "failed-precondition" });
   assert.equal(await status("Main"), "PENDING");
+  assert.equal((await waterTask(later.orderId)).serviceOrderId, pacedOrder.orderId);
+  const anotherMain = async (person, key) => {
+    await saveGuestDraftCart(db, person, { sessionId, lines: [{ ...line, menuItemId: paced[1].id }] });
+    const round = await submitGuestOrder(db, person, { sessionId, idempotencyKey: key });
+    const food = (await db.collection("preparationTasks").where("orderId", "==", round.orderId).get()).docs[0];
+    await advancePreparationTask(db, managerUid, { taskId: food.id, status: "READY" });
+    assert.equal(await status("Wine"), "HELD");
+    assert.equal((await waterTask(later.orderId)).status, "HELD");
+  };
+  await anotherMain(secondGuest, "another-person-main");
+  await anotherMain(guest, "another-round-main");
+  const scope = { sessionId, authUid: guest.uid, restaurant: { id: restaurantId }, branch: { id: branchId } };
+  const mixed = [
+    { ...drinkLine, drinkTiming: "WITH_MAINS", serviceOrderId: pacedOrder.orderId },
+    { ...drinkLine, lineId: "now-water", drinkTiming: "NOW" },
+  ];
+  await saveGuestDraftCart(db, guest, { sessionId, lines: mixed });
+  const reloaded = await readGuestCartLines(db, scope);
+  assert.deepEqual(reloaded.map((row) => row.drinkTiming), ["WITH_MAINS", "NOW"]);
+  assert.equal(reloaded[0].serviceOrderId, pacedOrder.orderId);
+  const voice = { guestConfirmed: true, guestUtterance: "yes, send the order" };
+  const live = await submitGuestLiveCart(db, scope, guest, voice, submitGuestOrder);
+  assert.equal(live.sentToKitchen, true);
+  const drinks = (await db.collection("preparationTasks").where("orderId", "==", live.orderId).get()).docs;
+  const timed = drinks.find((doc) => doc.data().serviceTiming === "WITH_MAINS");
+  assert.equal(timed.data().status, "HELD");
+  assert.equal(timed.data().serviceOrderId, pacedOrder.orderId);
+  assert.equal(drinks.find((doc) => doc.data().serviceTiming === "NOW").data().status, "PENDING");
+  await assert.rejects(advancePreparationTask(db, managerUid, { taskId: task("Main").id, status: "SERVED" }), /ready/);
+  await advancePreparationTask(db, managerUid, { taskId: task("Main").id, status: "READY" });
+  await advancePreparationTask(db, managerUid, { taskId: task("Main").id, status: "READY" });
+  assert.equal((await timed.ref.get()).data().status, "PENDING");
   assert.equal(await status("Wine"), "PENDING");
   assert.equal((await waterTask(later.orderId)).status, "PENDING");
   assert.equal((await waterTask(later.orderId)).serviceTiming, "WITH_MAINS");
@@ -280,14 +313,17 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   assert.equal(staffMain.data().status, "HELD");
   assert.equal(staffMain.data().approvalPending, true);
   await advancePreparationTask(db, managerUid, { taskId: staffStarter.id, status: "SERVED" });
-  await releaseStaffMains(db, staff, { sessionId, participantId: staffOrder.participantId });
+  await assert.rejects(releaseStaffMains(db, staff, { sessionId, participantId: staffOrder.participantId }), { code: "failed-precondition" });
   assert.equal((await staffMain.ref.get()).data().status, "HELD");
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: staffMain.id, decision: "APPROVE" });
   assert.equal((await staffMain.ref.get()).data().status, "PENDING");
 
   const staffLater = await submitStaffOrder(db, staff, {
-    sessionId, idempotencyKey: "staff-add-round-01", participantId: staffOrder.participantId, lines: [drinkLine],
+    sessionId, idempotencyKey: "staff-add-round-01", participantId: staffOrder.participantId, lines: [drinkLine], drinkTiming: "WITH_MAINS",
   });
+  assert.equal((await waterTask(staffLater.orderId)).status, "HELD");
+  await advancePreparationTask(db, managerUid, { taskId: staffMain.id, status: "READY" });
+  assert.equal((await waterTask(staffLater.orderId)).status, "PENDING");
   assert.equal(staffLater.participantId, staffOrder.participantId);
   assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).participants.length, 1);
   const staffBill = await getGuestTableBill(db, guest, { sessionId });
@@ -344,8 +380,8 @@ emulatorTest("course release then manager approval both unlock a held drink, and
   const status = async (name) => (await task(name).get()).data().status;
   assert.equal(await status("Wine"), "HELD");
   await advancePreparationTask(db, managerUid, { taskId: task("Starter").id, status: "SERVED" });
-  await releaseGuestMains(db, guest, { sessionId });
   assert.equal(await status("Main"), "PENDING");
+  await advancePreparationTask(db, managerUid, { taskId: task("Main").id, status: "READY" });
   assert.equal(await status("Wine"), "HELD");
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" });
   assert.equal(await status("Wine"), "PENDING");
@@ -475,7 +511,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.deepEqual(mainTask.data().guestAllergens, ["gluten", "egg"]);
   assert.equal(mainTask.data().quantityApproval, false);
   assert.equal(mainTask.data().guestDisplayName, "Ada");
-  assert.equal(mainTask.data().releaseAt, "WITH_MAINS");
+  assert.equal(mainTask.data().releaseAt, "NOW");
   const order = await db.collection("orders").doc(paced.orderId).get();
   const mainLine = order.data().lines.find((line) => line.nameSnapshot === "Shakshuka");
   assert.equal(mainLine.allergyFlag, true);
@@ -498,7 +534,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" });
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "APPROVE" });
   let approvedMain = (await mainTask.ref.get()).data();
-  assert.equal(approvedMain.status, "HELD");
+  assert.equal(approvedMain.status, "PENDING");
   assert.equal(approvedMain.approvalPending, false);
   assert.equal(approvedMain.approvalGranted, true);
   assert.equal(approvedMain.allergyText, "Unlisted poppy seed");
@@ -511,10 +547,9 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
     approveGuestOrderLine(db, managerUid, { sessionId, taskId: mainTask.id, decision: "REJECT", reason: "Too late" }),
     { code: "failed-precondition" },
   );
-  assert.equal((await mainTask.ref.get()).data().status, "HELD");
+  assert.equal((await mainTask.ref.get()).data().status, "PENDING");
 
   await advancePreparationTask(db, managerUid, { taskId: saladTask.id, status: "SERVED" });
-  await releaseGuestMains(db, guest, { sessionId });
   approvedMain = (await mainTask.ref.get()).data();
   assert.equal(approvedMain.status, "PENDING");
   assert.equal(approvedMain.allergyFlag, true);
@@ -522,8 +557,13 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal(approvedMain.approvedByName, "Noa");
   assert.equal(approvedMain.guestDisplayName, "Ada");
 
-  await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(flatbread, { quantity: 4 })] });
-  const quantityHold = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-quantity-four-01", drinkTiming: "NOW" });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    cartLine(flatbread, { quantity: 2 }), { ...cartLine(flatbread, { quantity: 2 }), lineId: "second-bread" },
+  ] });
+  const submitFour = { sessionId, idempotencyKey: "submit-quantity-four-01", drinkTiming: "NOW" };
+  await assert.rejects(submitGuestOrder(db, guest, submitFour), /Confirm quantities/);
+  assert.equal((await readGuestCartLines(db, scope)).length, 2);
+  const quantityHold = await submitGuestOrder(db, guest, { ...submitFour, quantityConfirmed: true });
   const heldQuantity = (await db.collection("preparationTasks").where("orderId", "==", quantityHold.orderId).get()).docs
     .find((doc) => doc.data().primaryComponent === true);
   assert.equal(heldQuantity.data().status, "HELD");
@@ -571,7 +611,7 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
 });
 
-emulatorTest("unflagged wine waits for a waiter or manager, and cola and a later drink do not", async () => {
+emulatorTest("first alcohol needs management and clears only the alcohol condition across concurrent holds", async () => {
   const db = getFirestore();
   const restaurantId = id("restaurant");
   const branchId = id("branch");
@@ -633,7 +673,16 @@ emulatorTest("unflagged wine waits for a waiter or manager, and cola and a later
   assert.equal(wineTask.data().alcoholApproval, true);
   assert.equal(colaTask.data().status, "PENDING");
   assert.equal(colaTask.data().alcoholApproval, false);
-  await approveGuestOrderLine(db, waiterUid, { sessionId, taskId: wineTask.id, decision: "APPROVE" });
+  await assert.rejects(approveGuestOrderLine(db, waiterUid, { sessionId, taskId: wineTask.id, decision: "APPROVE" }), { code: "permission-denied" });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    line(vodkaId), { ...line(wineId), allergyFlag: true },
+  ] });
+  const concurrent = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "second-pending-alcohol" });
+  const pending = (await db.collection("preparationTasks").where("orderId", "==", concurrent.orderId).get()).docs;
+  assert.ok(pending.every((doc) => doc.data().status === "HELD"));
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: wineTask.id, decision: "APPROVE" });
+  assert.equal((await named(pending, "וודקה").ref.get()).data().status, "PENDING");
+  assert.equal((await named(pending, "קיאנטי").ref.get()).data().status, "HELD");
   assert.equal((await wineTask.ref.get()).data().status, "PENDING");
   assert.equal((await wineTask.ref.get()).data().approvalPending, false);
 

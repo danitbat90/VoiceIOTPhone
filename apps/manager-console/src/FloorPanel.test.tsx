@@ -6,6 +6,7 @@ import { FloorPanel } from "./FloorPanel";
 vi.mock("./firebase", () => ({
   getFirebaseFunctions: () => ({}),
 }));
+vi.mock("./StaffOrderEntry", () => ({ StaffOrderEntry: () => null }));
 
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async () => {
@@ -28,6 +29,16 @@ vi.mock("firebase/functions", () => ({
           }],
         },
       };
+    }
+    if (name === "getTableFloor") {
+      return { data: {
+        session: { status: "OPEN", sessionId: "session-1", tableLabel: "6", currency: "ILS", outstandingMinor: 23200 },
+        tasks: [{ taskId: "first", name: "Wine", quantity: 1, status: "HELD", approvalPending: true, alcoholApproval: true }],
+        accounts: [{ accountId: "reserved", status: "RESERVED", billAmountMinor: 500, lines: [] }],
+        payments: [{ paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 }],
+        requests: [],
+        orders: [],
+      } };
     }
     return { data: {} };
   },
@@ -61,4 +72,29 @@ describe("floor alerts", () => {
     expect(alerts).not.toContain("Remake");
     expect(alerts).not.toContain("Complaint");
   });
+
+  it.each(["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN", "WAITER", "HOSTESS", "KITCHEN_EMPLOYEE"])(
+    "restricts first alcohol decisions to managers and preserves prior payments without terminal actions for %s", async (role) => {
+      await act(async () => {
+        root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role={role} he={false} cashEnabled />);
+      });
+      await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
+      const manager = ["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(role);
+      expect(host.textContent?.includes("Approve item")).toBe(manager);
+      expect(host.textContent?.includes("Reject item")).toBe(manager);
+      if (!manager) {
+        expect(host.textContent).toBe("");
+        return;
+      }
+      expect(host.textContent).toContain("Previous payment");
+      expect(host.textContent).toContain("Record cash");
+      expect(host.textContent).not.toMatch(/terminal|\btips?\b/i);
+      expect(host.querySelector("[name='method']")).toBeNull();
+      await act(async () => {
+        root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role={role} he={false} cashEnabled={false} />);
+      });
+      expect(host.textContent).not.toContain("Record cash");
+      expect(host.textContent).toContain("Previous payment");
+    },
+  );
 });

@@ -1,0 +1,110 @@
+import { useEffect, useState } from "react";
+import { collection, onSnapshot, query, where, type DocumentData } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { DEFAULT_STATION_TIMERS, subscribeRestaurantProfile, type StationTimers } from "@voice-iot-waiter/firebase-data";
+import { getDb, getFirebaseFunctions } from "./firebase";
+import type { StationTask } from "./stationTickets";
+
+interface Station { id: string; name: string }
+interface Feed { scope: string; tasks: StationTask[]; state: "loading" | "live" | "stale" }
+
+function seconds(value: unknown): number | undefined {
+  if (value && typeof value === "object" && "seconds" in value && typeof value.seconds === "number") return value.seconds;
+}
+
+export function readTask(id: string, data: DocumentData, station: string): StationTask {
+  const text = (key: string): string => typeof data[key] === "string" ? data[key] : "";
+  const status = text("status");
+  const updated = seconds(data.updatedAt);
+  return {
+    id, status, tableSessionId: text("tableSessionId"), tableLabel: text("tableLabel"),
+    orderId: text("orderId"), orderComponentId: text("orderComponentId"),
+    isDrink: typeof data.isDrink === "boolean" ? data.isDrink : undefined,
+    readyBatchId: text("readyBatchId"), servedBatchId: text("servedBatchId"),
+    course: text("course"), releaseAt: text("releaseAt"), serviceTiming: text("serviceTiming"),
+    nameSnapshot: text("nameSnapshot"), quantity: Number(data.quantity ?? 0),
+    notes: text("notes"), noteTranslations: data.noteTranslations,
+    allergyFlag: data.allergyFlag === true, hasAllergyDisclosure: data.hasAllergyDisclosure === true,
+    guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map(String) : [],
+    allergyText: text("allergyText"), guestDisplayName: text("guestDisplayName"),
+    approvedByName: text("approvedByName"), approvalPending: data.approvalPending === true,
+    approvalRejected: data.approvalRejected === true, priorStatus: text("priorStatus"),
+    preparationStationNameSnapshot: text("preparationStationNameSnapshot") || station,
+    createdAtSeconds: seconds(data.createdAt),
+    eligibleAtSeconds: seconds(data.eligibleAt) ?? seconds(data.releasedAt)
+      ?? (status === "PENDING" && (data.approvalGranted || text("serviceTiming").startsWith("WITH_")) ? updated : undefined),
+    readyAtSeconds: seconds(data.readyAt) ?? (status === "READY" ? updated : undefined),
+    servedAtSeconds: seconds(data.servedAt),
+  };
+}
+
+export function usePreparationFeed(restaurantId: string, branchId: string, deviceTimers?: StationTimers) {
+  const scope = JSON.stringify([restaurantId, branchId]);
+  const [feed, setFeed] = useState<Feed>();
+  const [timers, setTimers] = useState(DEFAULT_STATION_TIMERS);
+  const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000));
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (deviceTimers) return;
+    return subscribeRestaurantProfile(getDb(), restaurantId, (restaurant) => {
+      setTimers(restaurant?.stationTimers ?? DEFAULT_STATION_TIMERS);
+    });
+  }, [restaurantId, deviceTimers]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    const stops: Array<() => void> = [];
+    const byStation = new Map<string, StationTask[]>();
+    const cached = new Set<string>();
+    let failed = false;
+    const fail = () => {
+      if (stopped || failed) return;
+      failed = true;
+      setFeed({ scope, state: "stale", tasks: [...byStation.values()].flat() });
+      const timer = window.setTimeout(() => setRetry((n) => n + 1), 10000);
+      stops.push(() => window.clearTimeout(timer));
+    };
+    const list = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Station[] }>(
+      getFirebaseFunctions(), "listKitchenStations", { timeout: 10000 });
+    void list({ restaurantId, branchId }).then(({ data }) => {
+      if (stopped) return;
+      if (!data.stations.length) setFeed({ scope, state: "live", tasks: [] });
+      for (const station of data.stations) {
+        const ref = query(collection(getDb(), "preparationTasks"), where("restaurantId", "==", restaurantId),
+          where("branchId", "==", branchId), where("preparationStationId", "==", station.id));
+        stops.push(onSnapshot(ref, { includeMetadataChanges: true }, (snapshot) => {
+          if (stopped || failed) return;
+          if (snapshot.metadata.fromCache) cached.add(station.id);
+          else cached.delete(station.id);
+          byStation.set(station.id, snapshot.docs.map((entry) => readTask(entry.id, entry.data(), station.name)));
+          const state = cached.size ? "stale" : byStation.size === data.stations.length ? "live" : "loading";
+          setFeed({ scope, state, tasks: [...byStation.values()].flat() });
+        }, fail));
+      }
+    }).catch(fail);
+    return () => { stopped = true; stops.forEach((stop) => stop()); };
+  }, [restaurantId, branchId, scope, retry]);
+  const current = feed?.scope === scope ? feed : undefined;
+  return { timers: deviceTimers ?? timers, nowSeconds, tasks: current?.tasks ?? [], state: current?.state ?? "loading" };
+}
+
+// The current callable only advances one task. Keep the exact set tapped on
+// this tablet together in history until the server supplies a batch identity.
+export function useLocalBatches(tasks: StationTask[], status: "READY" | "SERVED") {
+  const [batches, setBatches] = useState<Record<string, string>>({});
+  function remember(items: { taskId: string }[]) {
+    const batch = crypto.randomUUID();
+    setBatches((previous) => {
+      const next: Record<string, string> = {};
+      for (const task of tasks) if (task.status === status && previous[task.id]) next[task.id] = previous[task.id];
+      for (const item of items) next[item.taskId] = batch;
+      return next;
+    });
+  }
+  const field = status === "READY" ? "readyBatchId" : "servedBatchId";
+  const history = tasks.map((task) => task[field] || !batches[task.id] ? task : { ...task, [field]: batches[task.id] });
+  return { history, remember };
+}

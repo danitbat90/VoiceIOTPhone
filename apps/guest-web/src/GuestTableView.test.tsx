@@ -454,9 +454,8 @@ describe("guest table view", () => {
     expect(host?.textContent).not.toContain("Starters are being prepared");
   });
 
-  it("asks the table to send mains from the server prompt", async () => {
+  it("ignores legacy course prompts without a separate send-mains action", async () => {
     const messages = (await import("@voice-iot-waiter/i18n")).MESSAGES.en;
-    let started = false;
     await renderGuest(
       <TableView
         view={{ ...view, course: { ...view.course, phase: "mainsPrompt", mainsReady: true, startersFired: true } }}
@@ -466,18 +465,12 @@ describe("guest table view", () => {
         t={messages}
         busy={false}
         onRetry={() => undefined}
-        onStartMains={() => { started = true; }}
         onSaveAllocation={() => undefined}
         onAddDish={() => undefined}
       />,
     );
-    const banner = host?.querySelector(".guest-course-banner");
-    expect(banner?.getAttribute("data-state")).toBe("prompt");
-    expect(banner?.textContent).toContain("Starters are done. The table can send the mains");
-    expect(banner?.textContent).not.toContain("Starters are being prepared");
-    const button = [...(banner?.querySelectorAll("button") ?? [])].find((item) => item.textContent === "Send mains");
-    await act(async () => { button?.click(); });
-    expect(started).toBe(true);
+    expect(host?.querySelector(".guest-course-banner")).toBeNull();
+    expect(host?.textContent).not.toContain("Send mains");
   });
 
   it("uses the Hebrew and Russian confirmation copy with the page direction", async () => {

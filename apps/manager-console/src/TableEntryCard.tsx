@@ -4,6 +4,7 @@ import {
   issueTableEntryToken,
   openTableSession,
   mayManageTableEntry,
+  maySeatParty,
   tableEntryControls,
   tableEntryPresence,
   type TableEntryTokenAction,
@@ -77,37 +78,44 @@ export function TableEntryCard({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [qr, setQr] = useState<string | null>(null);
+  const [rendered, setRendered] = useState<{ url: string; svg: string | null } | null>(null);
   const [guestLimit, setGuestLimit] = useState("");
   const busyRef = useRef(false);
 
   const allowed = mayManageTableEntry(profile, table);
+  const canOpen = includeOpen && maySeatParty(profile, table);
   const caughtUp = Boolean(pending
     && table.publicTokenState === pending.publicTokenState
     && (pending.publicToken == null || table.publicToken === pending.publicToken));
   const publicToken = !pending || caughtUp ? table.publicToken : (pending.publicToken ?? table.publicToken);
   const publicTokenState = !pending || caughtUp ? table.publicTokenState : pending.publicTokenState;
-  const presence = tableEntryPresence({ publicToken, publicTokenState });
+  const presence = allowed ? tableEntryPresence({ publicToken, publicTokenState }) : "NONE";
   const controls = tableEntryControls(presence);
-  const url = publicToken ? guestTableEntryUrl(origin, publicToken) : null;
+  const url = allowed && publicToken ? guestTableEntryUrl(origin, publicToken) : null;
+  const qr = rendered?.url === url ? rendered.svg : null;
+  const qrFailed = controls.showQr && rendered?.url === url && !qr;
+
+  useEffect(() => {
+    if (caughtUp) setPending(null);
+  }, [caughtUp]);
 
   useEffect(() => {
     if (!allowed || !controls.showQr || !url) {
-      setQr(null);
+      setRendered(null);
       return;
     }
     let cancelled = false;
     void createQrSvg(url).then((svg) => {
-      if (!cancelled) setQr(svg);
+      if (!cancelled) setRendered({ url, svg });
     }).catch(() => {
-      if (!cancelled) setQr(null);
+      if (!cancelled) setRendered({ url, svg: null });
     });
     return () => {
       cancelled = true;
     };
   }, [allowed, controls.showQr, url, createQrSvg]);
 
-  if (!allowed) return null;
+  if (!allowed && !canOpen) return null;
 
   const statusLabel = presence === "ACTIVE"
     ? labels.entryActive
@@ -152,6 +160,11 @@ export function TableEntryCard({
     setNotice(null);
     try {
       const result = await issue({ tableId: table.id, action });
+      const expected = action === "revoke" ? "REVOKED" : action === "disable" ? "DISABLED" : "ACTIVE";
+      if (result.tableId !== table.id || result.publicTokenState !== expected
+        || (action === "issue" && (!result.publicToken || result.publicToken === publicToken || !guestTableEntryUrl(origin, result.publicToken)))) {
+        throw new Error(labels.entryFailed);
+      }
       setPending(result);
       setNotice(successText(action, replaced, labels));
     } catch (caught) {
@@ -189,9 +202,9 @@ export function TableEntryCard({
             {branchName ? <p>{branchName}</p> : null}
           </div>
         ) : <div />}
-        <span className={presence === "ACTIVE" ? "status-chip online" : presence === "NONE" ? "status-chip offline" : "status-chip disabled"}>
+        {allowed && <span className={presence === "ACTIVE" ? "status-chip online" : presence === "NONE" ? "status-chip offline" : "status-chip disabled"}>
           {statusLabel}
-        </span>
+        </span>}
       </div>
       {presence === "DISABLED" ? <p className="muted-copy">{labels.entryPaused}</p> : null}
       {presence === "REVOKED" ? <p className="muted-copy">{labels.entryClosed}</p> : null}
@@ -203,10 +216,11 @@ export function TableEntryCard({
       {controls.showQr && qr ? (
         <div className="table-entry-qr" role="img" aria-label={labels.entryQrLabel} dangerouslySetInnerHTML={{ __html: qr }} />
       ) : null}
-      {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
+      {qrFailed ? <p className="table-entry-error" role="alert">{labels.entryQrLabel}: {labels.entryFailed}</p> : null}
+      {notice && !qrFailed ? <p className="table-entry-notice" role="status">{notice}</p> : null}
       {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
       <div className="device-actions table-entry-actions">
-        {includeOpen ? (
+        {canOpen ? (
           <>
             <label className="field table-entry-limit">
               <span>{labels.seatedGuests}</span>
@@ -225,7 +239,7 @@ export function TableEntryCard({
             </button>
           </>
         ) : null}
-        {controls.canIssue ? (
+        {allowed && controls.canIssue ? (
           <button type="button" className="primary-action" disabled={busy} onClick={() => void run("issue")}>
             {busy ? labels.entryWorking : labels.entryIssue}
           </button>
@@ -248,7 +262,12 @@ export function TableEntryCard({
           <button type="button" disabled={busy} onClick={() => void copy()}>{labels.entryCopy}</button>
         ) : null}
         {controls.showQr && qr ? (
-          <button type="button" disabled={busy} onClick={printSheet}>{labels.entryPrint}</button>
+          <>
+            <button type="button" disabled={busy} onClick={printSheet}>{labels.entryPrint}</button>
+            <a download={`table-${table.label}.svg`} href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`}>
+              {labels.entryQrLabel} · SVG
+            </a>
+          </>
         ) : null}
       </div>
     </section>

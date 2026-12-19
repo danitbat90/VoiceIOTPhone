@@ -84,10 +84,10 @@ describe("TableEntryCard", () => {
 
   it("hides token controls from waiters, kitchen staff, and another branch", async () => {
     const services = { issue: vi.fn(), copyText: vi.fn(), createQrSvg: vi.fn() };
-    await renderCard(table(), profile({ role: "WAITER", restaurantId: "restaurant-a", branchId: "branch-a" }), services);
-    expect(host.textContent).toBe("");
-    await renderCard(table(), profile({ role: "KITCHEN_EMPLOYEE", restaurantId: "restaurant-a", branchId: "branch-a" }), services);
-    expect(host.textContent).toBe("");
+    for (const role of ["WAITER", "KITCHEN_EMPLOYEE", "HOSTESS"]) {
+      await renderCard(table(), profile({ role: role as UserProfile["role"], restaurantId: "restaurant-a", branchId: "branch-a" }), services);
+      expect(host.textContent).toBe("");
+    }
     await renderCard(table(), profile({
       role: "SHIFT_MANAGER",
       restaurantIds: [],
@@ -96,6 +96,25 @@ describe("TableEntryCard", () => {
     }), services);
     expect(host.textContent).toBe("");
     expect(services.issue).not.toHaveBeenCalled();
+  });
+
+  it.each(["PLATFORM_ADMIN", "SHIFT_MANAGER"] as const)("keeps seating separate from QR management for %s", async (role) => {
+    const services = { issue: vi.fn(), copyText: vi.fn(), createQrSvg: vi.fn() };
+    await renderCard(table({ publicToken: TOKEN, publicTokenState: "ACTIVE" }),
+      profile({ role, restaurantId: "restaurant-a", branchId: "branch-a" }), services);
+    expect(button("Open table for guests")).toBeDefined();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(host.querySelector("a")).toBeNull();
+    expect(host.textContent).not.toContain(TOKEN);
+    expect(services.createQrSvg).not.toHaveBeenCalled();
+  });
+
+  it("does not claim success for an issue response without a usable token", async () => {
+    await renderCard(table(), profile(), { issue: async () => ({ tableId: "table-4", publicTokenState: "ACTIVE" }) });
+    await act(async () => { button("Create guest link")?.click(); });
+    expect(host.querySelector("[role=alert]")?.textContent).toBe(labels.entryFailed);
+    expect(host.querySelector("[role=status]")).toBeNull();
+    expect(host.querySelector("a")).toBeNull();
   });
 
   it("issues a link, shows the guest URL and QR, and copies that URL", async () => {
@@ -115,6 +134,7 @@ describe("TableEntryCard", () => {
     const url = `${ORIGIN}/g/${TOKEN}`;
     expect(host.textContent).toContain(url);
     expect(host.querySelector(".table-entry-qr")?.innerHTML).toContain(url);
+    expect(host.querySelector("a[download]")?.getAttribute("download")).toBe("table-4.svg");
     expect(host.textContent).not.toContain("table-4");
     await act(async () => { button("Copy link")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(copyText).toHaveBeenCalledWith(url);
@@ -125,12 +145,7 @@ describe("TableEntryCard", () => {
     const pending = deferred<TableEntryTokenResult>();
     const issue = vi.fn(() => pending.promise);
     const confirm = vi.fn(() => true);
-    await renderCard(table({ publicToken: TOKEN, publicTokenState: "ACTIVE" }), profile({
-      role: "SHIFT_MANAGER",
-      restaurantIds: [],
-      restaurantId: "restaurant-a",
-      branchId: "branch-a",
-    }), {
+    await renderCard(table({ publicToken: TOKEN, publicTokenState: "ACTIVE" }), profile(), {
       issue,
       confirm,
       createQrSvg: async (url) => `<svg data-url="${url}"></svg>`,
@@ -207,7 +222,7 @@ describe("TableEntryCard", () => {
     await act(async () => { button("Open table for guests")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
     expect(host.textContent).toContain("This table is already open.");
 
-    await renderCard(table(), profile({ role: "WAITER", restaurantId: "restaurant-a", branchId: "branch-a" }), { openTable });
+    await renderCard(table(), profile({ role: "WAITER" as UserProfile["role"], restaurantId: "restaurant-a", branchId: "branch-a" }), { openTable });
     expect(host.textContent).toBe("");
     expect(openTable).toHaveBeenCalledTimes(2);
   });

@@ -66,7 +66,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, onService, onOpenService, requestService, heldItems, onStartMains, onConfirm, drinkTimingControls, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -80,11 +80,10 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   sent: boolean;
   onHold?: () => void;
   onRelease: () => void;
-  onService?: () => void;
+  enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onOpenService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
   heldItems: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean }[];
-  onStartMains?: () => Promise<void>;
   onConfirm?: () => void;
   drinkTimingControls?: ReactNode;
   confirming: boolean;
@@ -94,25 +93,17 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   const [privateChat, unsentOrder, editOrder, placeholder, send, gaia] = copy[locale];
   const confirm = { he: "אישור ושליחה", en: "Confirm and send", ru: "Подтвердить и отправить", ar: "تأكيد وإرسال", es: "Confirmar y enviar", fr: "Confirmer et envoyer" }[locale];
   const [, , hold, service, orderSent] = controls[locale];
-  const startMains = {
-    he: ["להתחיל להכין את העיקריות?", "כן, להתחיל"],
-    en: ["Start preparing the mains?", "Yes, start"],
-    ru: ["Начать готовить основные блюда?", "Да, начать"],
-    ar: ["نبدأ بتحضير الأطباق الرئيسية؟", "نعم، ابدأ"],
-    es: ["¿Empezamos los platos principales?", "Sí, empezar"],
-    fr: ["Lancer les plats principaux ?", "Oui, lancer"],
-  }[locale];
   const serviceCopy = {
-    he: ["מים", "מפיות", "איש צוות", "עוד בקשות", "הבקשה נשלחה לצוות", "שליחת הבקשה נכשלה"],
-    en: ["Water", "Napkins", "Staff", "More requests", "Request sent to staff", "Could not send your request"],
+    he: ["מים", "מפיות", "איש צוות", "עוד", "הבקשה נשלחה לצוות", "שליחת הבקשה נכשלה"],
+    en: ["Water", "Napkins", "Staff", "More", "Request sent to staff", "Could not send your request"],
     ru: ["Вода", "Салфетки", "Персонал", "Ещё", "Запрос отправлен", "Не удалось отправить запрос"],
     ar: ["ماء", "مناديل", "الطاقم", "المزيد", "أُرسل الطلب إلى الطاقم", "تعذّر إرسال الطلب"],
-    es: ["Agua", "Servilletas", "Personal", "Más solicitudes", "Solicitud enviada", "No se pudo enviar la solicitud"],
-    fr: ["Eau", "Serviettes", "Équipe", "Autres demandes", "Demande envoyée", "Impossible d’envoyer la demande"],
+    es: ["Agua", "Servilletas", "Personal", "Más", "Solicitud enviada", "No se pudo enviar la solicitud"],
+    fr: ["Eau", "Serviettes", "Équipe", "Plus", "Demande envoyée", "Impossible d’envoyer la demande"],
   }[locale];
   const [serviceState, setServiceState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   async function request(kind: GuestServiceKind) {
-    if (!requestService) return;
+    if (!requestService || serviceState === "sending" || enabledButtons?.[kind] === false) return;
     setServiceState("sending");
     try {
       await requestService(kind);
@@ -127,10 +118,8 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
     if (log) log.scrollTop = log.scrollHeight;
   }, [messages, busy, notice]);
 
-  const pendingHold = heldItems.find((item) => !item.approvedAndSent);
-  const holdBanner = pendingHold ? heldLabel(pendingHold, locale) : null;
   const showDock = Boolean(
-    orderLines.length > 0 || onStartMains || holdBanner || orderError || (sent && orderLines.length === 0),
+    orderLines.length > 0 || heldItems.length || orderError || sent,
   );
 
   return (
@@ -157,7 +146,9 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             </article>
           ))}
           {busy ? <p className="guest-status" role="status">{t.guest.thinking}</p> : null}
-          {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}</p> : null}
+          {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}
+            {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}
+          </p> : null}
         </div>
       </div>
 
@@ -185,21 +176,14 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
                   {line.priceLabel ? <bdi className="guest-chat-price">{line.priceLabel}</bdi> : null}
                 </li>
               ))}</ul>
-              {onConfirm ? drinkTimingControls : null}
+              {drinkTimingControls}
               {onConfirm ? <button type="button" className="guest-chat-confirm" disabled={confirming || busy} onClick={onConfirm}>{confirm}</button> : null}
             </section>
           ) : null}
 
-          {onStartMains ? (
-            <div className="guest-chat-held guest-chat-held-action">
-              <span>{startMains[0]}</span>
-              <button type="button" disabled={confirming} onClick={() => void onStartMains()}>{startMains[1]}</button>
-            </div>
-          ) : null}
-
-          {holdBanner ? <p className="guest-chat-held" role="status">{holdBanner}</p> : null}
+          {heldItems.map((item, index) => <p key={index} className="guest-chat-held" role="status">{heldLabel(item, locale)}</p>)}
           {orderError ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
-          {sent && !orderLines.length ? <p className="guest-status" role="status">{orderSent}</p> : null}
+          {sent && !orderLines.length && !heldItems.length ? <p className="guest-status" role="status">{orderSent}</p> : null}
         </div>
       ) : null}
 
@@ -207,18 +191,14 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
         {serviceState === "sent" || serviceState === "error" ? (
           <p className="guest-chat-service-note" role={serviceState === "error" ? "alert" : "status"}>{serviceCopy[serviceState === "sent" ? 4 : 5]}</p>
         ) : null}
-        {onOpenService ? (
-          <div className="guest-chat-actions" aria-label={service}>
-            <button type="button" onClick={onOpenService}>{service}</button>
-          </div>
-        ) : requestService || onService ? (
-          <div className="guest-chat-actions" aria-label={service}>
-            {requestService ? (["WATER", "NAPKINS", "STAFF"] as const).map((kind, index) => (
+        {requestService || onOpenService ? (
+          <div className="guest-chat-actions" role="group" aria-label={service}>
+            {requestService ? (["WATER", "NAPKINS", "STAFF"] as const).map((kind, index) => enabledButtons?.[kind] === false ? null : (
               <button type="button" key={kind} disabled={serviceState === "sending"} onClick={() => void request(kind)}>
                 <ServiceIcon kind={kind} />{serviceCopy[index]}
               </button>
             )) : null}
-            {onService ? <button type="button" onClick={onService}><span aria-hidden="true">+</span> {serviceCopy[3]}</button> : null}
+            {onOpenService ? <button type="button" onClick={onOpenService} title={service}>{serviceCopy[3]}</button> : null}
           </div>
         ) : null}
         <form onSubmit={(event) => { event.preventDefault(); if (!busy && draft.trim()) onSend(); }}>

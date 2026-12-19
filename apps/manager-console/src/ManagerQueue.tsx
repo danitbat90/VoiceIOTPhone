@@ -1,22 +1,26 @@
 import { StationRecoveryAlerts } from "./StationRecoveryAlerts";
 import { StationPairing } from "./StationPairing";
 import {
+  getApprovalHistory,
   resolveMenuItemForBranch,
   subscribeBranchResources,
+  subscribeRestaurantProfile,
   subscribeMenuData,
   setMenuItemBranchSetting,
   updateBranchOperations,
+  type ApprovalHistoryEntry,
   type BranchProfile,
   type Menu,
   type MenuCategory,
   type MenuItem,
   type MenuItemBranchSetting,
+  type RestaurantProfile,
   type TableProfile,
   type UserProfile,
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
@@ -27,7 +31,7 @@ import { KitchenBoard } from "./KitchenBoard";
 import { ApprovalsBoard } from "./ApprovalsBoard";
 import { RunnersBoard } from "./RunnersBoard";
 import { SeatingBoard } from "./SeatingBoard";
-import { useRestaurantThemeSource } from "./useRestaurantTheme";
+import { useRestaurantThemeId } from "./useRestaurantTheme";
 
 type Tab = "floor" | "approvals" | "kitchen" | "bar" | "runners" | "conversations" | "operations" | "entry" | "report" | "stations";
 type Conn = "connected" | "reconnecting" | "disconnected";
@@ -40,14 +44,23 @@ interface Props {
   onBack?: () => void;
 }
 
-export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBack }: Props) {
+export function ManagerQueue(props: Props) {
+  const { profile, restaurantId, branchId } = props;
+  const allowed = profile.active && (profile.role === "PLATFORM_ADMIN"
+    || (profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(restaurantId))
+    || (profile.role === "SHIFT_MANAGER" && profile.restaurantId === restaurantId && profile.branchId === branchId));
+  return allowed ? <BranchQueue key={`${restaurantId}/${branchId}`} {...props} /> : null;
+}
+
+function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Props) {
   const { t, locale, dir } = useI18n();
-  useRestaurantThemeSource(restaurantId);
+  const [restaurant, setRestaurant] = useState<RestaurantProfile | null>(null);
+  useRestaurantThemeId(restaurant?.themeId);
   const he = locale === "he";
   const labels = platformLabels(locale);
   const requestNavigation = useRequestNavigation();
   const [flash, setFlash] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>(initialTab ?? (profile.role === "HOSTESS" ? "entry" : "floor"));
+  const [tab, setTab] = useState<Tab>(initialTab ?? "floor");
   const [connection, setConnection] = useState<Conn>("reconnecting");
   const [tables, setTables] = useState<TableProfile[]>([]);
   const [branch, setBranch] = useState<BranchProfile | null>(null);
@@ -56,9 +69,13 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
   const [approvalCount, setApprovalCount] = useState(0);
-  const canApprove = profile.role === "SHIFT_MANAGER" || profile.role === "RESTAURANT_OWNER" || profile.role === "PLATFORM_ADMIN" || profile.role === "WAITER";
   const shiftConsole = profile.role === "SHIFT_MANAGER";
   const copy = shiftCopy(locale);
+
+  useEffect(() => subscribeRestaurantProfile(getDb(), restaurantId, setRestaurant, (error) => {
+    setRestaurant(null);
+    setFlash(error.message);
+  }), [restaurantId]);
 
   useEffect(
     () => {
@@ -150,11 +167,9 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
         )}
         {shiftConsole ? null : (
           <>
-            {canApprove ? (
-              <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
-                {he ? "אישורים" : "Approvals"}{approvalCount > 0 ? ` (${approvalCount})` : ""}
-              </button>
-            ) : null}
+            <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
+              {he ? "אישורים" : "Approvals"}{approvalCount > 0 ? ` (${approvalCount})` : ""}
+            </button>
             <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => openTab("kitchen")}>
               {he ? "מטבח" : "Kitchen"}
             </button>
@@ -173,11 +188,9 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
             <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => openTab("entry")}>
               {labels.tables}
             </button>
-            {canApprove ? (
-              <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>
-                {locale === "ru" ? "Отчёт" : he ? "דוח" : "Report"}
-              </button>
-            ) : null}
+            <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>
+              {locale === "ru" ? "Отчёт" : he ? "דוח" : "Report"}
+            </button>
           </>
         )}
       </nav>
@@ -196,14 +209,14 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
               <button type="button" onClick={() => openTab("conversations")}>{copy.conversations}</button>
             </div>
           ) : null}
-          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} />
+          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} />
         </>
-      ) : tab === "approvals" && canApprove ? (
+      ) : tab === "approvals" ? (
         <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} onCount={setApprovalCount} />
       ) : tab === "kitchen" ? (
-        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode="kitchen" />
+        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="kitchen" />
       ) : tab === "bar" ? (
-        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook={profile.role !== "WAITER" && profile.role !== "HOSTESS"} mode="bar" />
+        <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="bar" />
       ) : tab === "runners" ? (
         <RunnersBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} />
       ) : tab === "entry" ? (
@@ -224,8 +237,11 @@ export function ManagerQueue({ profile, restaurantId, branchId, initialTab, onBa
           locale={locale}
           profileUid={profile.uid}
         />
-      ) : tab === "report" && canApprove ? (
-        <EndOfDayReport restaurantId={restaurantId} branchId={branchId} locale={locale} />
+      ) : tab === "report" ? (
+        <>
+          <EndOfDayReport restaurantId={restaurantId} branchId={branchId} locale={locale} />
+          <ApprovalHistory restaurantId={restaurantId} branchId={branchId} locale={locale} />
+        </>
       ) : tab === "stations" && shiftConsole ? (
         <>
         <ShiftStations restaurantId={restaurantId} branchId={branchId} locale={locale} copy={copy} onOpen={openTab} onError={(message) => setFlash(message)} />
@@ -418,6 +434,51 @@ function shiftCopy(locale: string): ShiftCopy {
   };
 }
 
+function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: string; branchId: string; locale: string }) {
+  const [rows, setRows] = useState<ApprovalHistoryEntry[] | null>(null);
+  const [cursor, setCursor] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const title = tr("היסטוריית אישורים", "Approval history", "История решений");
+
+  async function load() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const page = await getApprovalHistory(getDb(), restaurantId, branchId, cursor);
+      setRows((previous) => [...(previous ?? []), ...page.rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)));
+      setCursor(page.next);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="floor-section" aria-label={title}>
+      {rows && <h3>{title}</h3>}
+      {failed && <p role="alert" className="login-error">{tr("טעינת ההיסטוריה נכשלה", "Could not load history", "Не удалось загрузить историю")}</p>}
+      {rows?.length === 0 && <p>{tr("אין החלטות", "No decisions recorded", "Нет решений")}</p>}
+      {rows && rows.length > 0 && <ul className="floor-lines">
+        {rows.map((row) => <li key={row.id}>
+          <strong>{row.approved ? tr("אושר", "Approved", "Одобрено") : tr("נדחה", "Rejected", "Отклонено")}</strong>
+          <span>
+            <bdi>{row.actorName || row.actorId}</bdi> · {row.role.replaceAll("_", " ")}
+            {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
+            <small>{tr("הזמנה", "Order", "Заказ")} <bdi>{row.orderId}</bdi> · {tr("פריט", "Item", "Позиция")} <bdi>{row.taskId}</bdi></small>
+            {row.reason && <small dir="auto">{row.reason}</small>}
+          </span>
+        </li>)}
+      </ul>}
+      {(!rows || cursor) && <button type="button" className="secondary-action" disabled={loading} onClick={() => void load()}>
+        {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить") : rows ? tr("עוד החלטות", "Load more", "Загрузить ещё") : title}
+      </button>}
+    </section>
+  );
+}
+
 function ShiftStations({
   restaurantId,
   branchId,
@@ -437,7 +498,7 @@ function ShiftStations({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -449,11 +510,11 @@ function ShiftStations({
     } finally {
       setLoading(false);
     }
-  }
+  }, [restaurantId, branchId, copy.stationsLoading]);
 
   useEffect(() => {
     void load();
-  }, [restaurantId, branchId]);
+  }, [load]);
 
   async function setStatus(stationId: string, status: "ACTIVE" | "PAUSED") {
     setBusyId(stationId);

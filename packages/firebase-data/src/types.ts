@@ -1,6 +1,8 @@
 import type { RestaurantInfoSettings, ServiceButtonSettings, ShiftHours, StationTimers } from "./gaiaSettings";
 
-export type UserRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER" | "HOSTESS" | "WAITER" | "KITCHEN_EMPLOYEE";
+export type AccountRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER";
+/** Historical actor values and station display contexts, never provisionable roles. */
+export type UserRole = AccountRole | "HOSTESS" | "WAITER" | "KITCHEN_EMPLOYEE";
 
 export interface UserProfile {
   uid: string;
@@ -39,14 +41,12 @@ export interface RestaurantProfile {
   orderingEnabled: boolean;
   voiceEnabled: boolean;
   operatingMode: "SIMULATION" | "PILOT" | "PRODUCTION";
-  /** `demo` shows the pretend card checkout. `none` leaves payment to the waiter. */
+  /** Simulated card checkout also requires server capability. Cash is independent. */
   paymentProviderId: "none" | "demo";
   storeTranscripts: boolean;
   transcriptRetentionDays: number;
   timezoneConfigured: boolean;
   cashPaymentsEnabled: boolean;
-  guestMemoryEnabled: boolean;
-  autoOpenOnScan: boolean;
   approvalReminderMinutes: number;
   shiftHours: ShiftHours | null;
   dayCutoff: string | null;

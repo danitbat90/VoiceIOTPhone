@@ -30,6 +30,42 @@ import { areaUsesFloorMap, seatingLabels } from "./seatingLabels";
 
 type AreaTab = "INSIDE" | "PATIO" | "UNASSIGNED";
 
+function boardLabels(locale: Locale): ReturnType<typeof seatingLabels> {
+  const copy = seatingLabels(locale);
+  if (locale !== "ru") return copy;
+  return {
+    ...copy,
+    title: "Рассадка", intro: "Выберите стол для посадки гостей, просмотра списка или уборки.",
+    inside: "Зал", patio: "Терраса", unassigned: "Без зоны",
+    layoutMissing: "Позиции столов ещё не заданы. Столы показаны сеткой.",
+    emptyArea: "В этой зоне нет столов.", legend: "Состояние столов",
+    status: { FREE: "Свободен", SEATED: "Занят", PAYING: "Оплата", NEEDS_CLEARING: "Нужна уборка", NEEDS_ATTENTION: "Нужно внимание" },
+    joined: "Подключились", guests: "За столом", limit: "Лимит гостей", seatedFor: "Время за столом",
+    minutes: "мин", balance: "Остаток", paid: "Оплачено", orders: "Открытые заказы", noBill: "Счёта пока нет",
+    open: "Открыть стол", seatedGuests: "Количество гостей", saveLimit: "Сохранить лимит",
+    closeSession: "Закрыть стол", closeConfirm: "Закрыть этот стол?", clear: "Стол убран",
+    clearUnpaid: "Есть неоплаченный остаток.", move: "Пересадить", moveUnavailable: "Пересадка недоступна.",
+    details: "Информация о столе", guestLink: "Ссылка для гостей", waitlist: "Очередь",
+    waitlistHostess: "Только хостес может менять очередь.", addParty: "Добавить в очередь",
+    guestName: "Имя гостя", partySize: "Человек", phone: "Телефон", notes: "Заметки",
+    waiting: "Ожидают", remove: "Удалить", seat: "Посадить", seatHint: "Выберите свободный стол",
+    seating: "Рассадка…", noWait: "Никто не ожидает.", selectFree: "Выберите свободный стол.",
+    inactive: "Стол отключён.", denied: "Недостаточно прав.", failed: "Действие не выполнено.",
+    full: "Нет свободных мест.", keptWaitlist: "Стол не открыт. Гости остались в очереди.",
+    opened: "Стол открыт.", cleared: "Стол убран.", closed: "Стол закрыт.", limitSaved: "Лимит сохранён.",
+    unnamedGuest: "Гость", loading: "Загрузка зала…", refreshStale: "Не удалось обновить зал. Данные могут быть устаревшими.",
+    alreadyOpen: "Стол уже открыт.", currentLimit: "Текущий лимит:", noGuestLimit: "Лимит не задан.",
+    balanceBlocksClose: "Остаток не оплачен. Обратитесь к менеджеру.", ordersBlockClose: "Есть открытые заказы.",
+    closeNeedsManager: "Обратитесь к менеджеру для закрытия стола.", alreadySeating: "Гостей уже рассаживают.",
+    waitlistKeptOpen: "Стол уже открыт. Гости остались в очереди.", seatIncomplete: "Проверьте стол и очередь.",
+    editFloor: "Изменить план", saveLayout: "Сохранить", cancelEdit: "Отмена", unsaved: "Есть изменения",
+    editingBanner: "Перетащите столы и сохраните план.", discardLayout: "Отменить изменения плана?",
+    layoutSaved: "План сохранён.", layoutInvalid: "Ошибка размещения. План не сохранён.",
+    assignArea: "Зона", unplaced: "Перетащите стол на план.", leaveTitle: "План не сохранён",
+    leaveMessage: "Выйти без сохранения изменений?", leaveStay: "Продолжить", leaveDiscard: "Выйти без сохранения",
+  };
+}
+
 export interface SeatingServices {
   load: (input: { restaurantId: string; branchId: string }) => Promise<SeatingBoardSnapshot>;
   openTable: (input: { tableId: string; guestLimit: number }) => Promise<{ sessionId: string; sessionCreated: boolean; guestLimit?: number | null }>;
@@ -78,7 +114,7 @@ function errorCode(error: unknown): string {
 }
 
 function money(minor: number, currency: string, locale: Locale): string {
-  const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : "en-US";
+  const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : locale === "ru" ? "ru-RU" : "en-US";
   try {
     return new Intl.NumberFormat(intl, { style: "currency", currency, maximumFractionDigits: 2 }).format(minor / 100);
   } catch {
@@ -118,7 +154,7 @@ export function SeatingBoard({
   services?: Partial<SeatingServices>;
   onSetActive?: (tableId: string, active: boolean) => void;
 }) {
-  const copy = seatingLabels(locale);
+  const copy = boardLabels(locale);
   const servicesRef = useRef(services);
   servicesRef.current = services;
   const api = { ...defaultServices(), ...services };
@@ -129,7 +165,6 @@ export function SeatingBoard({
   const [pendingEntry, setPendingEntry] = useState<string | null>(null);
   const [guestCount, setGuestCount] = useState("");
   const [nextLimit, setNextLimit] = useState("");
-  const [acknowledge, setAcknowledge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [refreshStale, setRefreshStale] = useState(false);
@@ -142,6 +177,7 @@ export function SeatingBoard({
   const [layoutSelection, setLayoutSelection] = useState<string | null>(null);
   const hasBoard = useRef(false);
   const mapRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
 
   async function refresh() {
@@ -177,7 +213,7 @@ export function SeatingBoard({
       if (stop) return;
       setLoaded(true);
       if (hasBoard.current) setRefreshStale(true);
-      else setError(messageFor(caught, seatingLabels(locale), profile.role));
+      else setError(messageFor(caught, boardLabels(locale), profile.role));
     };
     void load().then(apply).catch(failLoad);
     const timer = window.setInterval(() => {
@@ -206,8 +242,15 @@ export function SeatingBoard({
   const mapped = areaUsesFloorMap(visible.map((table) => placementOf(table)));
   const showMap = editing ? area !== "UNASSIGNED" : mapped;
   const selected = tables.find((table) => table.id === selectedId) ?? null;
-  const canSeat = maySeatParty(profile, { restaurantId, branchId });
+  const canSeat = !refreshStale && maySeatParty(profile, { restaurantId, branchId });
   const showWaitlist = board?.canManageWaitlist === true;
+  const selectedTableId = selected?.id;
+  useEffect(() => {
+    if (!selectedTableId) return;
+    const trigger = document.activeElement;
+    dialogRef.current?.focus();
+    return () => { if (trigger instanceof HTMLElement) trigger.focus(); };
+  }, [selectedTableId]);
 
   const tokenProfile = useMemo(() => {
     if (!selected) return null;
@@ -267,7 +310,7 @@ export function SeatingBoard({
 
   function chooseTable(table: SeatingTableView) {
     if (pendingEntry && table.seatingStatus === "FREE" && table.active) {
-      if (busy || seatingLock.current) return;
+      if (busy || refreshStale || seatingLock.current) return;
       const entryId = pendingEntry;
       seatingLock.current = true;
       setPendingEntry(null);
@@ -281,7 +324,6 @@ export function SeatingBoard({
     setSelectedId(table.id);
     setGuestCount("");
     setNextLimit(table.session?.guestLimit ? String(table.session.guestLimit) : "");
-    setAcknowledge(false);
   }
 
   useEffect(() => {
@@ -483,21 +525,21 @@ export function SeatingBoard({
           {editing ? (
             <>
               {dirty ? <span className="seating-unsaved" role="status">{copy.unsaved}</span> : null}
-              <button type="button" className="primary-action seating-save-layout" disabled={busy || !dirty} onClick={() => void saveLayoutChanges()}>{copy.saveLayout}</button>
+              <button type="button" className="primary-action seating-save-layout" disabled={busy || refreshStale || !dirty} onClick={() => void saveLayoutChanges()}>{copy.saveLayout}</button>
               <button type="button" className="secondary-action seating-cancel-edit" disabled={busy} onClick={cancelEdit}>{copy.cancelEdit}</button>
             </>
           ) : canEdit ? (
             <button type="button" className="secondary-action seating-edit-floor" disabled={busy || !loaded} onClick={enterEdit}>{copy.editFloor}</button>
           ) : null}
           <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh().catch(() => setRefreshStale(true))}>
-            {locale === "he" ? "רענון" : locale === "ar" ? "تحديث" : "Refresh"}
+            {locale === "he" ? "רענון" : locale === "ar" ? "تحديث" : locale === "ru" ? "Обновить" : "Refresh"}
           </button>
         </div>
       </header>
       {editing ? <p className="seating-edit-banner" role="status">{copy.editingBanner}</p> : null}
-      {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
-      {refreshStale ? <p className="table-entry-error" role="alert">{copy.refreshStale}</p> : null}
-      {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
+      {!selected && error ? <p className="table-entry-error" role="alert">{error}</p> : null}
+      {!selected && refreshStale ? <p className="table-entry-error" role="alert">{copy.refreshStale}</p> : null}
+      {!selected && notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
       {seatingEntryId ? <p className="seating-seat-hint" role="status">{copy.seating}</p> : pendingEntry ? <p className="seating-seat-hint" role="status">{copy.seatHint}</p> : null}
       {!loaded ? <div className="empty" role="status"><strong>{copy.loading}</strong></div> : null}
       {loaded && board ? <div className="seating-layout">
@@ -509,6 +551,16 @@ export function SeatingBoard({
                 type="button"
                 role="tab"
                 aria-selected={area === key}
+                tabIndex={area === key ? 0 : -1}
+                onKeyDown={(event) => {
+                  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                  event.preventDefault();
+                  const step = event.key === (dir === "rtl" ? "ArrowLeft" : "ArrowRight") ? 1 : -1;
+                  const index = (areas.indexOf(key) + step + areas.length) % areas.length;
+                  areaChosen.current = true;
+                  setArea(areas[index]);
+                  event.currentTarget.parentElement?.querySelectorAll("button")[index]?.focus();
+                }}
                 className={area === key ? "tab is-active" : "tab"}
                 onClick={() => { areaChosen.current = true; setArea(key); }}
               >
@@ -540,8 +592,10 @@ export function SeatingBoard({
           {!editing && !mapped && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
           {visible.length === 0 ? <div className="empty"><strong>{copy.emptyArea}</strong></div> : showMap ? (
             <>
-              <div ref={mapRef} className={editing ? "seating-map is-editing" : "seating-map"}>
-                {placed.map((table) => renderTable(table, true))}
+              <div className={editing ? "seating-map is-editing" : "seating-map"}>
+                <div className="seating-map-bounds" ref={mapRef}>
+                  {placed.map((table) => renderTable(table, true))}
+                </div>
               </div>
               {editing && unplaced.length > 0 ? (
                 <div className="seating-unplaced">
@@ -562,6 +616,7 @@ export function SeatingBoard({
             <>
               <form className="seating-wait-form" onSubmit={(event) => {
                 event.preventDefault();
+                if (refreshStale || busy) return;
                 const data = new FormData(event.currentTarget);
                 const form = event.currentTarget;
                 void run(async () => {
@@ -581,7 +636,7 @@ export function SeatingBoard({
                 <label className="field"><span>{copy.partySize}</span><input name="partySize" type="number" min={1} max={40} required /></label>
                 <label className="field"><span>{copy.phone}</span><input name="phone" maxLength={30} /></label>
                 <label className="field"><span>{copy.notes}</span><input name="notes" maxLength={200} /></label>
-                <button type="submit" className="primary-action" disabled={busy}>{copy.addParty}</button>
+                <button type="submit" className="primary-action" disabled={busy || refreshStale}>{copy.addParty}</button>
               </form>
               {(board?.waitlist.length ?? 0) === 0 ? <p className="muted-copy">{copy.noWait}</p> : (
                 <ul className="seating-wait-list">
@@ -590,9 +645,9 @@ export function SeatingBoard({
                       key={entry.entryId}
                       entry={entry}
                       copy={copy}
-                      busy={busy}
+                      busy={busy || refreshStale}
                       pending={pendingEntry === entry.entryId || seatingEntryId === entry.entryId}
-                      seatLocked={busy || seatingEntryId !== null || (pendingEntry !== null && pendingEntry !== entry.entryId)}
+                      seatLocked={busy || refreshStale || seatingEntryId !== null || (pendingEntry !== null && pendingEntry !== entry.entryId)}
                       onSeat={() => {
                         if (busy || seatingLock.current || seatingEntryId || (pendingEntry && pendingEntry !== entry.entryId)) return;
                         setPendingEntry(entry.entryId);
@@ -612,12 +667,31 @@ export function SeatingBoard({
       {selected ? (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => !busy && setSelectedId(null)}>
           <article
+            ref={dialogRef}
             className="modal seating-detail"
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={`${copy.details} ${selected.label}`}
             onMouseDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !busy) { setSelectedId(null); return; }
+              if (event.key !== "Tab") return;
+              const focusable = event.currentTarget.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled,a[href]");
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (event.shiftKey && (event.target === first || event.target === event.currentTarget)) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && event.target === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }}
           >
+            {error ? <p className="table-entry-error" role="alert">{error}</p> : null}
+            {refreshStale ? <p className="table-entry-error" role="alert">{copy.refreshStale}</p> : null}
+            {notice ? <p className="table-entry-notice" role="status">{notice}</p> : null}
             <header className="seating-detail-head">
               <div>
                 <h3>{labels.table} {selected.label}</h3>
@@ -685,21 +759,16 @@ export function SeatingBoard({
               {canSeat && selected.seatingStatus === "NEEDS_CLEARING" ? (
                 <form className="seating-inline" onSubmit={(event) => {
                   event.preventDefault();
+                  if (busy || selected.clearingOutstandingMinor > 0) return;
                   void run(async () => {
-                    await api.clearTable({ tableId: selected.id, acknowledgeUnpaid: acknowledge });
+                    await api.clearTable({ tableId: selected.id });
                     return copy.cleared;
                   });
                 }}>
                   {selected.clearingOutstandingMinor > 0 ? (
-                    <>
-                      <p className="table-entry-error" role="alert">{copy.clearUnpaid}</p>
-                      <label className="checkbox-field">
-                        <input type="checkbox" checked={acknowledge} onChange={(event) => setAcknowledge(event.target.checked)} />
-                        {copy.acknowledgeUnpaid}
-                      </label>
-                    </>
+                    <p className="table-entry-error" role="alert">{copy.balanceBlocksClose}</p>
                   ) : null}
-                  <button type="submit" className="primary-action" disabled={busy || (selected.clearingOutstandingMinor > 0 && !acknowledge)}>{copy.clear}</button>
+                  <button type="submit" className="primary-action" disabled={busy || selected.clearingOutstandingMinor > 0}>{copy.clear}</button>
                 </form>
               ) : null}
               <button type="button" disabled title={copy.moveUnavailable}>{copy.move}</button>

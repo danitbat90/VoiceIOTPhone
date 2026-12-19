@@ -33,12 +33,23 @@ vi.mock("./RunnersBoard", () => ({ RunnersBoard: () => <div>Runners panel</div> 
 vi.mock("./ConversationsPanel", () => ({ ConversationsPanel: () => <div>Conversations panel</div> }));
 vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <div>Seating panel</div> }));
 vi.mock("./EndOfDayReport", () => ({ EndOfDayReport: () => <div>Report panel</div> }));
-vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeSource: () => undefined }));
+vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeId: () => undefined }));
 
 vi.mock("@voice-iot-waiter/firebase-data", async () => {
   const actual = await vi.importActual<typeof import("@voice-iot-waiter/firebase-data")>("@voice-iot-waiter/firebase-data");
   return {
     ...actual,
+    subscribeRestaurantProfile: (_db: unknown, _id: string, onChange: (data: { themeId: string; cashPaymentsEnabled: boolean }) => void) => {
+      onChange({ themeId: "gaia-bronze", cashPaymentsEnabled: true });
+      return () => undefined;
+    },
+    getApprovalHistory: async (_db: unknown, restaurantId: string, branchId: string) => {
+      calls.push(`history:${restaurantId}:${branchId}`);
+      return { rows: [{
+        id: "log", actorId: "former-manager", actorName: "Dana", role: "SHIFT_MANAGER", approved: false,
+        orderId: "order-a", taskId: "task-a", reason: "ID required", at: 12345,
+      }] };
+    },
     subscribeBranchResources: (_db: unknown, _restaurantId: string, _branchId: string, onChange: (data: { branch: { id: string; orderingEnabled: boolean; kitchenStatus: string; estimatedWaitMinutes: number }; tables: [] }) => void) => {
       onChange({
         branch: { id: "branch-a", orderingEnabled: true, kitchenStatus: "OPEN", estimatedWaitMinutes: 0 },
@@ -82,13 +93,13 @@ describe("shift manager console", () => {
     host.remove();
   });
 
-  async function render() {
+  async function render(profile = manager) {
     await act(async () => {
       root.render(
         <I18nProvider>
           <ThemeProvider>
             <NavigationGuardProvider>
-              <ManagerQueue profile={manager} restaurantId="restaurant-a" branchId="branch-a" />
+              <ManagerQueue profile={profile} restaurantId="restaurant-a" branchId="branch-a" />
             </NavigationGuardProvider>
           </ThemeProvider>
         </I18nProvider>,
@@ -96,6 +107,29 @@ describe("shift manager console", () => {
       await Promise.resolve();
     });
   }
+
+  it("blocks disabled accounts, legacy workers, and unrelated branches or restaurants", async () => {
+    for (const change of [
+      { active: false }, { role: "WAITER" }, { role: "HOSTESS" }, { role: "KITCHEN_EMPLOYEE" },
+      { branchId: "branch-b" }, { role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-b"] },
+    ] satisfies Partial<UserProfile>[]) {
+      await render({ ...manager, ...change });
+      expect(host.querySelector(".queue-view")).toBeNull();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("loads named decision history on demand for the current branch", async () => {
+    await render();
+    const button = (name: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === name);
+    await act(async () => { button("Report")?.click(); });
+    expect(calls).not.toContain("history:restaurant-a:branch-a");
+    await act(async () => { button("Approval history")?.click(); });
+    expect(calls).toContain("history:restaurant-a:branch-a");
+    for (const value of ["Rejected", "Dana", "order-a", "task-a", "ID required"]) {
+      expect(host.textContent).toContain(value);
+    }
+  });
 
   it("uses the five spec tabs and opens a station from the stations list", async () => {
     await render();

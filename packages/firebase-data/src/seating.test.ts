@@ -5,7 +5,7 @@ import type { UserProfile } from "./types";
 function profile(overrides: Partial<UserProfile> = {}): UserProfile {
   return {
     uid: "user-1",
-    role: "HOSTESS",
+    role: "SHIFT_MANAGER",
     displayName: "Host",
     email: "host@example.com",
     active: true,
@@ -19,11 +19,15 @@ function profile(overrides: Partial<UserProfile> = {}): UserProfile {
 const table = { restaurantId: "restaurant-a", branchId: "branch-a" };
 
 describe("seating authorization", () => {
-  it("lets hostess and waiter seat their branch and keeps kitchen out", () => {
+  it("lets managers and the dedicated hostess station seat their branch, not worker logins", () => {
     expect(maySeatParty(profile(), table)).toBe(true);
-    expect(maySeatParty(profile({ role: "WAITER" }), table)).toBe(true);
-    expect(maySeatParty(profile({ role: "SHIFT_MANAGER" }), table)).toBe(true);
-    expect(maySeatParty(profile({ role: "KITCHEN_EMPLOYEE" }), table)).toBe(false);
+    expect(maySeatParty({ ...profile(), uid: "", role: "HOSTESS" }, table)).toBe(true);
+    for (const role of ["WAITER", "HOSTESS", "KITCHEN_EMPLOYEE"]) {
+      const legacy = profile({ role: role as UserProfile["role"] });
+      expect(maySeatParty(legacy, table)).toBe(false);
+      expect(mayEditFloorPlan(legacy, table)).toBe(false);
+      expect(mayManageWaitlist(legacy, table)).toBe(false);
+    }
     expect(maySeatParty(profile({ branchId: "branch-b" }), table)).toBe(false);
     expect(maySeatParty(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(true);
     expect(maySeatParty(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-b"] }), table)).toBe(false);
@@ -34,14 +38,13 @@ describe("seating authorization", () => {
     expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(true);
     expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", restaurantId: null, branchId: null, restaurantIds: ["restaurant-b"] }), table)).toBe(false);
     expect(mayEditFloorPlan(profile({ role: "SHIFT_MANAGER" }), table)).toBe(false);
-    expect(mayEditFloorPlan(profile({ role: "HOSTESS" }), table)).toBe(false);
-    expect(mayEditFloorPlan(profile({ role: "WAITER" }), table)).toBe(false);
+    expect(mayEditFloorPlan({ ...profile(), uid: "", role: "HOSTESS" }, table)).toBe(false);
     expect(mayEditFloorPlan(profile({ role: "RESTAURANT_OWNER", active: false, restaurantId: null, branchId: null, restaurantIds: ["restaurant-a"] }), table)).toBe(false);
   });
 
   it("keeps the waitlist to the hostess and platform admin", () => {
-    expect(mayManageWaitlist(profile(), table)).toBe(true);
-    expect(mayManageWaitlist(profile({ role: "WAITER" }), table)).toBe(false);
+    expect(mayManageWaitlist({ ...profile(), uid: "", role: "HOSTESS" }, table)).toBe(true);
+    expect(mayManageWaitlist({ ...profile(), uid: "", role: "HOSTESS", branchId: "branch-b" }, table)).toBe(false);
     expect(mayManageWaitlist(profile({ role: "SHIFT_MANAGER" }), table)).toBe(false);
     expect(mayManageWaitlist(profile({ role: "PLATFORM_ADMIN", restaurantId: null, branchId: null }), table)).toBe(true);
   });

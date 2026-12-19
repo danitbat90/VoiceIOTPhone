@@ -10,7 +10,7 @@ const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
 
 function profile(role: UserProfile["role"]): UserProfile {
   return {
-    uid: "staff-1",
+    uid: role === "HOSTESS" ? "" : "staff-1",
     role,
     displayName: "Staff",
     email: "staff@example.com",
@@ -101,7 +101,7 @@ describe("SeatingBoard", () => {
     expect(document.documentElement.dir).not.toBe("rtl");
   });
 
-  it("keeps QR actions for a manager and shows the waitlist only for a hostess", async () => {
+  it("keeps QR actions owner-only and shows the waitlist only for a hostess", async () => {
     await render(profile("SHIFT_MANAGER"), board());
     expect(host.querySelector(".seating-board")?.getAttribute("dir")).toBe("ltr");
     expect(host.querySelector(".seating-grid")).not.toBeNull();
@@ -110,12 +110,18 @@ describe("SeatingBoard", () => {
     await act(async () => {
       host.querySelector(".seating-table")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(host.textContent).toContain("Print QR");
-    expect(host.textContent).toContain("Copy link");
-    expect(host.textContent).toContain("Replace guest link");
+    expect(host.textContent).not.toContain("Print QR");
+    expect(host.textContent).not.toContain("Copy link");
+    expect(host.textContent).not.toContain("Replace guest link");
     expect(host.textContent).toContain("Moving a table is not available yet");
     const move = [...host.querySelectorAll("button")].find((node) => node.textContent === "Move table");
     expect(move?.hasAttribute("disabled")).toBe(true);
+
+    await render(profile("RESTAURANT_OWNER"), board());
+    await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
+    expect(host.textContent).toContain("Print QR");
+    expect(host.textContent).toContain("Copy link");
+    expect(host.textContent).toContain("Replace guest link");
 
     await render(profile("HOSTESS"), board({
       canManageWaitlist: true,
@@ -133,7 +139,7 @@ describe("SeatingBoard", () => {
 
   it("opens a free table with the seated guest count", async () => {
     const openTable = vi.fn(async () => ({ sessionId: "session-1", sessionCreated: true }));
-    await render(profile("WAITER"), board(), { openTable });
+    await render(profile("HOSTESS"), board(), { openTable });
     await act(async () => {
       host.querySelector(".seating-table")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -170,7 +176,7 @@ describe("SeatingBoard", () => {
 
   it("says a reused open is already open and shows the server guest limit", async () => {
     const openTable = vi.fn(async () => ({ sessionId: "session-1", sessionCreated: false, guestLimit: 4 }));
-    await render(profile("WAITER"), board(), { openTable });
+    await render(profile("SHIFT_MANAGER"), board(), { openTable });
     await act(async () => {
       host.querySelector(".seating-table")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -185,6 +191,22 @@ describe("SeatingBoard", () => {
     expect(host.textContent).toContain("This table is already open.");
     expect(host.textContent).toContain("The guest limit on this visit is 4.");
     expect(host.textContent).not.toContain("The table is open for guests.");
+  });
+
+  it("keeps map edge positions inside the bounds, blocks unpaid clearing and restores dialog focus", async () => {
+    const snapshot = board();
+    Object.assign(snapshot.tables[0], { posX: 0, posY: 0, area: "INSIDE", seatingStatus: "NEEDS_CLEARING", clearingOutstandingMinor: 500 });
+    const clearTable = vi.fn();
+    await render(profile("HOSTESS"), snapshot, { clearTable });
+    const table = host.querySelector<HTMLButtonElement>(".seating-map-bounds .seating-table")!;
+    table.focus();
+    await act(async () => table.click());
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+    await act(async () => { dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(table);
+    expect(clearTable).not.toHaveBeenCalled();
   });
 
   it("shows a loading state and keeps the last floor when refresh fails", async () => {

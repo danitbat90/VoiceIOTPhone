@@ -38,20 +38,13 @@ export function tableEntryPresence(table: Pick<TableProfile, "publicToken" | "pu
   return table.publicTokenState;
 }
 
-/** Mirrors `staffMayManageTable` in functions/tableSession.js. The callable remains the authority. */
+/** QR administration is separate from seating. The callable remains the authority. */
 export function mayManageTableEntry(
   profile: Pick<UserProfile, "role" | "active" | "restaurantIds" | "restaurantId" | "branchId">,
   table: Pick<TableProfile, "restaurantId" | "branchId">,
 ): boolean {
-  if (profile.active !== true) return false;
-  if (profile.role === "PLATFORM_ADMIN") return true;
-  if (profile.role === "RESTAURANT_OWNER") return profile.restaurantIds.includes(table.restaurantId);
-  if (profile.role === "SHIFT_MANAGER") {
-    return profile.restaurantId === table.restaurantId
-      && profile.branchId === table.branchId
-      && Boolean(profile.branchId);
-  }
-  return false;
+  return profile.active === true && profile.role === "RESTAURANT_OWNER"
+    && profile.restaurantIds.includes(table.restaurantId);
 }
 
 export function tableEntryControls(presence: TableEntryPresence): TableEntryControlState {

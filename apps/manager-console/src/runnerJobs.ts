@@ -2,6 +2,23 @@ export type RunnerTone = "normal" | "orange" | "red";
 
 export interface RunnerTask {
   id: string;
+  orderId?: string;
+  isDrink?: boolean;
+  orderComponentId?: string;
+  readyBatchId?: string;
+  servedBatchId?: string;
+  readyAtSeconds?: number;
+  eligibleAtSeconds?: number;
+  serviceTiming?: string;
+  releaseAt?: string;
+  priorStatus?: string;
+  notes?: string;
+  noteTranslations?: Record<string, string>;
+  approvalPending?: boolean;
+  approvalRejected?: boolean;
+  approvedByName?: string | null;
+  allergyText?: string;
+  hasAllergyDisclosure?: boolean;
   status?: string;
   nameSnapshot?: string;
   quantity?: number;
@@ -22,6 +39,7 @@ export interface RunnerServiceRequest {
   tableLabel: string;
   kind: string;
   note?: string;
+  noteTranslations?: Record<string, string>;
   requestedAtMs?: number;
 }
 
@@ -29,6 +47,7 @@ export interface RunnerClearingTable {
   id: string;
   label: string;
   clearingOutstandingMinor: number;
+  clearingSinceMs?: number;
 }
 
 export interface RunnerJobItem {
@@ -38,6 +57,46 @@ export interface RunnerJobItem {
   allergy: boolean;
   guestName: string | null;
   guestAllergens: string[];
+  allergyText?: string;
+  approvedByName: string | null;
+  notes: string;
+  noteTranslations?: Record<string, string>;
+  modifier: boolean;
+  parentName?: string;
+}
+
+export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
+  // Options are separate tasks, potentially routed to a different station.
+  const parents = new Map(tasks.filter((task) => task.orderId && task.orderComponentId)
+    .map((task) => [`${task.orderId}/${task.orderComponentId}`, task.nameSnapshot]));
+  return tasks.map((task) => {
+    const [lineId, option] = (task.orderComponentId ?? "").split(":");
+    return {
+      taskId: task.id,
+      name: task.nameSnapshot ?? "",
+      quantity: Number(task.quantity ?? 0),
+      allergy: Boolean(task.allergyFlag || task.hasAllergyDisclosure || task.allergyText?.trim() || task.guestAllergens?.length),
+      guestName: task.guestDisplayName?.trim() || null,
+      approvedByName: task.approvedByName?.trim() || null,
+      guestAllergens: task.guestAllergens ?? [],
+      allergyText: task.allergyText,
+      notes: task.notes ?? "",
+      noteTranslations: task.noteTranslations,
+      modifier: Boolean(option),
+      parentName: option ? parents.get(`${task.orderId}/${lineId}`) : undefined,
+    };
+  });
+}
+
+export function taskHeading(task: RunnerTask, bar: boolean) {
+  if (bar) {
+    const timing = task.serviceTiming || task.releaseAt;
+    return timing === "WITH_STARTERS" || timing === "WITH_MAINS" ? timing : "NOW";
+  }
+  const course = task.course?.toLowerCase().trim();
+  if (course === "starter" || course === "starters") return "starter";
+  if (course === "dessert" || course === "desserts") return "dessert";
+  return "main";
 }
 
 interface PickupJob {
@@ -49,6 +108,7 @@ interface PickupJob {
   ageSeconds: number;
   tone: RunnerTone;
   allergy: boolean;
+  heading: string;
 }
 
 interface ServiceJob {
@@ -59,6 +119,7 @@ interface ServiceJob {
   requestId: string;
   requestKind: string;
   note: string;
+  noteTranslations?: Record<string, string>;
   ageSeconds: number;
   tone: RunnerTone;
 }
@@ -108,7 +169,8 @@ const DRINK_COURSES = new Set(["drink", "drinks", "beverage"]);
 const TONE_RANK: Record<RunnerTone, number> = { red: 0, orange: 1, normal: 2 };
 const DONE_WINDOW_SECONDS = 15 * 60;
 
-export function isDrinkPickup(task: { course?: string; preparationStationNameSnapshot?: string }): boolean {
+export function isDrinkPickup(task: { isDrink?: boolean; course?: string; preparationStationNameSnapshot?: string }): boolean {
+  if (typeof task.isDrink === "boolean") return task.isDrink;
   const course = String(task.course ?? "").toLowerCase().trim();
   if (DRINK_COURSES.has(course)) return true;
   const station = String(task.preparationStationNameSnapshot ?? "").trim();
@@ -123,54 +185,40 @@ export function runnerTone(ageSeconds: number, orangeSeconds = 120, redSeconds =
 }
 
 function ageFrom(nowSeconds: number, atSeconds: number | undefined): number {
-  if (!atSeconds) return 0;
+  if (atSeconds == null) return 0;
   return Math.max(0, nowSeconds - atSeconds);
 }
 
 function pickupJobs(tasks: RunnerTask[], status: "READY" | "SERVED", nowSeconds: number, orangeSeconds = 120, redSeconds = 300): PickupJob[] {
-  const groups = new Map<string, PickupJob>();
+  const groups = new Map<string, RunnerTask[]>();
   for (const task of tasks) {
-    if (task.status !== status || !task.id) continue;
+    if (task.status !== status || !task.id || task.approvalPending || task.approvalRejected) continue;
     if (status === "SERVED") {
       const servedAge = ageFrom(nowSeconds, task.servedAtSeconds);
       if (!task.servedAtSeconds || servedAge > DONE_WINDOW_SECONDS) continue;
     }
     const sessionId = String(task.tableSessionId ?? "").trim();
     if (!sessionId) continue;
-    const kind = isDrinkPickup(task) ? "drinks" : "food";
-    const stamp = status === "SERVED" ? task.servedAtSeconds : task.createdAtSeconds;
-    const ageSeconds = ageFrom(nowSeconds, stamp);
-    const item: RunnerJobItem = {
-      taskId: task.id,
-      name: String(task.nameSnapshot ?? ""),
-      quantity: Number(task.quantity ?? 0),
-      allergy: task.allergyFlag === true,
-      guestName: task.guestDisplayName ? String(task.guestDisplayName) : null,
-      guestAllergens: task.allergyFlag === true ? [...(task.guestAllergens ?? [])] : [],
-    };
-    const key = `${kind}:${sessionId}`;
-    const existing = groups.get(key);
-    if (!existing) {
-      groups.set(key, {
-        id: key,
-        kind,
-        tableLabel: String(task.tableLabel ?? ""),
-        sessionId,
-        items: [item],
-        ageSeconds,
-        tone: runnerTone(ageSeconds, orangeSeconds, redSeconds),
-        allergy: item.allergy,
-      });
-      continue;
-    }
-    existing.items.push(item);
-    if (ageSeconds > existing.ageSeconds) {
-      existing.ageSeconds = ageSeconds;
-      existing.tone = runnerTone(ageSeconds, orangeSeconds, redSeconds);
-    }
-    if (item.allergy) existing.allergy = true;
+    const heading = taskHeading(task, isDrinkPickup(task));
+    const batch = status === "SERVED" ? task.servedBatchId : task.readyBatchId;
+    const key = JSON.stringify([sessionId, heading, batch || task.orderId || (status === "SERVED" ? task.id : "")]);
+    const group = groups.get(key) ?? [];
+    group.push(task);
+    groups.set(key, group);
   }
-  return [...groups.values()];
+  return [...groups].map(([id, group]) => {
+    const first = group[0];
+    const drinks = isDrinkPickup(first);
+    const ageSeconds = Math.max(...group.map((task) => ageFrom(nowSeconds,
+      status === "SERVED" ? task.servedAtSeconds : task.readyAtSeconds ?? task.createdAtSeconds)));
+    const items = preparationItems(group);
+    return {
+      id, kind: drinks ? "drinks" : "food", heading: taskHeading(first, drinks),
+      tableLabel: first.tableLabel ?? "", sessionId: first.tableSessionId!,
+      items, ageSeconds, tone: runnerTone(ageSeconds, orangeSeconds, redSeconds),
+      allergy: items.some((item) => item.allergy),
+    };
+  });
 }
 
 export function buildRunnerJobs(input: {
@@ -214,19 +262,21 @@ export function buildRunnerJobs(input: {
       requestId: request.id,
       requestKind: request.kind,
       note: request.note ?? "",
+      noteTranslations: request.noteTranslations,
       ageSeconds,
       tone: tone(ageSeconds),
     });
   }
   for (const table of input.clearing) {
+    const ageSeconds = table.clearingSinceMs ? ageFrom(input.nowSeconds, Math.floor(table.clearingSinceMs / 1000)) : 0;
     jobs.push({
       id: `clearing:${table.id}`,
       kind: "clearing",
       tableLabel: table.label,
       tableId: table.id,
       outstandingMinor: Math.max(0, table.clearingOutstandingMinor),
-      ageSeconds: 0,
-      tone: table.clearingOutstandingMinor > 0 ? "red" : "normal",
+      ageSeconds,
+      tone: table.clearingOutstandingMinor > 0 ? "red" : tone(ageSeconds),
     });
   }
   jobs.sort((left, right) => {

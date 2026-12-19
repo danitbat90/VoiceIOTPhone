@@ -1,5 +1,5 @@
 import { MESSAGES } from "@voice-iot-waiter/i18n";
-import { unverifiedAllergy } from "./allergenNames";
+import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useRef, useState } from "react";
 import { getFirebaseFunctions } from "./firebase";
@@ -25,7 +25,7 @@ interface Item {
 interface Context {
   currency: string;
   items: Item[];
-  participants: Array<{ id: string; displayName: string; activeFoodCourses: string[]; canStartMains: boolean }>;
+  participants: Array<{ id: string; displayName: string; activeFoodCourses: string[] }>;
 }
 
 interface Line {
@@ -40,15 +40,23 @@ interface Line {
   allergyText: string;
   isDrink: boolean;
   unitPrice: number;
+  drinkTiming?: Timing;
+  optionNames: string[];
 }
 
 const timingValues: Timing[] = ["NOW", "WITH_STARTERS", "WITH_MAINS"];
 
-export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
+interface Props {
   sessionId: string;
   locale: string;
   onSubmitted: () => Promise<void>;
-}) {
+}
+
+export function StaffOrderEntry(props: Props) {
+  return <SessionOrder key={props.sessionId} {...props} />;
+}
+
+function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
   const [context, setContext] = useState<Context | null>(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
@@ -63,21 +71,29 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [options, setOptions] = useState<string[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
-  const [timing, setTiming] = useState<Timing>("NOW");
+  const [checkedQuantity, setCheckedQuantity] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
+  const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const attempted = useRef<{ snapshot: string; key: string } | null>(null);
+  const carts = useRef(new Map<string, { lines: Line[]; attempt: typeof attempted.current }>());
   const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
 
   useEffect(() => {
     if (!open) return;
     let active = true;
+    setRefreshing(true);
     httpsCallable<{ sessionId: string }, Context>(getFirebaseFunctions(), "getStaffOrderEntry")({ sessionId }).then(({ data }) => {
-      if (active) setContext(data);
+      if (!active) return;
+      setContext(data);
+      setStale(false);
     }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : "Menu unavailable");
-    });
+      if (!active) return;
+      setStale(true);
+      setError(cause instanceof Error ? cause.message : "Menu unavailable");
+    }).finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
   }, [open, reload, sessionId]);
 
@@ -85,6 +101,7 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
   const items = context?.items.filter((item) => item.available) ?? [];
   const item = items.find((entry) => entry.id === itemId);
   const participant = context?.participants.find((entry) => entry.id === participantId);
+  const validDiner = participantId ? Boolean(participant) : Boolean(displayName.trim());
   const validOptions = item?.modifierGroups.every((group) => {
     const count = group.options.filter((option) => options.includes(option.id)).length;
     return count >= Math.max(group.required ? 1 : 0, group.minSelections) && count <= group.maxSelections;
@@ -93,18 +110,39 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
     value === "NOW" || lines.some((line) => !line.isDrink)
     || participant?.activeFoodCourses.includes(value === "WITH_STARTERS" ? "starter" : "main")
   ) : [];
+  const totals = new Map<string, { name: string; quantity: number }>();
+  for (const line of lines) {
+    totals.set(line.menuItemId, { name: line.name, quantity: (totals.get(line.menuItemId)?.quantity ?? 0) + line.quantity });
+  }
+  const large = [...totals.values()].filter((row) => row.quantity > 3);
+  const timingNeeded = lines.some((line) => line.isDrink && (line.drinkTiming
+    ? !timingOptions.includes(line.drinkTiming) : timingOptions.length > 1));
+  const unavailable = lines.some((line) => {
+    const current = items.find((entry) => entry.id === line.menuItemId);
+    return !current || line.modifierOptionIds.some((id) =>
+      !current.modifierGroups.some((group) => group.options.some((option) => option.id === id && option.available)));
+  });
+  const blockSend = busy || refreshing || stale || unavailable || !validDiner || Boolean(itemId || editingLineId)
+    || !lines.length || timingNeeded || (large.length > 0 && !checkedQuantity);
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: "currency", currency: context?.currency ?? "ILS" }).format(amount);
 
   function addLine() {
     if (!item || !validOptions || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || (!editingLineId && lines.length >= 20)) return;
-    const optionPrice = item.modifierGroups.flatMap((group) => group.options)
-      .filter((option) => options.includes(option.id)).reduce((total, option) => total + option.priceDelta, 0);
+    const chosen = item.modifierGroups.flatMap((group) => group.options).filter((option) => options.includes(option.id));
+    const optionPrice = chosen.reduce((total, option) => total + option.priceDelta, 0);
     const line: Line = {
       lineId: editingLineId ?? crypto.randomUUID(), menuItemId: item.id, name: item.name, quantity, notes, allergyFlag,
       guestAllergens, allergyText: allergyText.trim(),
       modifierOptionIds: options, isDrink: item.isDrink === true, unitPrice: item.price + optionPrice,
+      optionNames: chosen.map((option) => option.name),
+      drinkTiming: lines.find((entry) => entry.lineId === editingLineId && entry.menuItemId === item.id)?.drinkTiming,
     };
     setLines(editingLineId ? lines.map((entry) => entry.lineId === editingLineId ? line : entry) : [...lines, line]);
+    setCheckedQuantity(false);
+    clearEditor();
+  }
+
+  function clearEditor() {
     setEditingLineId(null);
     setItemId("");
     setOptions([]);
@@ -114,6 +152,17 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
     setGuestAllergens([]);
     setAllergyText("");
     setSuccess(false);
+  }
+
+  function switchDiner(id: string) {
+    carts.current.set(participantId, { lines, attempt: attempted.current });
+    const saved = carts.current.get(id);
+    setLines(saved?.lines ?? []);
+    attempted.current = saved?.attempt ?? null;
+    setParticipantId(id);
+    setCheckedQuantity(false);
+    setError("");
+    clearEditor();
   }
 
   function editLine(line: Line) {
@@ -128,11 +177,16 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
   }
 
   async function submit() {
-    if (busy || editingLineId || !lines.length || (!participant && !displayName.trim())) return;
+    if (blockSend) return;
     const payload = {
-      sessionId, participantId, displayName: displayName.trim(),
-      drinkTiming: timingOptions.includes(timing) ? timing : "NOW",
-      lines: lines.map(({ name, isDrink, unitPrice, ...line }) => line),
+      sessionId, participantId, displayName: participantId ? "" : displayName.trim(),
+      ...(large.length ? { quantityConfirmed: checkedQuantity } : {}),
+      lines: lines.map((line) => ({
+        lineId: line.lineId, menuItemId: line.menuItemId, quantity: line.quantity,
+        modifierOptionIds: line.modifierOptionIds, notes: line.notes, allergyFlag: line.allergyFlag,
+        guestAllergens: line.guestAllergens, allergyText: line.allergyText,
+        ...(line.isDrink ? { drinkTiming: line.drinkTiming ?? "NOW" } : {}),
+      })),
     };
     const snapshot = JSON.stringify(payload);
     if (attempted.current?.snapshot !== snapshot) attempted.current = { snapshot, key: crypto.randomUUID() };
@@ -144,29 +198,17 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
         getFirebaseFunctions(), "submitStaffOrder",
       )({ ...payload, idempotencyKey: attempted.current.key });
       setParticipantId(data.participantId);
+      carts.current.delete(participantId);
+      if (!participantId) setDisplayName("");
       attempted.current = null;
       setLines([]);
-      setTiming("NOW");
+      setCheckedQuantity(false);
       setSuccess(true);
       setReload((value) => value + 1);
       await onSubmitted();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Order unavailable");
       setReload((value) => value + 1);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startMains() {
-    setBusy(true);
-    setError("");
-    try {
-      await httpsCallable(getFirebaseFunctions(), "startStaffMains")({ sessionId, participantId });
-      setReload((value) => value + 1);
-      await onSubmitted();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not release mains");
     } finally {
       setBusy(false);
     }
@@ -180,22 +222,25 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
         {error ? <p role="alert">{error}</p> : null}
         {success ? <p role="status">{tr("ההזמנה התקבלה", "Order accepted", "Заказ принят")}</p> : null}
         {!context && !error ? <p role="status">{tr("טוען תפריט", "Loading menu", "Загрузка меню")}</p> : null}
-        {!context && error ? <button type="button" className="secondary-action" onClick={() => { setError(""); setReload(reload + 1); }}>{tr("נסה שוב", "Retry", "Повторить")}</button> : null}
+        {stale ? <button type="button" className="secondary-action" disabled={refreshing} onClick={() => { setError(""); setReload(reload + 1); }}>{tr("נסה שוב", "Retry", "Повторить")}</button> : null}
         {context ? <>
           <label>{tr("אורח", "Diner", "Гость")}
-            <select value={participantId} disabled={busy} onChange={(event) => { setParticipantId(event.target.value); setTiming("NOW"); }}>
+            <select value={participantId} disabled={busy || refreshing} onChange={(event) => switchDiner(event.target.value)}>
               <option value="">{tr("אורח חדש", "New diner", "Новый гость")}</option>
+              {participantId && !participant ? <option value={participantId} disabled>{tr("אורח לא זמין", "Diner unavailable", "Гость недоступен")}</option> : null}
               {context.participants.map((entry) => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}
             </select>
           </label>
-          {participant?.canStartMains ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void startMains()}>
-            {tr("שלח מנות עיקריות", "Send mains", "Отправить основные блюда")}
-          </button> : null}
           {!participantId ? <label>{tr("שם האורח", "Diner name", "Имя гостя")}
-            <input value={displayName} disabled={busy} maxLength={60} onChange={(event) => setDisplayName(event.target.value)} />
+            <input value={displayName} disabled={busy || lines.length > 0} maxLength={60} onChange={(event) => setDisplayName(event.target.value)} />
           </label> : null}
           <label>{tr("מנה", "Menu item", "Блюдо")}
-            <select value={itemId} disabled={busy} onChange={(event) => { setItemId(event.target.value); setQuantity(1); setOptions([]); }}>
+            <select value={itemId} disabled={busy || !validDiner || stale || refreshing} onChange={(event) => {
+              const id = event.target.value;
+              clearEditor();
+              if (id) setEditingLineId(editingLineId);
+              setItemId(id);
+            }}>
               <option value="">{tr("בחר מנה", "Choose an item", "Выберите блюдо")}</option>
               {items.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} ({money(entry.price)})</option>)}
             </select>
@@ -205,7 +250,7 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
               <input type="number" min={1} max={20} value={quantity} disabled={busy} onChange={(event) => setQuantity(event.target.valueAsNumber || 0)} />
             </label>
             {item.modifierGroups.map((group) => <fieldset key={group.id} disabled={busy}>
-              <legend>{group.name} ({Math.max(group.required ? 1 : 0, group.minSelections)} to {group.maxSelections})</legend>
+              <legend>{group.name} ({Math.max(group.required ? 1 : 0, group.minSelections)}–{group.maxSelections})</legend>
               {group.options.filter((option) => option.available).map((option) => <label key={option.id}>
                 <input type="checkbox" checked={options.includes(option.id)} onChange={(event) => {
                   const checked = event.target.checked;
@@ -237,32 +282,53 @@ export function StaffOrderEntry({ sessionId, locale, onSubmitted }: {
               </label>
               <small>{allergyCopy.allergyTextHint}</small>
             </fieldset> : null}
-            <button type="button" className="secondary-action" disabled={busy || !validOptions || quantity < 1 || quantity > 20 || !Number.isInteger(quantity) || (!editingLineId && lines.length >= 20)} onClick={addLine}>
+            <button type="button" className="secondary-action" disabled={busy || !validDiner || !validOptions || quantity < 1 || quantity > 20 || !Number.isInteger(quantity) || (!editingLineId && lines.length >= 20)} onClick={addLine}>
               {editingLineId ? tr("שמור מנה", "Save item", "Сохранить блюдо") : tr("הוסף להזמנה", "Add to order", "Добавить к заказу")}
             </button>
+            <button type="button" className="secondary-action" disabled={busy} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена")}</button>
           </> : null}
           {lines.length ? <>
             <ul className="floor-lines">
               {lines.map((line) => <li key={line.lineId}>
-                <span>{line.quantity} × {line.name}{line.allergyText ? ` (${unverifiedAllergy(locale, line.allergyText)})` : ""}</span>
+                <span>{line.quantity} × <bdi>{line.name}</bdi>
+                  {line.optionNames.length ? <span> · <bdi>{line.optionNames.join(", ")}</bdi></span> : null}
+                  {line.notes ? <span> · <bdi>{line.notes}</bdi></span> : null}
+                  {line.allergyFlag ? <span className="prep-allergy">
+                    <strong>⚠ {tr("אלרגיה", "ALLERGY", "АЛЛЕРГИЯ")} · <bdi>{participant?.displayName ?? displayName}</bdi></strong>
+                    <span>{allergenList(locale, line.guestAllergens)}</span>
+                    {line.allergyText ? <span>{unverifiedAllergy(locale, line.allergyText)}</span> : null}
+                  </span> : null}
+                </span>
                 <span>{money(line.quantity * line.unitPrice)}</span>
                 <button className="secondary-action" type="button" disabled={busy || Boolean(editingLineId)} onClick={() => editLine(line)}>{tr("ערוך", "Edit", "Изменить")}</button>
                 <button aria-label={`${tr("הסר", "Remove", "Удалить")} ${line.name}`} className="secondary-action" type="button" disabled={busy}
                   onClick={() => {
                     setLines(lines.filter((entry) => entry.lineId !== line.lineId));
-                    if (editingLineId === line.lineId) { setEditingLineId(null); setItemId(""); }
+                    setCheckedQuantity(false);
+                    if (editingLineId === line.lineId) clearEditor();
                   }}>{tr("הסר", "Remove", "Удалить")}</button>
-              </li>)}
-            </ul>
-            {timingOptions.length > 1 ? <label>{tr("תזמון משקאות", "Drink timing", "Когда подать напитки")}
-              <select value={timingOptions.includes(timing) ? timing : "NOW"} disabled={busy} onChange={(event) => setTiming(event.target.value as Timing)}>
+            {line.isDrink && (timingOptions.length > 1 || (line.drinkTiming && !timingOptions.includes(line.drinkTiming))) ? <label>
+              {tr("תזמון משקאות", "Drink timing", "Когда подать напитки")} · <bdi>{line.name}</bdi>
+              <select value={line.drinkTiming && timingOptions.includes(line.drinkTiming) ? line.drinkTiming : ""} disabled={busy} onChange={(event) => {
+                const drinkTiming = event.target.value as Timing;
+                setLines(lines.map((entry) => entry.lineId === line.lineId ? { ...entry, drinkTiming } : entry));
+              }}>
+                <option disabled value="">{tr("בחרו תזמון", "Choose timing", "Выберите время")}</option>
                 {timingOptions.map((value) => <option key={value} value={value}>
                   {value === "NOW" ? tr("עכשיו", "Now", "Сейчас") : value === "WITH_STARTERS"
                     ? tr("עם הראשונות", "With starters", "С закусками") : tr("עם העיקריות", "With mains", "С основными")}
                 </option>)}
               </select>
+            </label> : line.isDrink ? <span>{tr("עכשיו", "Now", "Сейчас")}</span> : null}
+              </li>)}
+            </ul>
+            {unavailable ? <p role="alert">{tr("מנה או תוספת לא זמינה. ערכו או הסירו אותה.", "An item or option is unavailable. Edit or remove it.", "Блюдо или опция недоступны. Измените или удалите их.")}</p> : null}
+            <strong>{tr("סך הכול", "Total", "Итого")}: {money(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))}</strong>
+            {large.length ? <label className="staff-quantity-check">
+              <input type="checkbox" checked={checkedQuantity} disabled={busy} onChange={(event) => setCheckedQuantity(event.target.checked)} />
+              {tr("אישרתי את הכמות עם האורח", "I confirmed the quantity with the diner", "Количество подтверждено гостем")}: {large.map((row) => `${row.quantity} × ${row.name}`).join(", ")}
             </label> : null}
-            <button type="button" className="secondary-action" disabled={busy || Boolean(editingLineId) || (!participant && !displayName.trim())} onClick={() => void submit()}>
+            <button type="button" className="secondary-action" disabled={blockSend} onClick={() => void submit()}>
               {tr("אישור ושליחה", "Confirm and send", "Подтвердить и отправить")}
             </button>
           </> : null}

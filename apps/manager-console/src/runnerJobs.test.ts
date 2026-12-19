@@ -47,7 +47,7 @@ describe("runner jobs", () => {
       cash: [{ intentId: "cash-1", sessionId: "s-cash", tableLabel: "12", guestName: "Mia", billAmountMinor: 11000, createdAtMs: (now - 180) * 1000 }],
       clearing: [{ id: "table-9", label: "9", clearingOutstandingMinor: 11000 }],
     });
-    expect(jobs.map((job) => job.id)).toEqual(["food:s-late", "clearing:table-9", "cash:s-cash:cash-1", "service:s-req:req", "food:s-new"]);
+    expect(jobs.map((job) => job.kind === "food" ? `food:${job.sessionId}` : job.id)).toEqual(["food:s-late", "clearing:table-9", "cash:s-cash:cash-1", "service:s-req:req", "food:s-new"]);
     const cash = jobs.find((job) => job.kind === "cash");
     expect(cash?.kind).toBe("cash");
     if (cash?.kind === "cash") {
@@ -67,5 +67,15 @@ describe("runner jobs", () => {
     ], now);
     expect(done).toHaveLength(1);
     expect(done[0]?.items[0]?.name).toBe("Hummus");
+  });
+
+  it("times from pickup eligibility, keeping rounds and exact served batches distinct", () => {
+    const base = { tableSessionId: "s", status: "READY", createdAtSeconds: now - 800, readyAtSeconds: now - 3, orderId: "one" };
+    const tasks = [{ ...base, id: "a" }, { ...base, id: "b", orderId: "two" }, { ...base, id: "c", course: "starter" }];
+    const jobs = buildRunnerJobs({ nowSeconds: now, tasks, requests: [], clearing: [] });
+    expect(jobs).toHaveLength(3);
+    expect(jobs.every((job) => job.ageSeconds === 3 && job.tone === "normal")).toBe(true);
+    const served = tasks.map((task) => ({ ...task, orderId: "one", status: "SERVED", servedAtSeconds: now, servedBatchId: task.id }));
+    expect(recentRunnerPickups(served, now).map((job) => job.items.map((item) => item.taskId))).toEqual([["a"], ["b"], ["c"]]);
   });
 });

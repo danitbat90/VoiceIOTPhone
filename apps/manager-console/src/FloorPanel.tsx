@@ -1,5 +1,5 @@
 import { httpsCallable } from "firebase/functions";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { staffCanDecideApproval } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
@@ -11,8 +11,6 @@ interface TableRow {
   grossTotalMinor: number;
   paidMinor: number;
   outstandingMinor: number;
-  tipTotalMinor: number;
-  paymentsWithTipsCount: number;
   openOrderCount: number;
   activeTaskCount: number;
   currency: string;
@@ -24,8 +22,8 @@ interface FloorDetail {
   orders: Array<{ orderId: string; status: string; lines: Array<{ name: string; quantity: number }> }>;
   tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
-  payments: Array<{ paymentId: string; method: string; billAmountMinor: number; tipAmountMinor: number; totalCollectedMinor: number }>;
-  requests: Array<{ intentId: string; billAmountMinor: number; tipAmountMinor: number }>;
+  payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number }>;
+  requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
 
 function money(minor: number, currency: string, he: boolean): string {
@@ -53,7 +51,6 @@ function statusLabel(status: string, he: boolean): string {
     RESERVED: ["ממתינה לתשלום", "Awaiting payment"],
     PAID: ["שולמה", "Paid"],
     CASH: ["מזומן", "Cash"],
-    EXTERNAL_CARD_TERMINAL: ["מסוף", "Terminal"],
     DEMO_CARD: ["כרטיס דמו", "Demo card"],
   };
   return labels[status]?.[he ? 0 : 1] ?? status;
@@ -78,7 +75,14 @@ function alertLabel(kind: string, he: boolean, ru: boolean): string {
   return ru ? row[2] : he ? row[0] : row[1];
 }
 
-export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he" : "en" }: { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string }) {
+type FloorProps = { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string; cashEnabled?: boolean };
+
+export function FloorPanel(props: FloorProps) {
+  if (!["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(props.role)) return null;
+  return <ManagerFloor {...props} />;
+}
+
+function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "en", cashEnabled = false }: FloorProps) {
   const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string; note?: string }[]>([]);
   const [tables, setTables] = useState<TableRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -88,7 +92,7 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
   const [reason, setReason] = useState("");
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
 
-  async function refresh(sessionId = selected) {
+  const refresh = useCallback(async (sessionId: string | null) => {
     const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
     const result = await floor({ restaurantId, branchId });
     setTables(result.data.tables);
@@ -96,21 +100,21 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
     if (!sessionId) return;
     const table = httpsCallable<{ sessionId: string }, FloorDetail>(getFirebaseFunctions(), "getTableFloor");
     setDetail((await table({ sessionId })).data);
-  }
+  }, [restaurantId, branchId]);
 
   useEffect(() => {
     const load = () => void refresh(null).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
     load();
     const timer = window.setInterval(load, 5000);
     return () => window.clearInterval(timer);
-  }, [restaurantId, branchId]);
+  }, [refresh]);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setError(null);
     try {
       await action();
-      await refresh();
+      await refresh(selected);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Action failed");
     } finally {
@@ -141,7 +145,7 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
           <h2>{he ? "רצפה" : "Floor"}</h2>
           <p>{he ? "שולחנות פתוחים. לחצי על שולחן כדי לראות את החשבון, ההזמנה והמטבח." : "Open tables. Choose a table to see the bill, order, and kitchen."}</p>
         </div>
-        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : (he ? "הרצפה לא זמינה" : "Floor unavailable")))}>
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh(selected).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : (he ? "הרצפה לא זמינה" : "Floor unavailable")))}>
           {he ? "רענון" : "Refresh"}
         </button>
       </header>
@@ -153,7 +157,12 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
             type="button"
             className={selected === table.sessionId ? "floor-table is-selected" : "floor-table"}
             aria-pressed={selected === table.sessionId}
-            onClick={() => { setSelected(table.sessionId); void refresh(table.sessionId); }}
+            onClick={() => {
+              setSelected(table.sessionId);
+              setDetail(null);
+              setError(null);
+              void refresh(table.sessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+            }}
           >
             <span className="floor-table-id">{he ? "שולחן" : ru ? "Стол" : "Table"} {table.tableLabel}</span>
             {(table.alerts ?? []).length > 0 ? (
@@ -168,14 +177,13 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
             <span className="floor-facts">
               <span><em>{he ? "חשבון" : "Bill"}</em> {money(table.grossTotalMinor, table.currency, he)}</span>
               <span><em>{he ? "שולם" : "Paid"}</em> {money(table.paidMinor, table.currency, he)}</span>
-              <span><em>{he ? "טיפ" : "Tips"}</em> {money(table.tipTotalMinor, table.currency, he)}</span>
               <span><em>{he ? "הזמנות" : "Orders"}</em> {table.openOrderCount}</span>
               <span><em>{he ? "במטבח" : "Kitchen"}</em> {table.activeTaskCount}</span>
             </span>
           </button>
         ))}
       </div>
-      {detail && selected ? (
+      {detail && selected && detail.session.sessionId === selected ? (
         <article className="floor-detail">
           <header className="floor-detail-head">
             <h3>{he ? "שולחן" : "Table"} {detail.session.tableLabel}</h3>
@@ -227,7 +235,7 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                         ) : null}
                         <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "APPROVE" })
-                        )}>{role === "WAITER" ? (he ? "אישור" : ru ? "Подтвердить" : "Approve") : (he ? "אישור מנהל" : "Approve item")}</button>
+                        )}>{he ? "אישור מנהל" : ru ? "Подтвердить позицию" : "Approve item"}</button>
                         <input
                           className="floor-reject-reason"
                           value={rejectReasons[task.taskId] ?? ""}
@@ -266,7 +274,6 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
                   <span className={`floor-status ${statusTone(account.status)}`}>{statusLabel(account.status, he)}</span>
                   <span>{money(account.billAmountMinor, currency, he)} · {account.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
                   <span className="floor-inline-actions">
-                    {account.status === "RESERVED" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "EXTERNAL_CARD_TERMINAL", accountId: account.accountId, billAmountMinor: account.billAmountMinor, tipAmountMinor: 0 }))}>{he ? "מסוף" : "Terminal"}</button> : null}
                     {account.status === "RESERVED" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "ביטול" : "Cancel"}</button> : null}
                     {account.status === "PAID" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "סגירת חשבון מנות" : "Close item account"}</button> : null}
                   </span>
@@ -274,38 +281,32 @@ export function FloorPanel({ restaurantId, branchId, role, he, locale = he ? "he
               ))}
               {detail.payments.map((payment) => (
                 <li key={payment.paymentId}>
-                  <span className="floor-status is-done">{statusLabel(payment.method, he)}</span>
-                  <span>{he ? "חשבון" : "Bill"} {money(payment.billAmountMinor, currency, he)} · {he ? "טיפ" : "Tip"} {money(payment.tipAmountMinor, currency, he)}</span>
+                  <span className="floor-status is-done">{payment.method === "CASH" || payment.method === "DEMO_CARD"
+                    ? statusLabel(payment.method, he) : he ? "תשלום קודם" : ru ? "Прошлый платёж" : "Previous payment"}</span>
+                  <span>{he ? "חשבון" : "Bill"} {money(payment.billAmountMinor, currency, he)}</span>
                 </li>
               ))}
               {detail.requests.map((request) => (
                 <li key={request.intentId}>
                   <span className="floor-status is-wait">{he ? "בקשת תשלום" : "Payment request"}</span>
                   <span>{money(request.billAmountMinor, currency, he)}</span>
-                  <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor, tipAmountMinor: request.tipAmountMinor }))}>{he ? "רישום מזומן" : "Record cash"}</button>
+                  {cashEnabled && <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor }))}>{he ? "רישום מזומן" : ru ? "Записать наличные" : "Record cash"}</button>}
                 </li>
               ))}
             </ul>
-            <form className="floor-pay" onSubmit={(event) => {
+            {cashEnabled && <form className="floor-pay" onSubmit={(event) => {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
               void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({
                 sessionId: selected,
                 idempotencyKey: crypto.randomUUID(),
-                method: String(data.get("method") ?? "CASH"),
+                method: "CASH",
                 billAmountMinor: Math.round(Number(data.get("amount") ?? 0) * 100),
-                tipAmountMinor: 0,
               }));
             }}>
-              <label>{he ? "סכום לחשבון" : "Bill amount"}<input name="amount" type="number" min="0" step="0.01" required /></label>
-              <label>{he ? "אמצעי" : "Method"}
-                <select name="method">
-                  <option value="CASH">{he ? "מזומן" : "Cash"}</option>
-                  <option value="EXTERNAL_CARD_TERMINAL">{he ? "מסוף המסעדה" : "Restaurant terminal"}</option>
-                </select>
-              </label>
-              <button type="submit" className="primary-action" disabled={busy}>{he ? "רישום תשלום" : "Record payment"}</button>
-            </form>
+              <label>{he ? "סכום לחשבון" : "Bill amount"}<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+              <button type="submit" className="primary-action" disabled={busy}>{he ? "רישום מזומן" : ru ? "Записать наличные" : "Record cash"}</button>
+            </form>}
           </section>
 
           <section className="floor-section floor-close">

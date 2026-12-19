@@ -5,6 +5,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import {
   advancePreparationTask,
+  approveGuestOrderLine,
   floorAlerts,
   cancelItemPaymentAccount,
   cancelGuestPaymentRequest,
@@ -18,6 +19,7 @@ import {
   recordStaffPayment,
   settleUnreservedQuantities,
 } from "./phoneFloor.js";
+import { setSharedDishAllocation } from "./guestTableView.js";
 import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
@@ -188,10 +190,14 @@ emulatorTest("shared payment, item cap, no new tips, and closure stay on one vis
     (error) => error instanceof TableSessionError,
   );
 
+  await assert.rejects(recordStaffPayment(db, table.managerUid, {
+    sessionId: table.sessionId, idempotencyKey: key("terminal"), accountId: account.accountId,
+    method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 10000, tipAmountMinor: 0,
+  }), { code: "invalid-argument" });
   const paid = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("item"),
-    method: "EXTERNAL_CARD_TERMINAL",
+    method: "CASH",
     accountId: account.accountId,
     billAmountMinor: 1,
     tipAmountMinor: 0,
@@ -216,7 +222,8 @@ emulatorTest("shared payment, item cap, no new tips, and closure stay on one vis
   await advancePreparationTask(db, table.waiterUid, { taskId: secondTask.id, status: "SERVED" });
   const closedAccount = await closeItemPaymentAccount(db, table.waiterUid, { accountId: account.accountId });
   assert.equal(closedAccount.status, "CLOSED");
-  assert.equal(closedAccount.sessionStatus, "OPEN");
+  assert.equal(closedAccount.sessionStatus, "CLOSED");
+  assert.equal((await db.collection("tables").doc(table.tableId).get()).data().seatingStatus, "NEEDS_CLEARING");
   const closed = await closeTableSession(db, table.waiterUid, { sessionId: table.sessionId, mode: "NORMAL" });
   assert.equal(closed.status, "CLOSED");
   const storedPayment = (await db.collection("payments").doc(paid.paymentId).get()).data();
@@ -253,7 +260,7 @@ emulatorTest("an item account bills the lower of the selection and the remaining
   await recordStaffPayment(db, table.ownerUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("rest"),
-    method: "EXTERNAL_CARD_TERMINAL",
+    method: "CASH",
     accountId: account.accountId,
     billAmountMinor: 9999,
     tipAmountMinor: 0,
@@ -526,6 +533,11 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
   assert.equal(cash.guestName, "Mia");
   assert.equal(cash.billAmountMinor, 2000);
   await db.collection("paymentIntents").doc(intent.intentId).update({ tipAmountMinor: 150 });
+  await assert.rejects(recordStaffPayment(db, table.managerUid, {
+    sessionId: table.sessionId, idempotencyKey: key("legacy-tip"), method: "CASH", intentId: intent.intentId,
+    billAmountMinor: 2000, tipAmountMinor: 0,
+  }), { code: "failed-precondition" });
+  await db.collection("paymentIntents").doc(intent.intentId).update({ tipAmountMinor: 0 });
   const recorded = await recordStaffPayment(db, table.waiterUid, {
     sessionId: table.sessionId,
     idempotencyKey: key("paycash"),
@@ -542,7 +554,7 @@ emulatorTest("a runner recalls a served dish and collects an open cash request",
   assert.equal(replay.alreadyRecorded, true);
   const cashPayments = await db.collection("payments").where("tableSessionId", "==", table.sessionId).get();
   assert.equal(cashPayments.size, 1);
-  assert.equal(cashPayments.docs[0].data().tipAmountMinor, 150);
+  assert.equal(cashPayments.docs[0].data().tipAmountMinor, 0);
   const after = await getBranchFloor(db, table.waiterUid, { restaurantId: table.restaurantId, branchId: table.branchId });
   assert.equal(after.cashRequests.some((row) => row.intentId === intent.intentId), false);
   assert.equal((await db.collection("tableSessions").doc(table.sessionId).get()).data().paidMinor, 2000);
@@ -997,4 +1009,140 @@ emulatorTest("cancelling a dish cancels its extras, and a shift manager cannot r
   const saved = (await db.collection("menuItems").doc(sharedId).get()).data();
   assert.equal(saved.preparationStationId, table.stationId);
   assert.equal(saved.branchId, undefined);
+});
+
+emulatorTest("held components block direct, remainder, reserved and staff paths; rejection still removes the charge", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 20 });
+  const { sessionId, guest, managerUid, itemId, restaurantId } = table;
+  await db.collection("restaurants").doc(restaurantId).update({ paymentProviderId: "demo" });
+  await db.collection("modifierGroups").doc(id("extras")).set({
+    restaurantId, menuItemId: itemId, options: [{ id: "extra", name: "Extra", priceDelta: 5, available: true }],
+  });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    { lineId: "held", menuItemId: itemId, quantity: 1, allergyFlag: true, modifierOptionIds: ["extra"] },
+    { lineId: "open", menuItemId: itemId, quantity: 1 },
+  ] });
+  const { orderId } = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: key("hold") });
+  const bill = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(bill.orders[0].lines[0].availableQuantity, 0);
+  const selection = { orderId, lineId: "held", quantity: 1 };
+  for (const selections of [[], [selection], [{ ...selection, optionId: "extra" }]]) {
+    const amount = selections.length ? (selections[0].optionId ? 500 : 2500) : 4500;
+    const payload = { sessionId, selections, billAmountMinor: amount, tipAmountMinor: 0, idempotencyKey: key("attempt") };
+    if (selections.length) await assert.rejects(createItemPaymentAccount(db, guest, payload), { code: "failed-precondition" });
+    await assert.rejects(createGuestPaymentRequest(db, guest, payload), { code: "failed-precondition" });
+    await assert.rejects(completeGuestCheckout(db, guest, { ...payload, last4: "4242", providerId: "demo" }), { code: "failed-precondition" });
+    await assert.rejects(recordStaffPayment(db, managerUid, { ...payload, method: "CASH" }), { code: "failed-precondition" });
+  }
+  const open = { orderId, lineId: "open", quantity: 1 };
+  const checkout = { sessionId, selections: [open], billAmountMinor: 2000, providerId: "demo", idempotencyKey: key("checkout") };
+  await assert.rejects(completeGuestCheckout(db, guest, { ...checkout, last4: "0000" }), /declined/);
+  const noPayment = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(noPayment.paidMinor, 0);
+  assert.equal(noPayment.accounts.length, 0);
+  const paid = await completeGuestCheckout(db, guest, { ...checkout, last4: "4242" });
+  assert.equal(paid.outstandingMinor, 2500);
+  const tasks = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs;
+  await advancePreparationTask(db, managerUid, { taskId: tasks.find((doc) => doc.data().orderComponentId === "open").id, status: "SERVED" });
+  const decision = { sessionId, taskId: tasks.find((doc) => doc.data().orderComponentId === "held").id, decision: "REJECT", reason: "Contains allergen" };
+  await approveGuestOrderLine(db, managerUid, decision);
+  await approveGuestOrderLine(db, managerUid, decision);
+  const after = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(after.grossTotalMinor, 2000);
+  assert.equal(after.sessionStatus, "CLOSED");
+  assert.equal(after.heldItems[0].rejectedReason, decision.reason);
+});
+
+emulatorTest("disabled methods cannot lock items, and old reservations cannot settle a held line", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const { sessionId, restaurantId, managerUid, guest } = table;
+  const { orderId } = await send(db, table);
+  const task = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0];
+  const lineId = task.data().orderComponentId;
+  const config = db.collection("restaurants").doc(restaurantId);
+  const account = { sessionId, idempotencyKey: key("reserve"), selections: [{ orderId, lineId, quantity: 1 }] };
+  await config.update({ cashPaymentsEnabled: false, paymentProviderId: "none" });
+  await assert.rejects(createItemPaymentAccount(db, guest, account), /payment method/);
+  await config.update({ paymentProviderId: "demo" });
+  await assert.rejects(createItemPaymentAccount(db, guest, { ...account, method: "CASH" }), /payment method/);
+  const { accountId, billAmountMinor } = await createItemPaymentAccount(db, guest, account);
+  await config.update({ cashPaymentsEnabled: true });
+  // Reproduce a pre-fix account that already reserved a held item.
+  await task.ref.update({ status: "HELD", approvalPending: true });
+  const payment = { sessionId, accountId, billAmountMinor, idempotencyKey: key("settle"), tipAmountMinor: 0 };
+  await assert.rejects(recordStaffPayment(db, managerUid, { ...payment, method: "CASH" }), /Held items/);
+  await assert.rejects(completeGuestCheckout(db, guest, { ...payment, providerId: "demo", last4: "4242" }), /Held items/);
+  const reject = { sessionId, taskId: task.id, decision: "REJECT", reason: "Requires review" };
+  await assert.rejects(approveGuestOrderLine(db, managerUid, reject), /Reserved or paid/);
+  await cancelItemPaymentAccount(db, { auth: guest }, { sessionId, accountId });
+  await approveGuestOrderLine(db, managerUid, reject);
+  const bill = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(bill.outstandingMinor, 0);
+  assert.equal(bill.paidMinor, 0);
+  const tableRef = db.collection("tables").doc(table.tableId);
+  await tableRef.update({ activeTableSessionId: "another-visit" });
+  await assert.rejects(closeTableSession(db, managerUid, { sessionId, mode: "NORMAL" }), /no longer active/);
+  assert.equal((await tableRef.get()).data().activeTableSessionId, "another-visit");
+});
+
+emulatorTest("three-way agorot split, cash undo and final settlement stay bound to the same visit", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const { sessionId, guest, managerUid, restaurantId, branchId } = table;
+  const tableRef = db.collection("tables").doc(table.tableId);
+  const publicToken = (await tableRef.get()).data().publicToken;
+  for (const name of ["Ben", "Eli"]) await performGuestJoin(db, anonymous(id(name)), { publicToken, displayName: name });
+  const { orderId } = await submitGuestOrder(db, guest, {
+    sessionId, shared: true, idempotencyKey: key("share"), lines: [{ lineId: "bread", menuItemId: table.itemId, quantity: 1 }],
+  });
+  const taskId = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0].id;
+  await advancePreparationTask(db, managerUid, { taskId, status: "SERVED" });
+  const bill = () => getGuestTableBill(db, guest, { sessionId });
+  const shares = (await bill()).orders[0].lines[0].shares;
+  assert.deepEqual(shares.map((share) => share.amountMinor), [1334, 1333, 1333]);
+  const reserve = () => createGuestPaymentRequest(db, guest, {
+    sessionId, idempotencyKey: key("one-share"), billAmountMinor: 1334, tipAmountMinor: 0,
+    selections: [{ orderId, lineId: "bread", shareParticipantId: shares[0].participantId, quantity: 1 }],
+  });
+  const cash = await reserve();
+  await assert.rejects(reserve(), { code: "failed-precondition" });
+  const edit = () => setSharedDishAllocation(db, guest, { sessionId, orderId, mode: "SUBSET", participantIds: [guest.uid] });
+  await assert.rejects(edit(), { code: "failed-precondition" });
+  const runner = id("runner");
+  await db.collection("stationDevices").doc(runner).set({ restaurantId, branchId, active: true, mode: "RUNNERS" });
+  const collect = (intentId, amount) => recordStaffPayment(db, runner, {
+    sessionId, method: "CASH", intentId, idempotencyKey: key("collect"), billAmountMinor: amount, tipAmountMinor: 0,
+  });
+  await db.collection("restaurants").doc(restaurantId).update({ cashPaymentsEnabled: false });
+  await assert.rejects(collect(cash.intentId, 1334), { code: "failed-precondition" });
+  await db.collection("restaurants").doc(restaurantId).update({ cashPaymentsEnabled: true });
+  const first = await collect(cash.intentId, 1334);
+  await assert.rejects(edit(), { code: "failed-precondition" });
+  assert.equal((await bill()).payments[0].coverage[0].guestId, shares[0].participantId);
+  const rest = await createGuestPaymentRequest(db, guest, {
+    sessionId, idempotencyKey: key("remainder"), billAmountMinor: 2666, tipAmountMinor: 0,
+  });
+  const last = await collect(rest.intentId, 2666);
+  assert.equal((await tableRef.get()).data().clearingSessionId, sessionId);
+  assert.equal((await bill()).sessionStatus, "CLOSED");
+  const doneCash = async () => (await getBranchFloor(db, runner, { restaurantId, branchId })).doneCashRequests;
+  assert.deepEqual((await doneCash()).map((row) => row.paymentId), [last.paymentId]);
+  const undo = (paymentId) => recordStaffPayment(db, runner, { action: "UNDO_CASH", sessionId, paymentId });
+  await assert.rejects(undo(first.paymentId), { code: "failed-precondition" });
+  const reversal = await undo(last.paymentId);
+  assert.equal((await undo(last.paymentId)).alreadyReversed, true);
+  assert.deepEqual(await doneCash(), []);
+  assert.equal((await tableRef.get()).data().activeTableSessionId, sessionId);
+  const restored = await bill();
+  assert.equal(restored.paidMinor, 1334);
+  assert.equal(restored.sharedPayableMinor, 0);
+  assert.equal(restored.cashRequests[0].intentId, reversal.intentId);
+  await assert.rejects(collect(rest.intentId, 2666), { code: "failed-precondition" });
+  const corrected = await collect(reversal.intentId, 2666);
+  assert.equal((await bill()).paidMinor, 4000);
+  await tableRef.update({ seatingStatus: "FREE" });
+  assert.deepEqual(await doneCash(), []);
+  await assert.rejects(undo(corrected.paymentId), { code: "failed-precondition" });
 });

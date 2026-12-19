@@ -55,7 +55,8 @@ export interface SeatingBoardSnapshot {
   waitlist: WaitlistEntryView[];
 }
 
-type SeatProfile = Pick<UserProfile, "role" | "active" | "restaurantIds" | "restaurantId" | "branchId">;
+/** StationConsole uses a UI-only principal. The callable checks the station device. */
+type SeatProfile = Pick<UserProfile, "role" | "active" | "restaurantIds" | "restaurantId" | "branchId"> & { uid?: string };
 
 export function maySeatParty(
   profile: SeatProfile,
@@ -64,7 +65,7 @@ export function maySeatParty(
   if (profile.active !== true) return false;
   if (profile.role === "PLATFORM_ADMIN") return true;
   if (profile.role === "RESTAURANT_OWNER") return profile.restaurantIds.includes(table.restaurantId);
-  if (profile.role === "SHIFT_MANAGER" || profile.role === "HOSTESS" || profile.role === "WAITER") {
+  if (profile.role === "SHIFT_MANAGER" || (profile.role === "HOSTESS" && profile.uid === "")) {
     return profile.restaurantId === table.restaurantId
       && Boolean(profile.branchId)
       && profile.branchId === table.branchId;
@@ -82,7 +83,7 @@ export function mayEditFloorPlan(
   return profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(scope.restaurantId);
 }
 
-/** The waitlist is a hostess tool. Platform admins keep global scope. */
+/** The waitlist is a station tool, not a personal worker permission. */
 export function mayManageWaitlist(
   profile: SeatProfile,
   scope: { restaurantId: string; branchId: string },
@@ -90,6 +91,7 @@ export function mayManageWaitlist(
   if (profile.active !== true) return false;
   if (profile.role === "PLATFORM_ADMIN") return true;
   return profile.role === "HOSTESS"
+    && profile.uid === ""
     && profile.restaurantId === scope.restaurantId
     && profile.branchId === scope.branchId;
 }

@@ -5,8 +5,13 @@ import {
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
+  getApprovalHistory,
+  getUserProfile,
   RESTAURANT_THEME_IDS,
+  subscribeRestaurants,
+  type RestaurantProfile,
 } from "@voice-iot-waiter/firebase-data";
+import type { Firestore } from "firebase/firestore";
 import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -99,6 +104,49 @@ afterAll(async () => {
 });
 
 describe("multi-restaurant isolation", () => {
+  test("fresh owner dashboard subscribes only to profile restaurants, even with stale backlinks", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await updateDoc(doc(db, "restaurants/restaurant-a"), { ownerIds: [] });
+      await updateDoc(doc(db, "restaurants/restaurant-b"), { ownerIds: ["owner-a", "owner-b"] });
+    });
+    const db = environment.authenticatedContext("owner-a").firestore() as unknown as Firestore;
+    const profile = await getUserProfile(db, "owner-a");
+    if (!profile) throw new Error("Missing owner profile");
+    const rows = await new Promise<RestaurantProfile[]>((resolveRows, reject) => {
+      const stop = subscribeRestaurants(db, profile, (restaurants) => {
+        stop();
+        resolveRows(restaurants);
+      }, reject);
+    });
+    expect(rows.map((row) => row.id)).toEqual(["restaurant-a"]);
+    await assertFails(getDoc(doc(db, "restaurants/restaurant-b")));
+    await assertFails(getDocs(query(collection(db, "restaurants"), where("ownerIds", "array-contains", "owner-a"))));
+    await assertFails(getDocs(collection(db, "restaurants")));
+    await assertFails(updateDoc(doc(db, "restaurants/restaurant-b"), { name: "Changed" }));
+    for (const name of ["branches", "tables"]) {
+      await assertSucceeds(getDocs(query(collection(db, name), where("restaurantId", "==", "restaurant-a"))));
+      await assertFails(getDocs(query(collection(db, name), where("restaurantId", "==", "restaurant-b"))));
+    }
+    const admin = environment.authenticatedContext("admin").firestore();
+    expect((await assertSucceeds(getDocs(collection(admin, "restaurants")))).size).toBe(2);
+  });
+
+  test("obsolete settings stay inert and do not prevent normal edits to legacy records", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const admin = environment.authenticatedContext("admin").firestore();
+    for (const key of ["guestMemoryEnabled", "autoOpenOnScan"]) {
+      await assertFails(setDoc(doc(admin, "restaurants/new"), { name: "New", ownerIds: [], [key]: true }));
+      for (const db of [owner, admin]) {
+        await assertFails(updateDoc(doc(db, "restaurants/restaurant-a"), { [key]: true }));
+      }
+    }
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "restaurants/restaurant-a"), { guestMemoryEnabled: true, autoOpenOnScan: true });
+    });
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), { name: "Renamed" }));
+  });
+
   test("an owner can read their restaurant but not another restaurant", async () => {
     const db = environment.authenticatedContext("owner-a").firestore();
     await assertSucceeds(getDoc(doc(db, "restaurants/restaurant-a")));
@@ -877,19 +925,22 @@ describe("phone waiter phase 1 access", () => {
     const stranger = environment.authenticatedContext("guest-b").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();
 
-    await assertSucceeds(getDoc(doc(waiter, "payments/payment-a")));
+    await assertSucceeds(getDoc(doc(manager, "payments/payment-a")));
+    await assertFails(getDoc(doc(waiter, "payments/payment-a")));
     await assertFails(getDoc(doc(otherWaiter, "payments/payment-a")));
     await assertFails(getDoc(doc(kitchen, "payments/payment-a")));
     await assertFails(getDoc(doc(kitchen, "tableSessions/session-a")));
     await assertFails(getDoc(doc(kitchen, "auditLogs/audit-a")));
-    await assertSucceeds(getDoc(doc(kitchen, "preparationTasks/task-a")));
+    await assertFails(getDoc(doc(kitchen, "preparationTasks/task-a")));
     await assertSucceeds(getDoc(doc(guest, "preparationTasks/task-a")));
-    await assertSucceeds(getDoc(doc(kitchen, "preparationTasks/task-allergy-a")));
+    await assertFails(getDoc(doc(kitchen, "preparationTasks/task-allergy-a")));
+    await assertSucceeds(getDoc(doc(manager, "preparationTasks/task-allergy-a")));
     await assertFails(getDoc(doc(guest, "preparationTasks/task-allergy-a")));
     await assertFails(getDoc(doc(guest, "allergyDisclosures/task-a")));
     await assertFails(getDoc(doc(kitchen, "allergyDisclosures/task-a")));
     await assertSucceeds(getDocs(query(collection(manager, "allergyDisclosures"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
-    await assertSucceeds(getDocs(query(collection(kitchen, "preparationTasks"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
+    await assertSucceeds(getDocs(query(collection(manager, "preparationTasks"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
+    await assertFails(getDocs(query(collection(kitchen, "preparationTasks"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
     await assertFails(getDocs(query(collection(kitchen, "preparationTasks"), where("restaurantId", "==", "restaurant-b"), where("branchId", "==", "branch-b"))));
     await assertFails(getDocs(query(collection(kitchen, "payments"), where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
     await assertFails(updateDoc(doc(kitchen, "preparationTasks/task-a"), { status: "SERVED" }));
@@ -897,6 +948,35 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(stranger, "orders/order-a")));
     await assertSucceeds(getDoc(doc(manager, "auditLogs/audit-a")));
     await assertFails(getDoc(doc(waiter, "auditLogs/audit-a")));
+  });
+
+  test("manager history keeps stored attribution after deactivation and never lists unrelated logs", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "users/former-manager"), { role: "SHIFT_MANAGER", active: false, restaurantId: "restaurant-a", branchId: "branch-a" });
+      await setDoc(doc(db, "auditLogs/approval"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", action: "ORDER_LINE_REJECTED",
+        actorId: "former-manager", actorName: "Dana", role: "SHIFT_MANAGER", createdAt: serverTimestamp(),
+        detail: { orderId: "order-a", taskId: "task-a", reason: "ID required" },
+      });
+    });
+    const dbFor = (uid: string) => environment.authenticatedContext(uid).firestore() as unknown as Firestore;
+    for (const uid of ["manager-a", "owner-a", "admin"]) {
+      const db = dbFor(uid);
+      const history = await assertSucceeds(getApprovalHistory(db, "restaurant-a", "branch-a"));
+      expect(history.rows).toEqual([expect.objectContaining({
+        actorId: "former-manager", actorName: "Dana", role: "SHIFT_MANAGER", approved: false,
+        orderId: "order-a", taskId: "task-a", reason: "ID required", at: expect.any(Number),
+      })]);
+      await assertFails(getDocs(collection(db, "auditLogs")));
+      await assertFails(updateDoc(doc(db, "auditLogs/approval"), { actorName: "Changed" }));
+      await assertFails(deleteDoc(doc(db, "auditLogs/approval")));
+    }
+    for (const uid of ["former-manager", "owner-b", "kitchen-device", "waiter-a", "guest-a"]) {
+      await assertFails(getApprovalHistory(dbFor(uid), "restaurant-a", "branch-a"));
+    }
+    await assertFails(getApprovalHistory(dbFor("manager-a"), "restaurant-a", "branch-b"));
+    await assertFails(getApprovalHistory(dbFor("owner-a"), "restaurant-b", "branch-b"));
   });
 
   test("limits a station tablet to its own task scope and denies revoked devices", async () => {
@@ -1005,11 +1085,14 @@ describe("phone waiter phase 1 access", () => {
       "payments/payment-cross",
     ];
 
-    await assertSucceeds(getDoc(doc(waiter, "paymentIntents/intent-a")));
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    await assertSucceeds(getDoc(doc(manager, "paymentIntents/intent-a")));
+    await assertFails(getDoc(doc(waiter, "paymentIntents/intent-a")));
     await assertSucceeds(getDoc(doc(guest, "paymentIntents/intent-a")));
     await assertSucceeds(getDoc(doc(owner, "payments/payment-a")));
 
     for (const path of mismatched) {
+      await assertFails(getDoc(doc(manager, path)));
       await assertFails(getDoc(doc(waiter, path)));
       await assertFails(getDoc(doc(guest, path)));
       await assertFails(getDoc(doc(otherGuest, path)));
@@ -1238,7 +1321,7 @@ describe("phone waiter phase 1 access", () => {
     }));
   });
 
-  test("hostess can read the waitlist and nobody can write it from the client", async () => {
+  test("legacy hostess accounts cannot read the waitlist and nobody can write it from the client", async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, "users/hostess-a"), {
@@ -1250,7 +1333,7 @@ describe("phone waiter phase 1 access", () => {
     });
     const owner = environment.authenticatedContext("owner-a").firestore();
     const hostess = environment.authenticatedContext("hostess-a").firestore();
-    await assertSucceeds(getDoc(doc(hostess, "waitlistEntries/wait-a")));
+    await assertFails(getDoc(doc(hostess, "waitlistEntries/wait-a")));
     await assertFails(deleteDoc(doc(hostess, "waitlistEntries/wait-a")));
     await assertFails(setDoc(doc(owner, "waitlistEntries/forged"), {
       restaurantId: "restaurant-a", branchId: "branch-a", guestName: "X", partySize: 1, status: "WAITING",
@@ -1302,26 +1385,39 @@ function branchStaffProfile(role: string, restaurantId: string, branchId: string
 }
 
 describe("branch staff provisioning", () => {
-  test("an owner can create a waiter and a kitchen employee on their own branch", async () => {
+  test("only shift managers can be provisioned and listed on the owner's branch", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
-    await assertSucceeds(setDoc(doc(owner, "users/waiter-new"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
-    await assertSucceeds(setDoc(doc(owner, "users/kitchen-new"), branchStaffProfile("KITCHEN_EMPLOYEE", "restaurant-a", "branch-a")));
+    const admin = environment.authenticatedContext("admin").firestore();
+    for (const role of ["HOSTESS", "WAITER", "KITCHEN_EMPLOYEE", "RUNNER"]) {
+      for (const db of [owner, admin]) {
+        await assertFails(setDoc(doc(db, `users/new-${role}`), branchStaffProfile(role, "restaurant-a", "branch-a")));
+        await assertFails(updateDoc(doc(db, "users/manager-a"), { role, updatedAt: serverTimestamp() }));
+      }
+    }
+    await assertSucceeds(setDoc(doc(owner, "users/manager-new"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
     const listed = await assertSucceeds(getDocs(query(
       collection(owner, "users"),
       where("restaurantId", "==", "restaurant-a"),
-      where("role", "in", ["SHIFT_MANAGER", "HOSTESS", "WAITER", "KITCHEN_EMPLOYEE"]),
+      where("role", "==", "SHIFT_MANAGER"),
     )));
     const roles = listed.docs.map((row) => row.data().role).sort();
-    expect(roles).toEqual(["KITCHEN_EMPLOYEE", "SHIFT_MANAGER", "WAITER"]);
-    await assertSucceeds(updateDoc(doc(owner, "users/waiter-new"), { active: false, updatedAt: serverTimestamp() }));
-    await assertFails(updateDoc(doc(owner, "users/waiter-new"), { role: "SHIFT_MANAGER", updatedAt: serverTimestamp() }));
-    await assertFails(updateDoc(doc(owner, "users/waiter-new"), { role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], updatedAt: serverTimestamp() }));
+    expect(roles).toEqual(["SHIFT_MANAGER", "SHIFT_MANAGER"]);
+    await assertFails(getDocs(query(collection(owner, "users"), where("restaurantId", "==", "restaurant-b"), where("role", "==", "SHIFT_MANAGER"))));
+    await assertSucceeds(updateDoc(doc(owner, "users/manager-new"), { active: false, updatedAt: serverTimestamp() }));
+    const disabled = environment.authenticatedContext("manager-new").firestore();
+    await assertFails(getDoc(doc(disabled, "tables/table-a")));
+    await assertFails(updateDoc(doc(owner, "users/manager-new"), { role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner, "users/manager-new"), { branchId: "branch-b", updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner, "users/owner-a"), { active: false, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(admin, "users/owner-a"), { active: false, updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(doc(admin, "users/owner-a")));
+    await assertFails(deleteDoc(doc(admin, "users/manager-new")));
   });
 
   test("a platform admin can create branch staff only when the branch belongs to the restaurant", async () => {
     const admin = environment.authenticatedContext("admin").firestore();
-    await assertSucceeds(setDoc(doc(admin, "users/waiter-admin"), branchStaffProfile("WAITER", "restaurant-a", "branch-a")));
-    await assertFails(setDoc(doc(admin, "users/waiter-mismatch"), branchStaffProfile("WAITER", "restaurant-a", "branch-b")));
+    await assertSucceeds(setDoc(doc(admin, "users/manager-admin"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(admin, "users/manager-mismatch"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-b")));
   });
 
   test("owners, managers, waiters, and anonymous users cannot provision another restaurant or a privileged role", async () => {
@@ -1330,6 +1426,13 @@ describe("branch staff provisioning", () => {
     const manager = environment.authenticatedContext("manager-a").firestore();
     const anonymous = environment.unauthenticatedContext().firestore();
 
+    await assertFails(setDoc(doc(owner, "users/other"), branchStaffProfile("SHIFT_MANAGER", "restaurant-b", "branch-b")));
+    await assertFails(setDoc(doc(owner, "users/wrong"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-b")));
+    await assertFails(setDoc(doc(manager, "users/other"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(anonymous, "users/other"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(owner, "users/privileged"), {
+      ...branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a"), restaurantIds: ["restaurant-b"],
+    }));
     await assertFails(setDoc(doc(owner, "users/waiter-other"), branchStaffProfile("WAITER", "restaurant-b", "branch-b")));
     await assertFails(setDoc(doc(owner, "users/waiter-wrong-branch"), branchStaffProfile("WAITER", "restaurant-a", "branch-b")));
     await assertFails(setDoc(doc(owner, "users/waiter-privileged"), {
@@ -1357,7 +1460,13 @@ describe("branch staff provisioning", () => {
     await assertFails(updateDoc(doc(waiter, "users/waiter-a"), { role: "SHIFT_MANAGER" }));
     await assertFails(updateDoc(doc(waiter, "users/waiter-a"), { restaurantId: "restaurant-b", branchId: "branch-b" }));
     await assertFails(getDoc(doc(owner, "users/kitchen-b")));
-    await assertSucceeds(getDoc(doc(otherOwner, "users/kitchen-b")));
+    await assertFails(getDoc(doc(otherOwner, "users/kitchen-b")));
+    const admin = environment.authenticatedContext("admin").firestore();
+    await assertSucceeds(getDoc(doc(admin, "users/kitchen-b")));
+    await assertSucceeds(updateDoc(doc(admin, "users/kitchen-b"), { active: false, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(admin, "users/kitchen-b"), { active: true, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(otherOwner, "users/kitchen-b"), { active: true, updatedAt: serverTimestamp() }));
+    expect(await getUserProfile(waiter as unknown as Firestore, "waiter-a")).toBeNull();
     await assertFails(updateDoc(doc(owner, "users/kitchen-b"), { active: false, updatedAt: serverTimestamp() }));
   });
 });

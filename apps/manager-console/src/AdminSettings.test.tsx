@@ -1,0 +1,44 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+import { updateRestaurantProfile, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
+import { AdminSettings } from "./AdminSettings";
+
+const capabilities = vi.hoisted(() => ({ demoCheckout: false }));
+vi.mock("firebase/functions", () => ({ httpsCallable: () => async () => ({ data: capabilities }) }));
+vi.mock("./firebase", () => ({ getDb: () => ({}), getFirebaseFunctions: () => ({}) }));
+vi.mock("@voice-iot-waiter/firebase-data", async (importActual) => ({
+  ...await importActual<typeof import("@voice-iot-waiter/firebase-data")>(),
+  updateRestaurantProfile: vi.fn(),
+}));
+
+describe("active restaurant settings", () => {
+  it.each(["he", "en", "ru"])("never shows or writes retired controls in %s", async (locale) => {
+    capabilities.demoCheckout = locale === "en";
+    const restaurant = {
+      id: "restaurant-a", name: "Port", supportedLanguages: ["he"], defaultLanguage: "he",
+      restaurantInfo: {}, serviceButtons: {}, approvalReminderMinutes: 3, cashPaymentsEnabled: true,
+      guestMemoryEnabled: true, autoOpenOnScan: true, paymentProviderId: "demo",
+    } as unknown as RestaurantProfile;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<AdminSettings restaurant={restaurant} locale={locale} dir={locale === "he" ? "rtl" : "ltr"} />);
+      });
+      expect(host.querySelector('[name="memory"], [name="autoOpen"]')).toBeNull();
+      expect(Boolean(host.querySelector('[name="gaiaPayments"]'))).toBe(capabilities.demoCheckout);
+      await act(async () => {
+        host.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      const patch = vi.mocked(updateRestaurantProfile).mock.lastCall?.[2];
+      expect(patch).toMatchObject({ name: "Port", cashPaymentsEnabled: true });
+      expect(patch).not.toHaveProperty("guestMemoryEnabled");
+      expect(patch).not.toHaveProperty("autoOpenOnScan");
+      if (capabilities.demoCheckout) expect(patch?.paymentProviderId).toBe("demo");
+      else expect(patch).not.toHaveProperty("paymentProviderId");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+});
