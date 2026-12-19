@@ -424,9 +424,7 @@ export function GuestExperience({
     void commitDish(visit, item, blankDraft(sharingDish));
   }
 
-  function confirmAdded(item: GuestMenuItem, forTheTable: boolean) {
-    const name = menuDisplayName(item.name, item.localizedNames, locale);
-    const text = forTheTable ? t.guest.addedForTable(name) : t.guest.addedDish(name);
+  function noteOrderChange(text: string) {
     setMessages((current) => [...current, {
       role: "ASSISTANT",
       text,
@@ -434,6 +432,22 @@ export function GuestExperience({
       orderingUnavailable: false,
       assistantUnavailable: false,
     }]);
+  }
+
+  function dishLabel(item: GuestMenuItem) {
+    return menuDisplayName(item.name, item.localizedNames, locale);
+  }
+
+  function cartLineLabel(line: GuestCartLine) {
+    const readyMenu = flow.step === "ready" ? flow.menu : null;
+    const items = readyMenu?.items ?? [];
+    const item = items.find((candidate) => candidate.id === line.menuItemId);
+    if (item) return dishLabel(item);
+    return unsentLineName(line, items, orderOverride ?? readyMenu?.order ?? null, locale);
+  }
+
+  function confirmAdded(item: GuestMenuItem, forTheTable: boolean) {
+    noteOrderChange(forTheTable ? t.guest.addedForTable(dishLabel(item)) : t.guest.addedDish(dishLabel(item)));
   }
 
   async function commitDish(visit: GuestJoinResult, item: GuestMenuItem, draft: DishDraft, editingLineId?: string): Promise<boolean> {
@@ -463,11 +477,17 @@ export function GuestExperience({
     setDishError(null);
     try {
       if (editingLineId && services.saveDraftCart) {
+        const previous = cart.find((line) => line.lineId === editingLineId);
+        const nextSignature = cartLineSignature(item.id, modifierOptionIds, allergyFlag, notes, guestAllergens, allergyText);
+        const previousSignature = previous
+          ? cartLineSignature(previous.menuItemId, previous.modifierOptionIds, previous.allergyFlag === true, previous.notes, previous.guestAllergens ?? [], previous.allergyText)
+          : "";
         const next = cart.map((line) => (
           line.lineId === editingLineId ? { ...line, modifierOptionIds, notes, allergyFlag, guestAllergens, allergyText } : line
         ));
         await services.saveDraftCart(visit.session.id, next);
         setCart(next);
+        if (nextSignature !== previousSignature) noteOrderChange(t.guest.updatedDish(dishLabel(item)));
         return true;
       }
       if (forTheTable && services.addSharedDish) {
@@ -569,6 +589,15 @@ export function GuestExperience({
       try {
         await services.saveDraftCart(visit.session.id, next);
         setCart(next);
+        const name = dishLabel(item);
+        if (delta > 0) {
+          const updated = next.find((line) => line.lineId === target.lineId);
+          noteOrderChange(t.guest.updatedDishQuantity(name, updated?.quantity ?? target.quantity + 1));
+        } else if (target.quantity <= 1) {
+          noteOrderChange(t.guest.removedDish(name));
+        } else {
+          noteOrderChange(t.guest.updatedDishQuantity(name, target.quantity - 1));
+        }
       } catch (error) {
         setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
       } finally {
@@ -595,6 +624,8 @@ export function GuestExperience({
     try {
       await services.saveDraftCart(visit.session.id, next);
       setCart(next);
+      const name = cartLineLabel(line);
+      noteOrderChange(nextQuantity < 1 ? t.guest.removedDish(name) : t.guest.updatedDishQuantity(name, nextQuantity));
     } catch (error) {
       setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
     } finally {
@@ -615,6 +646,8 @@ export function GuestExperience({
     try {
       await services.saveDraftCart(visit.session.id, next);
       setCart(next);
+      const current = cart.find((line) => line.lineId === lineId);
+      if (current) noteOrderChange(t.guest.updatedDish(cartLineLabel(current)));
     } catch (error) {
       setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
     } finally {

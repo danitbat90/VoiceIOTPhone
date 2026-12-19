@@ -1326,6 +1326,38 @@ describe("guest experience", () => {
     expect(host?.querySelector("#guest-order")).toBeTruthy();
   });
 
+  it("writes every unsent order change into the chat", async () => {
+    const stocked: GuestMenuResult = {
+      ...menu,
+      items: [
+        { ...menu.items[0], id: "item-hummus", name: "Hummus", available: true, price: 32, modifierGroups: [] },
+      ],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => stocked,
+      ask: async () => { throw new Error("no"); },
+      saveDraftCart: async () => undefined,
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    const hummusCard = () => [...(host?.querySelectorAll(".guest-item") ?? [])].find((card) => card.textContent?.includes("Hummus"));
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>(".guest-add")?.click(); });
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>('button[aria-label="Increase quantity"]')?.click(); });
+    await act(async () => { hummusCard()?.querySelector<HTMLButtonElement>('button[aria-label="Decrease quantity"]')?.click(); });
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
+    const remove = [...(host?.querySelectorAll("#guest-order button") ?? [])].find((button) => button.textContent === "Remove");
+    await act(async () => { remove?.click(); });
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    const log = host?.querySelector(".guest-log")?.textContent ?? "";
+    expect(log).toContain("Hummus was added to your order.");
+    expect(log).toContain("Hummus quantity is now 2.");
+    expect(log).toContain("Hummus quantity is now 1.");
+    expect(log).toContain("Hummus was removed from your order.");
+  });
+
   it("shows the same unsent cart in chat, including lines the menu cannot name", async () => {
     localStorage.setItem("voice-iot-locale", "he");
     const stocked: GuestMenuResult = {
@@ -1616,6 +1648,9 @@ describe("guest experience", () => {
       notes: "well done side",
       allergyFlag: true,
     }));
+    const chat = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Chat");
+    await act(async () => { chat?.click(); });
+    expect(host?.querySelector(".guest-log")?.textContent).toContain("Hummus was updated in your order.");
   });
 
   it("uses Hebrew RTL and Russian LTR on the dish sheet", async () => {

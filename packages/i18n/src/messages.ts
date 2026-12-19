@@ -224,6 +224,9 @@ export interface Messages {
     allergyTextHint: string;
     addedDish: (name: string) => string;
     addedForTable: (name: string) => string;
+    removedDish: (name: string) => string;
+    updatedDishQuantity: (name: string, quantity: number) => string;
+    updatedDish: (name: string) => string;
     drinkTiming: string;
     drinkNow: string;
     drinkWithStarters: string;
@@ -563,6 +566,9 @@ const en: Messages = {
     allergyTextHint: "Describe the allergy for staff review. It is not matched automatically.",
     addedDish: (name) => `${name} was added to your order.`,
     addedForTable: (name) => `${name} was added for the table.`,
+    removedDish: (name) => `${name} was removed from your order.`,
+    updatedDishQuantity: (name, quantity) => `${name} quantity is now ${quantity}.`,
+    updatedDish: (name) => `${name} was updated in your order.`,
     drinkTiming: "When should the drinks arrive?",
     drinkNow: "Now",
     drinkWithStarters: "With starters",
@@ -902,6 +908,9 @@ const he: Messages = {
     allergyTextHint: "יש לתאר את האלרגיה לצוות. הטקסט אינו נבדק אוטומטית מול המנה.",
     addedDish: (name) => `${name} נוסף להזמנה.`,
     addedForTable: (name) => `${name} נוסף לשולחן.`,
+    removedDish: (name) => `${name} הוסר מההזמנה.`,
+    updatedDishQuantity: (name, quantity) => `הכמות של ${name} עודכנה ל-${quantity}.`,
+    updatedDish: (name) => `${name} עודכן בהזמנה.`,
     drinkTiming: "מתי להביא את השתייה?",
     drinkNow: "עכשיו",
     drinkWithStarters: "עם המנות הראשונות",
@@ -1250,6 +1259,9 @@ const ru: Messages = {
     allergyTextHint: "Опишите аллергию для персонала. Автоматическая проверка не выполняется.",
     addedDish: (name) => `${name} добавлено в заказ.`,
     addedForTable: (name) => `${name} добавлено на стол.`,
+    removedDish: (name) => `${name} убрано из заказа.`,
+    updatedDishQuantity: (name, quantity) => `Количество «${name}» теперь ${quantity}.`,
+    updatedDish: (name) => `${name} обновлено в заказе.`,
     drinkTiming: "Когда принести напитки?",
     drinkNow: "Сейчас",
     drinkWithStarters: "С закусками",
@@ -1420,6 +1432,9 @@ const ar: Messages = {
     allergyTextHint: "صف الحساسية للطاقم. لا تتم مطابقتها آليًا.",
     addedDish: (name) => `أُضيف ${name} إلى طلبك.`,
     addedForTable: (name) => `أُضيف ${name} للطاولة.`,
+    removedDish: (name) => `أُزيل ${name} من طلبك.`,
+    updatedDishQuantity: (name, quantity) => `أصبحت كمية ${name} ${quantity}.`,
+    updatedDish: (name) => `تم تحديث ${name} في طلبك.`,
     drinkTiming: "متى تصل المشروبات؟",
     drinkNow: "الآن",
     drinkWithStarters: "مع المقبلات",
