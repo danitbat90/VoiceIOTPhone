@@ -13,7 +13,11 @@ const data = {
   date: "2026-11-24", shift: "ALL", timeZone: "Asia/Jerusalem", availableShifts: ["ALL", "DINNER"],
   salesMinor: 3200, vatMinor: 488, cashMinor: 3200, guestCount: 1, tableCount: 1, averagePerGuestMinor: 3200,
   expectedCashMinor: 3200, varianceMinor: null, countedMinor: null, dishes: [], cashCount: null,
-  adjustments: [{ kind: "VOID", managerName: "Noa", reason: "Wrong dish", amountMinor: -250, atMs: 0 }],
+  adjustments: [
+    { kind: "VOID", managerName: "Noa", reason: "Wrong dish", amountMinor: -250, atMs: 0, subject: "Soup" },
+    { kind: "COMP", managerName: "Noa", reason: "Guest complaint", amountMinor: -800, atMs: 0, subject: "Tea" },
+    { kind: "SEAT", managerName: "Noa", reason: "Left", amountMinor: -2200, atMs: 0, subject: "Dana" },
+  ],
 };
 
 it.each(["en", "ru", "he"])("shows the operating date and retains failed counts in %s", async (locale) => {
@@ -28,7 +32,9 @@ it.each(["en", "ru", "he"])("shows the operating date and retains failed counts 
     expect(host.querySelector<HTMLInputElement>("[type=date]")?.value).toBe(data.date);
     expect(host.querySelector<HTMLOptionElement>("[value=MORNING]")?.disabled).toBe(true);
     expect(host.querySelector("details")?.textContent).toContain("Wrong dish");
-    expect(host.textContent).not.toMatch(/terminal|tabit|refund/i);
+    expect(host.querySelector("details")?.textContent).toContain("Guest complaint");
+    expect(host.querySelector("details")?.textContent).toContain("Dana");
+    expect(host.textContent).not.toMatch(/terminal|tabit|refund|demo card/i);
     const inputs = host.querySelectorAll<HTMLInputElement>("form input");
     const button = host.querySelector<HTMLButtonElement>("form button")!;
     expect(button.disabled).toBe(true);

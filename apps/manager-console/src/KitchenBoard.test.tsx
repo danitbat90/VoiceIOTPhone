@@ -1,0 +1,114 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { KitchenBoard } from "./KitchenBoard";
+
+const api = vi.hoisted(() => ({ advance: vi.fn(), snapshot: vi.fn(), stations: vi.fn() }));
+vi.mock("./firebase", () => ({ getFirebaseFunctions: () => ({}), getDb: () => ({}) }));
+vi.mock("firebase/functions", () => ({
+  httpsCallable: (_client: unknown, name: string) => {
+    if (name === "advancePreparationTask") return api.advance;
+    if (name === "listKitchenStations") return async () => ({ data: { stations: api.stations() ?? [] } });
+    throw new Error(name);
+  },
+}));
+vi.mock("@voice-iot-waiter/firebase-data", () => ({
+  DEFAULT_STATION_TIMERS: { kitchenOrange: 10, kitchenRed: 15, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+  subscribeRestaurantProfile: () => () => undefined,
+}));
+vi.mock("firebase/firestore", () => ({
+  query: vi.fn(), collection: vi.fn(), where: vi.fn(),
+  onSnapshot: (_query: unknown, _options: unknown, receive: (data: unknown) => void) => {
+    receive(api.snapshot());
+    return () => undefined;
+  },
+}));
+
+const now = Math.floor(Date.now() / 1000);
+
+function docs(rows: Array<Record<string, unknown> & { id: string }>) {
+  return {
+    metadata: { fromCache: false },
+    docs: rows.map(({ id, ...data }) => ({ id, data: () => data })),
+  };
+}
+
+async function renderBoard(mode: "kitchen" | "bar", locale: string) {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(
+    <KitchenBoard restaurantId="r" branchId="b" locale={locale} mode={mode} canCook />,
+  ));
+  return { host, root };
+}
+
+it("shows kitchen guest, quantity, options, notes, remake pin and allergy identity", async () => {
+  api.stations.mockReturnValue([{ id: "k", name: "Kitchen" }]);
+  api.snapshot.mockReturnValue(docs([
+    { id: "late", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "main", nameSnapshot: "סטייק",
+      quantity: 2, notes: "no salt", createdAt: { seconds: now - 40 }, preparationStationId: "k" },
+    { id: "option", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "main", nameSnapshot: "ציפס",
+      quantity: 2, orderId: "o1", orderComponentId: "steak:side", parentNameSnapshot: "סטייק",
+      createdAt: { seconds: now - 40 }, preparationStationId: "k" },
+    { id: "held", status: "HELD", tableSessionId: "s1", tableLabel: "7", course: "main", nameSnapshot: "מרק",
+      quantity: 1, allergyFlag: true, createdAt: { seconds: now - 10 }, preparationStationId: "k" },
+    { id: "allergy", status: "PENDING", tableSessionId: "s2", tableLabel: "12", course: "starter", nameSnapshot: "שקשוקה",
+      quantity: 1, allergyFlag: true, guestDisplayName: "Dana", guestAllergens: ["egg"], approvedByName: "Noa",
+      createdAt: { seconds: now - 20 }, preparationStationId: "k" },
+    { id: "again", status: "PENDING", tableSessionId: "s3", tableLabel: "3", course: "main", nameSnapshot: "דג",
+      quantity: 1, remakeFlag: true, remakeReason: "cold", createdAt: { seconds: now - 5 }, preparationStationId: "k" },
+  ]));
+  const { host, root } = await renderBoard("kitchen", "en");
+  try {
+    const cards = [...host.querySelectorAll(".station-job")];
+    expect(cards[0]?.textContent).toContain("REMAKE");
+    expect(cards[0]?.textContent).toContain("cold");
+    expect(host.textContent).toContain("2× סטייק");
+    expect(host.textContent).toContain("ציפס");
+    expect(host.textContent).toContain("Original note: no salt");
+    expect(host.textContent).toContain("Dana");
+    expect(host.textContent).toContain("Noa");
+    expect(host.textContent).toContain("ALLERGY");
+    expect(host.textContent).not.toContain("מרק");
+    expect(host.querySelector(".station-job-meta")?.textContent).toMatch(/\d/);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("groups bar cards by recorded timing and keeps Hebrew dish names after a language switch", async () => {
+  api.stations.mockReturnValue([{ id: "b", name: "Bar" }]);
+  api.snapshot.mockReturnValue(docs([
+    { id: "wine", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "drink", isDrink: true,
+      nameSnapshot: "יין", quantity: 1, serviceTiming: "WITH_MAINS", originalTiming: "WITH_MAINS", releaseAt: "NOW",
+      guestDisplayName: "Dana", createdAt: { seconds: now - 30 }, preparationStationId: "b" },
+    { id: "cola", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "drink", isDrink: true,
+      nameSnapshot: "קולה", quantity: 2, serviceTiming: "NOW", releaseAt: "NOW",
+      createdAt: { seconds: now - 10 }, preparationStationId: "b" },
+    { id: "held", status: "HELD", tableSessionId: "s1", tableLabel: "7", course: "drink", isDrink: true,
+      nameSnapshot: "בירה", quantity: 1, serviceTiming: "WITH_STARTERS", releaseAt: "WITH_STARTERS",
+      preparationStationId: "b" },
+  ]));
+  const { host, root } = await renderBoard("bar", "he");
+  try {
+    expect(host.querySelector(".station-board")?.getAttribute("dir")).toBe("rtl");
+    expect(host.textContent).toContain("עם העיקריות");
+    expect(host.textContent).toContain("עכשיו");
+    expect(host.textContent).toContain("יין");
+    expect(host.textContent).toContain("קולה");
+    expect(host.textContent).not.toContain("בירה");
+    const english = [...host.querySelectorAll("button")].find((button) => button.textContent === "English");
+    await act(async () => english?.click());
+    expect(host.querySelector(".station-board")?.getAttribute("dir")).toBe("ltr");
+    expect(host.querySelector(".station-board")?.getAttribute("lang")).toBe("en");
+    expect(host.textContent).toContain("WITH MAINS");
+    expect(host.textContent).toContain("יין");
+    const arabic = [...host.querySelectorAll("button")].find((button) => button.textContent === "العربية");
+    await act(async () => arabic?.click());
+    expect(host.querySelector(".station-board")?.getAttribute("dir")).toBe("rtl");
+    expect(host.textContent).toContain("مع الأطباق الرئيسية");
+    expect(host.textContent).toContain("יין");
+  } finally {
+    act(() => root.unmount());
+  }
+});

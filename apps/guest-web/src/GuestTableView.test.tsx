@@ -210,6 +210,133 @@ describe("guest table view", () => {
     expect(host?.textContent).toContain("Add a dish for the table");
   });
 
+  it("shows the recorded rejection reason and asks staff when no grounded alternative exists", async () => {
+    const rejected: GuestTableView = {
+      ...view,
+      participants: view.participants.map((person) => person.id === "ada" ? {
+        ...person,
+        dishes: [{
+          lineId: "wine",
+          menuItemId: "wine",
+          name: "Wine",
+          quantity: 1,
+          status: "CANCELLED",
+          approvalPending: false,
+          approvalRejected: true,
+          rejectedReason: "Cannot confirm ingredients",
+          orderedByName: null,
+        }],
+      } : person),
+    };
+    await renderGuest(
+      <TableView
+        view={rejected}
+        loading={false}
+        error={false}
+        locale="en"
+        t={(await import("@voice-iot-waiter/i18n")).MESSAGES.en}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={() => undefined}
+        onAddDish={() => undefined}
+        viewerId="ada"
+      />,
+    );
+    expect(host?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.textContent).toContain("This item was not approved. You can ask staff.");
+    expect(host?.textContent).not.toContain("From the menu:");
+    const ada = [...(host?.querySelectorAll<HTMLButtonElement>("button.guest-person") ?? [])].find((button) => button.textContent?.includes("Ada"));
+    await act(async () => { ada?.click(); });
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("Wine");
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("This item was not approved. You can ask staff.");
+    expect(host?.querySelector(".guest-order-detail")?.textContent).not.toContain("From the menu:");
+  });
+
+  it("keeps a rejected-only cancelled dish on the guest Table card and My order", async () => {
+    const rejected: GuestTableView = {
+      ...view,
+      participants: [{
+        id: "dana",
+        displayName: "Dana",
+        status: "CONFIRMED",
+        dishes: [{
+          lineId: "hummus",
+          menuItemId: "hummus",
+          name: "Hummus",
+          quantity: 1,
+          status: "CANCELLED",
+          approvalPending: false,
+          approvalRejected: true,
+          rejectedReason: "Cannot confirm ingredients",
+          orderedByName: null,
+        }],
+      }],
+      sharedItems: [],
+    };
+    const menu: GuestMenuResult = {
+      restaurantName: "Harbor House",
+      branchName: "Port",
+      tableLabel: "12",
+      currency: "ILS",
+      empty: false,
+      categories: [{ id: "starters", name: "Starters", sortOrder: 1 }],
+      items: [{
+        id: "hummus",
+        categoryId: "starters",
+        name: "Hummus",
+        description: "Chickpeas",
+        price: 32,
+        currency: "ILS",
+        imageUrl: "",
+        available: true,
+      }],
+      messages: [],
+    };
+    const joined: GuestJoinResult = {
+      session: { id: "session-1", tableLabel: "12", restaurantName: "Harbor House", branchName: "Port", status: "OPEN" },
+      menu,
+    };
+    await renderGuest(
+      <GuestExperience
+        joinedVisit={joined}
+        services={{
+          ensureAnonymous: async () => undefined,
+          join: async () => joined,
+          loadMenu: async () => menu,
+          ask: async () => ({ reply: "", groundingStatus: "GROUNDED", menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false, sessionClosed: false }),
+          loadTableView: async () => rejected,
+          subscribeTableView: () => () => undefined,
+          loadBill: async () => ({
+            currency: "ILS", grossItemsMinor: 3200, serviceChargeMinor: 0, grossTotalMinor: 3200, paidMinor: 0, outstandingMinor: 3200,
+            orders: [{
+              orderId: "order-hummus", status: "SUBMITTED", subtotalMinor: 3200,
+              lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 3200, extrasMinor: 0, modifiers: [] }],
+            }],
+            heldItems: [{ name: "Hummus", menuItemId: "hummus", approvalPending: false, approvalRejected: true, rejectedReason: "Cannot confirm ingredients" }],
+          }),
+        }}
+        viewportWidth={390}
+      />,
+    );
+    const table = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Table");
+    await act(async () => { table?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const billTab = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
+    expect(billTab?.querySelector(".guest-tab-count")).toBeNull();
+    expect(host?.textContent).toContain("Hummus");
+    expect(host?.textContent).toContain("Confirmed");
+    expect(host?.textContent).not.toContain("Choosing");
+    expect(host?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.textContent).toContain("This item was not approved. You can ask staff.");
+    expect(host?.textContent).not.toContain("From the menu:");
+    const dana = [...(host?.querySelectorAll<HTMLButtonElement>("button.guest-person") ?? [])].find((button) => button.textContent?.includes("Dana"));
+    await act(async () => { dana?.click(); });
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("Hummus");
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("Not approved: Cannot confirm ingredients");
+    expect(host?.querySelector(".guest-order-detail")?.textContent).toContain("This item was not approved. You can ask staff.");
+  });
+
   it("shows a guest allergy flag apart from the dish allergen tags", async () => {
     const flagged: GuestTableView = {
       ...view,

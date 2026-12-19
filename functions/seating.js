@@ -71,7 +71,7 @@ function percent(value) {
   return number;
 }
 
-function visualStatus(table, session, needsAttention) {
+export function visualStatus(table, session, needsAttention) {
   if (session && session.status === "OPEN") {
     if (needsAttention) return "NEEDS_ATTENTION";
     const outstanding = Number(session.outstandingMinor ?? 0);
@@ -82,6 +82,11 @@ function visualStatus(table, session, needsAttention) {
   }
   if (table.seatingStatus === "NEEDS_CLEARING") return "NEEDS_CLEARING";
   return "FREE";
+}
+
+function visitNeedsAttention(tasks, requests) {
+  return tasks.some((task) => task.approvalPending === true && task.status !== "CANCELLED")
+    || requests.some((request) => request.complaint === true && request.status === "PENDING");
 }
 
 function audit(tx, db, entry) {
@@ -486,12 +491,21 @@ export async function performGetSeatingBoard(db, staffUid, data) {
     const table = doc.data();
     const session = sessions.get(doc.id) ?? null;
     let participants = [];
+    let floorAttention = false;
     if (session && session.status === "OPEN") {
-      const people = await db.collection("tableSessions").doc(session.id).collection("participants").get();
+      const [people, tasks, requests] = await Promise.all([
+        db.collection("tableSessions").doc(session.id).collection("participants").get(),
+        db.collection("preparationTasks").where("tableSessionId", "==", session.id).get(),
+        db.collection("tableSessions").doc(session.id).collection("serviceRequests").get(),
+      ]);
       participants = people.docs.map((person) => ({
         authUid: person.id,
         displayName: typeof person.data().displayName === "string" && person.data().displayName ? person.data().displayName : null,
       }));
+      floorAttention = visitNeedsAttention(
+        tasks.docs.map((task) => task.data()).filter((task) => sameBranch(task, restaurantId, branchId)),
+        requests.docs.map((request) => request.data()),
+      );
     }
     const limit = session && Number.isInteger(Number(session.guestLimit)) ? Number(session.guestLimit) : null;
     const manageEntry = profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(restaurantId);
@@ -503,7 +517,7 @@ export async function performGetSeatingBoard(db, staffUid, data) {
       area: areaOf(table),
       posX: percent(table.posX),
       posY: percent(table.posY),
-      seatingStatus: visualStatus(table, session, attentionTables.has(doc.id)),
+      seatingStatus: visualStatus(table, session, attentionTables.has(doc.id) || floorAttention),
       clearingSessionId: !session && table.seatingStatus === "NEEDS_CLEARING" ? table.clearingSessionId ?? null : null,
       clearingOutstandingMinor: Number(table.clearingOutstandingMinor ?? 0),
       session: session && session.status === "OPEN" ? {

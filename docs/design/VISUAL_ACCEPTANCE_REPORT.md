@@ -28,6 +28,18 @@ Independent review opened the required PNGs and confirmed:
 - Arabic RTL and localized names hold.
 - Spanish prices show **₪**, not ILS.
 
+## Timing and rejection captures
+
+Independent designer review of `docs/qa/captures/timing-rejection/` is separate from the 12-viewport suite.
+
+Independent designer review of the latest timing/rejection captures:
+
+- `timing-cart.png`: **ACCEPT**.
+- `typed-timing.png`: **ACCEPT**. Lemonade/Tea chips and Confirm are on the 390×844 Chat screen.
+- `table-rejection.png`: **ACCEPT**. Dana is **Confirmed**, header **1/1**, rejection reason visible, Bill badge gone.
+- `chat-rejection.png`: **ACCEPT**. Rejection reason and ask-staff copy are visible; Bill badge gone.
+- Suite visual acceptance: **ACCEPT** for these four captures. Remaining P2: Chat compact list hides drink lines, leftover add history, duplicate rejection notice. Bill screen after rejection was not captured. Not VERIFIED.
+
 ## Remaining P2 / unsigned
 
 - Manager captures stay on the staff default light theme and English chrome; they do not prove dark-theme staff parity.

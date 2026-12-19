@@ -468,6 +468,65 @@ describe("SeatingBoard", () => {
     }
   });
 
+  it("labels every floor state and shows guest names, duration and unpaid status on tap", async () => {
+    const snapshot = board();
+    const free = { ...snapshot.tables[0], area: "INSIDE" as const, posX: 10, posY: 20, seats: 4 };
+    snapshot.tables = [
+      { ...free, id: "free", label: "1", seatingStatus: "FREE", session: null },
+      { ...free, id: "seated", label: "2", seatingStatus: "SEATED", session: {
+        sessionId: "visit-2", openedAt: new Date(Date.now() - 120_000).toISOString(), guestLimit: 4,
+        seatedGuestCount: 3, participantCount: 3, participants: [
+          { authUid: "a", displayName: "Dana" }, { authUid: "b", displayName: "Yossi" }, { authUid: "c", displayName: "Mia" },
+        ], currency: "ILS", grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, openOrderCount: 0, activeTaskCount: 0,
+      } },
+      { ...free, id: "paying", label: "3", seatingStatus: "PAYING", session: {
+        sessionId: "visit-3", openedAt: new Date().toISOString(), guestLimit: 2, seatedGuestCount: 2, participantCount: 1,
+        participants: [{ authUid: "d", displayName: "Noa Levi" }], currency: "ILS",
+        grossTotalMinor: 900, paidMinor: 100, outstandingMinor: 800, openOrderCount: 0, activeTaskCount: 0,
+      } },
+      { ...free, id: "clearing", label: "4", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "closed", session: null },
+      { ...free, id: "attention", label: "5", seatingStatus: "NEEDS_ATTENTION", session: {
+        sessionId: "visit-5", openedAt: new Date().toISOString(), guestLimit: 2, seatedGuestCount: 2, participantCount: 1,
+        participants: [{ authUid: "e", displayName: "Adam" }], currency: "ILS",
+        grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, openOrderCount: 1, activeTaskCount: 1,
+      } },
+    ];
+    await render(profile("HOSTESS"), snapshot);
+    expect(host.textContent).toContain("Free");
+    expect(host.textContent).toContain("Seated");
+    expect(host.textContent).toContain("Paying");
+    expect(host.textContent).toContain("Needs clearing");
+    expect(host.textContent).toContain("Needs attention");
+    expect(tableButton(host, "2")?.textContent).toContain("3/4");
+    expect(tableButton(host, "3")?.className).toContain("is-paying");
+    expect(tableButton(host, "4")?.className).toContain("is-needs_clearing");
+    expect(tableButton(host, "5")?.className).toContain("is-needs_attention");
+    await act(async () => tableButton(host, "2")!.click());
+    expect(host.textContent).toContain("Dana");
+    expect(host.textContent).toContain("Yossi");
+    expect(host.textContent).toContain("Mia");
+    expect(host.textContent).toMatch(/2 min/);
+    await act(async () => { host.querySelector<HTMLElement>('[role="dialog"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await act(async () => tableButton(host, "3")!.click());
+    expect(host.textContent).toContain("Noa Levi");
+    expect(host.textContent).toContain("Unpaid bill");
+    expect(host.textContent).toContain("Paying");
+  });
+
+  it("keeps placed tables on the map and lists tables that have no saved position", async () => {
+    const snapshot = board();
+    snapshot.tables = [
+      { ...snapshot.tables[0], id: "placed", label: "8", area: "INSIDE", posX: 10, posY: 20 },
+      { ...snapshot.tables[0], id: "missing", label: "9", area: "INSIDE", posX: null, posY: null },
+    ];
+    await render(profile("HOSTESS"), snapshot);
+    expect(host.querySelector(".seating-map-bounds")).not.toBeNull();
+    expect(host.querySelector(".seating-unplaced")).not.toBeNull();
+    expect(tableButton(host, "8")?.style.left).toBe("10%");
+    expect(tableButton(host, "9")).toBeTruthy();
+    expect(host.textContent).toContain("listed below the map");
+  });
+
   it("shows a readable seated duration in the active locale", async () => {
     const snapshot = board();
     snapshot.tables[0] = {

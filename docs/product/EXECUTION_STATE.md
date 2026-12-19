@@ -1,8 +1,8 @@
 # GAIA V1.2 execution state
 
-Branch `feature/gaia-v1.2-product-completion`, starting point `5042fca`, last local commit `1874086`. Current wave is uncommitted. Local only. No push, deploy, production data or reset. Node 22, JDK 21. Shared demo stack: Auth 9099, Functions 5001, Firestore 8080, Vite 5174/5175. Isolated rules/Functions suites use 8180. Edge via `PW_CHANNEL=msedge`. Never log credentials or commit traces.
+Branch `feature/gaia-v1.2-product-completion`, starting point `5042fca`, last local commit `c073f41`. QA report updates after that commit are uncommitted. Local only. No push, deploy, production data or reset. Node 22, JDK 21. Shared demo stack: Auth 9099, Functions 5001, Firestore 8080, Vite 5174/5175. Isolated rules/Functions suites use 8180. Edge via `PW_CHANNEL=msedge`. Never log credentials or commit traces.
 
-Phase: third implementation wave plus localization and voice-default follow-up. Independent QA of the five repo-root commands passed. Designer accepted the 12-viewport guest recapture. PM withheld business acceptance: independently accepted points remain 0/100 because Playwright journeys were not independently re-run on this tree. The 50% milestone is not reached. No requirement is VERIFIED.
+Phase: PM withheld every package. Independently accepted points remain 0/100. Designer accepted the latest timing/rejection captures. Independent QA retest of that guest package is still running. Parallel packages continue for Kitchen/Bar, Runners/Hostess, Manager/Admin, and Payments/Reporting. The 50% milestone is not reached. No requirement is VERIFIED. Work stays on `feature/gaia-v1.2-product-completion`; no merge to main, push, or deploy.
 
 ## This wave
 
@@ -14,4 +14,4 @@ Independent QA previously failed integration on `menuCatalog.rules.test.ts` port
 
 ## Next
 
-Independent Playwright on this tree: e2e 50 passed / 2 failed; accessibility 12/12; visual 12/12. Coordinator fixed station reconnect (QA-04) and aligned scenario 44 with voice default-on (QA-05). Independent QA retest of those journeys is in progress. Do not issue `MILESTONE_50_PERCENT.md` until 100 points are independently accepted.
+Next: finish guest timing/rejection fixes and the four parallel packages, then targeted QA and visual review per package. Remaining guest work after the current fixes: R12 chat retention, R09 leftover strings, spoken timing. Do not issue `MILESTONE_50_PERCENT.md` until 100 points are independently accepted.

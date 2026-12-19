@@ -19,7 +19,7 @@ interface TableRow {
 
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
-  orders: Array<{ orderId: string; status: string; guestName?: string | null; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; notes?: string }> }>;
+  orders: Array<{ orderId: string; status: string; guestName?: string | null; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; notes?: string; comped?: boolean }> }>;
   tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
   participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean }>;
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
@@ -75,6 +75,8 @@ function alertLabel(kind: string, he: boolean, ru: boolean): string {
     late: ["איחור", "Late", "Опоздание"],
     remake: ["הכנה חוזרת", "Remake", "Повтор"],
     complaint: ["תלונה", "Complaint", "Жалоба"],
+    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
+    failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
   };
   const row = labels[kind];
   if (!row) return kind;
@@ -99,6 +101,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [correctionReason, setCorrectionReason] = useState("");
   const [seatId, setSeatId] = useState("");
+  const [editing, setEditing] = useState<{ orderId: string; lineId: string; quantity: string; notes: string } | null>(null);
+  const [voidQty, setVoidQty] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async (sessionId: string | null) => {
     const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
@@ -213,23 +217,43 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                   <li key={order.orderId}>
                     <span className={`floor-status ${statusTone(order.status)}`}>{statusLabel(order.status, he)}</span>
                     <span>{order.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
-                    {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.map((line) => (
+                    {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.filter((line) => (line.quantityCancelled ?? 0) < line.quantity).map((line) => (
                       <span key={line.lineId} className="floor-inline-actions">
+                        <label>{he ? "כמות לביטול" : ru ? "Количество к отмене" : "Void quantity"}
+                          <input type="number" min={1} max={line.quantity - (line.quantityCancelled ?? 0)} value={voidQty[line.lineId] ?? String(line.quantity - (line.quantityCancelled ?? 0))}
+                            onChange={(event) => setVoidQty((current) => ({ ...current, [line.lineId]: event.target.value }))} />
+                        </label>
                         <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
                             sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "VOID", reason: correctionReason.trim(),
+                            quantity: Number(voidQty[line.lineId] ?? line.quantity - (line.quantityCancelled ?? 0)),
                           })
                         )}>{he ? "ביטול פריט" : ru ? "Отменить" : "Void item"}</button>
-                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
+                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || line.comped === true} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
                             sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "COMP", reason: correctionReason.trim(),
                           })
                         )}>{he ? "על חשבון הבית" : ru ? "За счёт заведения" : "Comp item"}</button>
-                        <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
-                          httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
-                            sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "EDIT", reason: correctionReason.trim(), notes: line.notes ?? "",
-                          })
-                        )}>{he ? "עריכת פריט" : ru ? "Изменить" : "Edit item"}</button>
+                        <button type="button" className="secondary-action" disabled={busy} onClick={() => setEditing({
+                          orderId: order.orderId, lineId: line.lineId, quantity: String(line.quantity), notes: line.notes ?? "",
+                        })}>{he ? "עריכת פריט" : ru ? "Изменить" : "Edit item"}</button>
+                        {editing?.lineId === line.lineId && editing.orderId === order.orderId ? (
+                          <span className="floor-inline-actions">
+                            <label>{he ? "כמות" : "Quantity"}
+                              <input type="number" min={1} max={line.quantity} value={editing.quantity} onChange={(event) => setEditing({ ...editing, quantity: event.target.value })} />
+                            </label>
+                            <label>{he ? "הערות" : "Notes"}
+                              <input value={editing.notes} maxLength={240} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} />
+                            </label>
+                            <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(async () => {
+                              await httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
+                                sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "EDIT",
+                                reason: correctionReason.trim(), notes: editing.notes, quantity: Number(editing.quantity),
+                              });
+                              setEditing(null);
+                            })}>{he ? "שמירת עריכה" : "Save edit"}</button>
+                          </span>
+                        ) : null}
                       </span>
                     )) : null}
                   </li>

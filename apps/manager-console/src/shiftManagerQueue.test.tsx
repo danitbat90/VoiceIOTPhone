@@ -43,6 +43,14 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange({ themeId: "gaia-bronze", cashPaymentsEnabled: true });
       return () => undefined;
     },
+    getAuditHistory: async (_db: unknown, restaurantId: string, branchId: string) => {
+      calls.push(`audit:${restaurantId}:${branchId}`);
+      return { rows: [{
+        id: "audit-1", actorId: "former-manager", actorName: "Dana", role: "SHIFT_MANAGER",
+        action: "ORDER_LINE_VOIDED", restaurantId, branchId, reason: "wrong dish",
+        affected: ["orderId:order-a"], before: null, after: null, at: 12345,
+      }] };
+    },
     getApprovalHistory: async (_db: unknown, restaurantId: string, branchId: string) => {
       calls.push(`history:${restaurantId}:${branchId}`);
       return { rows: [{
@@ -133,6 +141,10 @@ describe("shift manager console", () => {
     for (const value of ["Rejected", "Dana", "order-a", "task-a", "ID required"]) {
       expect(host.textContent).toContain(value);
     }
+    await act(async () => { button("Audit history")?.click(); });
+    expect(calls).toContain("audit:restaurant-a:branch-a");
+    expect(host.textContent).toContain("ORDER LINE VOIDED");
+    expect(host.textContent).toContain("wrong dish");
   });
 
   it("uses the five spec tabs and opens a station from the stations list", async () => {

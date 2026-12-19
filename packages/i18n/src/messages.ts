@@ -223,6 +223,8 @@ export interface Messages {
     updatedDishQuantity: (name: string, quantity: number) => string;
     updatedDish: (name: string) => string;
     drinkTiming: string;
+    drinkTimingEach: string;
+    drinkTimingAll: string;
     drinkNow: string;
     drinkWithStarters: string;
     drinkWithMains: string;
@@ -302,6 +304,9 @@ export interface Messages {
       backToGuests: string;
       sharedSplit: (count: number, each: string) => string;
       approvalRejected: string;
+      approvalRejectedReason: (reason: string) => string;
+      approvalRejectedAskStaff: string;
+      approvalRejectedAlternative: (name: string) => string;
       orderedBy: (name: string) => string;
       shareCount: (count: number) => string;
       allocationUnlocked: string;
@@ -558,6 +563,8 @@ const en: Messages = {
     updatedDishQuantity: (name, quantity) => `${name} quantity is now ${quantity}.`,
     updatedDish: (name) => `${name} was updated in your order.`,
     drinkTiming: "When should the drinks arrive?",
+    drinkTimingEach: "Choose timing for each drink",
+    drinkTimingAll: "Apply one timing to every drink (optional)",
     drinkNow: "Now",
     drinkWithStarters: "With starters",
     drinkWithMains: "With mains",
@@ -637,6 +644,9 @@ const en: Messages = {
       backToGuests: "Back to guests",
       sharedSplit: (count, each) => `For the table · split ${count} ways (${each} each)`,
       approvalRejected: "Not approved",
+      approvalRejectedReason: (reason) => `Not approved: ${reason}`,
+      approvalRejectedAskStaff: "This item was not approved. You can ask staff.",
+      approvalRejectedAlternative: (name) => `From the menu: ${name}`,
       orderedBy: (name) => `Ordered for them by ${name}`,
       shareCount: (count) => (count === 1 ? "1 guest" : `${count} guests`),
       allocationUnlocked: "Split can be changed",
@@ -893,6 +903,8 @@ const he: Messages = {
     updatedDishQuantity: (name, quantity) => `הכמות של ${name} עודכנה ל-${quantity}.`,
     updatedDish: (name) => `${name} עודכן בהזמנה.`,
     drinkTiming: "מתי להביא את השתייה?",
+    drinkTimingEach: "בחרו תזמון לכל משקה",
+    drinkTimingAll: "החלת תזמון אחד על כל המשקאות (רשות)",
     drinkNow: "עכשיו",
     drinkWithStarters: "עם המנות הראשונות",
     drinkWithMains: "עם המנות העיקריות",
@@ -972,6 +984,9 @@ const he: Messages = {
       backToGuests: "חזרה לאורחים",
       sharedSplit: (count, each) => `לשולחן · מתחלק ל-${count} (${each} לאורח)`,
       approvalRejected: "לא אושר",
+      approvalRejectedReason: (reason) => `לא אושר: ${reason}`,
+      approvalRejectedAskStaff: "הפריט לא אושר. אפשר לשאול את הצוות.",
+      approvalRejectedAlternative: (name) => `מהתפריט: ${name}`,
       orderedBy: (name) => `הוזמן עבורם על ידי ${name}`,
       shareCount: (count) => (count === 1 ? "אורח אחד" : `${count} אורחים`),
       allocationUnlocked: "אפשר לשנות את החלוקה",
@@ -1237,6 +1252,8 @@ const ru: Messages = {
     updatedDishQuantity: (name, quantity) => `Количество «${name}» теперь ${quantity}.`,
     updatedDish: (name) => `${name} обновлено в заказе.`,
     drinkTiming: "Когда принести напитки?",
+    drinkTimingEach: "Выберите время для каждого напитка",
+    drinkTimingAll: "Одно время для всех напитков (необязательно)",
     drinkNow: "Сейчас",
     drinkWithStarters: "С закусками",
     drinkWithMains: "С основными блюдами",
@@ -1316,6 +1333,9 @@ const ru: Messages = {
       backToGuests: "К гостям",
       sharedSplit: (count, each) => `На стол · на ${count} (${each} каждому)`,
       approvalRejected: "Не подтверждено",
+      approvalRejectedReason: (reason) => `Не подтверждено: ${reason}`,
+      approvalRejectedAskStaff: "Блюдо не подтверждено. Можно спросить персонал.",
+      approvalRejectedAlternative: (name) => `Из меню: ${name}`,
       orderedBy: (name) => `Заказано для них: ${name}`,
       shareCount: (count) => (count === 1 ? "1 гость" : `${count} гостей`),
       allocationUnlocked: "Разделение можно изменить",
@@ -1408,6 +1428,8 @@ const ar: Messages = {
     updatedDishQuantity: (name, quantity) => `أصبحت كمية ${name} ${quantity}.`,
     updatedDish: (name) => `تم تحديث ${name} في طلبك.`,
     drinkTiming: "متى تصل المشروبات؟",
+    drinkTimingEach: "اختاروا موعد كل مشروب",
+    drinkTimingAll: "موعد واحد لكل المشروبات (اختياري)",
     drinkNow: "الآن",
     drinkWithStarters: "مع المقبلات",
     drinkWithMains: "مع الأطباق الرئيسية",
@@ -1525,6 +1547,8 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       submitOrder: l("تأكيد وإرسال", "Confirmar y enviar", "Confirmer et envoyer"), submittingOrder: l("جارٍ الإرسال…", "Enviando…", "Envoi…"),
       orderFailed: l("تعذر تحديث الطلب.", "No se pudo actualizar el pedido.", "Impossible de modifier la commande."),
       drinkTiming: l("متى تصل المشروبات؟", "¿Cuándo servimos las bebidas?", "Quand servir les boissons ?"),
+      drinkTimingEach: l("اختاروا موعد كل مشروب", "Elige el momento de cada bebida", "Choisissez le moment de chaque boisson"),
+      drinkTimingAll: l("موعد واحد لكل المشروبات (اختياري)", "Un mismo momento para todas las bebidas (opcional)", "Un même moment pour toutes les boissons (facultatif)"),
       drinkNow: l("الآن", "Ahora", "Maintenant"), drinkWithStarters: l("مع المقبلات", "Con los entrantes", "Avec les entrées"), drinkWithMains: l("مع الأطباق الرئيسية", "Con los principales", "Avec les plats"),
       tableBill: l("حساب الطاولة", "Cuenta de la mesa", "Addition de la table"),
       billFigureTotal: (a) => `${l("المجموع", "Total", "Total")} ${a}`, billFigurePaid: (a) => `${l("المدفوع", "Pagado", "Réglé")} ${a}`, billFigureLeft: (a) => `${l("المتبقي", "Restante", "Solde")} ${a}`,
@@ -1583,6 +1607,9 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
         statusChoosing: l("يختار…", "Eligiendo…", "En cours de choix…"), statusConfirmed: l("مؤكد", "Confirmado", "Confirmé"), statusSent: l("أُرسل", "Enviado", "Envoyé"), statusReady: l("جاهز", "Listo", "Prêt"), statusServed: l("قُدّم", "Servido", "Servi"),
         dishHeld: l("معلق", "En espera", "En attente"), dishPending: l("أُرسل", "Enviado", "Envoyé"), dishProgress: l("قيد التحضير", "En preparación", "En préparation"), dishReady: l("جاهز", "Listo", "Prêt"), dishServed: l("قُدّم", "Servido", "Servi"),
         dishCancelled: l("ملغى", "Cancelado", "Annulé"), approvalPending: l("بانتظار المدير", "Pendiente de aprobación", "En attente de validation"), approvalRejected: l("مرفوض", "Rechazado", "Refusé"),
+        approvalRejectedReason: (reason) => l(`مرفوض: ${reason}`, `Rechazado: ${reason}`, `Refusé : ${reason}`),
+        approvalRejectedAskStaff: l("لم تتم الموافقة على هذا الصنف. يمكنكم سؤال الطاقم.", "Este plato no fue aprobado. Puedes preguntar al personal.", "Cet article n’a pas été validé. Vous pouvez demander au personnel."),
+        approvalRejectedAlternative: (name) => l(`من القائمة: ${name}`, `De la carta: ${name}`, `Sur la carte : ${name}`),
         startersConfirm: l("يؤكد كل ضيف طلبه", "Cada persona confirma su pedido", "Chacun confirme sa commande"), startersConfirmNote: l("يُرسل الطلب عند التأكيد.", "Se envía al confirmar.", "Envoi dès confirmation."),
         allergyFlag, allergyFlagHold: allergyFlagNotice, allergy: (s) => `${allergyFlag}: ${s}`, allergyReview: (s) => `${allergyFlag}: ${s} · ${allergyFlagNotice}`,
         orderOf: (n) => l(`طلب ${n}`, `Pedido de ${n}`, `Commande de ${n}`), myOrder: l("طلبي", "Mi pedido", "Ma commande"), notSent: unsentCart,

@@ -46,4 +46,25 @@ describe("end of day spreadsheet", () => {
     expect(csv).toContain("Tea,1970-01-01T00:00:00.000Z");
     expect(csv).not.toMatch(/card|refund|tabit/i);
   });
+
+  it("exports the selected date, shift and cutoff without Demo Card sales", () => {
+    const csv = endOfDayCsv({
+      restaurantId: "harbor", branchId: "port", date: "2026-06-15", shift: "DINNER",
+      timeZone: "Asia/Jerusalem", dayCutoff: "04:00",
+      startMs: Date.parse("2026-06-15T13:00:00.000Z"), endMs: Date.parse("2026-06-16T01:00:00.000Z"),
+      salesMinor: 3200, vatMinor: 488, cashMinor: 3200, gaiaMinor: 0, unclassifiedMinor: 0,
+      tableCount: 1, guestCount: 1, averagePerGuestMinor: 3200, expectedCashMinor: 3200,
+      countedMinor: null, varianceMinor: null, dishes: [{ name: "Hummus", quantity: 1, amountMinor: 3200 }],
+      adjustments: [{ kind: "COMP", subject: "Tea", managerName: "Noa", reason: "guest complaint", amountMinor: -800, atMs: 0 }],
+    });
+    expect(csv).toContain("date,2026-06-15");
+    expect(csv).toContain("shift,DINNER");
+    expect(csv).toContain("timeZone,Asia/Jerusalem");
+    expect(csv).toContain("dayCutoff,04:00");
+    expect(csv).toContain("sales,32.00");
+    expect(csv).toContain("vatIncluded,4.88");
+    expect(csv).toContain("COMP,1970-01-01T00:00:00.000Z,Tea,Noa,guest complaint,-8.00");
+    expect(csv).not.toMatch(/DEMO_CARD|demo card|simulated/i);
+    expect(csv).not.toContain("historicalCard");
+  });
 });

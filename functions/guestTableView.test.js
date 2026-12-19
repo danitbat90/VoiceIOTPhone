@@ -223,6 +223,96 @@ test("the confirmation count uses accepted orders, not unsent drafts or latecome
   assert.equal(held.participants.find((person) => person.id === "ben").status, "CHOOSING");
 });
 
+test("a rejected dish keeps the recorded manager reason", () => {
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", tableLabel: "12", currency: "ILS" },
+    participants: [{ id: "ada", displayName: "Ada", ordering: true }],
+    drafts: [],
+    orders: [{
+      id: "order-ada",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      participantAuthUid: "ada",
+      lines: [{
+        lineId: "line-1",
+        menuItemId: "wine",
+        nameSnapshot: "Wine",
+        quantity: 1,
+        unitPriceMinor: 3000,
+        rejectedReason: "Cannot confirm ingredients",
+        modifiers: [],
+      }],
+    }],
+    tasks: [{
+      id: "task-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      orderId: "order-ada",
+      orderComponentId: "line-1",
+      primaryComponent: true,
+      nameSnapshot: "Wine",
+      status: "CANCELLED",
+      approvalRejected: true,
+      rejectedReason: "Cannot confirm ingredients",
+    }],
+    accounts: [],
+    menuItems: [{ id: "wine", name: "Wine" }],
+  });
+  assert.equal(view.participants[0].dishes[0].approvalRejected, true);
+  assert.equal(view.participants[0].dishes[0].rejectedReason, "Cannot confirm ingredients");
+});
+
+test("a cancelled rejected-only order stays visible with the manager reason", () => {
+  const view = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", tableLabel: "12", currency: "ILS", startersFired: false },
+    participants: [{ id: "dana", displayName: "Dana", ordering: true }],
+    drafts: [],
+    orders: [{
+      id: "order-dana",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "CANCELLED",
+      participantAuthUid: "dana",
+      lines: [{
+        lineId: "line-1",
+        menuItemId: "hummus",
+        nameSnapshot: "Hummus",
+        quantity: 1,
+        unitPriceMinor: 3200,
+        rejectedReason: "Cannot confirm ingredients",
+        modifiers: [],
+      }],
+    }],
+    tasks: [{
+      id: "task-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      orderId: "order-dana",
+      orderComponentId: "line-1",
+      primaryComponent: true,
+      course: "starter",
+      nameSnapshot: "Hummus",
+      status: "CANCELLED",
+      approvalRejected: true,
+      rejectedReason: "Cannot confirm ingredients",
+    }],
+    accounts: [],
+    menuItems: [{ id: "hummus", name: "Hummus" }],
+  });
+  const dana = view.participants[0];
+  assert.equal(dana.dishes.length, 1);
+  assert.equal(dana.dishes[0].name, "Hummus");
+  assert.equal(dana.dishes[0].status, "CANCELLED");
+  assert.equal(dana.dishes[0].approvalRejected, true);
+  assert.equal(dana.dishes[0].rejectedReason, "Cannot confirm ingredients");
+  assert.equal(dana.status, "CONFIRMED");
+  assert.equal(view.course.confirmedGuests, 1);
+  assert.equal(view.course.phase, "waiting");
+});
+
 test("a guest allergy flag stays separate from the dish allergen list", () => {
   const view = buildGuestTableView({
     sessionId: "session-a",

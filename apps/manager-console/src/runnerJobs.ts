@@ -38,6 +38,7 @@ export interface RunnerTask {
   movedFromTableLabel?: string;
   remakeFlag?: boolean;
   remakeReason?: string;
+  lastCardAction?: string;
 }
 
 export interface RunnerServiceRequest {
@@ -122,7 +123,7 @@ export function taskHeading(task: RunnerTask, bar: boolean) {
   return "main";
 }
 
-interface PickupJob {
+export interface PickupJob {
   id: string;
   batchId: string;
   kind: "food" | "drinks";
@@ -137,6 +138,7 @@ interface PickupJob {
   movedFromTableLabel: string;
   remake: boolean;
   remakeReason: string;
+  recalled?: boolean;
 }
 
 interface ServiceJob {
@@ -340,4 +342,60 @@ export function recentDoneServices(requests: DoneServiceRequest[], nowSeconds: n
     const age = Math.max(0, Math.floor(nowSeconds - request.completedAtMs / 1000));
     return age <= DONE_WINDOW_SECONDS;
   });
+}
+
+function recalledId(job: PickupJob): string {
+  return job.id.startsWith("recalled:") ? job.id : `recalled:${job.id}`;
+}
+
+function pickupTaskIds(job: PickupJob): string[] {
+  return job.items.map((item) => item.taskId);
+}
+
+function pickupStillReady(job: PickupJob, currentReady: PickupJob[]): boolean {
+  const ids = new Set(pickupTaskIds(job));
+  return currentReady.some((ready) => ready.id === job.id || ready.items.some((item) => ids.has(item.taskId)));
+}
+
+function pickupWasServed(job: PickupJob, tasks: RunnerTask[]): boolean {
+  return job.items.every((item) => tasks.find((task) => task.id === item.taskId)?.status === "SERVED");
+}
+
+function pickupStillOpen(job: PickupJob, tasks: RunnerTask[]): boolean {
+  return job.items.some((item) => {
+    const status = tasks.find((task) => task.id === item.taskId)?.status;
+    return status === "PENDING" || status === "IN_PROGRESS" || status === "HELD";
+  });
+}
+
+function recalledFromUndoReady(tasks: RunnerTask[], nowSeconds: number, orangeSeconds: number, redSeconds: number): PickupJob[] {
+  const recalledTasks = tasks.filter((task) => task.lastCardAction === "UNDO_READY"
+    && (task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "HELD"));
+  if (recalledTasks.length === 0) return [];
+  return pickupJobs(recalledTasks.map((task) => ({ ...task, status: "READY" })), "READY", nowSeconds, orangeSeconds, redSeconds)
+    .map((job) => ({ ...job, recalled: true, id: recalledId(job) }));
+}
+
+/** Keep a kitchen/bar undo visible as Recalled until the pickup is ready or served again. */
+export function nextRecalledPickups(input: {
+  previousReady: PickupJob[];
+  currentReady: PickupJob[];
+  previousRecalled: PickupJob[];
+  tasks: RunnerTask[];
+  nowSeconds: number;
+  orangeMinutes?: number;
+  redMinutes?: number;
+}): PickupJob[] {
+  const orangeSeconds = (input.orangeMinutes ?? 2) * 60;
+  const redSeconds = (input.redMinutes ?? 5) * 60;
+  const kept = new Map<string, PickupJob>();
+  for (const job of [...input.previousRecalled, ...input.previousReady]) {
+    if (pickupStillReady(job, input.currentReady) || pickupWasServed(job, input.tasks) || !pickupStillOpen(job, input.tasks)) continue;
+    kept.set(recalledId(job), { ...job, recalled: true, id: recalledId(job) });
+  }
+  for (const job of recalledFromUndoReady(input.tasks, input.nowSeconds, orangeSeconds, redSeconds)) {
+    if (pickupStillReady(job, input.currentReady) || pickupWasServed(job, input.tasks)) continue;
+    kept.set(job.id, job);
+  }
+  return [...kept.values()];
 }

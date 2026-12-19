@@ -1,5 +1,6 @@
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
+import { entryQrSvg } from "./entryQr";
 import { getFirebaseFunctions } from "./firebase";
 import type { DeviceMode } from "./StationConsole";
 
@@ -10,6 +11,25 @@ export interface StationDeviceStatus {
   stationId: string | null;
   online: boolean;
   lastSeenMs: number | null;
+}
+
+export interface StationPairingServices {
+  listStations: (input: { restaurantId: string; branchId: string }) => Promise<Station[]>;
+  listDevices: (input: { restaurantId: string; branchId: string }) => Promise<StationDeviceStatus[]>;
+  createInvite: (input: { restaurantId: string; branchId: string; mode: DeviceMode; stationId: string; replace?: boolean }) => Promise<{ secret: string }>;
+  revokeDevice: (deviceId: string) => Promise<void>;
+  copyText: (value: string) => Promise<void>;
+  openLink: (url: string) => void;
+  confirm: (message: string) => boolean;
+  createQrSvg: (url: string) => Promise<string>;
+  origin: string;
+  path: string;
+}
+
+export function stationLinkUrl(origin: string, path: string, secret: string): string {
+  const url = new URL(path || "/", origin);
+  url.hash = new URLSearchParams({ station: secret }).toString();
+  return url.href;
 }
 
 export function offlineStationGroups(devices: readonly StationDeviceStatus[]) {
@@ -23,11 +43,42 @@ export function offlineStationGroups(devices: readonly StationDeviceStatus[]) {
   return [...groups.entries()].filter(([, group]) => !group.online);
 }
 
-export function StationPairing({ restaurantId, branchId, locale }: {
+function defaultServices(): StationPairingServices {
+  return {
+    origin: window.location.origin,
+    path: `${window.location.pathname}${window.location.search}`,
+    listStations: async (input) => {
+      const { data } = await httpsCallable<typeof input, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations")(input);
+      return data.stations;
+    },
+    listDevices: async (input) => {
+      const { data } = await httpsCallable<typeof input, { devices: StationDeviceStatus[] }>(getFirebaseFunctions(), "listStationDevices")(input);
+      return data.devices;
+    },
+    createInvite: async (input) => {
+      const { data } = await httpsCallable<typeof input, { secret: string }>(getFirebaseFunctions(), "createStationInvite")(input);
+      return data;
+    },
+    revokeDevice: async (deviceId) => {
+      await httpsCallable(getFirebaseFunctions(), "revokeStationDevice")({ deviceId });
+    },
+    copyText: async (value) => {
+      if (!navigator.clipboard?.writeText) throw new Error("copy-unavailable");
+      await navigator.clipboard.writeText(value);
+    },
+    openLink: (url) => { window.open(url, "_blank", "noopener,noreferrer"); },
+    confirm: (message) => window.confirm(message),
+    createQrSvg: entryQrSvg,
+  };
+}
+
+export function StationPairing({ restaurantId, branchId, locale, services }: {
   restaurantId: string;
   branchId: string;
   locale: string;
+  services?: Partial<StationPairingServices>;
 }) {
+  const api = { ...defaultServices(), ...services };
   const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<DeviceMode>("KITCHEN");
@@ -35,6 +86,8 @@ export function StationPairing({ restaurantId, branchId, locale }: {
   const [stations, setStations] = useState<Station[]>([]);
   const [devices, setDevices] = useState<StationDeviceStatus[]>([]);
   const [link, setLink] = useState("");
+  const [qr, setQr] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -47,44 +100,62 @@ export function StationPairing({ restaurantId, branchId, locale }: {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    const getStations = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations");
-    void getStations({ restaurantId, branchId }).then(({ data }) => {
-      if (active) setStations(data.stations);
-    }).catch((cause: unknown) => { if (active) setError(String(cause)); });
-    const getDevices = httpsCallable<{ restaurantId: string; branchId: string }, { devices: StationDeviceStatus[] }>(getFirebaseFunctions(), "listStationDevices");
-    const reload = () => void getDevices({ restaurantId, branchId }).then(({ data }) => {
-      if (active) setDevices(data.devices);
-    }).catch((cause: unknown) => { if (active) setError(String(cause)); });
+    void api.listStations({ restaurantId, branchId }).then((rows) => {
+      if (active) setStations(rows);
+    }).catch(() => { if (active) setError(tr("לא ניתן לטעון תחנות", "Stations could not be loaded.", "Не удалось загрузить станции.")); });
+    const reload = () => void api.listDevices({ restaurantId, branchId }).then((rows) => {
+      if (active) setDevices(rows);
+    }).catch(() => { if (active) setError(tr("לא ניתן לטעון טאבלטים", "Station tablets could not be loaded.", "Не удалось загрузить планшеты.")); });
     reload();
     const timer = window.setInterval(reload, 6000);
     return () => { active = false; window.clearInterval(timer); };
   }, [open, restaurantId, branchId]);
 
-  async function create() {
+  useEffect(() => {
+    if (!showQr || !link) {
+      setQr(null);
+      return;
+    }
+    let cancelled = false;
+    void api.createQrSvg(link).then((svg) => { if (!cancelled) setQr(svg); }).catch(() => { if (!cancelled) setQr(null); });
+    return () => { cancelled = true; };
+  }, [showQr, link]);
+
+  async function create(replace: boolean) {
+    if (replace && !api.confirm(tr(
+      "להחליף את קישור התחנה? הטאבלטים הנוכחיים יאבדו גישה. הכרטיסים נשארים על הלוח.",
+      "Replace this station link? Current tablets will lose access. Tickets stay on the board.",
+      "Заменить ссылку станции? Текущие планшеты потеряют доступ. Заказы останутся на экране.",
+    ))) return;
     setError("");
     setLink("");
     setCopied(false);
+    setShowQr(false);
     setBusy(true);
     try {
-      const { data } = await httpsCallable<{
-        restaurantId: string; branchId: string; mode: DeviceMode; stationId: string;
-      }, { secret: string }>(getFirebaseFunctions(), "createStationInvite")({ restaurantId, branchId, mode, stationId });
-      const url = new URL(location.href);
-      url.hash = new URLSearchParams({ station: data.secret }).toString();
-      setLink(url.href);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create the station link.");
+      const data = await api.createInvite({ restaurantId, branchId, mode, stationId, ...(replace ? { replace: true } : {}) });
+      if (!/^[a-f0-9]{64}$/.test(data.secret)) throw new Error("invalid-station-link");
+      setLink(stationLinkUrl(api.origin, api.path, data.secret));
+      const rows = await api.listDevices({ restaurantId, branchId });
+      setDevices(rows);
+    } catch {
+      setError(tr("לא ניתן ליצור קישור תחנה", "Could not create the station link.", "Не удалось создать ссылку станции."));
     } finally { setBusy(false); }
   }
 
   async function revoke(deviceId: string) {
+    if (!api.confirm(tr(
+      "לנתק את הטאבלט? הגישה תסתיים מיד.",
+      "Disconnect this tablet? Access ends immediately.",
+      "Отключить этот планшет? Доступ закончится сразу.",
+    ))) return;
     setError("");
     setBusy(true);
     try {
-      await httpsCallable(getFirebaseFunctions(), "revokeStationDevice")({ deviceId });
+      await api.revokeDevice(deviceId);
       setDevices((current) => current.filter((device) => device.id !== deviceId));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not disconnect the tablet.");
+    } catch {
+      setError(tr("לא ניתן לנתק את הטאבלט", "Could not disconnect the tablet.", "Не удалось отключить планшет."));
     } finally { setBusy(false); }
   }
 
@@ -96,26 +167,36 @@ export function StationPairing({ restaurantId, branchId, locale }: {
       {open ? <div className="staff-order-entry">
         {error ? <p role="alert">{error}</p> : null}
         <label>{tr("מסך", "Display", "Экран")}
-          <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setLink(""); }} disabled={busy}>
+          <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setLink(""); setShowQr(false); }} disabled={busy}>
             {modes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         {requiresStation ? <label>{tr("תחנת הכנה", "Preparation station", "Станция приготовления")}
-          <select value={stationId} onChange={(event) => { setStationId(event.target.value); setLink(""); }} disabled={busy}>
+          <select value={stationId} onChange={(event) => { setStationId(event.target.value); setLink(""); setShowQr(false); }} disabled={busy}>
             <option value="">{tr("בחר תחנה", "Choose station", "Выберите станцию")}</option>
             {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
           </select>
         </label> : null}
-        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create()}>
+        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false)}>
           {tr("צור קישור חד פעמי", "Create one-time link", "Создать одноразовую ссылку")}
+        </button>
+        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true)}>
+          {tr("החלפת קישור תחנה", "Replace station link", "Заменить ссылку станции")}
         </button>
         {link ? <>
           <label>{tr("קישור לטאבלט בתוקף ל־10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут")}
             <input value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
           </label>
-          <button type="button" className="secondary-action" onClick={() => void navigator.clipboard.writeText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.")))}>
+          <button type="button" className="secondary-action" onClick={() => void api.copyText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.")))}>
             {copied ? tr("הועתק", "Copied", "Скопировано") : tr("העתק קישור", "Copy link", "Копировать")}
           </button>
+          <button type="button" className="secondary-action" onClick={() => api.openLink(link)}>
+            {tr("פתיחת קישור", "Open link", "Открыть ссылку")}
+          </button>
+          <button type="button" className="secondary-action" onClick={() => setShowQr((value) => !value)}>
+            {tr("הצגת QR", "Show QR", "Показать QR")}
+          </button>
+          {showQr && qr ? <div className="table-entry-qr" role="img" aria-label={tr("QR לתחנה", "Station QR", "QR станции")} dangerouslySetInnerHTML={{ __html: qr }} /> : null}
         </> : null}
         {devices.length ? <ul className="floor-lines">
           {devices.map((device) => <li key={device.id}>

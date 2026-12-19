@@ -39,13 +39,26 @@ function sameVisit(row, session) {
   return row.restaurantId === session.restaurantId && row.branchId === session.branchId;
 }
 
-function personalOrders(participant, orders) {
-  return orders.filter((order) => {
-    if (order.shared === true || order.status === "CANCELLED") return false;
-    const beneficiary = String(order.beneficiaryParticipantId ?? "");
-    if (beneficiary) return beneficiary === participant.id;
-    return order.participantAuthUid === participant.id;
-  });
+function belongsToParticipant(participant, order) {
+  if (order.shared === true) return false;
+  const beneficiary = String(order.beneficiaryParticipantId ?? "");
+  if (beneficiary) return beneficiary === participant.id;
+  return order.participantAuthUid === participant.id;
+}
+
+function personalOrderHistory(participant, orders) {
+  return orders.filter((order) => belongsToParticipant(participant, order));
+}
+
+function rejectedCancellation(order) {
+  return order.status === "CANCELLED" && asArray(order.lines).some((line) => String(line.rejectedReason ?? "").trim());
+}
+
+/** Submitted personal orders, including a cancelled order whose lines were rejected. */
+function submittedPersonalOrders(participant, orders) {
+  return personalOrderHistory(participant, orders).filter((order) => (
+    order.status !== "DRAFT" && (order.status !== "CANCELLED" || rejectedCancellation(order))
+  ));
 }
 
 function primaryTasks(order, tasks) {
@@ -54,7 +67,7 @@ function primaryTasks(order, tasks) {
 
 /** Guest-facing rollup. Dish rows keep the preparation-task status unchanged. */
 export function participantStatus(participant, orders, tasks) {
-  const own = personalOrders(participant, orders);
+  const own = submittedPersonalOrders(participant, orders);
   if (!own.length) return "CHOOSING";
   const dishes = own.flatMap((order) => primaryTasks(order, tasks));
   if (!dishes.length) return "CONFIRMED";
@@ -90,7 +103,7 @@ export function courseProgress(tasks, session) {
 /** Guests who joined before starters fired, and how many of them have a server-accepted personal order. */
 export function orderingConfirmation(participants, orders) {
   const ordering = asArray(participants).filter((participant) => participant.joinedAfterStarters !== true);
-  const confirmed = ordering.filter((participant) => personalOrders(participant, orders).length > 0);
+  const confirmed = ordering.filter((participant) => submittedPersonalOrders(participant, orders).length > 0);
   return { orderingGuests: ordering.length, confirmedGuests: confirmed.length };
 }
 
@@ -110,6 +123,11 @@ function textName(value) {
     return localized || "";
   }
   return "";
+}
+
+function guestRejectedReason(task, line) {
+  const reason = String(task?.rejectedReason ?? line?.rejectedReason ?? "").trim();
+  return reason ? reason.slice(0, 200) : null;
 }
 
 function unsentRows(participant, draft, orderDrafts, names) {
@@ -136,6 +154,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
       guestAllergens: asArray(guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean),
       approvalPending: false,
       approvalRejected: false,
+      rejectedReason: null,
       orderedByName: null,
       allergyFlag: allergyFlag === true,
     });
@@ -182,6 +201,7 @@ function dishRows(order, tasks, participants, names) {
       allergyFlag: line.allergyFlag === true,
       approvalPending: task?.approvalPending === true,
       approvalRejected: task?.approvalRejected === true,
+      rejectedReason: task?.approvalRejected === true ? guestRejectedReason(task, line) : null,
       orderedByName,
     };
   });
@@ -201,7 +221,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
   const progress = courseProgress(visitTasks, session);
   const confirmation = orderingConfirmation(people, visitOrders);
   const participantRows = people.map((participant) => {
-    const own = personalOrders(participant, visitOrders);
+    const own = personalOrderHistory(participant, visitOrders);
     const draft = asArray(drafts).find((cart) => cart.authUid === participant.id);
     const waiting = unsentRows(participant, draft, orderDrafts.filter((order) => sameVisit(order, session)), names);
     const dishes = own.flatMap((order) => dishRows(order, visitTasks, people, names));

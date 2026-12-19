@@ -54,6 +54,7 @@ const menu = {
   shared: { name: "צ׳יפס", en: "Fries", courseType: "starter", price: 40, names: { he: "צ׳יפס", en: "Fries", ru: "Картофель фри", ar: "بطاطس", es: "Patatas", fr: "Frites" } },
   dessert: { name: "סורבה", en: "Sorbet", courseType: "dessert", price: 22, names: { he: "סורבה", en: "Sorbet", ru: "Сорбет", ar: "سوربيه", es: "Sorbete", fr: "Sorbet" } },
   drink: { name: "לימונדה", en: "Lemonade", courseType: "drink", price: 12, names: { he: "לימונדה", en: "Lemonade", ru: "Лимонад", ar: "ليموناضة", es: "Limonada", fr: "Limonade" } },
+  tea: { name: "תה", en: "Tea", courseType: "drink", price: 10, names: { he: "תה", en: "Tea", ru: "Чай", ar: "شاي", es: "Té", fr: "Thé" } },
   alcohol: { name: "יין", en: "Wine", courseType: "drink", price: 30, names: { he: "יין", en: "Wine", ru: "Вино", ar: "نبيذ", es: "Vino", fr: "Vin" } },
 } as const;
 const categoryCopy = {
@@ -63,15 +64,18 @@ const categoryCopy = {
   drink: { he: "משקאות", en: "Drinks", ru: "Напитки", ar: "مشروبات", es: "Bebidas", fr: "Boissons" },
 } as const;
 export type Dish = keyof typeof menu;
+const defaultDishes: Dish[] = ["starter", "main", "steak", "shared", "dessert", "drink", "alcohol"];
 
-export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) {
+export async function createVenue(dishes: Dish[] = defaultDishes, extraTable = false) {
   await checkLocalStack();
   const restaurantId = `qa-q-${randomUUID()}`;
   const id = (suffix: string) => `${restaurantId}-${suffix}`;
   const branchId = id("branch");
   const tableId = id("table");
+  const extraTableId = extraTable ? id("table-b") : "";
   const menuId = id("menu");
   const publicToken = randomBytes(32).toString("base64url");
+  const extraPublicToken = extraTable ? randomBytes(32).toString("base64url") : "";
   // Floor stations are branch-wide modes; only Kitchen and Bar have preparation IDs.
   const stations = { kitchen: id("kitchen"), bar: id("bar") };
   const items = Object.fromEntries(Object.keys(menu).map(key => [key, id(key)])) as Record<Dish, string>;
@@ -167,6 +171,12 @@ export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) 
       ...scope, label: "12", area: "INSIDE", active: true, publicToken, publicTokenState: "ACTIVE",
       activeTableSessionId: null, seatingStatus: "FREE",
     });
+    if (extraTable) {
+      create(`tables/${extraTableId}`, {
+        ...scope, label: "14", area: "INSIDE", active: true, publicToken: extraPublicToken, publicTokenState: "ACTIVE",
+        activeTableSessionId: null, seatingStatus: "FREE",
+      });
+    }
     for (const [name, stationId] of Object.entries(stations)) {
       create(`preparationStations/${stationId}`, { ...scope, name, status: "ACTIVE" });
     }
@@ -192,7 +202,7 @@ export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) 
         allergens: key === "starter" ? ["sesame"] : key === "main" ? ["gluten"] : [],
         dietaryTags: key === "starter" ? ["vegan", "vegetarian"] : [],
       });
-      if (dishes.length === Object.keys(menu).length) {
+      if (defaultDishes.every(key => dishes.includes(key))) {
         create(`menuItemBranchSettings/${branchId}_${menuItemId}`, { ...scope, menuItemId, available: true });
       }
     }
@@ -207,9 +217,11 @@ export async function createVenue(dishes: Dish[] = Object.keys(menu) as Dish[]) 
     await batch.commit();
     seeded = true;
     return {
-      ...scope, tableId, menuId, items, stations, guestUrl: `${guestBase}${publicToken}`,
+      ...scope, tableId, extraTableId, menuId, items, stations, guestUrl: `${guestBase}${publicToken}`,
+      extraGuestUrl: extraTable ? `${guestBase}${extraPublicToken}` : "",
       restaurant: db.doc(`restaurants/${restaurantId}`),
       table: db.doc(`tables/${tableId}`),
+      extraTable: extraTable ? db.doc(`tables/${extraTableId}`) : null,
       rows: (collection: string) => db.collection(collection).where("restaurantId", "==", restaurantId),
       credentials, accounts, cleanup,
     };

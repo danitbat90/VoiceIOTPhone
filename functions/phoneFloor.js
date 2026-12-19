@@ -5,6 +5,14 @@ import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { assertPayable, claimShares, isHeld, moveAllocation } from "./payments/allocations.js";
 import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "./payments/providers.js";
+import { assertDemoCheckoutAllowed, parseDemoAttempt } from "./demoCheckout.js";
+import {
+  incidentRef,
+  loadSessionPaymentFailures,
+  paymentFailureView,
+  resolvePaymentFailures,
+  writeOpenPaymentFailure,
+} from "./paymentFailureAlerts.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
@@ -199,8 +207,8 @@ function activeTaskCount(tasks) {
   return tasks.filter((task) => task.status === "HELD" || task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY").length;
 }
 
-/** Attention already stored on held tasks, open cash, unpriced remakes, and complaints. */
-export function floorAlerts(tasks, cashOpen, complaintOpen = false) {
+/** Attention already stored on held tasks, open cash, unpriced remakes, complaints, and payment failures. */
+export function floorAlerts(tasks, cashOpen, complaintOpen = false, paymentFailed = false) {
   const alerts = new Set();
   for (const task of tasks) {
     if (task?.remake === true && task?.primaryComponent === true && !task?.remakeCharge && task?.status !== "CANCELLED") {
@@ -213,6 +221,7 @@ export function floorAlerts(tasks, cashOpen, complaintOpen = false) {
   }
   if (cashOpen) alerts.add("cash");
   if (complaintOpen) alerts.add("complaint");
+  if (paymentFailed) alerts.add("payment");
   return [...alerts];
 }
 
@@ -651,15 +660,17 @@ export async function getBranchFloor(db, uid, data) {
   ]);
   const overdueBefore = Date.now() - (Number(settings?.data()?.stationTimers?.runnersRed) || 5) * 60000;
   const sessionRows = await Promise.all(sessions.docs.map(async (session) => {
-    const [requests, intents, tasks] = await Promise.all([
+    const [requests, intents, tasks, failures] = await Promise.all([
       session.ref.collection("serviceRequests").get(),
       db.collection("paymentIntents").where("tableSessionId", "==", session.id).get(),
       db.collection("preparationTasks").where("tableSessionId", "==", session.id).get(),
+      loadSessionPaymentFailures(null, db, session.id),
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
     const cashOpen = intents.docs.some((intent) => intent.data().status === "OPEN");
     const complaintOpen = requests.docs.some((request) => request.data().complaint === true && request.data().status === "PENDING");
-    const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen, complaintOpen);
+    const paymentFailures = failures.filter((row) => sameVisit(row, session.data())).map(paymentFailureView).filter(Boolean);
+    const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen, complaintOpen, paymentFailures.length > 0);
     if (tasks.docs.some((doc) => doc.data().status === "READY" && doc.data().readyAt?.toMillis() <= overdueBefore)
       || intents.docs.some((doc) => doc.data().status === "OPEN" && doc.data().createdAt?.toMillis() <= overdueBefore)
       || requests.docs.some((doc) => doc.data().status === "PENDING" && doc.data().requestedAtMs > 0
@@ -692,12 +703,14 @@ export async function getBranchFloor(db, uid, data) {
         billAmountMinor: Number(intent.data().billAmountMinor ?? 0),
         createdAtMs: typeof intent.data().createdAt?.toMillis === "function" ? intent.data().createdAt.toMillis() : 0,
       })),
+      paymentFailures,
     };
   }));
   return {
     serviceRequests: sessionRows.flatMap((row) => row.serviceRequests),
     doneServiceRequests: sessionRows.flatMap((row) => row.doneServiceRequests),
     cashRequests: sessionRows.flatMap((row) => row.cashRequests),
+    paymentFailures: sessionRows.flatMap((row) => row.paymentFailures),
     doneCashRequests: profile.role === "STATION_DEVICE" || profile.role === "SHIFT_MANAGER" || isOwner(profile, restaurantId)
       ? await doneCashRequests(db, restaurantId, branchId, sessions.docs) : [],
     tables: (profile.role === "STATION_DEVICE" ? [] : sessions.docs).map((doc) => {
@@ -789,7 +802,7 @@ export async function getTableFloor(db, uid, data) {
   const profile = await profileOf(db, uid);
   if (!isFloor(profile, session.restaurantId, session.branchId)) fail("permission-denied", "Caller cannot view this table.");
   const canReadAllergy = isPlatformAdmin(profile) || isOwner(profile, session.restaurantId) || profile.role === "SHIFT_MANAGER";
-  const [ordersSnap, tasksSnap, accountsSnap, paymentsSnap, intentsSnap, disclosures, participantsSnap, requestsSnap] = await Promise.all([
+  const [ordersSnap, tasksSnap, accountsSnap, paymentsSnap, intentsSnap, disclosures, participantsSnap, requestsSnap, failureRows] = await Promise.all([
     db.collection("orders").where("tableSessionId", "==", sessionId).get(),
     db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get(),
     db.collection("itemPaymentAccounts").where("tableSessionId", "==", sessionId).get(),
@@ -798,6 +811,7 @@ export async function getTableFloor(db, uid, data) {
     canReadAllergy ? db.collection("allergyDisclosures").where("tableSessionId", "==", sessionId).get() : null,
     db.collection("tableSessions").doc(sessionId).collection("participants").get(),
     db.collection("tableSessions").doc(sessionId).collection("serviceRequests").get(),
+    loadSessionPaymentFailures(null, db, sessionId),
   ]);
   const row = (doc) => ({ id: doc.id, ...doc.data() });
   const allergyNotes = new Map((disclosures?.docs ?? []).map(row).filter((entry) => sameVisit(entry, session))
@@ -886,6 +900,7 @@ export async function getTableFloor(db, uid, data) {
       billAmountMinor: Number(intent.billAmountMinor ?? 0),
       tipAmountMinor: Number(intent.tipAmountMinor ?? 0),
     })),
+    paymentFailures: failureRows.filter((entry) => sameVisit(entry, session)).map(paymentFailureView).filter(Boolean),
     participants: participantsSnap.docs.map((doc) => ({
       participantId: doc.id,
       displayName: String(doc.data().displayName ?? ""),
@@ -1179,6 +1194,7 @@ function writePayment(tx, db, {
     tipAmountMinor,
     totalCollectedMinor: billAmountMinor + tipAmountMinor,
     status: "RECORDED",
+    simulated: method === "DEMO_CARD" || recordingSource === "DEMO_PROVIDER",
     createdAt: FieldValue.serverTimestamp(),
   });
   return paymentRef;
@@ -1204,6 +1220,7 @@ export async function recordStaffPayment(db, uid, data) {
   const recorded = await db.runTransaction(async (tx) => {
     const idemSnap = await tx.get(idemRef);
     const visit = await loadVisit(tx, db, sessionId);
+    const failureRows = await loadSessionPaymentFailures(tx, db, sessionId);
     if (!(intentId && method === "CASH" && deviceMatches(profile, "RUNNERS", visit.session.restaurantId, visit.session.branchId)) && !isFloor(profile, visit.session.restaurantId, visit.session.branchId)) fail("permission-denied", "Caller cannot record payment.");
     const intentSnap = intentId ? await tx.get(db.collection("paymentIntents").doc(intentId)) : null;
     const intent = intentSnap?.data();
@@ -1306,6 +1323,11 @@ export async function recordStaffPayment(db, uid, data) {
     if (recordedIntent) tx.update(recordedIntent, { status: "RECORDED", paymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() });
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     finishSettledVisit(tx, db, visit, projection, uid, profile.role, settledAccountId);
+    resolvePaymentFailures(tx, failureRows, {
+      participantAuthUid,
+      accountId: settledAccountId || null,
+      all: projection.outstandingMinor === 0,
+    });
     audit(tx, db, {
       restaurantId: visit.session.restaurantId,
       branchId: visit.session.branchId,
@@ -1478,38 +1500,94 @@ function claimSelection(visit, selections, quantityField) {
   return { chosen, fullSelectionPriceMinor };
 }
 
+function demoBillAmount(visit, auth, data, accountId, selections) {
+  if (accountId) {
+    const account = visit.accounts.find((entry) => entry.id === accountId);
+    if (!account || account.status !== "RESERVED") fail("failed-precondition", "The item account is not waiting for payment.");
+    if (account.participantAuthUid !== auth.uid) fail("permission-denied", "This guest did not create the account.");
+    const billAmountMinor = Number(account.billAmountMinor ?? 0);
+    if (money(data?.billAmountMinor, "billAmountMinor") !== billAmountMinor) {
+      fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
+    }
+    if (!asArray(account.lines).length) assertPayable(visit);
+    return billAmountMinor;
+  }
+  if (selections.length) {
+    const priced = claimSelection(visit, selections, "quantityPaid");
+    const billAmountMinor = Math.min(priced.fullSelectionPriceMinor, Number(visit.session.sharedPayableMinor ?? 0));
+    if (billAmountMinor <= 0 || money(data?.billAmountMinor, "billAmountMinor") !== billAmountMinor) {
+      fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
+    }
+    return billAmountMinor;
+  }
+  const billAmountMinor = money(data?.billAmountMinor, "billAmountMinor");
+  if (billAmountMinor <= 0 || billAmountMinor !== Number(visit.session.sharedPayableMinor ?? 0)) {
+    fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
+  }
+  return billAmountMinor;
+}
+
 export async function completeGuestCheckout(db, auth, data) {
   guestOnly(auth);
   if (data?.method != null && data.method !== "DEMO_CARD") fail("invalid-argument", "Only Demo Card is supported here.");
   assertNoCardSecrets(data);
   if (money(data?.tipAmountMinor ?? 0, "tipAmountMinor") !== 0) fail("invalid-argument", "Tips are not supported in GAIA.");
-  if (resolvePaymentProvider("demo").checkout !== "demo_card") {
-    fail("failed-precondition", "Demo Card is available only in a demo or test environment.");
-  }
+  assertDemoCheckoutAllowed();
   const sessionId = String(data?.sessionId ?? "").trim();
   const key = String(data?.idempotencyKey ?? "").trim();
-  const last4 = String(data?.last4 ?? "").trim();
   const accountId = String(data?.accountId ?? "").trim();
   const selections = asArray(data?.selections);
-  if (!sessionId || !KEY.test(key) || !/^\d{4}$/.test(last4)) fail("invalid-argument", "A session, key, and card ending are required.");
+  const attempt = parseDemoAttempt(data);
+  if (!sessionId || !KEY.test(key)) fail("invalid-argument", "A session, key, and card ending are required.");
   if (accountId && selections.length) fail("invalid-argument", "Pay either selected items or a saved bill.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
   const settled = await db.runTransaction(async (tx) => {
-    const [participantSnap, idemSnap] = await Promise.all([
+    const [participantSnap, idemSnap, incidentSnap] = await Promise.all([
       tx.get(sessionRef.collection("participants").doc(auth.uid)),
       tx.get(idemRef),
+      tx.get(incidentRef(db, sessionId, auth.uid)),
     ]);
     const prior = idempotent(idemSnap, auth.uid, "paymentId");
     if (prior?.paymentId) return { paymentId: prior.paymentId, billAmountMinor: prior.billAmountMinor, outstandingMinor: prior.outstandingMinor ?? null, alreadyRecorded: true };
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const visit = await loadVisit(tx, db, sessionId);
+    const failureRows = await loadSessionPaymentFailures(tx, db, sessionId);
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     visit.session.id = sessionId;
     const restaurantSnap = await tx.get(db.collection("restaurants").doc(visit.session.restaurantId));
     const provider = resolvePaymentProvider(restaurantSnap.exists ? restaurantSnap.data().paymentProviderId : undefined);
     if (provider.checkout !== "demo_card" || String(data?.providerId ?? "") !== "demo") {
       fail("failed-precondition", "This restaurant is not using the demo card checkout.");
+    }
+    if (attempt.declined) {
+      const billAmountMinor = demoBillAmount(visit, auth, data, accountId, selections);
+      const guestName = String(participantSnap.data().displayName ?? "").trim();
+      writeOpenPaymentFailure(tx, db, incidentSnap.exists ? incidentSnap.data() : null, {
+        restaurantId: visit.session.restaurantId,
+        branchId: visit.session.branchId,
+        tableSessionId: sessionId,
+        tableLabel: String(visit.session.tableLabel ?? visit.tableSnap.data()?.label ?? ""),
+        participantAuthUid: auth.uid,
+        guestName,
+        accountId: accountId || null,
+        billAmountMinor,
+        outstandingMinor: Number(visit.session.outstandingMinor ?? 0),
+      });
+      audit(tx, db, {
+        restaurantId: visit.session.restaurantId,
+        branchId: visit.session.branchId,
+        actorId: auth.uid,
+        role: "GUEST",
+        action: "PAYMENT_FAILED",
+        detail: { sessionId, accountId: accountId || null, billAmountMinor, method: "DEMO_CARD", simulated: true },
+      });
+      return {
+        failed: true,
+        billAmountMinor,
+        outstandingMinor: Number(visit.session.outstandingMinor ?? 0),
+        reservedMinor: Number(visit.session.reservedMinor ?? 0),
+      };
     }
     let billAmountMinor = 0;
     let reservedMinor = Number(visit.session.reservedMinor ?? 0);
@@ -1567,7 +1645,7 @@ export async function completeGuestCheckout(db, auth, data) {
       coverage = settleRemainder(tx, visit, billAmountMinor);
       paidMinor += billAmountMinor;
     }
-    const charge = approveDemoCharge({ last4, amountMinor: billAmountMinor });
+    const charge = approveDemoCharge({ last4: attempt.last4 || "4242", amountMinor: billAmountMinor });
     const projection = projectSession(
       nonCancelled(visit.orders),
       visit.branch.serviceCharge,
@@ -1590,11 +1668,12 @@ export async function completeGuestCheckout(db, auth, data) {
       recordingSource: "DEMO_PROVIDER",
       providerId: charge.providerId,
       providerReference: charge.providerReference,
-      cardLast4: charge.last4,
+      cardLast4: attempt.last4,
       coverage,
     });
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     finishSettledVisit(tx, db, visit, projection, auth.uid, "GUEST", paidAccountId);
+    resolvePaymentFailures(tx, failureRows, { participantAuthUid: auth.uid, all: projection.outstandingMinor === 0 });
     audit(tx, db, {
       restaurantId: visit.session.restaurantId,
       branchId: visit.session.branchId,
@@ -1613,6 +1692,7 @@ export async function completeGuestCheckout(db, auth, data) {
     return { paymentId: paymentRef.id, outstandingMinor: projection.outstandingMinor, billAmountMinor, alreadyRecorded: false };
   });
   await touchGuestTableView(db, sessionId);
+  if (settled.failed) fail("failed-precondition", "Simulated payment declined. Retry Demo Card or choose another enabled method.");
   return settled;
 }
 
@@ -1638,6 +1718,7 @@ export async function cancelItemPaymentAccount(db, actor, data) {
       actorId = actor.uid;
     }
     const visit = await loadVisit(tx, db, account.tableSessionId);
+    const failureRows = await loadSessionPaymentFailures(tx, db, account.tableSessionId);
     if (visit.session.status !== "OPEN" && guest) fail("failed-precondition", "This table session is not open.");
     let linkedIntent = null;
     if (account.intentId) {
@@ -1648,6 +1729,7 @@ export async function cancelItemPaymentAccount(db, actor, data) {
     for (const order of visit.orders) tx.update(order.ref, { lines: order.lines, updatedAt: FieldValue.serverTimestamp() });
     tx.update(accountRef, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
     if (linkedIntent) tx.update(linkedIntent, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
+    resolvePaymentFailures(tx, failureRows, { participantAuthUid: account.participantAuthUid, accountId });
     applyProjection(
       tx,
       visit.sessionRef,
@@ -1695,6 +1777,7 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
       actorId = actor.uid;
     }
     const visit = await loadVisit(tx, db, intent.tableSessionId);
+    const failureRows = await loadSessionPaymentFailures(tx, db, intent.tableSessionId);
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     let reservedMinor = Number(visit.session.reservedMinor ?? 0);
     if (intent.accountId) {
@@ -1709,6 +1792,10 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
       reservedMinor -= Number(intent.holdMinor ?? 0);
     }
     tx.update(intentRef, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
+    resolvePaymentFailures(tx, failureRows, {
+      participantAuthUid: intent.participantAuthUid,
+      accountId: intent.accountId || null,
+    });
     applyProjection(
       tx,
       visit.sessionRef,

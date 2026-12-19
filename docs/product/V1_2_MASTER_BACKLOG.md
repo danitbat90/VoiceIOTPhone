@@ -26,7 +26,7 @@ R79 is excluded; active cleanup remains in F. Work package evidence updates belo
 
 ## Wave evidence — 2026-12-19, uncommitted
 
-No package is independently accepted. Points below stay remaining until QA, visual, and PM acceptance.
+No package is independently accepted. PM re-review after 49–55 kept 0/100. Points below stay remaining until QA, visual, and PM acceptance.
 
 | ID | Implementation evidence | Still open |
 |---|---|---|
@@ -38,6 +38,12 @@ No package is independently accepted. Points below stay remaining until QA, visu
 | K | `MOVE_TABLE`, void/comp/close unpaid seat | Independent seating and correction QA |
 | N | Chat shortcuts visible without waiting for bill; voice default on | Live speech, mute, fallback |
 | P | Join theme, 12-viewport visual recapture, localized menus, 320 Add reachability | Designer accepted guest suite; manager dark theme and desktop column remain P2 |
-| Q | Catalog rules port guard; independent integration 51+401; visual 12/12 | Playwright not re-run in latest independent QA cycle |
+| C | Guest rejection reason on Table and Chat; rejected-only order stays visible | Independent QA retest of 58; Table still shows Choosing; Chat capture timing |
+| D | Per-drink guest timing chips; typed chip labels no longer overwrite every drink | Spoken timing; Chat 390×844 clip; independent QA retest of 56–57 |
+| G | Cash undo callable exists; scenario 49 passed | Runner Done-strip tap and visual |
+| J | Remake pricing ONCE/TWICE/NONE; scenarios 51–53 passed | Rendered manager/station remake UI |
+| K | Move table; scenarios 54–55 passed | Hostess visual; void/comp/close unpaid seat journeys |
+| A | Staff invitations and owner/manager audit history screens exist | Independent QA, visual, and PM acceptance |
+| Q | Independent 52/52 on `c073f41`; coordinator 49–55 7/7; isolated security 52/52 after staff-list rules | Full suite not independently re-run after timing/rejection changes |
 
 50% milestone is not reached.

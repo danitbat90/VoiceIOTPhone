@@ -7,6 +7,7 @@ import { loadStaffOrderEntry } from "./guestExperience.js";
 import { readGuestCartLines, submitGuestLiveCart } from "./guestLiveCart.js";
 import { advancePreparationTask, approveGuestOrderLine, closeUnpaidSeat, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
+  billedQuantity,
   getGuestTableBill,
   guestBillIdentity,
   orderGrossMinor,
@@ -22,6 +23,12 @@ const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
   initializeApp({ projectId: process.env.GCLOUD_PROJECT || "demo-voice-iot-waiter" });
 }
+
+test("a fully cancelled line is not a billed quantity", () => {
+  assert.equal(billedQuantity({ quantity: 1, quantityCancelled: 1 }), 0);
+  assert.equal(billedQuantity({ quantity: 2, quantityCancelled: 1 }), 1);
+  assert.equal(billedQuantity({ quantity: 1, quantityCancelled: 0 }), 1);
+});
 
 test("a friend's bill row keeps the beneficiary and who ordered it", () => {
   const names = new Map([["grandma", "Grandma"], ["dana", "Dana"]]);
@@ -601,7 +608,10 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal(rejectedLine.rejectedReason, reason);
   assert.equal(rejectedLine.quantityCancelled, 1);
   assert.equal(rejectedLine.modifiers[0].quantityCancelled, 1);
-  assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
+  const afterRejectBill = await getGuestTableBill(db, guest, { sessionId });
+  assert.equal(afterRejectBill.grossTotalMinor, 7900);
+  assert.equal(afterRejectBill.orders.some((ticket) => ticket.orderId === rejectOrder.orderId), false);
+  assert.equal(afterRejectBill.orders.flatMap((ticket) => ticket.lines).some((line) => line.lineId === rejectedLine.lineId), false);
   const audits = await db.collection("auditLogs").where("restaurantId", "==", restaurantId).get();
   const rejection = audits.docs.map((doc) => doc.data()).find((entry) => entry.action === "ORDER_LINE_REJECTED" && entry.detail?.taskId === rejectTask.id);
   assert.equal(rejection.detail.decision, "REJECT");

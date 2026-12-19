@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getFirebaseFunctions } from "./firebase";
 import { StationAge, StationLine, StationMoveBadge, StationNote, StationRemakeBadge, stationClockLocale, stationDir, stationHeading, stationText } from "./StationLine";
 import { advanceCard, usePreparationFeed } from "./usePreparationFeed";
-import { buildRunnerJobs, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
+import { buildRunnerJobs, nextRecalledPickups, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type PickupJob, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
 interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }
 interface DoneCash { sessionId: string; paymentId: string; tableLabel: string; billAmountMinor: number; completedAtMs: number }
@@ -51,6 +51,9 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   const [busyId, setBusyId] = useState<string | null>(null);
   const live = state === "live" && floorState === "live";
   const stale = state === "stale" || floorState === "stale";
+  const previousReady = useRef<PickupJob[]>([]);
+  const reversedCash = useRef(new Set<string>());
+  const [recalled, setRecalled] = useState<PickupJob[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,9 +112,26 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     orangeMinutes: timers.runnersOrange,
     redMinutes: timers.runnersRed,
   }), [tasks, requests, cashRequests, clearing, nowSeconds, timers]);
+  const readyPickups = useMemo(() => jobs.filter((job): job is PickupJob => job.kind === "food" || job.kind === "drinks"), [jobs]);
   const done = recentRunnerPickups(tasks, nowSeconds);
+  useEffect(() => {
+    setRecalled((previous) => {
+      const next = nextRecalledPickups({
+        previousReady: previousReady.current,
+        currentReady: readyPickups,
+        previousRecalled: previous,
+        tasks,
+        nowSeconds,
+        orangeMinutes: timers.runnersOrange,
+        redMinutes: timers.runnersRed,
+      });
+      return next.length === previous.length && next.every((job, index) => job.id === previous[index]?.id) ? previous : next;
+    });
+    previousReady.current = readyPickups;
+  }, [readyPickups, tasks, nowSeconds, timers.runnersOrange, timers.runnersRed]);
   useStationChime(jobs.flatMap((job) => [job.id, ...(job.tone === "red" ? [`red:${job.id}`] : [])]), live ? onChime : undefined);
   const doneRequests = useMemo(() => recentDoneServices(doneServices, nowSeconds), [doneServices, nowSeconds]);
+  const visibleDoneCash = doneCash.filter((payment) => !reversedCash.current.has(payment.paymentId));
 
   function refreshFloor() {
     revision.current++;
@@ -120,11 +140,13 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   }
 
   async function recallCash({ paymentId, sessionId }: DoneCash) {
-    if (!live || busyId) return;
+    if (!live || busyId || reversedCash.current.has(paymentId)) return;
     setBusyId(paymentId);
     setError(null);
     try {
       await httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ action: "UNDO_CASH", paymentId, sessionId });
+      reversedCash.current.add(paymentId);
+      setDoneCash((current) => current.filter((payment) => payment.paymentId !== paymentId));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
     } finally {
@@ -240,7 +262,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
             type="button"
             className={`station-job is-${job.tone}${"allergy" in job && job.allergy ? " is-allergy" : ""}${"remake" in job && job.remake ? " is-remake" : ""}`}
             aria-busy={busyId === job.id}
-            disabled={!live || busyId !== null || (job.kind === "clearing" && !job.clearingSessionId)}
+            disabled={!live || busyId !== null || (job.kind === "clearing" && (!job.clearingSessionId || job.outstandingMinor > 0))}
             onClick={() => void complete(job)}
           >
             <span className="station-job-main">
@@ -260,11 +282,30 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
             {"items" in job ? job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />) : null}
           </button>
         ))}
+        {recalled.map((job) => (
+          <button
+            key={job.id}
+            type="button"
+            className={`station-job is-${job.tone}${job.allergy ? " is-allergy" : ""}${job.remake ? " is-remake" : ""}`}
+            disabled
+          >
+            <span className="station-job-main">
+              <strong>{job.tableLabel}</strong>
+              {job.movedFromTableLabel ? <StationMoveBadge locale={language} movedFromTableLabel={job.movedFromTableLabel} movedFromTableId={job.movedFromTableId} /> : null}
+              {job.remake ? <StationRemakeBadge locale={language} remake remakeReason={job.remakeReason} /> : null}
+              <span>{t("Recalled", "הוחזר", "أُعيد", "Отозвано")} · {job.kind === "drinks"
+                ? t("Drinks pickup", "איסוף בר", "استلام المشروبات", "Забрать напитки")
+                : t("Kitchen pickup", "איסוף מטבח", "استلام من المطبخ", "Забрать с кухни")} · {stationHeading(language, job.heading)}</span>
+            </span>
+            <StationAge locale={language} ageSeconds={job.ageSeconds} tone={job.tone} />
+            {job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />)}
+          </button>
+        ))}
       </div>
       <div className="station-done">
         <span>{t("Done", "בוצע", "تم", "Готово")}</span>
-        {live && done.length === 0 && doneRequests.length === 0 && doneCash.length === 0 ? <span>{t("None", "אין", "لا شيء", "Нет")}</span> : null}
-        {doneCash.map((payment) => (
+        {live && done.length === 0 && doneRequests.length === 0 && visibleDoneCash.length === 0 ? <span>{t("None", "אין", "لا شيء", "Нет")}</span> : null}
+        {visibleDoneCash.map((payment) => (
           <button key={payment.paymentId} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallCash(payment)}>
             {payment.tableLabel} · {t("Cash", "מזומן", "نقدًا", "Наличные")} <bdi>₪{(payment.billAmountMinor / 100).toFixed(2)}</bdi>
             {payment.completedAtMs ? ` · ${new Date(payment.completedAtMs).toLocaleTimeString(stationClockLocale(language))}` : null} · {undo}

@@ -27,6 +27,7 @@ import { normalizeRestaurantThemeId } from "./restaurantTheme";
 import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { assertGaiaSettingsPatch, readDayCutoff, readRestaurantInfo, readServiceButtons, readShiftHours, readStationTimers } from "./gaiaSettings";
 import { mapTableEntryFields } from "./tableEntry";
+import { mapAuditHistoryEntry, type AuditHistoryEntry } from "./auditHistory";
 import type {
   AccountRole,
   BranchProfile,
@@ -321,11 +322,10 @@ export function subscribeRestaurantUsers(
   onChange: (users: UserProfile[]) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
+  void profile;
   let managers: UserProfile[] = [];
-  let owners: UserProfile[] = [];
   const emit = () => {
-    const byId = new Map([...owners, ...managers].map((user) => [user.uid, user]));
-    onChange([...byId.values()].sort((a, b) => a.displayName.localeCompare(b.displayName)));
+    onChange([...managers].sort((a, b) => a.displayName.localeCompare(b.displayName)));
   };
   const unsubs = [
     onSnapshot(
@@ -341,18 +341,6 @@ export function subscribeRestaurantUsers(
       (error) => onError?.(error),
     ),
   ];
-  if (profile.role === "PLATFORM_ADMIN") {
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, "users"), where("restaurantIds", "array-contains", restaurantId)),
-        (snap) => {
-          owners = snap.docs.map((row) => mapUser(row.id, row.data())).filter((user): user is UserProfile => user?.role === "RESTAURANT_OWNER");
-          emit();
-        },
-        (error) => onError?.(error),
-      ),
-    );
-  }
   return () => unsubs.forEach((unsub) => unsub());
 }
 
@@ -617,6 +605,30 @@ export async function getApprovalHistory(
     };
   });
   return { rows, next: rows.length === pageSize ? rows.at(-1)?.id : undefined };
+}
+
+export type { AuditHistoryEntry };
+
+/** Recent attributable events for the caller's restaurant or branch. */
+export async function getAuditHistory(
+  db: Firestore,
+  restaurantId: string,
+  branchId?: string | null,
+): Promise<{ rows: AuditHistoryEntry[] }> {
+  const pageSize = 50;
+  const scoped = branchId
+    ? [where("restaurantId", "==", restaurantId), where("branchId", "==", branchId)]
+    : [where("restaurantId", "==", restaurantId)];
+  const [created, timed] = await Promise.all([
+    getDocs(query(collection(db, "auditLogs"), ...scoped, orderBy("createdAt", "desc"), limit(pageSize))),
+    getDocs(query(collection(db, "auditLogs"), ...scoped, orderBy("at", "desc"), limit(pageSize))),
+  ]);
+  const byId = new Map<string, AuditHistoryEntry>();
+  for (const snapshot of [...created.docs, ...timed.docs]) {
+    byId.set(snapshot.id, mapAuditHistoryEntry(snapshot.id, snapshot.data() as Record<string, unknown>));
+  }
+  const rows = [...byId.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, pageSize);
+  return { rows };
 }
 
 const MENU_STOCK_STATUSES: readonly MenuStockStatus[] = ["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"];

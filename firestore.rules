@@ -271,8 +271,17 @@ service cloud.firestore {
       // Own profile: signedIn only so bootstrap works even before/without a Firestore users doc.
       allow get: if signedIn() && request.auth.uid == uid;
 
-      allow get, list: if isAdmin()
-        || (resource.data.role == 'SHIFT_MANAGER' && ownsRestaurant(resource.data.restaurantId));
+      allow get: if isAdmin()
+        || (resource.data.get('role', '') == 'SHIFT_MANAGER' && ownsRestaurant(resource.data.get('restaurantId', '')))
+        || (activeUser()
+          && profile().role == 'RESTAURANT_OWNER'
+          && resource.data.get('role', '') == 'RESTAURANT_OWNER'
+          && resource.data.get('restaurantIds', []) is list
+          && resource.data.get('restaurantIds', []).hasAny(profile().get('restaurantIds', [])));
+      // Owner membership lists go through listRestaurantStaff. Client queries cannot
+      // prove restaurantIds.hasAny() for every matching user document.
+      allow list: if isAdmin()
+        || (resource.data.get('role', '') == 'SHIFT_MANAGER' && ownsRestaurant(resource.data.get('restaurantId', '')));
 
       allow create: if (isAdmin() && request.resource.data.role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER'])
         || (branchStaffCreate(request.resource.data)
@@ -1329,6 +1338,14 @@ service cloud.firestore {
         || managesBranch(restaurantId, branchId);
     }
 
+    function canReadAudit(data) {
+      return (data.get('branchId', '') is string
+          && data.get('branchId', '').size() > 0
+          && canReadBranchMoney(data.restaurantId, data.branchId))
+        || ((data.get('branchId', null) == null || data.get('branchId', '') == '')
+          && (isAdmin() || ownsRestaurant(data.restaurantId)));
+    }
+
     match /tableSessions/{sessionId} {
       allow get: if canReadBranchMoney(resource.data.restaurantId, resource.data.branchId)
         || isSessionParticipant(sessionId);
@@ -1454,12 +1471,14 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      allow get: if canReadBranchMoney(resource.data.restaurantId, resource.data.branchId);
-      // Report history exposes only manager decisions in the caller's scope.
-      allow list: if request.query.limit <= 50
-        && resource.data.action in ['ORDER_LINE_APPROVED', 'ORDER_LINE_REJECTED']
-        && canOperate(resource.data.restaurantId, resource.data.branchId);
+      allow get: if canReadAudit(resource.data);
+      // Owners and shift managers list recent attributable events in their scope.
+      allow list: if request.query.limit <= 50 && canReadAudit(resource.data);
       allow create, update, delete: if false;
+    }
+
+    match /staffInvites/{inviteId} {
+      allow read, write: if false;
     }
 
     match /{document=**} {

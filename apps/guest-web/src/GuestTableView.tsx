@@ -1,7 +1,8 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
 import { useState, type CSSProperties } from "react";
 import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
-import { localizeGuestTableNames } from "./guestMenuBrowse";
+import { localizeGuestTableNames, shownDishName } from "./guestMenuBrowse";
+import { groundedSafeAlternative, recordedRejectionReason } from "./guestRejection";
 
 function paidGuestShares(item: GuestTableSharedItem): number {
   if (item.shares?.length) {
@@ -67,7 +68,31 @@ function dishBadge(dish: GuestTableDish, t: Messages): { label: string; tone: st
   return { label: station ? labels.sentToStation(station) : labels.statusSent, tone: "SENT" };
 }
 
-function dishNotes(dish: GuestTableDish, t: Messages): Array<{ text: string; flag: boolean }> {
+function rejectionNotes(
+  dish: GuestTableDish,
+  t: Messages,
+  menuItems: GuestMenuItem[],
+  locale: string,
+): Array<{ text: string; flag: boolean }> {
+  if (!dish.approvalRejected) return [];
+  const reason = recordedRejectionReason(dish.rejectedReason);
+  const notes = [{ text: reason ? t.guest.tableView.approvalRejectedReason(reason) : t.guest.tableView.approvalRejected, flag: false }];
+  const alternative = groundedSafeAlternative(dish, menuItems);
+  notes.push({
+    text: alternative
+      ? t.guest.tableView.approvalRejectedAlternative(shownDishName(alternative.name, menuItems, locale, alternative.id))
+      : t.guest.tableView.approvalRejectedAskStaff,
+    flag: false,
+  });
+  return notes;
+}
+
+function dishNotes(
+  dish: GuestTableDish,
+  t: Messages,
+  menuItems: GuestMenuItem[] = [],
+  locale = "en",
+): Array<{ text: string; flag: boolean }> {
   const names = [...new Set((dish.allergens ?? []).map((id) => allergenName(t, id)).filter(Boolean))];
   const pending = dish.status === "UNSENT" || dish.approvalPending;
   const notes: Array<{ text: string; flag: boolean }> = [];
@@ -80,7 +105,7 @@ function dishNotes(dish: GuestTableDish, t: Messages): Array<{ text: string; fla
   else if (dish.alcohol && dish.status === "UNSENT") notes.push({ text: t.guest.tableView.alcoholReview, flag: false });
   if (names.length) notes.push({ text: pending ? t.guest.tableView.allergyReview(names.join(", ")) : t.guest.tableView.allergy(names.join(", ")), flag: false });
   else if (dish.approvalPending && !dish.alcohol && !dish.allergyFlag) notes.push({ text: t.guest.tableView.approvalPending, flag: false });
-  if (dish.approvalRejected) notes.push({ text: t.guest.tableView.approvalRejected, flag: false });
+  notes.push(...rejectionNotes(dish, t, menuItems, locale));
   if (dish.orderedByName) notes.push({ text: t.guest.tableView.orderedBy(dish.orderedByName), flag: false });
   return notes;
 }
@@ -91,6 +116,7 @@ export function GuestParticipantOrder({
   currency,
   locale,
   t,
+  menuItems = [],
   onBack,
 }: {
   participant: GuestTableParticipant;
@@ -98,6 +124,7 @@ export function GuestParticipantOrder({
   currency: string;
   locale: string;
   t: Messages;
+  menuItems?: GuestMenuItem[];
   onBack: () => void;
 }) {
   const labels = t.guest.tableView;
@@ -129,7 +156,7 @@ export function GuestParticipantOrder({
                     <strong>{dishTitle(dish)}</strong>
                     {dish.description ? <em>{dish.description}</em> : null}
                     {price ? <span className="guest-order-price">{price}</span> : null}
-                    {dishNotes(dish, t).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
+                    {dishNotes(dish, t, menuItems, locale).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
                   </span>
                 </div>
                 <span className="guest-status-badge" data-status={badge.tone}>{badge.label}</span>
@@ -148,17 +175,21 @@ export function GuestParticipantOrder({
 export function GuestTableParticipantCard({
   participant,
   t,
+  menuItems = [],
+  locale = "en",
   onOpen,
 }: {
   participant: GuestTableParticipant;
   t: Messages;
+  menuItems?: GuestMenuItem[];
+  locale?: string;
   onOpen: () => void;
 }) {
   const status = personStatus(participant, t);
   const allergy = allergyNote(participant, t);
   const alcoholHeld = participant.dishes.some((dish) => dish.alcohol && dish.approvalPending);
   const otherHeld = participant.dishes.some((dish) => dish.approvalPending && !dish.alcohol);
-  const rejected = participant.dishes.some((dish) => dish.approvalRejected);
+  const rejectedDishes = participant.dishes.filter((dish) => dish.approvalRejected);
   const orderedBy = [...new Set(participant.dishes.map((dish) => dish.orderedByName).filter((name): name is string => Boolean(name)))];
   return (
     <button type="button" className="guest-person" onClick={onOpen}>
@@ -182,7 +213,9 @@ export function GuestTableParticipantCard({
       {allergy ? <p className="guest-person-note">{allergy}</p> : null}
       {alcoholHeld ? <p className="guest-person-note">{t.guest.tableView.alcoholHold}</p> : null}
       {otherHeld ? <p className="guest-person-note">{t.guest.tableView.approvalPending}</p> : null}
-      {rejected ? <p className="guest-person-note is-rejected">{t.guest.tableView.approvalRejected}</p> : null}
+      {rejectedDishes.flatMap((dish) => rejectionNotes(dish, t, menuItems, locale)).map((note) => (
+        <p key={note.text} className="guest-person-note is-rejected">{note.text}</p>
+      ))}
       {orderedBy.map((name) => <p key={name} className="guest-person-note">{t.guest.tableView.orderedBy(name)}</p>)}
     </button>
   );
@@ -199,11 +232,15 @@ export function GuestTableParticipants({
   participants,
   viewerId,
   t,
+  menuItems = [],
+  locale = "en",
   onOpen,
 }: {
   participants: GuestTableParticipant[];
   viewerId: string | null;
   t: Messages;
+  menuItems?: GuestMenuItem[];
+  locale?: string;
   onOpen: (participantId: string) => void;
 }) {
   const ordered = withViewerFirst(participants, viewerId);
@@ -215,6 +252,8 @@ export function GuestTableParticipants({
           key={participant.id}
           participant={participant}
           t={t}
+          menuItems={menuItems}
+          locale={locale}
           onOpen={() => onOpen(participant.id)}
         />
       ))}
@@ -503,6 +542,7 @@ export function GuestTableView({
               currency={displayView.currency}
               locale={locale}
               t={t}
+              menuItems={menuItems}
               onBack={() => setOpenGuestId(null)}
             />
           ) : (
@@ -517,6 +557,8 @@ export function GuestTableView({
             participants={displayView.participants}
             viewerId={viewerId ?? null}
             t={t}
+            menuItems={menuItems}
+            locale={locale}
             onOpen={setOpenGuestId}
           />
           <GuestTableSharedItems

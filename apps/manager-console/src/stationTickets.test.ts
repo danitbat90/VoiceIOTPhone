@@ -104,4 +104,70 @@ describe("kitchen and bar tickets", () => {
       task({ id: "ready", status: "READY", movedFromTableLabel: "4", remakeFlag: true }),
     ], "kitchen")[0]).toMatchObject({ movedFromTableLabel: "4", remake: true });
   });
+
+  it("keeps held, cancelled and misrouted lines off the actionable board", () => {
+    const tickets = buildStationTickets([
+      task({ id: "held", status: "HELD", allergyFlag: true, guestAllergens: ["fish"] }),
+      task({ id: "cancelled", status: "CANCELLED" }),
+      task({ id: "served", status: "SERVED" }),
+      task({ id: "drink-on-grill", course: "drink", isDrink: true, preparationStationNameSnapshot: "Grill", nameSnapshot: "בירה" }),
+      task({ id: "steak-on-bar", course: "main", isDrink: false, preparationStationNameSnapshot: "Bar", nameSnapshot: "סטייק" }),
+      task({ id: "open", nameSnapshot: "חומוס" }),
+    ], "kitchen", now);
+    expect(tickets.flatMap((ticket) => ticket.items.map((item) => item.taskId))).toEqual(["open"]);
+    expect(buildStationTickets([
+      task({ id: "held-drink", status: "HELD", course: "drink", serviceTiming: "NOW", preparationStationNameSnapshot: "Bar" }),
+      task({ id: "gated", status: "PENDING", course: "drink", serviceTiming: "WITH_MAINS", releaseAt: "WITH_MAINS", preparationStationNameSnapshot: "Bar" }),
+      task({ id: "food-on-bar", course: "main", isDrink: false, preparationStationNameSnapshot: "Bar" }),
+      task({ id: "cola", course: "drink", serviceTiming: "NOW", preparationStationNameSnapshot: "Bar", nameSnapshot: "קולה" }),
+    ], "bar", now).flatMap((ticket) => ticket.items.map((item) => item.taskId))).toEqual(["cola"]);
+  });
+
+  it("pins remakes and keeps approved allergy identity on the ticket", () => {
+    const tickets = buildStationTickets([
+      task({ id: "late", createdAtSeconds: now - 20 * 60 }),
+      task({
+        id: "allergy", tableSessionId: "s2", tableLabel: "12", allergyFlag: true, guestDisplayName: "Dana",
+        approvedByName: "Noa", guestAllergens: ["egg"], createdAtSeconds: now - 30,
+      }),
+      task({
+        id: "again", tableSessionId: "s3", tableLabel: "3", remakeFlag: true, remakeReason: "cold",
+        createdAtSeconds: now - 5,
+      }),
+    ], "kitchen", now);
+    expect(tickets.map((ticket) => ticket.tableLabel)).toEqual(["3", "7", "12"]);
+    expect(tickets[0]).toMatchObject({ remake: true, remakeReason: "cold" });
+    expect(tickets[2]).toMatchObject({
+      allergy: true,
+      items: [{ guestName: "Dana", approvedByName: "Noa", guestAllergens: ["egg"] }],
+    });
+  });
+
+  it("groups bar drinks by table and original timing after release and reconnect", () => {
+    const released = [
+      task({
+        id: "mains-wine", course: "drink", serviceTiming: "WITH_MAINS", originalTiming: "WITH_MAINS",
+        releaseAt: "NOW", preparationStationNameSnapshot: "Bar", createdAtSeconds: now - 90,
+      }),
+      task({
+        id: "later-wine", course: "drink", serviceTiming: "WITH_MAINS", originalTiming: "WITH_MAINS",
+        releaseAt: "NOW", preparationStationNameSnapshot: "Bar", orderId: "round-2", createdAtSeconds: now - 20,
+      }),
+      task({
+        id: "starters-beer", tableSessionId: "s2", tableLabel: "12", course: "drink",
+        serviceTiming: "WITH_STARTERS", releaseAt: "NOW", preparationStationNameSnapshot: "Bar",
+      }),
+      task({
+        id: "now-cola", course: "drink", serviceTiming: "NOW", releaseAt: "NOW",
+        preparationStationNameSnapshot: "Bar",
+      }),
+    ];
+    const tickets = buildStationTickets(released, "bar", now);
+    expect(tickets.map((ticket) => `${ticket.tableLabel}:${ticket.heading}`)).toEqual([
+      "7:WITH_MAINS", "12:WITH_STARTERS", "7:NOW",
+    ]);
+    expect(tickets[0].items.map((item) => item.taskId)).toEqual(["mains-wine", "later-wine"]);
+    expect(readyTables(released.map((item) => ({ ...item, status: "READY", priorStatus: "PENDING" })), "bar")
+      .map((table) => table.heading).sort()).toEqual(["NOW", "WITH_MAINS", "WITH_STARTERS"]);
+  });
 });

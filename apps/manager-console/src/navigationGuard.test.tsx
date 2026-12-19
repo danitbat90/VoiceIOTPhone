@@ -58,11 +58,11 @@ const harness = vi.hoisted(() => {
     }),
     createUserProfile: vi.fn<(db: unknown, input: unknown) => Promise<void>>(async () => undefined),
     setUserActive: vi.fn<(db: unknown, uid: unknown, active: unknown) => Promise<void>>(async () => undefined),
-    provisionAuthUser: vi.fn<typeof import("./firebase").provisionAuthUser>(async () => ({
-      uid: "staff-new",
-      complete: async () => undefined,
-      rollback: async () => undefined,
-    })),
+    createStaffInvite: vi.fn<(input: unknown) => Promise<{ data: { token: string; inviteId: string } }>>(async () => ({ data: { token: "a".repeat(64), inviteId: "b".repeat(64) } })),
+    listStaffInvites: vi.fn<(input: unknown) => Promise<{ data: { invites: [] } }>>(async () => ({ data: { invites: [] } })),
+    listRestaurantStaff: vi.fn<(input: unknown) => Promise<{ data: { users: UserProfile[] } }>>(),
+    setStaffActive: vi.fn<(input: unknown) => Promise<{ data: { ok: true } }>>(async () => ({ data: { ok: true } })),
+    changeStaffRole: vi.fn<(input: unknown) => Promise<{ data: { ok: true } }>>(async () => ({ data: { ok: true } })),
     signOut: vi.fn(async (auth?: unknown) => {
       void auth;
     }),
@@ -94,7 +94,20 @@ vi.mock("./firebase", () => ({
   getFirebaseFunctions: () => ({}),
   initFirebase: () => undefined,
   sendResetEmail: vi.fn(),
-  provisionAuthUser: (email: string, password: string) => harness.provisionAuthUser(email, password),
+}));
+
+vi.mock("firebase/functions", () => ({
+  httpsCallable: (_functions: unknown, name: string) => {
+    if (name === "createStaffInvite") return (input: unknown) => harness.createStaffInvite(input);
+    if (name === "listStaffInvites") return (input: unknown) => harness.listStaffInvites(input);
+    if (name === "listRestaurantStaff") return async (input: unknown) => {
+      harness.listRestaurantStaff(input);
+      return { data: { users: harness.staff } };
+    };
+    if (name === "setStaffActive") return (input: unknown) => harness.setStaffActive(input);
+    if (name === "changeStaffRole") return (input: unknown) => harness.changeStaffRole(input);
+    return async () => ({ data: {} });
+  },
 }));
 
 vi.mock("firebase/auth", () => ({
@@ -190,7 +203,11 @@ describe("floor plan navigation guard", () => {
     harness.createUserProfile.mockClear();
     harness.tables.length = 0;
     harness.setUserActive.mockClear();
-    harness.provisionAuthUser.mockClear();
+    harness.createStaffInvite.mockClear();
+    harness.listStaffInvites.mockClear();
+    harness.listRestaurantStaff.mockClear();
+    harness.setStaffActive.mockClear();
+    harness.changeStaffRole.mockClear();
     harness.signOut.mockClear();
   });
 
@@ -353,14 +370,14 @@ describe("floor plan navigation guard", () => {
     expect(host.querySelector(".seating-edit-banner")).not.toBeNull();
     expect(host.querySelector(".seating-unsaved")?.textContent).toBe("Unsaved changes");
     expect(host.querySelector(".seating-areas [aria-selected='true']")?.textContent).toBe("Patio");
-    expect(host.textContent).not.toContain("Create shift-manager access");
+    expect(host.textContent).not.toContain("Invite an owner or shift manager by email");
 
     await click(navButton("Team"));
     await click(host.querySelector(".navigation-guard-discard"));
     expect(host.querySelector(".navigation-guard")).toBeNull();
     expect(host.querySelector(".resource-section h2")?.textContent).toBe("Team");
     expect(host.querySelector(".seating-board")).toBeNull();
-    expect(host.textContent).toContain("Create shift-manager access");
+    expect(host.textContent).toContain("Invite an owner or shift manager by email");
     const unloaded = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unloaded);
     expect(unloaded.defaultPrevented).toBe(false);
@@ -476,7 +493,7 @@ describe("floor plan navigation guard", () => {
     expect(harness.saveFloorPlan).toHaveBeenCalledTimes(1);
   });
 
-  it("creates and disables branch-scoped shift managers without offering worker logins or disabling the owner", async () => {
+  it("invites and disables branch-scoped shift managers without offering worker logins or disabling the owner", async () => {
     harness.staff.push({
       uid: "manager-1",
       role: "SHIFT_MANAGER",
@@ -503,40 +520,45 @@ describe("floor plan navigation guard", () => {
     expect(card?.querySelector("select, input")).toBeNull();
     await click(buttonNamed(card ?? host, "Disable"));
     await settle();
-    expect(harness.setUserActive).toHaveBeenCalledWith(expect.anything(), "manager-1", false);
-    expect(harness.createUserProfile).not.toHaveBeenCalled();
+    expect(harness.setStaffActive).toHaveBeenCalledWith({ restaurantId: "restaurant-a", uid: "manager-1", active: false });
+    expect(harness.createStaffInvite).not.toHaveBeenCalled();
 
-    await click(buttonNamed(host, "+ Add user"));
+    await click(buttonNamed(host, "+ Invite user"));
     const dialog = host.querySelector(".modal");
     if (!dialog) throw new Error("user form missing");
     const role = dialog.querySelector("select[name='role']");
     if (!(role instanceof HTMLSelectElement)) throw new Error("role select missing");
-    expect([...role.options].map((option) => option.value)).toEqual(["SHIFT_MANAGER"]);
+    expect([...role.options].map((option) => option.value)).toEqual(["RESTAURANT_OWNER", "SHIFT_MANAGER"]);
+    role.value = "SHIFT_MANAGER";
+    role.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
     expect(dialog.querySelector("select[name='branchId']")).not.toBeNull();
+    expect(dialog.querySelector("input[name='password']")).toBeNull();
 
     const branch = dialog.querySelector("select[name='branchId']");
     if (!(branch instanceof HTMLSelectElement)) throw new Error("branch select missing");
     expect([...branch.options].map((option) => option.value)).toEqual(["branch-a", "branch-b"]);
     expect([...branch.options].map((option) => option.textContent)).toEqual(["Port", "Ridge"]);
 
-    expect(dialog.querySelector("select[name='branchId']")).not.toBeNull();
     await fill(dialog, "displayName", "New Manager");
     await fill(dialog, "email", "manager-new@example.com");
-    await fill(dialog, "password", "temporary-pass");
     await click(buttonNamed(dialog, "Create"));
     await settle();
-    expect(harness.createUserProfile).toHaveBeenCalledWith(expect.anything(), {
-      uid: "staff-new",
+    expect(harness.createStaffInvite).toHaveBeenCalledWith({
+      restaurantId: "restaurant-a",
       role: "SHIFT_MANAGER",
       displayName: "New Manager",
       email: "manager-new@example.com",
-      restaurantIds: [],
-      restaurantId: "restaurant-a",
       branchId: "branch-a",
     });
 
     await chooseOption(restaurantSelect(), "restaurant-b");
-    await click(buttonNamed(host, "+ Add user"));
+    await click(buttonNamed(host, "+ Invite user"));
+    const otherRole = host.querySelector(".modal select[name='role']");
+    if (!(otherRole instanceof HTMLSelectElement)) throw new Error("other restaurant role select missing");
+    otherRole.value = "SHIFT_MANAGER";
+    otherRole.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
     const other = host.querySelector(".modal select[name='branchId']");
     if (!(other instanceof HTMLSelectElement)) throw new Error("other restaurant branch select missing");
     expect([...other.options].map((option) => option.textContent)).toEqual(["Summit"]);

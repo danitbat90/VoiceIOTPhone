@@ -37,7 +37,9 @@ export async function createStationInvite(db, auth, data) {
   if (!uid || !restaurantId || !branchId || !MODES.includes(mode) || (preparation && !stationId)) {
     fail("invalid-argument", "Select a branch and station.");
   }
+  const replace = data?.replace === true;
   const secret = randomBytes(32).toString("hex");
+  const assignedStation = preparation ? stationId : null;
   await db.runTransaction(async (tx) => {
     const [profile, branch, station] = await Promise.all([
       tx.get(db.collection("users").doc(uid)),
@@ -49,8 +51,26 @@ export async function createStationInvite(db, auth, data) {
       && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
       fail("failed-precondition", "This station is unavailable.");
     }
+    if (replace) {
+      const [devices, invites] = await Promise.all([
+        tx.get(db.collection("stationDevices").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId)),
+        tx.get(db.collection("stationInvites").where("restaurantId", "==", restaurantId)),
+      ]);
+      for (const doc of devices.docs) {
+        const device = doc.data();
+        if (device.active === true && device.mode === mode && (device.stationId ?? null) === assignedStation) {
+          tx.update(doc.ref, { active: false, revokedAt: FieldValue.serverTimestamp() });
+        }
+      }
+      for (const doc of invites.docs) {
+        const invite = doc.data();
+        if (invite.branchId === branchId && invite.mode === mode && (invite.stationId ?? null) === assignedStation) {
+          tx.delete(doc.ref);
+        }
+      }
+    }
     tx.create(db.collection("stationInvites").doc(digest(secret)), {
-      restaurantId, branchId, mode, stationId: preparation ? stationId : null,
+      restaurantId, branchId, mode, stationId: assignedStation,
       expiresAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
     });
   });
