@@ -115,6 +115,20 @@ export const GEMINI_LIVE_VOICE_TOOLS = [{
       },
     },
     {
+      name: "set_drink_timing",
+      description: "Save one explicitly chosen drink timing on an exact unsent drink line. Read get_order_draft first, ask the guest which drink and which available timing, and quote their choice. Never apply a single answer to multiple drinks. This does not submit the order.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          lineId: { type: "STRING", description: "Exact drink lineId from get_order_draft." },
+          drinkTiming: { type: "STRING", enum: ["NOW", "WITH_STARTERS", "WITH_MAINS"] },
+          guestConfirmed: { type: "BOOLEAN" },
+          guestUtterance: { type: "STRING", description: "The guest's exact timing choice, including the drink name if multiple drinks need selection." },
+        },
+        required: ["lineId", "drinkTiming", "guestConfirmed", "guestUtterance"],
+      },
+    },
+    {
       name: "submit_order",
       description: "Send the whole unsent cart to the kitchen after the guest has heard every line read back and explicitly confirmed that review. Requires guestConfirmed=true and guestUtterance quoting the confirmation (for example זהו, סיימתי, כן after the review, or send it). Do not call this when the guest only asked to add one dish. Do not call this in the same functionCalls batch as add_order_item, remove_order_item, update_order_item_quantity, search_menu_with_details, search_menu, or get_menu_item. Never say the kitchen received the order unless this tool returns ok=true and sentToKitchen=true.",
       parameters: {
@@ -132,7 +146,7 @@ export const GEMINI_LIVE_VOICE_TOOLS = [{
 
 function liveVoiceTools(orderFlow) {
   const declarations = GEMINI_LIVE_VOICE_TOOLS[0].functionDeclarations
-    .filter((tool) => orderFlow === "cart" || tool.name !== "submit_order");
+    .filter((tool) => orderFlow === "cart" || !["submit_order", "set_drink_timing"].includes(tool.name));
   return [{ functionDeclarations: declarations }];
 }
 
@@ -145,7 +159,7 @@ function liveOrderingInstruction(orderFlow) {
     return [
       ...shared,
       "The cart is not the kitchen. add_order_item, remove_order_item, and update_order_item_quantity change only the unsent cart. Tell the guest the dish was added or changed and that they can still change their mind. Ask if they want anything else. Do not say the dish was sent, ordered to the kitchen, or put on the bill.",
-      "STAGE C — REVIEW: When the guest says they are finished (זהו, סיימתי, זה הכל, that's all, I'm done), call get_order_draft and read every unsent line and quantity back. Ask if anything should change.",
+      "STAGE C — REVIEW: When the guest says they are finished (זהו, סיימתי, זה הכל, that's all, I'm done), call get_order_draft and read every unsent line and quantity back. If multiple drinks need timing, ask each separately and call set_drink_timing using its actual lineId and quoted guest choice before the final review. Do not call submit_order in the same batch as set_drink_timing. Ask if anything should change.",
       "STAGE D — KITCHEN: Only after they explicitly confirm that reviewed cart, call submit_order with guestConfirmed=true and guestUtterance. Never call submit_order in the same functionCalls batch as add_order_item or a menu tool. Never say the order went to the kitchen unless submit_order returned ok=true and sentToKitchen=true. Never invent menuItemId, lineId, or modifierOptionIds. Do not use free-form special instructions — only canonical modifiers.",
     ].join(" ");
   }

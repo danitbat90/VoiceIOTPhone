@@ -5,6 +5,8 @@ export interface QrPdfPage {
   jpeg: Uint8Array;
   width: number;
   height: number;
+  /** When true the localized table name is already drawn onto the page image. */
+  titleEmbedded?: boolean;
 }
 
 function ascii(value: string): Uint8Array {
@@ -23,7 +25,7 @@ function concat(parts: Uint8Array[]): Uint8Array {
 }
 
 function pdfEscape(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)").replace(/[\r\n]/g, " ");
 }
 
 export function jpegFromDataUrl(dataUrl: string): Uint8Array {
@@ -38,7 +40,7 @@ export function jpegFromDataUrl(dataUrl: string): Uint8Array {
   return bytes;
 }
 
-export async function rasterizeSvgJpeg(svg: string, size = 512): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+export async function rasterizeSvgJpeg(svg: string, size = 1024, title = ""): Promise<Omit<QrPdfPage, "title">> {
   const trimmed = svg.trim();
   if (!trimmed.startsWith("<svg") || /<script/i.test(trimmed)) {
     throw new Error("QR renderer returned an unexpected document.");
@@ -54,13 +56,29 @@ export async function rasterizeSvgJpeg(svg: string, size = 512): Promise<{ jpeg:
     });
     const canvas = document.createElement("canvas");
     canvas.width = size;
-    canvas.height = size;
+    const titleHeight = title ? Math.ceil(size * 0.16) : 0;
+    canvas.height = size + titleHeight;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("QR image could not be drawn.");
     context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, size, size);
-    context.drawImage(image, 0, 0, size, size);
-    return { jpeg: jpegFromDataUrl(canvas.toDataURL("image/jpeg", 0.92)), width: size, height: size };
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (title) {
+      // Browser text rendering supports Hebrew, Arabic and other localized labels.
+      // Standard PDF Helvetica does not contain these glyphs.
+      context.fillStyle = "#111111";
+      context.font = `600 ${Math.round(size * 0.065)}px Arial, sans-serif`;
+      context.direction = /[\u0590-\u08ff]/.test(title) ? "rtl" : "ltr";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(title, size / 2, titleHeight / 2, size * 0.88);
+    }
+    context.drawImage(image, 0, titleHeight, size, size);
+    return {
+      jpeg: jpegFromDataUrl(canvas.toDataURL("image/jpeg", 0.98)),
+      width: canvas.width,
+      height: canvas.height,
+      titleEmbedded: Boolean(title),
+    };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -86,8 +104,21 @@ export function buildQrPdf(pages: QrPdfPage[]): Uint8Array {
       page.jpeg,
       ascii("\nendstream"),
     ]));
-    const content = `BT /F1 18 Tf 72 760 Td (${pdfEscape(page.title)}) Tj ET\nq 280 0 0 280 157 420 cm /Im0 Do Q`;
-    const contentId = add(ascii(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`));
+    // Keep the QR square after including the title in the raster image.
+    const imageWidth = 360;
+    const imageHeight = imageWidth * page.height / page.width;
+    const imageX = (595 - imageWidth) / 2;
+    const imageY = (842 - imageHeight) / 2;
+    if (!page.titleEmbedded && /[^\x20-\x7e]/.test(page.title)) {
+      throw new Error("A localized QR PDF title must be rasterized.");
+    }
+    const text = page.titleEmbedded ? "" : `BT /F1 18 Tf 72 760 Td (${pdfEscape(page.title)}) Tj ET\n`;
+    const content = ascii(`${text}q ${imageWidth} 0 0 ${imageHeight} ${imageX} ${imageY} cm /Im0 Do Q`);
+    const contentId = add(concat([
+      ascii(`<< /Length ${content.byteLength} >>\nstream\n`),
+      content,
+      ascii("\nendstream"),
+    ]));
     const fontId = add(ascii("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"));
     pageIds.push(add(ascii(
       `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Contents ${contentId} 0 R /Resources << /XObject << /Im0 ${imageId} 0 R >> /Font << /F1 ${fontId} 0 R >> >> >>`,
@@ -132,9 +163,31 @@ export function downloadBytes(filename: string, bytes: Uint8Array, type: string)
   URL.revokeObjectURL(url);
 }
 
+function xmlText(value: string): string {
+  return [...value].filter((ch) => {
+    const code = ch.charCodeAt(0);
+    return code === 0x09 || code === 0x0a || code === 0x0d || code >= 0x20;
+  }).join("")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Combine generated 280px table QR symbols into one printable, labeled SVG. */
+export function tableQrSheetSvg(pages: Array<{ title: string; svg: string }>): string {
+  if (!pages.length) throw new Error("A QR sheet needs at least one table.");
+  const rowHeight = 340;
+  const rows = pages.map(({ title, svg }, index) => {
+    const qr = svg.trim();
+    if (!qr.startsWith("<svg") || /<script/i.test(qr)) throw new Error("QR renderer returned an unexpected document.");
+    const direction = /[\u0590-\u08ff]/.test(title) ? "rtl" : "ltr";
+    return `<g transform="translate(0 ${index * rowHeight})"><text x="160" y="28" direction="${direction}" unicode-bidi="embed" text-anchor="middle" font-family="Arial, sans-serif" font-size="18">${xmlText(title)}</text><g transform="translate(20 48)">${qr}</g></g>`;
+  });
+  const height = rowHeight * pages.length;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="${height}" viewBox="0 0 320 ${height}"><rect width="320" height="${height}" fill="white"/>${rows.join("")}</svg>`;
+}
+
 export async function tableQrPdf(pages: Array<{ title: string; svg: string }>, rasterize = rasterizeSvgJpeg): Promise<Uint8Array> {
   const rendered = await Promise.all(pages.map(async (page) => {
-    const image = await rasterize(page.svg);
+    const image = await rasterize(page.svg, 1024, page.title);
     return { title: page.title, ...image };
   }));
   return buildQrPdf(rendered);

@@ -33,8 +33,8 @@ export function currentTarget(bill: GuestTableBill, target: PaymentTarget) {
 }
 
 export function useGuestBill(services: GuestServices, sessionId: string, polling: boolean) {
-  const [bill, setBill] = useState<GuestTableBill | null>(null);
-  const [billUnavailable, setBillUnavailable] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ sessionId: string; bill: GuestTableBill | null; unavailable: boolean } | null>(null);
+  const scope = snapshot?.sessionId === sessionId ? snapshot : null;
   const version = useRef(0);
   const pending = useRef(false);
   const refreshBill = useCallback(async () => {
@@ -44,11 +44,12 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
     try {
       const next = await services.loadBill(sessionId);
       if (sequence !== version.current) return null;
-      setBill(next);
-      setBillUnavailable(false);
+      setSnapshot({ sessionId, bill: next, unavailable: false });
       return next;
     } catch {
-      if (sequence === version.current) setBillUnavailable(true);
+      if (sequence === version.current) setSnapshot((previous) => ({
+        sessionId, bill: previous?.sessionId === sessionId ? previous.bill : null, unavailable: true,
+      }));
       return null;
     } finally {
       if (sequence === version.current) pending.current = false;
@@ -75,5 +76,5 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
       window.removeEventListener("online", refresh);
     };
   }, [services, polling, refreshBill]);
-  return { bill, billUnavailable, refreshBill };
+  return { bill: scope?.bill ?? null, billUnavailable: scope?.unavailable ?? false, refreshBill };
 }

@@ -151,7 +151,7 @@ function wavBytes(audio: string): Uint8Array {
   return bytes;
 }
 
-const LIVE_ORDER_TOOLS = new Set(["add_order_item", "remove_order_item", "update_order_item_quantity", "submit_order"]);
+const LIVE_ORDER_TOOLS = new Set(["add_order_item", "remove_order_item", "update_order_item_quantity", "set_drink_timing", "submit_order"]);
 
 function liveOrderChanged(name: string, data: unknown): boolean {
   if (!LIVE_ORDER_TOOLS.has(name) || !data || typeof data !== "object") return false;

@@ -11,6 +11,7 @@ const h = vi.hoisted(() => {
     authChanged: null as ((value: typeof anonymous | null) => void) | null,
     deviceChanged: null as ((snapshot: { data: () => unknown; metadata?: { fromCache: boolean } }) => void) | null,
     redeemed: vi.fn(),
+    locale: "en",
   };
 });
 vi.mock("./firebase", () => ({
@@ -50,12 +51,12 @@ vi.mock("firebase/functions", () => ({
   },
 }));
 vi.mock("@voice-iot-waiter/i18n", () => ({
-  useI18n: () => ({ locale: "en", dir: "ltr" }), LanguageSwitcher: () => null,
+  useI18n: () => ({ locale: h.locale, dir: h.locale === "he" ? "rtl" : "ltr" }), LanguageSwitcher: () => null,
 }));
 vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeId: vi.fn() }));
 vi.mock("./KitchenBoard", () => ({
-  KitchenBoard: ({ mode, restaurantId, branchId }: { mode: string; restaurantId: string; branchId: string }) =>
-    <p>Station {mode} {restaurantId} {branchId}</p>,
+  KitchenBoard: ({ mode, restaurantId, branchId, locale }: { mode: string; restaurantId: string; branchId: string; locale: string }) =>
+    <p>Station {mode} {restaurantId} {branchId} {locale}</p>,
 }));
 vi.mock("./RunnersBoard", () => ({ RunnersBoard: () => <p>Runner station</p> }));
 vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <p>Hostess station</p> }));
@@ -72,7 +73,7 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     expect(h.redeemed).toHaveBeenCalledWith({ secret: "test-token" });
     expect(location.hash).toBe("#station");
     expect(host.textContent).toContain("Station bar r1 b1");
-    const board = Array.from(host.querySelectorAll("p")).find((node) => node.textContent === "Station bar r1 b1");
+    const board = Array.from(host.querySelectorAll("p")).find((node) => node.textContent?.startsWith("Station bar r1 b1"));
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Station offline");
     expect(board?.parentElement?.inert).toBe(true);
@@ -120,6 +121,31 @@ it("recovers a revoked tablet from a new station hash and retries a lost connect
     host.remove();
     history.replaceState(null, "", "/");
     h.auth.currentUser = null;
+  }
+});
+
+it("keeps the pairing language on the kitchen and bar board", async () => {
+  localStorage.removeItem("gaia-station-locale");
+  h.locale = "he";
+  history.replaceState(null, "", "#station=test-token");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<StationConsole />); });
+    expect(host.textContent).toContain("חבר טאבלט לתחנה");
+    h.locale = "en";
+    await act(async () => { root.render(<StationConsole />); });
+    expect(host.textContent).toContain("Connect this tablet");
+    await act(async () => { host.querySelector("button")?.click(); });
+    expect(host.textContent).toContain("Station bar r1 b1 en");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    history.replaceState(null, "", "/");
+    h.locale = "en";
+    h.auth.currentUser = null;
+    localStorage.removeItem("gaia-station-locale");
   }
 });
 

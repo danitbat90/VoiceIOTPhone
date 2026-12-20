@@ -1,3 +1,4 @@
+import { httpsCallable, type Functions } from "firebase/functions";
 import {
   Timestamp,
   collection,
@@ -49,18 +50,6 @@ function mapVisit(id: string, data: Record<string, unknown>): OpenTableVisit | n
   };
 }
 
-function mapThread(id: string, data: Record<string, unknown>): GuestMenuThreadView {
-  const messages = Array.isArray(data.messages) ? data.messages.flatMap((row): GuestMenuThreadMessage[] => {
-    if (!row || typeof row !== "object") return [];
-    const message = row as Record<string, unknown>;
-    const role = message.role === "ASSISTANT" ? "ASSISTANT" : message.role === "GUEST" ? "GUEST" : null;
-    const text = String(message.text ?? "").trim();
-    if (!role || !text) return [];
-    return [{ role, text }];
-  }) : [];
-  return { id, messages, updatedAt: iso(data.updatedAt) };
-}
-
 /**
  * Live open phone visits.
  * Pass `branchId` for a shift manager. Owners and admins omit it.
@@ -94,22 +83,31 @@ export function subscribeOpenTableVisits(
   );
 }
 
-/** Phone conversation for one open visit. Tenant filters keep the list inside the caller's rules. */
+/** The server applies current retention before any transcript reaches the browser. */
 export function subscribeGuestMenuThreads(
-  db: Firestore,
-  input: { sessionId: string; restaurantId: string; branchId: string },
+  functions: Functions,
+  input: { sessionId: string },
   onChange: (rows: GuestMenuThreadView[]) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
-  return onSnapshot(
-    query(
-      collection(db, "tableSessions", input.sessionId, "guestMenuThreads"),
-      where("restaurantId", "==", input.restaurantId),
-      where("branchId", "==", input.branchId),
-    ),
-    (snap) => {
-      onChange(snap.docs.map((row) => mapThread(row.id, row.data({ serverTimestamps: "estimate" }))));
-    },
-    (error) => onError?.(error),
-  );
+  const read = httpsCallable<typeof input, { threads: GuestMenuThreadView[] }>(functions, "getStaffGuestMenuThreads");
+  let active = true;
+  let inFlight = false;
+  const reload = async () => {
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      const result = await read(input);
+      if (active) onChange(result.data.threads);
+    } catch (cause) {
+      if (!active) return;
+      onChange([]);
+      onError?.(cause instanceof Error ? cause : new Error("Unable to load guest chat."));
+    } finally {
+      inFlight = false;
+    }
+  };
+  void reload();
+  const timer = setInterval(() => void reload(), 5000);
+  return () => { active = false; clearInterval(timer); };
 }

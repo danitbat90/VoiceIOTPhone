@@ -54,3 +54,63 @@ export function drinkHeldForCourse(task) {
   const releaseAt = String(task?.releaseAt ?? "").trim();
   return releaseAt === "WITH_STARTERS" || releaseAt === "WITH_MAINS";
 }
+
+// The voice agent must quote a clear timing choice rather than infer one from a
+// generic confirmation. Normalization supports the six guest UI languages.
+const SPOKEN_TIMING_LABELS = {
+  NOW: ["now", "right now", "עכשיו", "כעת", "сейчас", "الآن", "الان", "ahora", "maintenant"],
+  WITH_STARTERS: ["with starters", "with the starters", "with appetizers", "עם המנות הראשונות", "עם הראשונות", "с закусками", "مع المقبلات", "con los entrantes", "avec les entrées"],
+  WITH_MAINS: ["with mains", "with the mains", "with main courses", "עם המנות העיקריות", "עם העיקריות", "с основными блюдами", "مع الأطباق الرئيسية", "con los principales", "avec les plats"],
+};
+
+function normalizedSpokenWords(value) {
+  return String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function containsSpokenPhrase(text, phrase) {
+  return (" " + text + " ").includes(" " + normalizedSpokenWords(phrase) + " ");
+}
+
+export function spokenDrinkTiming(utterance) {
+  const text = normalizedSpokenWords(utterance);
+  if (!text || text.length > 500 || /[?؟]/u.test(utterance)
+    || /(?:^|\s)(?:not|never|no|maybe|or|לא|אולי|או|не|или|нет|لا|أو|pas|peut etre|ou|quizas|sin)(?:$|\s)/u.test(text)) return null;
+  const choices = Object.entries(SPOKEN_TIMING_LABELS)
+    .filter(([, labels]) => labels.some((label) => containsSpokenPhrase(text, label)));
+  return choices.length === 1 ? choices[0][0] : null;
+}
+
+export function applyExplicitDrinkTiming(lines, described, options, choice) {
+  const { lineId, drinkTiming, guestUtterance, guestConfirmed } = choice ?? {};
+  if (guestConfirmed !== true || typeof guestUtterance !== "string" || spokenDrinkTiming(guestUtterance) !== drinkTiming || !options.includes(drinkTiming)) {
+    throw new Error("Ask the guest to explicitly choose one available drink timing.");
+  }
+  const drinks = described.filter(isDrink);
+  const target = drinks.find((line) => line.lineId === lineId);
+  if (!target) throw new Error("Choose a drink line from the current cart.");
+  const text = normalizedSpokenWords(guestUtterance);
+  const named = drinks.filter((line) => [line.name, ...(line.timingNames ?? [])].filter(Boolean)
+    .some((name) => containsSpokenPhrase(text, name)));
+  const unresolved = drinks.filter((line) => !options.includes(line.drinkTiming));
+  // A bare option is safe only for one remaining drink, or a one-drink cart.
+  // Distinct lines of the same drink must be selected explicitly in the UI.
+  if ((named.length && (named.length !== 1 || named[0].lineId !== lineId))
+    || (!named.length && drinks.length > 1 && (unresolved.length !== 1 || unresolved[0].lineId !== lineId))) {
+    throw new Error("Ask which exact drink should use that timing, or choose it in the cart.");
+  }
+  return lines.map((line) => {
+    if (line.lineId !== lineId) return line;
+    const next = { ...line, drinkTiming };
+    if (line.drinkTiming !== drinkTiming) delete next.serviceOrderId;
+    return next;
+  });
+}
+
+/** A single submit-level option is not authorization for several unresolved drinks. */
+export function resolveSubmittedDrinkTiming(drinks, options, requested) {
+  const fallback = options.length === 1 ? options[0] : drinks.length === 1 ? requested : null;
+  return {
+    fallback,
+    unresolved: drinks.filter((line) => !options.includes(line.drinkTiming ?? fallback)),
+  };
+}

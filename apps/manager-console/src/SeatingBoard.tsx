@@ -1,6 +1,8 @@
 import {
   addWaitlistEntry,
   clearTable,
+  customTableArea,
+  type TableArea,
   getSeatingBoard,
   guestLimitChangeAllowed,
   mayEditFloorPlan,
@@ -18,6 +20,7 @@ import {
   type SeatingTableView,
   type SeatingVisualStatus,
   type TableProfile,
+  type TableSettings,
   type UserProfile,
   type WaitlistEntryView,
 } from "@voice-iot-waiter/firebase-data";
@@ -25,12 +28,13 @@ import type { Locale } from "@voice-iot-waiter/i18n";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { changedFloorPlacements, draftsFromTables, positionFromPointer, type FloorDraft } from "./floorPlan";
 import { useUnsavedNavigationGuard } from "./navigationGuard";
+import { TableSettingsFields, tableSettingsFromForm, tableSettingsLabels, customAreaLabels } from "./TableSettingsFields";
 import { TableEntryCard } from "./TableEntryCard";
 import { getFirebaseFunctions } from "./firebase";
 import type { PlatformLabels } from "./platformLabels";
 import { seatingLabels } from "./seatingLabels";
 
-type AreaTab = "INSIDE" | "PATIO" | "UNASSIGNED";
+type AreaTab = TableArea | "UNASSIGNED";
 
 const visitUnavailable: Record<Locale, string> = {
   en: "Visit unavailable. Contact the shift manager.",
@@ -173,7 +177,7 @@ function seatedDuration(iso: string | null, minutesLabel: string, locale: Locale
 }
 
 function areaOf(table: SeatingTableView): AreaTab {
-  return table.area === "INSIDE" || table.area === "PATIO" ? table.area : "UNASSIGNED";
+  return table.area ?? "UNASSIGNED";
 }
 
 export function SeatingBoard({
@@ -184,8 +188,12 @@ export function SeatingBoard({
   dir,
   labels,
   tokenTables,
+  tableAlerts = {},
+  alertLabel = (kind) => kind,
   services,
   onSetActive,
+  onSaveTable,
+  onDeleteTable,
 }: {
   restaurantId: string;
   branchId: string;
@@ -194,10 +202,18 @@ export function SeatingBoard({
   dir: "rtl" | "ltr";
   labels: PlatformLabels;
   tokenTables: TableProfile[];
+  tableAlerts?: Record<string, string[]>;
+  alertLabel?: (kind: string) => string;
   services?: Partial<SeatingServices>;
   onSetActive?: (tableId: string, active: boolean) => void;
+  onSaveTable?: (tableId: string, settings: TableSettings) => Promise<void>;
+  onDeleteTable?: (tableId: string) => Promise<void>;
 }) {
   const copy = boardLabels(locale);
+  const settingsCopy = tableSettingsLabels(locale);
+  const areaCopy = customAreaLabels(locale);
+  const [customAreaName, setCustomAreaName] = useState("");
+  const areaLabel = (key: AreaTab): string => key === "INSIDE" ? copy.inside : key === "PATIO" ? copy.patio : key === "UNASSIGNED" ? copy.unassigned : key.slice(7);
   const servicesRef = useRef(services);
   servicesRef.current = services;
   const api = { ...defaultServices(), ...services };
@@ -235,7 +251,7 @@ export function SeatingBoard({
 
   useEffect(() => {
     if (!board || areaChosen.current) return;
-    const populated = (["INSIDE", "PATIO", "UNASSIGNED"] as AreaTab[]).find((key) => board.tables.some((table) => areaOf(table) === key));
+    const populated = (["INSIDE", "PATIO", ...board.tables.map(areaOf), "UNASSIGNED"] as AreaTab[]).find((key) => board.tables.some((table) => areaOf(table) === key));
     if (populated) setArea(populated);
   }, [board]);
 
@@ -278,7 +294,7 @@ export function SeatingBoard({
   );
   const areaTabOf = (table: SeatingTableView): AreaTab => {
     const next = placementOf(table).area;
-    return next === "INSIDE" || next === "PATIO" ? next : "UNASSIGNED";
+    return next ?? "UNASSIGNED";
   };
   const pendingLayout = changedFloorPlacements(tables, editing ? drafts : {});
   const dirty = pendingLayout.length > 0;
@@ -511,7 +527,7 @@ export function SeatingBoard({
       moved = true;
       setDrafts((prev) => {
         const current = prev[tableId];
-        if (!current || (current.area !== "INSIDE" && current.area !== "PATIO")) return prev;
+        if (!current || !current.area) return prev;
         if (current.posX === point.posX && current.posY === point.posY) return prev;
         return { ...prev, [tableId]: { ...current, posX: point.posX, posY: point.posY } };
       });
@@ -534,7 +550,11 @@ export function SeatingBoard({
     };
   }
 
-  const areas: AreaTab[] = ["INSIDE", "PATIO", ...(editing || tables.some((table) => areaOf(table) === "UNASSIGNED") ? ["UNASSIGNED" as const] : [])];
+  const customAreas = Array.from(new Set(tables.map(areaTabOf).filter((key) => key.startsWith("CUSTOM:")))).sort();
+  const areas: AreaTab[] = ["INSIDE", "PATIO", ...customAreas, ...(editing || tables.some((table) => areaOf(table) === "UNASSIGNED") ? ["UNASSIGNED" as const] : [])];
+  useEffect(() => {
+    if (area.startsWith("CUSTOM:") && !areas.includes(area)) setArea("INSIDE");
+  }, [area, customAreas.join("|")]);
   const layoutTable = editing ? tables.find((table) => table.id === layoutSelection) ?? null : null;
   const placed = visible.filter((table) => {
     const pos = placementOf(table);
@@ -555,7 +575,7 @@ export function SeatingBoard({
       <button
         key={table.id}
         type="button"
-        className={`seating-table is-${table.seatingStatus.toLowerCase()}${pressed ? " is-selected" : ""}${!editing && pendingEntry && table.seatingStatus === "FREE" ? " is-target" : ""}`}
+        className={`seating-table shape-${(table.tableShape ?? "ROUND").toLowerCase()} size-${(table.tableSize ?? "MEDIUM").toLowerCase()} is-${table.seatingStatus.toLowerCase()}${pressed ? " is-selected" : ""}${!editing && pendingEntry && table.seatingStatus === "FREE" ? " is-target" : ""}`}
         style={style}
         aria-pressed={pressed}
         onPointerDown={(event) => { if (editing) beginDrag(event, table.id); }}
@@ -563,9 +583,12 @@ export function SeatingBoard({
       >
         <strong>{table.label}</strong>
         <span>{copy.status[table.seatingStatus]}</span>
-        {table.session ? <small>{table.session.participantCount}/{table.seats ?? table.session.guestLimit ?? "—"}</small> : null}
+        {table.session ? <small>{table.session.participantCount}/{table.seats ?? table.session.guestLimit ?? "-"}</small> : table.seats ? <small>{settingsCopy.seats}: {table.seats}</small> : null}
         {(table.session?.outstandingMinor ?? 0) > 0 || table.clearingOutstandingMinor > 0
           ? <small>{unpaidBill[locale]}</small> : null}
+        {!editing && tableAlerts[table.id]?.length ? (
+          <span className="seating-incident-badge" aria-label={tableAlerts[table.id].map(alertLabel).join(", ")} title={tableAlerts[table.id].map(alertLabel).join(", ")}>{tableAlerts[table.id].length} !</span>
+        ) : null}
       </button>
     );
   }
@@ -620,7 +643,9 @@ export function SeatingBoard({
                 className={area === key ? "tab is-active" : "tab"}
                 onClick={() => { areaChosen.current = true; setArea(key); }}
               >
-                {key === "INSIDE" ? copy.inside : key === "PATIO" ? copy.patio : copy.unassigned}
+                {areaLabel(key)}
+                {tables.filter((table) => areaOf(table) === key && tableAlerts[table.id]?.length).length > 0
+                  ? <span className="area-incident-badge"> ({tables.filter((table) => areaOf(table) === key && tableAlerts[table.id]?.length).length})</span> : null}
               </button>
             ))}
           </div>
@@ -632,7 +657,7 @@ export function SeatingBoard({
           {editing && layoutTable ? (
             <div className="seating-assign" role="group" aria-label={copy.assignArea}>
               <strong>{labels.table} {layoutTable.label}</strong>
-              {(["INSIDE", "PATIO", "UNASSIGNED"] as AreaTab[]).map((key) => (
+              {areas.map((key) => (
                 <button
                   key={key}
                   type="button"
@@ -640,9 +665,14 @@ export function SeatingBoard({
                   aria-pressed={areaTabOf(layoutTable) === key}
                   onClick={() => assignDraftArea(layoutTable.id, key)}
                 >
-                  {key === "INSIDE" ? copy.inside : key === "PATIO" ? copy.patio : copy.unassigned}
+                  {areaLabel(key)}
                 </button>
               ))}
+              <label className="field"><span>{areaCopy.name}</span><input maxLength={40} value={customAreaName} onChange={(event) => setCustomAreaName(event.target.value)} /></label>
+              <button type="button" disabled={!customTableArea(customAreaName)} onClick={() => {
+                const custom = customTableArea(customAreaName);
+                if (custom) { assignDraftArea(layoutTable.id, custom); setCustomAreaName(""); }
+              }}>{areaCopy.assign}</button>
             </div>
           ) : null}
           {!editing && !anyPlaced && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
@@ -751,7 +781,8 @@ export function SeatingBoard({
             <header className="seating-detail-head">
               <div>
                 <h3>{labels.table} {selected.label}</h3>
-                <p>{areaOf(selected) === "INSIDE" ? copy.inside : areaOf(selected) === "PATIO" ? copy.patio : copy.unassigned}</p>
+                <p>{areaLabel(areaOf(selected))}</p>
+                {tableAlerts[selected.id]?.length ? <p className="floor-alerts">{tableAlerts[selected.id].map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{alertLabel(kind)}</span>)}</p> : null}
               </div>
               <span className={`seating-status is-${selected.seatingStatus.toLowerCase()}`}>{copy.status[selected.seatingStatus]}</span>
             </header>
@@ -826,7 +857,7 @@ export function SeatingBoard({
                     <option value="">{destinations.length ? copy.selectFree : copy.full}</option>
                     {destinations.map((table) => (
                       <option key={table.id} value={table.id}>
-                        {labels.table} {table.label} · {table.area === "INSIDE" ? copy.inside : table.area === "PATIO" ? copy.patio : copy.unassigned}
+                        {labels.table} {table.label} · {areaLabel(areaOf(table))}
                       </option>
                     ))}
                   </select>
@@ -862,12 +893,29 @@ export function SeatingBoard({
                   <button type="submit" className="primary-action" disabled={busy || !selected.clearingSessionId || selected.clearingOutstandingMinor !== 0}>{copy.clear}</button>
                 </form>
               ) : null}
-              {onSetActive ? (
-                <button type="button" disabled={busy} onClick={() => onSetActive(selected.id, !selected.active)}>
+              {onSetActive && selected.seatingStatus === "FREE" && !selected.session ? (
+                <button type="button" disabled={busy || refreshStale} onClick={() => onSetActive(selected.id, !selected.active)}>
                   {selected.active ? labels.disable : labels.enable}
                 </button>
               ) : null}
             </div>
+            {mayEditFloorPlan(profile, { restaurantId }) && selected.seatingStatus === "FREE" && !selected.session && onSaveTable ? (
+              <section className="seating-table-settings">
+                <h4>{settingsCopy.title}</h4>
+                <form key={`${selected.id}:${selected.label}:${selected.seats}:${selected.tableShape}:${selected.tableSize}`} onSubmit={(event) => {
+                  event.preventDefault();
+                  const settings = tableSettingsFromForm(new FormData(event.currentTarget));
+                  void run(async () => { await onSaveTable(selected.id, settings); return settingsCopy.saved; });
+                }}>
+                  <TableSettingsFields locale={locale} tableLabel={labels.tableLabel} initial={{ label: selected.label, seats: selected.seats ?? undefined, tableShape: selected.tableShape, tableSize: selected.tableSize }} />
+                  <button className="primary-action" type="submit" disabled={busy || refreshStale}>{settingsCopy.save}</button>
+                </form>
+                {onDeleteTable ? <button type="button" disabled={busy || refreshStale} onClick={() => {
+                  if (!api.confirm(settingsCopy.confirm)) return;
+                  void run(async () => { await onDeleteTable(selected.id); setSelectedId(null); return settingsCopy.removed; });
+                }}>{settingsCopy.remove}</button> : null}
+              </section>
+            ) : null}
             {tokenProfile && mayManageTableEntry(profile, tokenProfile) ? (
               <div className="seating-qr">
                 <h4>{copy.guestLink}</h4>

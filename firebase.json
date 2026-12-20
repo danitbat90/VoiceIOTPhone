@@ -35,6 +35,15 @@
         ]
       },
       {
+        "source": "/manager/manager-push-sw.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, max-age=0, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/g/index.html",
         "headers": [
           {

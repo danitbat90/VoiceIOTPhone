@@ -61,8 +61,11 @@ function canSeat(profile, table) {
   return staffMaySeat(profile, table) || deviceMatches(profile, "HOSTESS", table.restaurantId, table.branchId);
 }
 
+function validArea(value) {
+  return value === "INSIDE" || value === "PATIO" || (typeof value === "string" && /^CUSTOM:[^\r\n]{1,40}$/.test(value) && value.slice(7).trim() === value.slice(7));
+}
 function areaOf(table) {
-  return table.area === "INSIDE" || table.area === "PATIO" ? table.area : null;
+  return validArea(table.area) ? table.area : null;
 }
 
 function percent(value) {
@@ -514,6 +517,8 @@ export async function performGetSeatingBoard(db, staffUid, data) {
       label: typeof table.label === "string" ? table.label : "",
       active: table.active !== false,
       seats: table.seats ?? table.seatCount ?? table.capacity ?? null,
+      tableShape: table.tableShape ?? "ROUND",
+      tableSize: table.tableSize ?? "MEDIUM",
       area: areaOf(table),
       posX: percent(table.posX),
       posY: percent(table.posY),
@@ -573,8 +578,8 @@ function parseArea(entry) {
   if (!Object.prototype.hasOwnProperty.call(entry, "area")) fail("invalid-argument", "area is required.");
   const value = entry.area;
   if (value === null || value === "") return null;
-  if (value === "INSIDE" || value === "PATIO") return value;
-  fail("invalid-argument", "area must be INSIDE, PATIO, or empty.");
+  if (validArea(value)) return value;
+  fail("invalid-argument", "area must be INSIDE, PATIO, a named custom area, or empty.");
 }
 
 function parseCoordinate(entry, label) {

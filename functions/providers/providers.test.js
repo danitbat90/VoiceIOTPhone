@@ -493,6 +493,8 @@ test("Gemini Live ephemeral token is constrained to one audio-only model session
     const cartInstruction = captured.body.bidiGenerateContentSetup.systemInstruction.parts[0].text;
     const cartTools = captured.body.bidiGenerateContentSetup.tools[0].functionDeclarations.map((tool) => tool.name);
     assert.ok(cartTools.includes("submit_order"));
+    assert.ok(cartTools.includes("set_drink_timing"));
+    assert.ok(!liveTools.some((tool) => tool.name === "set_drink_timing"));
     assert.match(cartInstruction, /unsent cart/);
     assert.match(cartInstruction, /STAGE C/);
     assert.match(cartInstruction, /STAGE D/);

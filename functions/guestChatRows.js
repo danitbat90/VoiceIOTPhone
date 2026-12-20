@@ -1,0 +1,12 @@
+const MS_PER_RETENTION_DAY = 24 * 60 * 60 * 1000;
+
+export function selectRetainedGuestChatRows(snap, policy, nowMs) {
+  if (!policy.storeTranscripts) return [];
+  const rows = snap.exists && Array.isArray(snap.data()?.messages) ? snap.data().messages : [];
+  const cutoff = nowMs - policy.transcriptRetentionDays * MS_PER_RETENTION_DAY;
+  const legacyTime = snap.data()?.updatedAt?.toMillis?.() ?? snap.updateTime?.toMillis?.() ?? 0;
+  return rows.filter((row) => row && ["GUEST", "ASSISTANT"].includes(row.role) && typeof row.text === "string"
+    && Number.isFinite(row.createdAtMs ?? legacyTime) && (row.createdAtMs ?? legacyTime) > cutoff).slice(-20)
+    .map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? legacyTime }));
+}
+

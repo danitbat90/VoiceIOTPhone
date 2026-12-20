@@ -1305,9 +1305,8 @@ describe("phone waiter phase 1 access", () => {
       where("branchId", "==", "branch-a"),
       where("status", "==", "OPEN"),
     )));
-    const thread = await assertSucceeds(getDoc(doc(manager, "tableSessions/session-a/guestMenuThreads/guest-a")));
-    expect(thread.data()?.messages?.[0]?.text).toBe("מה יש בדגים?");
-    await assertSucceeds(getDocs(query(
+    await assertFails(getDoc(doc(manager, "tableSessions/session-a/guestMenuThreads/guest-a")));
+    await assertFails(getDocs(query(
       collection(manager, "tableSessions/session-a/guestMenuThreads"),
       where("restaurantId", "==", "restaurant-a"),
       where("branchId", "==", "branch-a"),
@@ -1449,6 +1448,32 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(owner, "waitlistEntries/wait-a")));
   });
 
+  test("only an owner can configure or delete a free table, with valid physical settings", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const other = environment.authenticatedContext("owner-b").firestore();
+    const table = doc(owner, "tables/table-a");
+    await assertSucceeds(updateDoc(table, { label: "14", seats: 6, tableShape: "RECTANGLE", tableSize: "LARGE" }));
+    await assertFails(updateDoc(table, { seats: 0 }));
+    await assertFails(updateDoc(table, { seats: 2.5 }));
+    await assertFails(updateDoc(table, { seats: 41 }));
+    await assertFails(updateDoc(table, { tableShape: "TRIANGLE" }));
+    await assertFails(updateDoc(table, { tableSize: "HUGE" }));
+    await assertFails(updateDoc(table, { label: "" }));
+    await assertFails(updateDoc(doc(manager, "tables/table-a"), { seats: 4 }));
+    await assertFails(updateDoc(doc(other, "tables/table-a"), { seats: 4 }));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "tables/table-a"), { activeTableSessionId: "session-a", seatingStatus: "SEATED" });
+    });
+    await assertFails(updateDoc(table, { label: "15", seats: 4 }));
+    await assertFails(updateDoc(table, { active: false }));
+    await assertFails(deleteDoc(table));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "tables/table-a"), { activeTableSessionId: null, seatingStatus: "FREE" });
+    });
+    await assertSucceeds(deleteDoc(table));
+  });
+
   test("floor plan coordinates stay in range and staff other than the owner cannot write them", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();
@@ -1459,6 +1484,10 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: 140, posY: 10 }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: -1, posY: 10 }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { area: "ROOF" }));
+    await assertSucceeds(updateDoc(doc(owner, "tables/table-a"), { area: "CUSTOM:Roof garden" }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { area: "CUSTOM:" }));
+    await assertFails(updateDoc(doc(owner, "tables/table-a"), { area: "CUSTOM: " }));
+    await assertSucceeds(updateDoc(doc(owner, "tables/table-a"), { area: "PATIO" }));
     await assertFails(updateDoc(doc(owner, "tables/table-a"), { posX: deleteField() }));
     await assertFails(updateDoc(doc(manager, "tables/table-a"), { area: "INSIDE", posX: 10, posY: 10 }));
     await assertFails(updateDoc(doc(other, "tables/table-a"), { area: "PATIO", posX: 10, posY: 10 }));

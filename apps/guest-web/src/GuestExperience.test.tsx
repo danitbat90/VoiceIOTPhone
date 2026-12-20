@@ -833,6 +833,17 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-bubble.is-assistant")).toBeNull();
   });
 
+  it("reassures the affected guest once the approval reminder is due", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0, orders: [],
+        heldItems: [{ name: "Hummus", menuItemId: "item-hidden", approvalPending: true, approvalReminderDue: true }],
+      }),
+    }} />);
+    expect(host?.querySelector(".guest-log")?.textContent).toContain("We are still waiting for the manager's approval.");
+  });
+
   it("does not count a fully rejected line on the Bill badge or Bill screen", async () => {
     await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
       ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
@@ -1514,13 +1525,59 @@ describe("guest experience", () => {
       coverage: [{ orderId: "shared", lineId: "bread", quantity: 1, name: "Bread", guestId: "a", amountMinor: 601 }] }];
     const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
     await refresh();
+    expect(host?.textContent).toContain("A payment on your bill was recorded.");
+    await refresh();
+    expect([...host?.querySelectorAll('[role="status"]') ?? []].filter((node) => node.textContent?.includes("A payment on your bill was recorded."))).toHaveLength(1);
     await click("View receipt");
     expect(host?.textContent).toContain("Cash collected");
     expect(host?.textContent).toContain("Paid by: Ben");
     expect(host?.textContent).toContain("For: Ada");
+    await click("Back to the bill");
+    await click("View receipt");
     bill.payments = [];
     await refresh();
     expect(host?.querySelector(".guest-receipt")).toBeNull();
+    expect(host?.textContent).not.toContain("A payment on your bill was recorded.");
+    await click("Chat");
+    expect((host?.textContent?.match(/Thank you for visiting\. See you again!/g) ?? [])).toHaveLength(2);
+  });
+
+  it.each(["text", "voice"] as const)("takes an explicit cash intent from %s to a reviewed runner request", async (channel) => {
+    const requests: Array<{ amount: number; selections?: PaySelection[] }> = [];
+    let handlers: GuestVoiceHandlers = {};
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 1800, serviceChargeMinor: 0, grossTotalMinor: 1800,
+      paidMinor: 0, outstandingMinor: 1800, sharedPayableMinor: 1800, cashEnabled: true,
+      orders: [{ orderId: "order", guestId: "diner", guestName: "Ada", status: "SUBMITTED", subtotalMinor: 1800,
+        lines: [{ lineId: "soup", name: "Soup", quantity: 1, availableQuantity: 1,
+          unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" }] }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("A cash payment request should not be inferred by the assistant"); },
+      startVoice: async (_, __, next) => { handlers = next; },
+      loadBill: async () => bill,
+      viewerId: () => "diner",
+      requestPayment: async (_, amount, __, ___, selections) => { requests.push({ amount, selections }); },
+    }} />);
+    if (channel === "voice") {
+      await act(async () => { host?.querySelector(".guest-chat-mic")?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
+      await act(async () => { handlers.onGuestTranscript?.("Pay my share in cash."); });
+    } else {
+      const input = host?.querySelector("textarea");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Pay my share in cash.");
+        input?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { input?.form?.requestSubmit(); });
+    }
+    await click("Review cash payment");
+    expect(requests).toHaveLength(0);
+    const amount = formatMenuPrice(18, "ILS", "en");
+    await click(`Call runner for Cash (${amount})`);
+    expect(requests).toEqual([{ amount: 1800, selections: [{ lineId: "soup", orderId: "order", quantity: 1 }] }]);
   });
 
   it("turns payment off when a later bill refresh fails", async () => {
@@ -1595,8 +1652,9 @@ describe("guest experience", () => {
           ],
         }],
       }),
-      completeCheckout: async (_sessionId: string, payment: { last4: string; billAmountMinor: number; selections?: Array<{ lineId: string; quantity: number }> }) => {
+      completeCheckout: async (_sessionId: string, payment: { last4: string; simulateFailure?: boolean; billAmountMinor: number; selections?: Array<{ lineId: string; quantity: number }> }) => {
         payments.push(payment);
+        if (payment.simulateFailure) throw new Error("Simulated payment declined. Retry Demo Card or choose another enabled method.");
       },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
@@ -1628,10 +1686,10 @@ describe("guest experience", () => {
     await click("Simulate decline");
     expect(form?.textContent).toContain("Nothing was charged");
     expect(form?.textContent).toContain(`Left ${amount}`);
-    expect(payments).toHaveLength(0);
+    expect(payments).toEqual([expect.objectContaining({ simulateFailure: true, billAmountMinor: 1800 })]);
     expect(button("Try again").disabled).toBe(false);
     await act(async () => { form?.requestSubmit(); });
-    expect(payments).toEqual([{
+    expect(payments.slice(1)).toEqual([{
       providerId: "demo",
       last4: "4242",
       billAmountMinor: 1800,

@@ -7,7 +7,7 @@ import { StationAge, StationLine, StationMoveBadge, StationNote, StationRemakeBa
 import { advanceCard, usePreparationFeed } from "./usePreparationFeed";
 import { buildRunnerJobs, nextRecalledPickups, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type PickupJob, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
-interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void }
+interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void; announceConnection?: boolean }
 interface DoneCash { sessionId: string; paymentId: string; tableLabel: string; billAmountMinor: number; completedAtMs: number }
 interface Floor {
   serviceRequests?: RunnerServiceRequest[];
@@ -20,7 +20,7 @@ export function RunnersBoard(props: Props) {
   return <RunnerQueue key={`${props.restaurantId}/${props.branchId}`} {...props} />;
 }
 
-function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime }: Props) {
+function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime, announceConnection = true }: Props) {
   const language = locale ?? (he ? "he" : "en");
   const t = stationText(language);
   const title = t("Runners", "רצים", "طاقم الخدمة", "Раннеры");
@@ -251,7 +251,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
         <h2>{title}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
         {live ? <span className="station-live"><i />{t("online", "מחובר", "متصل", "в сети")}</span>
-          : stale ? <span role="alert">{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>
+          : stale ? <span role={announceConnection ? "alert" : "status"}>{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>
             : <span role="status">{t("Loading", "טוען", "جارٍ التحميل", "Загрузка")}</span>}
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}

@@ -25,19 +25,31 @@ interface Device {
 
 const STATION_LOCALE_KEY = "gaia-station-locale";
 
-function readStationLocale(fallback: string): string {
+function stationLocaleValue(value: string): string {
+  return value === "en" || value === "ar" || value === "he" ? value : "he";
+}
+
+function readStoredStationLocale(): string | null {
   try {
     const stored = localStorage.getItem(STATION_LOCALE_KEY);
     if (stored === "he" || stored === "en" || stored === "ar") return stored;
   } catch {
     // Ignore private-mode storage failures.
   }
-  return fallback === "en" || fallback === "ar" || fallback === "he" ? fallback : "he";
+  return null;
+}
+
+function readStationLocale(fallback: string): string {
+  return readStoredStationLocale() ?? stationLocaleValue(fallback);
 }
 
 export function StationConsole() {
   const { locale, dir } = useI18n();
   const [stationLocale, setStationLocale] = useState(() => readStationLocale(locale));
+  useEffect(() => {
+    if (readStoredStationLocale()) return;
+    setStationLocale(stationLocaleValue(locale));
+  }, [locale]);
   const t = stationText(locale);
   const [secret, setSecret] = useState(() => new URLSearchParams(location.hash.slice(1)).get("station") ?? "");
   const [device, setDevice] = useState<Device | null | undefined>(undefined);
@@ -323,9 +335,9 @@ export function StationConsole() {
         </p> : null}
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
-          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} />
+          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} />
         ) : device.mode === "RUNNERS" ? (
-          <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} onChime={chime} />
+          <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} onChime={chime} announceConnection={!blocked} />
         ) : (
           <SeatingBoard {...scope} profile={{ ...scope, uid: "", role: "HOSTESS", displayName: "", email: "", active: true, restaurantIds: [] }}
             locale={locale} dir={dir} labels={platformLabels(locale)} tokenTables={[]} />

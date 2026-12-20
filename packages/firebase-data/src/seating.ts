@@ -1,5 +1,6 @@
 import { httpsCallable, type Functions } from "firebase/functions";
-import type { TableArea, TableEntryTokenState, UserProfile } from "./types";
+import type { TableArea, TableEntryTokenState, TableShape, TableSize, UserProfile } from "./types";
+import { tableShapeOf, tableSizeOf, tableSeatsOf, normalizeTableArea } from "./tableSettings";
 
 export type SeatingVisualStatus = "FREE" | "SEATED" | "PAYING" | "NEEDS_CLEARING" | "NEEDS_ATTENTION";
 
@@ -33,6 +34,8 @@ export interface SeatingTableView {
   seatingStatus: SeatingVisualStatus;
   clearingSessionId?: string | null;
   seats?: number | null;
+  tableShape?: TableShape;
+  tableSize?: TableSize;
   clearingOutstandingMinor: number;
   publicToken: string | null;
   publicTokenState: TableEntryTokenState | null;
@@ -143,13 +146,15 @@ function normalizeTable(value: unknown): SeatingTableView | null {
     id: row.id,
     label: typeof row.label === "string" ? row.label : "",
     active: row.active !== false,
-    area: row.area === "INSIDE" || row.area === "PATIO" ? row.area : null,
+    area: normalizeTableArea(row.area),
     posX: percent(row.posX),
     posY: percent(row.posY),
     seatingStatus: status,
     clearingSessionId: status === "NEEDS_CLEARING" && typeof row.clearingSessionId === "string"
       ? row.clearingSessionId.trim() || null : null,
-    seats: row.seats == null ? null : whole(row.seats),
+    seats: tableSeatsOf(row.seats),
+    tableShape: tableShapeOf(row.tableShape),
+    tableSize: tableSizeOf(row.tableSize),
     clearingOutstandingMinor: Math.max(0, whole(row.clearingOutstandingMinor) ?? 0),
     publicToken: typeof row.publicToken === "string" ? row.publicToken : null,
     publicTokenState: tokenState,

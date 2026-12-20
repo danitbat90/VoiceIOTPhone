@@ -122,6 +122,17 @@ test.describe("rendered per-drink timing", () => {
     await expect(tea.getByRole("button", { name: "With mains", exact: true })).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByRole("button", { name: "Confirm and send" })).toBeDisabled();
     expect((await gaia.rows("orders").get()).empty).toBe(true);
+
+    await page.locator("#guest-question").fill("Lemonade now");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(lemonade.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(tea.getByRole("button", { name: "Now", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: "Confirm and send" })).toBeDisabled();
+    await page.locator("#guest-question").fill("Tea with mains");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(tea.getByRole("button", { name: "With mains", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Confirm and send" })).toBeEnabled();
+    expect((await gaia.rows("orders").get()).empty).toBe(true);
   });
 });
 

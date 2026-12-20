@@ -8,6 +8,8 @@ import { InviteAccept, inviteTokenFromHash } from "./InviteAccept";
 import { KitchenBoard } from "./KitchenBoard";
 import { getDb, getFirebaseAuth, initFirebase, sendResetEmail } from "./firebase";
 import { ManagerQueue } from "./ManagerQueue";
+import { ManagerPushSettings } from "./ManagerPushSettings";
+import { disableManagerPush, managerPushInitialTab, managerPushInitialSession } from "./managerPushClient";
 import { NavigationGuardProvider, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { routeForProfile } from "./profileRouting";
@@ -15,7 +17,7 @@ import { routeForProfile } from "./profileRouting";
 function GuardedSignOut({ label }: { label: string }) {
   const requestNavigation = useRequestNavigation();
   return (
-    <button className="signout" type="button" onClick={() => requestNavigation(() => { void signOut(getFirebaseAuth()); })}>
+    <button className="signout" type="button" onClick={() => requestNavigation(() => { void disableManagerPush().finally(() => signOut(getFirebaseAuth())); })}>
       {label}
     </button>
   );
@@ -58,6 +60,7 @@ function PersonalApp() {
         if (cancelled || generation !== authGeneration) return;
         if (!loaded || !loaded.active) {
           setLoginError("This login does not have an active platform profile.");
+          await disableManagerPush();
           await signOut(getFirebaseAuth());
           return;
         }
@@ -66,6 +69,7 @@ function PersonalApp() {
           setProfile(null);
           setLiveQueue(null);
           setLoginError(route.reason);
+          await disableManagerPush();
           await signOut(getFirebaseAuth());
           return;
         }
@@ -79,7 +83,8 @@ function PersonalApp() {
       } catch (error) {
         if (cancelled || generation !== authGeneration) return;
         setLoginError(error instanceof Error ? error.message : tRef.current.manager.profileFailed);
-        await signOut(getFirebaseAuth());
+        await disableManagerPush();
+          await signOut(getFirebaseAuth());
       } finally {
         if (!cancelled && generation === authGeneration) setBooting(false);
       }
@@ -187,7 +192,10 @@ function PersonalApp() {
           <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
         </header>
         {profileRoute.kind === "SHIFT_QUEUE" ? (
-          <ManagerQueue profile={profile} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} />
+          <>
+            <ManagerPushSettings uid={profile.uid} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} locale={locale} />
+            <ManagerQueue profile={profile} restaurantId={profileRoute.restaurantId} branchId={profileRoute.branchId} initialTab={managerPushInitialTab(window.location.search)} initialSessionId={managerPushInitialSession(window.location.search)} />
+          </>
         ) : liveQueue ? (
           <ManagerQueue
             profile={profile}

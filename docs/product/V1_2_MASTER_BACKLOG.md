@@ -47,3 +47,7 @@ No package is independently accepted. PM re-review after 49–55 kept 0/100. Poi
 | Q | Independent 52/52 on `c073f41`; coordinator 49–55 7/7; isolated security 52/52 after staff-list rules | Full suite not independently re-run after timing/rejection changes |
 
 50% milestone is not reached.
+
+## Resume checkpoint 2026-12-19
+
+The user removed the intermediate milestone. Continue to full scope without pausing. R09, R12, R22 and R69 improved; see updated requirement rows and execution state. No package is formally accepted. Targeted current-tree evidence only; prior suite results must not be added to current results.

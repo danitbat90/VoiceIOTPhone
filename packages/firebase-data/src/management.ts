@@ -3,6 +3,7 @@ import {
   arrayUnion,
   collection,
   doc,
+  deleteDoc,
   documentId,
   getDoc,
   getDocs,
@@ -26,6 +27,7 @@ import {
 import { normalizeRestaurantThemeId } from "./restaurantTheme";
 import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { assertGaiaSettingsPatch, readDayCutoff, readRestaurantInfo, readServiceButtons, readShiftHours, readStationTimers } from "./gaiaSettings";
+import { tableShapeOf, tableSizeOf, tableSeatsOf, validateTableSettings, normalizeTableArea } from "./tableSettings";
 import { mapTableEntryFields } from "./tableEntry";
 import { mapAuditHistoryEntry, type AuditHistoryEntry } from "./auditHistory";
 import type {
@@ -36,6 +38,8 @@ import type {
   MenuStockStatus,
   RestaurantProfile,
   TableProfile,
+  TableArea,
+  TableSettings,
   UserProfile,
   WeeklyOperatingHours,
 } from "./types";
@@ -171,7 +175,10 @@ function mapTable(id: string, data: Record<string, unknown>): TableProfile {
     branchId: String(data.branchId ?? ""),
     label: String(data.label ?? ""),
     active: data.active !== false,
-    area: data.area === "INSIDE" || data.area === "PATIO" ? data.area : null,
+    area: normalizeTableArea(data.area),
+    seats: tableSeatsOf(data.seats ?? data.seatCount ?? data.capacity),
+    tableShape: tableShapeOf(data.tableShape),
+    tableSize: tableSizeOf(data.tableSize),
     posX: mapPosition(data.posX),
     posY: mapPosition(data.posY),
     ...mapTableEntryFields(data),
@@ -498,18 +505,27 @@ export async function setBranchActive(db: Firestore, branchId: string, active: b
 
 export async function createTable(
   db: Firestore,
-  input: { restaurantId: string; branchId: string; label: string; area?: "INSIDE" | "PATIO" | null },
+  input: { restaurantId: string; branchId: string; label: string; area?: TableArea | null } & Partial<Omit<TableSettings, "label">>,
 ): Promise<string> {
   const ref = await addDoc(collection(db, "tables"), {
     restaurantId: input.restaurantId,
     branchId: input.branchId,
-    label: input.label,
-    ...(input.area === "INSIDE" || input.area === "PATIO" ? { area: input.area } : {}),
+    ...validateTableSettings({ label: input.label, seats: input.seats ?? 4, tableShape: input.tableShape ?? "ROUND", tableSize: input.tableSize ?? "MEDIUM" }),
+    ...(normalizeTableArea(input.area) ? { area: normalizeTableArea(input.area) } : {}),
     active: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
   return ref.id;
+}
+
+export async function updateTableSettings(db: Firestore, tableId: string, settings: TableSettings): Promise<void> {
+  await updateDoc(doc(db, "tables", tableId), { ...validateTableSettings(settings), updatedAt: serverTimestamp() });
+}
+
+export async function deleteTable(db: Firestore, tableId: string): Promise<void> {
+  // Firestore rules atomically reject deletion if the table has a live or clearing session.
+  await deleteDoc(doc(db, "tables", tableId));
 }
 
 export async function setTableActive(db: Firestore, tableId: string, active: boolean): Promise<void> {

@@ -537,7 +537,15 @@ export interface BranchProfile {
 
 export type TableEntryTokenState = "ACTIVE" | "DISABLED" | "REVOKED";
 
-export type TableArea = "INSIDE" | "PATIO";
+export type TableArea = "INSIDE" | "PATIO" | `CUSTOM:${string}`;
+export type TableShape = "ROUND" | "SQUARE" | "RECTANGLE";
+export type TableSize = "SMALL" | "MEDIUM" | "LARGE";
+export interface TableSettings {
+  label: string;
+  seats: number;
+  tableShape: TableShape;
+  tableSize: TableSize;
+}
 
 export interface TableProfile {
   id: string;
@@ -547,6 +555,9 @@ export interface TableProfile {
   active: boolean;
   /** Seating area when staff have configured one. Missing layout is not inferred. */
   area: TableArea | null;
+  seats?: number | null;
+  tableShape?: TableShape;
+  tableSize?: TableSize;
   /** Percentage across the area map, 0–100, only when staff saved a position. */
   posX: number | null;
   posY: number | null;

@@ -84,7 +84,20 @@ function actionable(task: StationTask): boolean {
     && !task.approvalRejected;
 }
 
+function isBarStationName(name?: string): boolean {
+  const station = String(name ?? "").trim();
+  return Boolean(station) && isDrinkPickup({ preparationStationNameSnapshot: station });
+}
+
+function routedToWrongStation(task: StationTask, mode: StationMode): boolean {
+  const station = String(task.preparationStationNameSnapshot ?? "").trim();
+  if (!station) return false;
+  const barStation = isBarStationName(station);
+  return mode === "bar" ? !barStation : barStation;
+}
+
 function onThisScreen(task: StationTask, mode: StationMode): boolean {
+  if (routedToWrongStation(task, mode)) return false;
   return mode === "bar" ? isBarTask(task) : !isBarTask(task);
 }
 
@@ -144,7 +157,10 @@ export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable
   const ready = tasks.filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected && onThisScreen(task, mode));
   const groups = new Map<string, StationTask[]>();
   for (const task of ready) {
-    const key = JSON.stringify([task.tableSessionId, ticketHeading(task, mode), task.preparationStationId, task.readyBatchId || task.orderId || task.id]);
+    // Bar cards group by table and recorded timing, including later rounds.
+    // Kitchen recall still keeps each ready tap, round and course distinct.
+    const round = task.readyBatchId || (mode === "bar" ? "" : task.orderId || task.id);
+    const key = JSON.stringify([task.tableSessionId, ticketHeading(task, mode), task.preparationStationId, round]);
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]): ReadyTable => ({

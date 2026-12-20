@@ -1,3 +1,6 @@
+import { cleanGuestChatThreads } from "./guestChatRetention.js";
+import { dispatchManagerPush, managerPushStatus, registerManagerPush, unregisterManagerPush } from "./managerPush.js";
+import { getMessaging } from "firebase-admin/messaging";
 import * as stationDevices from "./stationDevices.js";
 import * as staffAccounts from "./staffAccounts.js";
 import { getAuth } from "firebase-admin/auth";
@@ -71,6 +74,7 @@ import {
   speakGuestMenuReply as readGuestMenuReply,
   executeGuestLiveVoiceTool as runGuestLiveVoiceTool,
   loadGuestBranchMenu,
+  staffGuestMenuThreads,
   loadStaffOrderEntry,
   loadGuestTableOrder,
   removeGuestOrderLine as commitGuestOrderRemoval,
@@ -102,6 +106,7 @@ import {
   requestGuestComplaint as writeGuestComplaint,
   requestRemake as writeRemakeRequest,
 } from "./phoneFloor.js";
+import { readBranchIncidents } from "./branchIncidents.js";
 import { getEndOfDayReport as readEndOfDayReport, recordEndOfDayCashCount as writeEndOfDayCashCount } from "./endOfDayReport.js";
 
 initializeApp();
@@ -1112,14 +1117,45 @@ export const onRestaurantTranscriptPrivacyChanged = onDocumentWritten(
 export const cleanupVoiceTranscriptPrivacy = onSchedule(
   { schedule: "every 15 minutes", region: "europe-west1", timeoutSeconds: 300 },
   async () => {
-    const [expired, jobs] = await Promise.all([
+    const [expired, jobs, chat] = await Promise.all([
       runTranscriptPrivacyCleanup(db),
       processTranscriptPrivacyJobs(db),
+      cleanGuestChatThreads(db),
     ]);
     logger.info("voiceTranscriptPrivacyCleanup", {
       examined: expired.examined,
       jobCount: jobs.length,
+      examinedChatThreads: chat.examined,
     });
+  },
+);
+
+export const getStaffGuestMenuThreads = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await staffGuestMenuThreads(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const getManagerPushStatus = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await managerPushStatus(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const enableManagerPush = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await registerManagerPush(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const disableManagerPush = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+  try { return await unregisterManagerPush(db, request.auth, request.data); }
+  catch (error) { mapTableSessionError(error); }
+});
+
+export const deliverManagerPush = onSchedule(
+  { schedule: "* * * * *", region: "europe-west1", timeoutSeconds: 180, maxInstances: 1 },
+  async () => {
+    // Disabled unless explicitly configured, and never sends from the emulator.
+    const result = await dispatchManagerPush(db, (payload) => getMessaging().send(payload));
+    logger.info("managerPushDelivery", result);
   },
 );
 
@@ -1723,6 +1759,17 @@ export const getBranchFloor = onCall(
   async (request) => {
     try {
       return await readBranchFloor(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const getBranchIncidents = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try {
+      return await readBranchIncidents(db, request.auth?.uid, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

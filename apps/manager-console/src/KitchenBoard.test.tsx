@@ -112,3 +112,20 @@ it("groups bar cards by recorded timing and keeps Hebrew dish names after a lang
     act(() => root.unmount());
   }
 });
+
+it("keeps a retrying connection as status when the station console already announces offline", async () => {
+  api.stations.mockReturnValue([{ id: "k", name: "Kitchen" }]);
+  api.snapshot.mockReturnValue({ ...docs([]), metadata: { fromCache: true } });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(
+    <KitchenBoard restaurantId="r" branchId="b" locale="en" mode="kitchen" canCook announceConnection={false} />,
+  ));
+  try {
+    expect(host.textContent).toContain("Offline · retrying");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Offline · retrying");
+  } finally {
+    act(() => root.unmount());
+  }
+});

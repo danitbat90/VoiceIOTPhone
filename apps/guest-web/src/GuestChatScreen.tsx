@@ -49,6 +49,7 @@ function ServiceIcon({ kind }: { kind: GuestServiceKind }) {
 function heldLabel(item: {
   name: string;
   approvalPending: boolean;
+  approvalReminderDue?: boolean;
   approvalRejected?: boolean;
   approvedAndSent?: boolean;
   rejectedReason?: string | null;
@@ -63,6 +64,9 @@ function heldLabel(item: {
         : { he: "ממתינה לתזמון", en: "waiting for timing", ru: "ожидает подачи", ar: "بانتظار موعد التقديم", es: "en espera del momento", fr: "en attente du moment" };
   const reason = String(item.rejectedReason ?? "").trim();
   const parts = [`${item.name} ${status[locale]}`];
+  if (item.approvalPending && item.approvalReminderDue && !item.approvalRejected && !item.approvedAndSent) {
+    parts.push(({ he: "אנחנו עדיין ממתינים לאישור המנהל.", en: "We are still waiting for the manager's approval.", ru: "Мы всё ещё ждём подтверждения менеджера.", ar: "ما زلنا ننتظر موافقة المدير.", es: "Seguimos esperando la aprobación del responsable.", fr: "Nous attendons toujours la validation du responsable." })[locale]);
+  }
   if (item.approvalRejected) {
     if (reason) parts.push(labels.approvalRejectedReason(reason));
     parts.push(item.alternativeName ? labels.approvalRejectedAlternative(item.alternativeName) : labels.approvalRejectedAskStaff);
@@ -79,7 +83,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -96,9 +100,10 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onOpenService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
-  heldItems: { name: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
+  heldItems: { name: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
   onConfirm?: () => void;
   drinkTimingControls?: ReactNode;
+  cashReview?: ReactNode;
   confirming: boolean;
   orderError: string | null;
 }) {
@@ -159,12 +164,13 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
               </div>
             </article>
           ))}
+          {cashReview}
           {busy ? <p className="guest-status" role="status">{t.guest.thinking}</p> : null}
           {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}
             {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}
           </p> : null}
-          {heldItems.filter((item) => item.approvalRejected).map((item, index) => (
-            <p key={`rejected-${index}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
+          {heldItems.filter((item) => item.approvalRejected || (item.approvalPending && item.approvalReminderDue)).map((item, index) => (
+            <p key={`notice-${index}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
           ))}
         </div>
       </div>
@@ -198,7 +204,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             </section>
           ) : null}
 
-          {heldItems.map((item, index) => <p key={index} className="guest-chat-held" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
+          {heldItems.filter((item) => !(item.approvalPending && item.approvalReminderDue)).map((item, index) => <p key={index} className="guest-chat-held" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
           {orderError ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
           {sent && !orderLines.length && !heldItems.length ? <p className="guest-status" role="status">{orderSent}</p> : null}
         </div>

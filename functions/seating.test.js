@@ -132,6 +132,15 @@ test("floor plan parser rejects invalid coordinates and fields that are not layo
   });
 });
 
+test("named custom floor areas are preserved and malformed names rejected", () => {
+  const request = (area) => ({ branchId: "branch-a", tables: [{ tableId: "table-a", area, posX: 20, posY: 40 }] });
+  assert.deepEqual(parseFloorPlanRequest(request("CUSTOM:Rooftop")).tables[0], request("CUSTOM:Rooftop").tables[0]);
+  assert.deepEqual(parseFloorPlanRequest(request("CUSTOM:מרפסת")).tables[0], request("CUSTOM:מרפסת").tables[0]);
+  for (const area of ["CUSTOM:", "CUSTOM: ", "CUSTOM: leading", "CUSTOM:trailing ", "CUSTOM:" + "x".repeat(41)]) {
+    assert.throws(() => parseFloorPlanRequest(request(area)), (error) => error.code === "invalid-argument");
+  }
+});
+
 emulatorTest("only a real in-scope hostess device can seat guests among workers", async () => {
   const db = emulatorDb();
   const row = place();

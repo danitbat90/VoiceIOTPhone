@@ -239,7 +239,7 @@ export interface PaySelection {
 
 export interface GuestTableBill {
   sharedDraftsEnabled?: boolean;
-  heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null }[];
+  heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null }[];
   hasHeldItems?: boolean;
   voiceEnabled?: boolean;
   payments?: Array<{
@@ -515,6 +515,7 @@ export interface GuestServices {
     payment: {
       providerId: "demo";
       last4: string;
+      simulateFailure?: boolean;
       billAmountMinor: number;
       selections?: PaySelection[];
       accountId?: string;

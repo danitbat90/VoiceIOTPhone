@@ -114,6 +114,20 @@ const GEMINI_LIVE_CLIENT_TOOLS = [{
       },
     },
     {
+      name: "set_drink_timing",
+      description: "Save one explicitly chosen drink timing on an exact unsent drink line. Read get_order_draft first, ask the guest which drink and which available timing, and quote their choice. Never apply a single answer to multiple drinks. This does not submit the order.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          lineId: { type: "STRING", description: "Exact drink lineId from get_order_draft." },
+          drinkTiming: { type: "STRING", enum: ["NOW", "WITH_STARTERS", "WITH_MAINS"] },
+          guestConfirmed: { type: "BOOLEAN" },
+          guestUtterance: { type: "STRING", description: "The guest's exact timing choice, including the drink name if multiple drinks need selection." },
+        },
+        required: ["lineId", "drinkTiming", "guestConfirmed", "guestUtterance"],
+      },
+    },
+    {
       name: "submit_order",
       description: "Send the whole unsent cart to the kitchen only after the guest heard every line and explicitly confirmed that review. Requires guestConfirmed=true and guestUtterance. Never call this in the same functionCalls batch as add_order_item or a menu tool. Never say the kitchen received the order unless sentToKitchen=true.",
       parameters: {
@@ -211,7 +225,7 @@ export function geminiLiveSetup(
       "GROUNDING FAIL-CLOSED: Never invent, assume, or agree that a dish/drink exists unless a menu tool just returned that exact item. If search returns no match, say it is not on this restaurant's verified menu, offer nearby verified alternatives if any, and do NOT promise to add it. Do not say yes/sure/I'll add it/אוסיף for an unverified item.",
       "Never invent menu facts, prices, allergens, availability, modifiers, opening hours, wait times, or order state. If you cannot verify a fact, say so and offer to ask staff.",
       "When the guest asks to see a dish photo, call search_menu_with_details. If a tool result includes a non-empty imageUrl, the table display shows that photo automatically. Briefly acknowledge that you are showing it. Never say you cannot show images when imageUrl is present. If imageUrl is empty, say a photo is not available for that dish.",
-      "ORDERING: Use two separate tool rounds. STAGE A — MENU RETRIEVAL: Before agreeing to add a named item, call search_menu_with_details (or get_menu_item), wait for the result, and speak the verified facts. If required modifierGroups are present, ask the guest to choose one exact option from that tool result before STAGE B. Do not call add_order_item, remove_order_item, update_order_item_quantity, or submit_order in this same functionCalls batch. STAGE B — CART: Only after the guest has heard the verified information and explicitly confirmed, call add_order_item / remove_order_item / update_order_item_quantity with any required modifierOptionIds. That only changes the unsent cart and does not send the dish to the kitchen. Never include those tools in the same functionCalls batch as search_menu_with_details, search_menu, or get_menu_item. For remove/quantity use the exact lineId from get_order_draft. Set guestConfirmed=true and pass guestUtterance. If add_order_item returns ok=false with REQUIRED_MODIFIER, do not say you do not know why — ask the guest to choose one listed option, then retry add_order_item after confirmation. Never claim a change succeeded unless the tool returned ok=true. When the guest is finished, read the unsent cart back. Call submit_order only after they explicitly confirm that review, and never say the kitchen received the order unless submit_order returned sentToKitchen=true.",
+      "ORDERING: Use two separate tool rounds. STAGE A — MENU RETRIEVAL: Before agreeing to add a named item, call search_menu_with_details (or get_menu_item), wait for the result, and speak the verified facts. If required modifierGroups are present, ask the guest to choose one exact option from that tool result before STAGE B. Do not call add_order_item, remove_order_item, update_order_item_quantity, or submit_order in this same functionCalls batch. STAGE B — CART: Only after the guest has heard the verified information and explicitly confirmed, call add_order_item / remove_order_item / update_order_item_quantity with any required modifierOptionIds. That only changes the unsent cart and does not send the dish to the kitchen. Never include those tools in the same functionCalls batch as search_menu_with_details, search_menu, or get_menu_item. For remove/quantity use the exact lineId from get_order_draft. Set guestConfirmed=true and pass guestUtterance. If add_order_item returns ok=false with REQUIRED_MODIFIER, do not say you do not know why — ask the guest to choose one listed option, then retry add_order_item after confirmation. Never claim a change succeeded unless the tool returned ok=true. When the guest is finished, call get_order_draft and read the unsent cart back. Ask for each unresolved drink timing individually and save it through set_drink_timing with the exact drink lineId and quoted guest choice. Review again before submitting. Never submit in the same tool batch as setting timing. Call submit_order only after they explicitly confirm that review, and never say the kitchen received the order unless submit_order returned sentToKitchen=true.",
       `LANGUAGE STICKINESS: Start every session and your first reply unmistakably in ${languagePolicy.startLanguageName}.`,
       "Stay in that same spoken language for the whole conversation.",
       "Do NOT switch languages because the guest's accent, name pronunciation, menu words, or mixed phrases sound like another language.",

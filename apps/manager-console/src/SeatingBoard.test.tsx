@@ -1,4 +1,4 @@
-import type { SeatingBoardSnapshot, TableProfile, UserProfile } from "@voice-iot-waiter/firebase-data";
+import type { TableArea, SeatingBoardSnapshot, TableProfile, UserProfile } from "@voice-iot-waiter/firebase-data";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -73,6 +73,7 @@ describe("SeatingBoard", () => {
     snapshot: SeatingBoardSnapshot,
     services: Partial<SeatingServices> = {},
     locale: "en" | "he" | "ar" = "en",
+    tableActions: Pick<React.ComponentProps<typeof SeatingBoard>, "onSaveTable" | "onDeleteTable"> = {},
   ) {
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -88,6 +89,7 @@ describe("SeatingBoard", () => {
           labels={platformLabels(locale === "ar" ? "ar" : locale)}
           tokenTables={[tokenTable()]}
           services={{ load: async () => snapshot, confirm: () => true, ...services }}
+          {...tableActions}
         />,
       );
     });
@@ -134,6 +136,29 @@ describe("SeatingBoard", () => {
     expect(host.querySelector(".seating-board")?.getAttribute("dir")).toBe("rtl");
     expect(host.textContent).toContain("الجلوس");
     expect(host.textContent).toContain("قائمة الانتظار");
+  });
+
+  it("shows physical settings and lets only an owner save or delete a free table", async () => {
+    const snapshot = board();
+    snapshot.tables[0] = { ...snapshot.tables[0], seats: 6, tableShape: "RECTANGLE", tableSize: "LARGE" };
+    const onSaveTable = vi.fn(async () => {});
+    const onDeleteTable = vi.fn(async () => {});
+    const actions = { onSaveTable, onDeleteTable };
+    await render(profile("RESTAURANT_OWNER"), snapshot, {}, "en", actions);
+    expect(host.querySelector(".seating-table.shape-rectangle.size-large")?.textContent).toContain("Seats: 6");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
+    const form = host.querySelector<HTMLFormElement>(".seating-table-settings form");
+    expect(form).not.toBeNull();
+    expect(form?.querySelector<HTMLInputElement>("[name=seats]")?.value).toBe("6");
+    expect(form?.querySelector<HTMLSelectElement>("[name=tableShape]")?.value).toBe("RECTANGLE");
+    await act(async () => { form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(onSaveTable).toHaveBeenCalledWith("table-4", { label: "4", seats: 6, tableShape: "RECTANGLE", tableSize: "LARGE" });
+    await act(async () => { buttonWithin(host, "Delete table")?.click(); });
+    expect(onDeleteTable).toHaveBeenCalledWith("table-4");
+
+    await render(profile("SHIFT_MANAGER"), snapshot, {}, "en", actions);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
+    expect(host.querySelector(".seating-table-settings")).toBeNull();
   });
 
   it("opens a free table with the seated guest count", async () => {
@@ -377,7 +402,7 @@ describe("SeatingBoard", () => {
       ],
     });
     const load = vi.fn(async () => snapshot);
-    const saveLayout = vi.fn(async (input: { branchId: string; tables: Array<{ tableId: string; area: "INSIDE" | "PATIO" | null; posX: number | null; posY: number | null }> }) => {
+    const saveLayout = vi.fn(async (input: { branchId: string; tables: Array<{ tableId: string; area: TableArea | null; posX: number | null; posY: number | null }> }) => {
       snapshot = {
         ...snapshot,
         tables: snapshot.tables.map((table) => {

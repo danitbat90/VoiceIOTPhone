@@ -2,7 +2,7 @@
 
 Restaurant settings `storeTranscripts` and `transcriptRetentionDays` are enforced by Cloud Functions, not by the Manager UI.
 
-This policy applies to **voice guest transcripts** (`channel: "VOICE"`). Typed chat is unchanged.
+The voice-processing policy below applies to **voice guest transcripts** (`channel: "VOICE"`). Phone guest chat has the separate cleanup flow described below.
 
 Raw microphone audio is streamed to the voice provider and is **not** stored in Firestore or Cloud Storage by VOICE IOT.
 
@@ -79,3 +79,16 @@ Use `scripts/apply-transcript-retention.mjs` with `--dry-run` first. It is resta
 ## Emulator
 
 The Firestore emulator does not process production TTL. Privacy tests cover stamp/scrub/eligibility logic and security rules. The scheduled function can be invoked manually in the Functions emulator.
+
+## Phone guest chat
+
+The same restaurant retention settings apply to guest chat in an open table
+session. Phone guests and authorized staff receive only messages within the
+current window. Staff read through the scoped Functions endpoint so the browser
+cannot fetch raw transcript documents or bypass a shortened window.
+
+The existing scheduled privacy cleanup also sweeps guest chat documents.
+It removes expired rows, deletes empty or disabled threads, and uses the
+parent table session to verify tenant scope. It uses a bounded resumable scan
+so idle or legacy threads are cleaned even when they have no expiration field.
+Order, payment, audit and idempotency records are unaffected by this cleanup.

@@ -1,5 +1,5 @@
 import { httpsCallable } from "firebase/functions";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
 import { staffCanCloseUnpaidSeat, staffCanCorrectSentItems, staffCanDecideApproval } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
@@ -83,14 +83,14 @@ function alertLabel(kind: string, he: boolean, ru: boolean): string {
   return ru ? row[2] : he ? row[0] : row[1];
 }
 
-type FloorProps = { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string; cashEnabled?: boolean };
+type FloorProps = { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string; cashEnabled?: boolean; initialSessionId?: string };
 
 export function FloorPanel(props: FloorProps) {
   if (!["SHIFT_MANAGER", "RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(props.role)) return null;
   return <ManagerFloor {...props} />;
 }
 
-function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "en", cashEnabled = false }: FloorProps) {
+function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "en", cashEnabled = false, initialSessionId }: FloorProps) {
   const [serviceRequests, setServiceRequests] = useState<{ id: string; sessionId: string; tableLabel: string; kind: string; note?: string }[]>([]);
   const [tables, setTables] = useState<TableRow[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -120,6 +120,14 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
     const timer = window.setInterval(load, 5000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  const initialOpened = useRef(false);
+  useEffect(() => {
+    if (initialOpened.current || !initialSessionId || !tables.some(row => row.sessionId === initialSessionId)) return;
+    initialOpened.current = true;
+    setSelected(initialSessionId);
+    void refresh(initialSessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+  }, [initialSessionId, tables, refresh]);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);

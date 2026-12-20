@@ -23,6 +23,7 @@ import { guestFlowLabels } from "./guestFlowLabels";
 import { noticeText } from "./guestNotice";
 import { placeLiveChatLine } from "./liveChatOrder";
 import { useGuestChatVoice } from "./useGuestChatVoice";
+import { cashPaymentIntent, type CashPaymentIntent } from "./cashPaymentIntent";
 import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
@@ -30,6 +31,7 @@ import { GuestDishDetailsSheet } from "./GuestDishDetailsSheet";
 import { GuestServiceScreen } from "./GuestServiceScreen";
 import { GuestTableAllocationEditor, GuestTableView } from "./GuestTableView";
 import { groundedSafeAlternative } from "./guestRejection";
+import { matchNamedDrinkTiming } from "./guestDrinkTiming";
 import { useGuestTableView } from "./useGuestTableView";
 import {
   blankDraft,
@@ -256,6 +258,7 @@ export function GuestExperience({
   const [submittedInChat, setSubmittedInChat] = useState(false);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatNotice, setChatNotice] = useState<GuestNotice | null>(null);
+  const [chatCashIntent, setChatCashIntent] = useState<CashPaymentIntent | null>(null);
   const [mode, setMode] = useState<"text" | "voice">("text");
   const [orderOverride, setOrderOverride] = useState<GuestOrder | null>(null);
   const [cart, setCart] = useState<GuestCartLine[]>(() => joinedVisit.menu?.order?.unsentCart ?? []);
@@ -279,6 +282,8 @@ export function GuestExperience({
   const [billPayMode, setBillPayMode] = useState<null | "others">(null);
   const [splitQty, setSplitQty] = useState<Record<string, number>>({});
   const [cardPay, setCardPay] = useState<PaymentTarget | null>(null);
+  const [demoDeclined, setDemoDeclined] = useState(false);
+  useEffect(() => { if (!cardPay) setDemoDeclined(false); }, [cardPay]);
   const [payMethod, setPayMethod] = useState<null | PaymentTarget & {
     scope: "mine" | "selection" | "remainder";
     covered: string[];
@@ -293,6 +298,7 @@ export function GuestExperience({
     covered: string[];
   }>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const cashGoodbyes = useRef(new Set<string>());
   const [addingId, setAddingId] = useState<string | null>(null);
   const [dishSheet, setDishSheet] = useState<null | { itemId: string; lineId?: string }>(null);
   const [dishError, setDishError] = useState<string | null>(null);
@@ -325,6 +331,22 @@ export function GuestExperience({
   const cashCheckout = Boolean(services.requestPayment && bill && bill.cashEnabled !== false);
   const sharedPayableMinor = Math.max(0, bill?.sharedPayableMinor ?? bill?.outstandingMinor ?? 0);
   const viewerId = services.viewerId?.() ?? null;
+  const paymentScope = JSON.stringify([sessionId, viewerId]);
+  const paymentHistory = useRef<{ scope: string; ids: Set<string> } | null>(null);
+  const [paymentUpdate, setPaymentUpdate] = useState<{ scope: string; id: string } | null>(null);
+  useEffect(() => {
+    if (!bill || billUnavailable || !viewerId) return;
+    const previous = paymentHistory.current;
+    const visible = bill.payments ?? [];
+    const ids = previous?.scope === paymentScope ? previous.ids : new Set<string>();
+    if (previous?.scope === paymentScope) {
+      const latest = visible.find((payment) => !ids.has(payment.paymentId)
+        && (payment.payerId === viewerId || payment.coverage.some((line) => line.guestId === viewerId)));
+      if (latest) setPaymentUpdate({ scope: paymentScope, id: latest.paymentId });
+    }
+    for (const payment of visible) ids.add(payment.paymentId);
+    paymentHistory.current = { scope: paymentScope, ids };
+  }, [bill, billUnavailable, paymentScope, viewerId]);
   const participants = tableState.view?.participants;
   const shouldNudge = participants?.some((person) => person.id === viewerId && person.status === "CHOOSING")
     && participants.some((person) => person.id !== viewerId && person.status !== "CHOOSING");
@@ -419,17 +441,23 @@ export function GuestExperience({
     }
   }
 
-  async function completeDemo(last4: string) {
+  async function completeDemo(last4: string, simulateFailure = false) {
     if (paying.current || payBlocked || !services.completeCheckout || !demoCheckout || !cardPay || !bill) return;
     paying.current = true;
     setSubmitting(true);
     setOrderError(null);
     const paid = cardPay;
+    setDemoDeclined(false);
     const covered = payMethod?.covered ?? bill.accounts?.find((entry) => entry.accountId === paid.accountId)?.lines.map(accountLabel) ?? [];
     try {
       await services.completeCheckout(sessionId, {
         providerId: "demo", last4, billAmountMinor: paid.amountMinor, selections: paid.selections, accountId: paid.accountId,
-      }, checkoutAttempt.get([sessionId, paid, bill.paidMinor]));
+        ...(simulateFailure ? { simulateFailure: true } : {}),
+      }, checkoutAttempt.get([sessionId, paid, bill.paidMinor, simulateFailure]));
+      if (simulateFailure) {
+        setOrderError(labels.unconfirmed);
+        return;
+      }
       checkoutAttempt.reset();
       setCardPay(null);
       setPayMethod(null);
@@ -438,8 +466,13 @@ export function GuestExperience({
       setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, covered, payer: joinedVisit.displayName });
       setReceiptOpen(true);
       noteOrderChange(labels.goodbye);
-    } catch {
-      setOrderError(labels.unconfirmed);
+    } catch (cause) {
+      if (simulateFailure && cause instanceof Error && /^Simulated payment declined\./i.test(cause.message)) {
+        checkoutAttempt.reset();
+        setDemoDeclined(true);
+      } else {
+        setOrderError(labels.unconfirmed);
+      }
     } finally {
       await refreshBill();
       paying.current = false;
@@ -564,8 +597,12 @@ export function GuestExperience({
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number) {
     if (!text.trim()) return;
     if (role === "GUEST") {
-      const timing = matchingTiming(text);
-      if (timing) applyChannelTiming(timing);
+      const cash = cashPaymentIntent(text);
+      if (cash) setChatCashIntent(cash);
+      else {
+        const timing = matchingTiming(text);
+        if (timing) applyChannelTiming(timing);
+      }
     }
     setChatOpen(true);
     setMessages((current) => placeLiveChatLine(current, role, text, turn));
@@ -835,6 +872,26 @@ export function GuestExperience({
   async function sendQuestion(visit: GuestJoinResult) {
     const text = draft.trim();
     if (!text || chatBusy || savingTiming || submitting || chatPending.current) return;
+    const cash = cashPaymentIntent(text);
+    if (cash) {
+      setDraft("");
+      setChatNotice(null);
+      setChatCashIntent(cash);
+      setMessages((current) => [...current, { role: "GUEST", text, menuInformationUnavailable: false,
+        orderingUnavailable: false, assistantUnavailable: false }]);
+      return;
+    }
+    setChatCashIntent(null);
+    const namedChoice = matchNamedDrinkTiming(text, drinkLines.flatMap((line) => {
+      if (!line.lineId) return [];
+      const item = cartItems[cart.findIndex((entry) => entry.lineId === line.lineId)];
+      return item ? [{ lineId: line.lineId, names: [dishLabel(item), item.name] }] : [];
+    }), drinkTimingChoices);
+    if (namedChoice) {
+      await chooseTiming(namedChoice.timing, namedChoice.lineId);
+      setDraft("");
+      return;
+    }
     const typedTiming = matchingTiming(text);
     if (typedTiming) {
       applyChannelTiming(typedTiming);
@@ -1133,6 +1190,34 @@ export function GuestExperience({
     // The server's remainder operation covers all open shares plus any service balance.
     setPayMethod({ scope: "remainder", amountMinor: sharedPayableMinor, remainderKey: remainderKey(bill), covered });
   }
+  function reviewMyPayment() {
+    if (!bill || myTotal <= 0 || myTotal > sharedPayableMinor) return;
+    paymentOpener.current = "mine";
+    setBillPayMode(null);
+    setSplitQty({});
+    setCardPay(null);
+    setPayMethod({
+      scope: "mine",
+      amountMinor: myTotal,
+      selections: myShare.map(row => row.selection),
+      covered: myShare.map(coverage),
+    });
+  }
+
+  function reviewChatCash() {
+    if (!chatCashIntent || !bill || !cashCheckout || payBlocked) return;
+    const intent = chatCashIntent;
+    setChatCashIntent(null);
+    leavePayment();
+    returnTo.current = "chat";
+    setMode("text");
+    void stopVoice();
+    setChatOpen(false);
+    setOrderOpen(true);
+    if (intent === "remainder") reviewRemainder();
+    else if (intent === "mine") reviewMyPayment();
+  }
+
   const closeOrder = () => {
     leavePayment();
     setOrderOpen(false);
@@ -1148,6 +1233,9 @@ export function GuestExperience({
         </div>
       )}
 
+      {paymentUpdate?.scope === paymentScope && bill?.payments?.some((payment) => payment.paymentId === paymentUpdate.id) && !billUnavailable ? (
+        <p className="guest-note" role="status" key={paymentUpdate.id}>{labels.paymentUpdated}</p>
+      ) : null}
       {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}
 
       {flow.step === "menu-error" ? (
@@ -1428,9 +1516,10 @@ export function GuestExperience({
             </article>
           ) : cardPay && demoCheckout ? (
             <DemoCardForm amountLabel={priceMinor(cardPay.amountMinor)} busy={submitting} blocked={payBlocked}
-              failed={Boolean(orderError)} balance={amountLeft}
-              onBack={() => { setOrderError(null); setCardPay(null); }}
-              onCancel={leavePayment} onSubmit={completeDemo} />
+              failed={Boolean(orderError)} declined={demoDeclined} balance={amountLeft}
+              onBack={() => { setOrderError(null); setCardPay(null); setDemoDeclined(false); }}
+              onCancel={() => { setDemoDeclined(false); leavePayment(); }}
+              onSubmit={completeDemo} onDecline={() => completeDemo("4242", true)} />
           ) : payMethod ? (
             <section className="guest-pay-method" aria-labelledby="guest-payment-heading">
               <button type="button" className="guest-back" disabled={submitting} onClick={leavePayment}>{t.guest.serviceBack}</button>
@@ -1665,7 +1754,8 @@ export function GuestExperience({
                       });
                       const payer = payment.payerName || guestName(payment.payerId);
                       return <li key={payment.paymentId} className="guest-payment-record">
-                        <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : t.guest.demoPay}
+                        <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : payment.method === "DEMO_CARD" ? t.guest.demoPay
+                        : payment.method === "EXTERNAL_CARD_TERMINAL" ? labels.externalTerminal : labels.recordedPayment}
                           <strong> {priceMinor(payment.amountMinor)}</strong>
                           {covered.length ? <em className="guest-line-note">{covered.join(", ")}</em> : null}
                         </span>
@@ -1673,6 +1763,11 @@ export function GuestExperience({
                           <button type="button" className="guest-secondary" onClick={() => {
                             setReceipt({ paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency, last4: cash ? "" : "4242", covered });
                             setReceiptOpen(true);
+                            const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
+                            if (cash && !cashGoodbyes.current.has(receiptKey)) {
+                              cashGoodbyes.current.add(receiptKey);
+                              noteOrderChange(labels.goodbye);
+                            }
                           }}>{labels.viewReceipt}</button> : null}
                       </li>;
                     })}
@@ -1781,18 +1876,7 @@ export function GuestExperience({
                     ) : null}
                     {myTotal > 0 && myTotal <= sharedPayableMinor && (demoCheckout || cashCheckout) ? (
                       <li>
-                        <button type="button" data-pay-action="mine" disabled={payBlocked} onClick={() => {
-                          paymentOpener.current = "mine";
-                          setBillPayMode(null);
-                          setSplitQty({});
-                          setCardPay(null);
-                          setPayMethod({
-                            scope: "mine",
-                            amountMinor: myTotal,
-                            selections: myShare.map(row => row.selection),
-                            covered: myShare.map(coverage),
-                          });
-                        }}>{t.guest.payMyShare}</button>
+                        <button type="button" data-pay-action="mine" disabled={payBlocked} onClick={reviewMyPayment}>{t.guest.payMyShare}</button>
                       </li>
                     ) : null}
                     {rows.some(row => row.available) ? (
@@ -1879,6 +1963,9 @@ export function GuestExperience({
             };
           })}
           orderError={billUnavailable && hasDrinks ? t.guest.billUnavailable : orderError}
+          cashReview={chatCashIntent ? billUnavailable ? <p role="status">{t.guest.billUnavailable}</p> : cashCheckout ? (
+            <button type="button" className="guest-secondary" disabled={payBlocked} onClick={reviewChatCash}>{labels.reviewCash}</button>
+          ) : <p role="status">{labels.cashUnavailable}</p> : null}
           drinkTimingControls={chatOrderChecks}
           onConfirm={services.submitOrder && cart.length ? () => void submitCart(visit.session.id, drinkTimingForCart) : undefined}
           confirming={submitBlocked}

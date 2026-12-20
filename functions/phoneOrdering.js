@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { approvalReminderDue } from "./branchIncidents.js";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branchStock.js";
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
@@ -259,6 +260,7 @@ export async function getGuestTableBill(db, auth, data) {
   const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
   bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || task.courseCancelled || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
     .map((task) => ({ name: task.nameSnapshot, menuItemId: String(task.menuItemId ?? ""), approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
+      approvalReminderDue: task.approvalPending === true && task.status === "HELD" && approvalReminderDue(task.createdAt, restaurantSnap.data()?.approvalReminderMinutes),
       rejectedReason: task.rejectedReason ?? null, courseCancelled: task.courseCancelled === true,
       approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
   const ownCourses = guestCourseTasks(orders, visitTasks, auth.uid);

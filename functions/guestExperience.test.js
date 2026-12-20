@@ -1,7 +1,8 @@
+import { cleanGuestChatThreads } from "./guestChatRetention.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { initializeApp, getApps } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { randomBytes } from "node:crypto";
 import { _resetMenuCatalogCacheForTests } from "./agent/menuCatalogCache.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, localizedFailClosedResult } from "./agent/safety.js";
@@ -11,6 +12,7 @@ import { generateTableEntryToken, performGuestJoin, performOpenTableSession, Tab
 import {
   addGuestOrderLine,
   askGuestMenuAssistant,
+  staffGuestMenuThreads,
   cancelGuestServiceRequest,
   executeGuestLiveVoiceTool,
   speakGuestMenuReply,
@@ -1411,4 +1413,87 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   assert.equal((await laterDrink.ref.get()).get("status"), "HELD");
   await approveGuestOrderLine(db, manager, { sessionId, taskId: laterDrink.id, decision: "APPROVE" });
   assert.equal((await laterDrink.ref.get()).get("status"), "PENDING");
+});
+
+emulatorTest("guest chat retention filters staff reads and purges expired and disabled visits", async () => {
+  const db = emulatorDb();
+  const restaurantId = id("retention-restaurant");
+  const branchId = id("retention-branch");
+  const sessionId = id("retention-session");
+  const ownerUid = id("retention-owner");
+  const wrongUid = id("other-branch");
+  const nowMs = Date.now();
+  const hour = 60 * 60 * 1000;
+  const restaurant = db.collection("restaurants").doc(restaurantId);
+  const session = db.collection("tableSessions").doc(sessionId);
+  const chat = session.collection("guestMenuThreads").doc("guest-1");
+  const legacy = session.collection("guestMenuThreads").doc("guest-2");
+  const meta = { restaurantId, branchId, tableSessionId: sessionId };
+  const old = { role: "GUEST", text: "expired detail", createdAtMs: nowMs - 25 * hour };
+  const fresh = { role: "ASSISTANT", text: "retained reply", createdAtMs: nowMs - hour };
+  await Promise.all([
+    restaurant.set({ active: true, storeTranscripts: true, transcriptRetentionDays: 1 }),
+    session.set({ restaurantId, branchId, status: "OPEN" }),
+    chat.set({ ...meta, authUid: chat.id, messages: [old, fresh], updatedAt: Timestamp.fromMillis(nowMs - hour) }),
+    legacy.set({ ...meta, authUid: legacy.id, messages: [{ role: "GUEST", text: "legacy detail" }], updatedAt: Timestamp.fromMillis(nowMs - 48 * hour) }),
+    db.collection("users").doc(ownerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId] }),
+    db.collection("users").doc(wrongUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId: "elsewhere" }),
+  ]);
+  const readStaff = (uid) => staffGuestMenuThreads(db, { uid, token: { firebase: { sign_in_provider: "password" } } }, { sessionId });
+  await assert.rejects(readStaff(wrongUid), { code: "permission-denied" });
+  assert.deepEqual((await readStaff(ownerUid)).threads.map((row) => row.messages), [[{ role: fresh.role, text: fresh.text }]]);
+  const sweepCursor = db.collection("privacyMaintenance").doc("guestChatSweep");
+  await sweepCursor.set({ lastPath: null });
+  await cleanGuestChatThreads(db, { nowMs, limit: 1000 });
+  assert.deepEqual((await chat.get()).data().messages, [fresh]);
+  assert.equal((await legacy.get()).exists, false);
+  await restaurant.update({ storeTranscripts: false });
+  assert.deepEqual((await readStaff(ownerUid)).threads, []);
+  await cleanGuestChatThreads(db, { nowMs, limit: 1000 });
+  assert.equal((await chat.get()).exists, false);
+});
+
+emulatorTest("voice resolves separate drink timings before final confirmation", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  const guest = anonymous(id("guest"));
+  const stationId = id("station");
+  const menuId = id("menu");
+  const categoryId = id("category");
+  await seedPlace(db, place);
+  await db.collection("branches").doc(place.branchId).set({ kitchenStatus: "OPEN", orderingEnabled: true }, { merge: true });
+  await db.collection("preparationStations").doc(stationId).set({ restaurantId: place.restaurantId, branchId: place.branchId, name: "Hot line", status: "ACTIVE" });
+  const items = [
+    { id: id("lemon"), name: "Lemonade", course: "drink" },
+    { id: id("tea"), name: "Tea", course: "drink" },
+    { id: id("pasta"), name: "Pasta", course: "main" },
+  ];
+  for (const item of items) {
+    await seedItem(db, { ...place, menuId, categoryId, id: item.id, name: item.name, price: 10 });
+    await db.collection("menuItems").doc(item.id).set({ preparationStationId: stationId, courseType: item.course }, { merge: true });
+  }
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const call = (name, args) => executeGuestLiveVoiceTool(db, guest, { sessionId: session.id, name, args });
+  for (const item of items) {
+    assert.equal((await call("add_order_item", { menuItemId: item.id, guestConfirmed: true, guestUtterance: "Add " + item.name })).ok, true);
+  }
+  const draft = await call("get_order_draft", {});
+  const lemon = draft.cart.lines.find((line) => line.menuItemId === items[0].id);
+  const tea = draft.cart.lines.find((line) => line.menuItemId === items[1].id);
+  const early = await call("submit_order", { guestConfirmed: true, guestUtterance: "Send the order", drinkTiming: "NOW" });
+  assert.equal(early.ok, false);
+  assert.deepEqual(early.unresolvedDrinkLineIds.sort(), [lemon.lineId, tea.lineId].sort());
+  const setTiming = (lineId, drinkTiming, guestUtterance) => call("set_drink_timing", { lineId, drinkTiming, guestConfirmed: true, guestUtterance });
+  assert.equal((await setTiming(lemon.lineId, "NOW", "Tea now")).ok, false);
+  assert.equal((await setTiming(lemon.lineId, "NOW", "Lemonade now")).ok, true);
+  assert.equal((await setTiming(tea.lineId, "WITH_MAINS", "Tea with mains")).ok, true);
+  const review = await call("get_order_draft", {});
+  assert.equal(review.cart.lines.find((line) => line.lineId === lemon.lineId).drinkTiming, "NOW");
+  assert.equal(review.cart.lines.find((line) => line.lineId === tea.lineId).drinkTiming, "WITH_MAINS");
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", session.id).get()).size, 0);
+  const sent = await call("submit_order", { guestConfirmed: true, guestUtterance: "Send the order" });
+  assert.equal(sent.ok, true);
+  const tasks = (await db.collection("preparationTasks").where("orderId", "==", sent.orderId).get()).docs.map((doc) => doc.data());
+  assert.equal(tasks.find((task) => task.nameSnapshot === items[0].name).serviceTiming, "NOW");
+  assert.equal(tasks.find((task) => task.nameSnapshot === items[1].name).serviceTiming, "WITH_MAINS");
 });

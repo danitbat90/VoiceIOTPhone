@@ -1199,7 +1199,7 @@ emulatorTest("held components block direct, remainder, reserved and staff paths;
   const noPayment = await getGuestTableBill(db, guest, { sessionId });
   assert.equal(noPayment.paidMinor, 0);
   assert.equal(noPayment.accounts.length, 0);
-  const paid = await completeGuestCheckout(db, guest, { ...checkout, last4: "4242" });
+  const paid = await completeGuestCheckout(db, guest, { ...checkout, last4: "4242", idempotencyKey: key("retry") });
   assert.equal(paid.outstandingMinor, 2500);
   const tasks = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs;
   await advancePreparationTask(db, managerUid, { taskId: tasks.find((doc) => doc.data().orderComponentId === "open").id, status: "SERVED" });
@@ -1439,10 +1439,13 @@ emulatorTest("simulated demo failure alerts once, keeps the bill, and retry sett
     sessionId: table.sessionId, providerId: "demo", billAmountMinor: 2000,
     selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }],
   };
-  await assert.rejects(
-    () => completeGuestCheckout(db, table.guest, { ...payload, simulateFailure: true, idempotencyKey: key("fail-1") }),
-    (error) => error instanceof TableSessionError && /declined/.test(error.message),
-  );
+  const failedKey = key("fail-1");
+  for (let replay = 0; replay < 2; replay++) {
+    await assert.rejects(
+      () => completeGuestCheckout(db, table.guest, { ...payload, simulateFailure: true, idempotencyKey: failedKey }),
+      (error) => error instanceof TableSessionError && /declined/.test(error.message),
+    );
+  }
   await assert.rejects(
     () => completeGuestCheckout(db, table.guest, { ...payload, last4: "0000", idempotencyKey: key("fail-2") }),
     /declined/,

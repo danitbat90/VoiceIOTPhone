@@ -354,7 +354,10 @@ service cloud.firestore {
     }
 
     function floorPlanShape(data) {
-      return (!data.keys().hasAny(['area']) || data.area == null || data.area == 'INSIDE' || data.area == 'PATIO')
+      return (!data.keys().hasAny(['area']) || data.area == null || data.area == 'INSIDE' || data.area == 'PATIO' || (data.area is string && data.area.size() <= 47 && data.area.matches('CUSTOM:[^ ](.*[^ ])?')))
+        && (!data.keys().hasAny(['seats']) || data.seats == null || (data.seats is int && data.seats >= 1 && data.seats <= 40))
+        && (!data.keys().hasAny(['tableShape']) || data.tableShape in ['ROUND', 'SQUARE', 'RECTANGLE'])
+        && (!data.keys().hasAny(['tableSize']) || data.tableSize in ['SMALL', 'MEDIUM', 'LARGE'])
         && (!data.keys().hasAny(['posX']) || data.posX == null || (data.posX is number && data.posX >= 0 && data.posX <= 100))
         && (!data.keys().hasAny(['posY']) || data.posY == null || (data.posY is number && data.posY >= 0 && data.posY <= 100))
         && ((data.keys().hasAny(['posX']) && data.posX != null) == (data.keys().hasAny(['posY']) && data.posY != null));
@@ -370,11 +373,18 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
           == request.resource.data.restaurantId
         && floorPlanShape(request.resource.data)
+        && request.resource.data.label is string && request.resource.data.label.size() > 0 && request.resource.data.label.size() <= 24
         && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId', 'seatingStatus', 'clearingSessionId', 'clearingOutstandingMinor']);
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.branchId == resource.data.branchId
         && floorPlanShape(request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['label', 'seats', 'tableShape', 'tableSize', 'active'])
+          || (request.resource.data.label is string && request.resource.data.label.size() > 0 && request.resource.data.label.size() <= 24
+            && resource.data.get('activeTableSessionId', null) == null
+            && resource.data.get('clearingSessionId', null) == null
+            && resource.data.get('seatingStatus', 'FREE') == 'FREE'
+            && resource.data.get('clearingOutstandingMinor', 0) == 0))
         && request.resource.data.get('publicToken', null) == resource.data.get('publicToken', null)
         && request.resource.data.get('publicTokenState', null) == resource.data.get('publicTokenState', null)
         && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null)
@@ -1375,11 +1385,10 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
-      // Guest menu-assistant history is written by the admin SDK only.
-      // Staff may read the phone conversation for their restaurant or branch.
+      // Guest menu-assistant history is available to clients only via
+      // policy-filtered server callables (never direct Firestore reads).
       match /guestMenuThreads/{threadId} {
-        allow get, list: if canListByRestaurant(resource.data);
-        allow create, update, delete: if false;
+        allow read, write: if false;
       }
 
       // Guest water/napkins/staff calls are written by Cloud Functions only.

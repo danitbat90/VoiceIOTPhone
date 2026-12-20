@@ -1,17 +1,26 @@
 # GAIA V1.2 execution state
 
-Branch `feature/gaia-v1.2-product-completion`, starting point `5042fca`, last local commit `c073f41`. QA report updates after that commit are uncommitted. Local only. No push, deploy, production data or reset. Node 22, JDK 21. Shared demo stack: Auth 9099, Functions 5001, Firestore 8080, Vite 5174/5175. Isolated rules/Functions suites use 8180. Edge via `PW_CHANNEL=msedge`. Never log credentials or commit traces.
+Latest checkpoint: 2026-12-19, resumed from ZIP export `60bf5032ce6e3dffc4863346697c43c12bf9b9a2` (`VoiceIOTPhone-main (2).zip`). Work performed on a separate copy, for later integration onto main. No push, deployment, production data changes or real payments.
 
-Phase: PM withheld every package. Independently accepted points remain 0/100. Designer accepted the latest timing/rejection captures. Independent QA retest of that guest package is still running. Parallel packages continue for Kitchen/Bar, Runners/Hostess, Manager/Admin, and Payments/Reporting. The 50% milestone is not reached. No requirement is VERIFIED. Work stays on `feature/gaia-v1.2-product-completion`; no merge to main, push, or deploy.
+Current phase: implementation and targeted verification. There is no intermediate milestone gate. Continue through all V1.2 requirements; record independent acceptance per requirement. No new requirement is formally VERIFIED.
 
-## This wave
+## Current wave
 
-Implemented, unverified: shared drafts and allocations, four-state stock, remakes/complaints/corrections, seating move, catalog save-time translation cache, guest shortcut un-gating, join theme, station moved-from/remake pins, voice default on unless `voiceEnabled === false`, guest category names from cached translations.
+- R12: guest chat retention and authorization; targeted local emulator integration plus security rules and pure tests passed. Cross-copy and legacy privacy acceptance remains.
+- R09: explicit guest message dictionaries and clearer safety/privacy/localization copy; 13 standalone tests passed. Rendered full language/RTL/voice checks remain.
+- R22: exact drink line selection in voice tool and typed name flows; backend tests and isolated integration passed; physical speech and browser/staff parity pending.
+- R69: owner QR PDF/SVG multilingual export and printable quiet zone; standalone and frontend QR tests passed. Physical print and scan pending; implementation unverified at product level.
 
-Coordinator checks on the current tree: typecheck passed; contracts 110; guest-web 109 after the category-name test; manager-console 107. Isolated integration after voice-default: security 51/51, functions 401/401, exit 0. Visual recapture 12/12. French/Arabic/Russian/Spanish menus now show cached category and dish names.
-
-Independent QA previously failed integration on `menuCatalog.rules.test.ts` port 0; that guard now reads `FIRESTORE_EMULATOR_HOST` and refuses 8080. Independent retest of the current tree: typecheck and lint exit 0; contracts 110; frontend 216; integration security 51/51 and functions 401/401 on 8180. Playwright was not re-run in that cycle. Later coordinator lint is clean after `locale` hook deps. Visual recapture after the 320 Add fix passed 12/12. Designer accepted that guest suite. QA recommendation remains CONDITIONAL GO for local work and NO GO for a live pilot.
+Five TypeScript areas passed using local source aliases (the isolated environment cannot create npm workspace symlinks). Guest frontend 120/120 passed against current source aliases. Manager targeted QR/Card 16/16 independently passed; final complete manager suite not confirmed. Full regression and physical validation not run. Automatic review blocked a further tool result due to detected unsolicited telemetry; no retry or external access workaround attempted.
 
 ## Next
 
-Next: finish guest timing/rejection fixes and the four parallel packages, then targeted QA and visual review per package. Remaining guest work after the current fixes: R12 chat retention, R09 leftover strings, spoken timing. Do not issue `MILESTONE_50_PERCENT.md` until 100 points are independently accepted.
+Run remaining safe independent regression with telemetry disabled/isolated and validate current UI. Complete P0 requirement inventory, staff/browser timing parity, privacy across legacy copies, and outstanding P1 features including R62 background manager alerts. Check provider prerequisites and user-approved deployment environment only when needed. Product readiness remains NO GO for live restaurant operation.
+
+## Follow-up wave (checkpoint 2026-12-20)
+
+Implementation on the copied main export continued: guest cash chat/voice confirmation, Demo Card failure/retry and manager incidents, guest payment updates and goodbye, late operational work and approval reminders, owner table layout controls and custom areas, optional manager PWA push infrastructure. No production changes or real payment or push.
+
+Targeted evidence: payment agent 5 guest tests and 7 emulator tests passed; station reminder regression 1 passed; incident and push pure tests 7/7; manager console TypeScript passed. Owner floor parser targeted 2/2 and normalization 4/4 passed. Full consolidated QA, rendered visual review, physical voice/push, and product acceptance remain unverified.
+
+Seven pre-existing requirements were reclassified after product source review (R20, R23, R47, R63, R64, R75, R76), not new development. R44 and R45 have implementation evidence from this wave. Partial requirements remain partial where criteria were not established. Pilot remains NO GO.

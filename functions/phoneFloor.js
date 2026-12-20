@@ -1548,7 +1548,8 @@ export async function completeGuestCheckout(db, auth, data) {
       tx.get(idemRef),
       tx.get(incidentRef(db, sessionId, auth.uid)),
     ]);
-    const prior = idempotent(idemSnap, auth.uid, "paymentId");
+    const prior = idempotent(idemSnap, auth.uid, attempt.declined ? "demoDeclined" : "paymentId");
+    if (prior?.demoDeclined) return { failed: true };
     if (prior?.paymentId) return { paymentId: prior.paymentId, billAmountMinor: prior.billAmountMinor, outstandingMinor: prior.outstandingMinor ?? null, alreadyRecorded: true };
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const visit = await loadVisit(tx, db, sessionId);
@@ -1582,6 +1583,7 @@ export async function completeGuestCheckout(db, auth, data) {
         action: "PAYMENT_FAILED",
         detail: { sessionId, accountId: accountId || null, billAmountMinor, method: "DEMO_CARD", simulated: true },
       });
+      tx.create(idemRef, { authUid: auth.uid, demoDeclined: true, createdAt: FieldValue.serverTimestamp() });
       return {
         failed: true,
         billAmountMinor,

@@ -25,7 +25,7 @@ import {
   type TableProfile,
 } from "@voice-iot-waiter/firebase-data";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getDb } from "./firebase";
+import { getDb, getFirebaseFunctions } from "./firebase";
 
 interface Props { restaurantId: string; branchId?: string | null; tables: TableProfile[]; locale: string; profileUid: string; }
 function agentLabel(status: ConversationAgentStatus, he: boolean): string {
@@ -127,11 +127,8 @@ export function ConversationsPanel({ restaurantId, branchId, tables, locale, pro
     setPhoneThreads([]);
     const visit = visits.find((row) => row.id === selectedVisitId);
     if (!visit) return undefined;
-    return subscribeGuestMenuThreads(getDb(), {
-      sessionId: visit.id,
-      restaurantId: visit.restaurantId,
-      branchId: visit.branchId,
-    }, setPhoneThreads, (err) => setError(err.message));
+    return subscribeGuestMenuThreads(getFirebaseFunctions(), { sessionId: visit.id },
+      setPhoneThreads, (err) => setError(err.message));
   }, [selectedVisitId, visits]);
   useEffect(() => {
     setMessages([]); setNotes([]); setAgentRuns([]); if (!selectedId || selectedVisitId) return undefined;

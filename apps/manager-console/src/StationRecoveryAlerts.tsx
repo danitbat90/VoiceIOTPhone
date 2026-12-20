@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { getFirebaseFunctions } from "./firebase";
+import { managerPushLocalEnabled } from "./managerPushClient";
 import { offlineStationGroups, type StationDeviceStatus } from "./StationPairing";
 import { stationClockLocale, stationDir, stationText } from "./StationLine";
 
@@ -52,7 +53,7 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
   }, [restaurantId, branchId, scope, retry]);
 
   useEffect(() => {
-    if (permission !== "granted" || stale) return;
+    if (permission !== "granted" || stale || managerPushLocalEnabled()) return;
     for (const [key, group] of offline) {
       if (notified.current.has(`${scope}/${key}`)) continue;
       try { new Notification(label, { body: stationName[group.mode], tag: `gaia-${scope}-${key}` }); }

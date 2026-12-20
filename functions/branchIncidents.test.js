@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { approvalReminderDue, collectBranchIncidents, readBranchIncidents } from "./branchIncidents.js";
+
+const scope = { restaurantId: "r1", branchId: "b1" };
+const session = { ...scope, id: "s1", tableId: "t1", tableLabel: "1", status: "OPEN" };
+const nowMs = 1_000_000;
+const old = { toMillis: () => nowMs - 300_000 };
+const current = { toMillis: () => nowMs - 10_000 };
+const task = (id, props) => ({ ...scope, tableSessionId: session.id, id, ...props });
+const collect = (record = {}, clearing = [], settings = {}) => collectBranchIncidents({
+  scope, rows: [{ session, ...record }], clearing, settings, nowMs,
+});
+
+test("pending count is independent of overlapping categories and reminders use original timestamps", () => {
+  const record = { tasks: [
+    task("approval1", { primaryComponent: true, approvalPending: true, allergyFlag: true, alcoholApproval: true, status: "HELD", createdAt: old }),
+    task("approval2", { primaryComponent: true, approvalPending: true, quantityApproval: true, status: "HELD", createdAt: current }),
+    task("cancelled", { primaryComponent: true, approvalPending: true, status: "CANCELLED", createdAt: old }),
+    task("secondary", { primaryComponent: false, approvalPending: true, status: "HELD", createdAt: old }),
+  ] };
+  const result = collect(record);
+  assert.equal(result.approvalCount, 2);
+  assert.deepEqual(result.incidents.map((r) => [r.id, r.kinds, r.reminderDue]), [
+    ["approval:approval1", ["allergy", "alcohol"], true],
+    ["approval:approval2", ["quantity"], false],
+  ]);
+  assert.equal(collect(record, [], { approvalReminderMinutes: 6 }).incidents[0].reminderDue, false);
+  record.tasks[0].approvalPending = false;
+  assert.equal(collect(record).approvalCount, 1);
+  assert.equal(collect(record).incidents.some((row) => row.reminderDue), false);
+});
+
+test("late runner pickup batches, service, cash and closed-table clearing are independently escalated", () => {
+  const record = {
+    tasks: [task("a", { status: "READY", readyAt: old, readyBatchId: "batch" }),
+      task("b", { status: "READY", readyAt: old, readyBatchId: "batch" }),
+      task("c", { status: "READY", readyAt: current }), task("d", { status: "SERVED", readyAt: old })],
+    requests: [{ id: "req", status: "PENDING", requestedAtMs: nowMs - 300_000 },
+      { id: "done", status: "COMPLETED", requestedAtMs: nowMs - 300_000 }],
+    intents: [task("cash", { status: "OPEN", createdAt: old }), task("closed", { status: "RECORDED", createdAt: old })],
+  };
+  const clearing = [{ table: { ...scope, id: "t2", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "s2" },
+    session: { ...scope, id: "s2", tableId: "t2", status: "CLOSED", closedAt: old } }];
+  const result = collect(record, clearing);
+  assert.deepEqual(result.incidents.map((r) => r.id).sort(), ["cash:cash", "clearing:t2:s2", "pickup:s1:batch", "service:s1:req"]);
+  assert.ok(result.incidents.every((r) => r.kinds.includes("late") && r.destination === "runners"));
+  assert.equal(collect(record, clearing, { stationTimers: { runnersRed: 6 } }).incidents.filter((r) => r.kinds.includes("late")).length, 0);
+  clearing[0].table.activeTableSessionId = "new";
+  assert.ok(!collect(record, clearing).incidents.some((r) => r.id.startsWith("clearing:")));
+});
+
+test("untrusted cross-branch rows and timestamp-less work never raise a false late incident", () => {
+  const result = collect({ tasks: [
+    task("cross", { restaurantId: "other", status: "READY", readyAt: old }),
+    task("different-visit", { tableSessionId: "other", status: "READY", readyAt: old }),
+    task("unknown", { status: "READY" }),
+  ], requests: [{ id: "foreign", branchId: "other", status: "PENDING", requestedAtMs: nowMs - 300_000 }],
+    failures: [task("paid", { status: "RESOLVED", createdAt: old })] });
+  assert.deepEqual(result.incidents, []);
+  assert.equal(approvalReminderDue(undefined, 3, nowMs), false);
+  assert.equal(approvalReminderDue(nowMs - 180_000, 0, nowMs), true);
+  assert.equal(approvalReminderDue(nowMs - 179_999, 3, nowMs), false);
+});
+
+test("callable rejects unauthenticated, wrong role, and cross-branch manager before reading incident data", async () => {
+  const db = { collection: (name) => {
+    assert.equal(name, "users");
+    return { doc: () => ({ get: async () => ({ data: () => ({ active: true, role: "SHIFT_MANAGER", restaurantId: "r1", branchId: "b2" }) }) }) };
+  } };
+  await assert.rejects(readBranchIncidents(db, undefined, scope), { code: "unauthenticated" });
+  await assert.rejects(readBranchIncidents(db, "manager", scope), { code: "permission-denied" });
+  await assert.rejects(readBranchIncidents(db, "manager", { ...scope, branchId: "../b1" }), { code: "invalid-argument" });
+});

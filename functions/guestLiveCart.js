@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
-import { activeFoodCourses, drinkTimingOptions, guestCourseTasks, isDrink } from "./drinkTiming.js";
+import { activeFoodCourses, applyExplicitDrinkTiming, drinkTimingOptions, guestCourseTasks, isDrink, resolveSubmittedDrinkTiming } from "./drinkTiming.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import {
@@ -122,15 +122,15 @@ async function writeGuestCart(db, scope, mutate, extras = {}) {
   return savedLines;
 }
 
-async function describeLines(db, lines) {
+async function describeLines(db, lines, read = (ref) => ref.get(), includeTimingNames = false) {
   const itemIds = [...new Set(lines.map((line) => String(line.menuItemId ?? "")).filter(Boolean))];
-  const snaps = await Promise.all(itemIds.map((id) => db.collection("menuItems").doc(id).get()));
+  const snaps = await Promise.all(itemIds.map((id) => read(db.collection("menuItems").doc(id))));
   const items = new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, { id: snap.id, ...snap.data() }]));
-  const categories = await loadMenuCategories((id) => db.collection("menuCategories").doc(id).get(), [...items.values()]);
+  const categories = await loadMenuCategories((id) => read(db.collection("menuCategories").doc(id)), [...items.values()]);
   const stationIds = [...new Set([...items.values()].map((item) => String(item.preparationStationId ?? "")).filter(Boolean))];
-  const stationSnaps = await Promise.all(stationIds.map((id) => db.collection("preparationStations").doc(id).get()));
+  const stationSnaps = await Promise.all(stationIds.map((id) => read(db.collection("preparationStations").doc(id))));
   const stationNames = new Map(stationSnaps.filter((snap) => snap.exists).map((snap) => [snap.id, String(snap.data().name ?? "").trim()]));
-  const groupSnaps = await Promise.all(itemIds.map((id) => db.collection("modifierGroups").where("menuItemId", "==", id).get()));
+  const groupSnaps = await Promise.all(itemIds.map((id) => read(db.collection("modifierGroups").where("menuItemId", "==", id))));
   const groupsByItem = new Map(itemIds.map((id, index) => [id, groupSnaps[index].docs.map((doc) => doc.data())]));
   const described = lines.map((line) => {
     const item = items.get(String(line.menuItemId ?? ""));
@@ -141,6 +141,7 @@ async function describeLines(db, lines) {
       lineId: String(line.lineId ?? ""),
       menuItemId,
       name: String(item?.name ?? line.menuItemId ?? ""),
+      ...(includeTimingNames ? { timingNames: Object.values(item?.localizedNames ?? {}).filter((name) => typeof name === "string") } : {}),
       stationName: stationNames.get(String(item?.preparationStationId ?? "")) || "",
       course: String(item?.courseType ?? ""),
       alcohol: menuItemIsAlcohol(item, categories),
@@ -289,12 +290,12 @@ export async function setGuestCartPendingConfirmation(db, scope, pending) {
 
 export async function readGuestLiveCart(db, scope) {
   const snap = await cartRefFor(db, scope).get();
-  const cart = await describeLines(db, storedLines(snap));
+  const cart = await describeLines(db, storedLines(snap), undefined, true);
   const drinkTimingOptions = await timingOptionsForCart(db, scope, cart);
   return cartResult(cart, cart.lines.length ? "review" : "empty", {
     drinkTimingOptions,
     ...(drinkTimingOptions.length > 1 ? {
-      instruction: "Read back the cart and ask the guest to choose only from drinkTimingOptions. Use their language. After they explicitly confirm the order, pass the chosen drinkTiming to submit_order.",
+      instruction: "Read back the cart including each drink timing. For each unresolved drink ask the guest to choose one drinkTimingOptions value in their language. Call set_drink_timing with the exact drink lineId and the quoted choice, then review the resulting cart again. A single shared timing must not be assumed for multiple drinks. Wait for explicit final confirmation before submit_order.",
     } : {}),
   });
 }
@@ -356,13 +357,33 @@ export async function updateGuestLiveCartQuantity(db, scope, rawArgs) {
   });
 }
 
-async function timingOptionsForCart(db, scope, cart) {
+async function timingOptionsForCart(db, scope, cart, get = (ref) => ref.get()) {
   if (!drinkTimingOptions(cart.lines, []).length) return [];
   const [orders, tasks] = await Promise.all(["orders", "preparationTasks"].map((collection) =>
-    db.collection(collection).where("tableSessionId", "==", scope.sessionId).get()));
+    get(db.collection(collection).where("tableSessionId", "==", scope.sessionId))));
   const read = (snapshot) => snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }))
     .filter((row) => row.restaurantId === scope.restaurant.id && row.branchId === scope.branch.id);
   return drinkTimingOptions(cart.lines, activeFoodCourses(guestCourseTasks(read(orders), read(tasks), scope.authUid)));
+}
+
+export async function setGuestLiveDrinkTiming(db, scope, rawArgs) {
+  const lineId = typeof rawArgs.lineId === "string" ? rawArgs.lineId.trim() : "";
+  if (!lineId || lineId.length > 200) fail("invalid-argument", "A valid drink lineId is required.");
+  const lines = await writeGuestCart(db, scope, async (tx, existing) => {
+    const read = (ref) => tx.get(ref);
+    const cart = await describeLines(db, existing, read, true);
+    const options = await timingOptionsForCart(db, scope, cart, read);
+    try {
+      return applyExplicitDrinkTiming(existing, cart.lines, options, { ...rawArgs, lineId });
+    } catch (error) {
+      fail("failed-precondition", error.message);
+    }
+  }, { clearPendingConfirmation: true });
+  const cart = await describeLines(db, lines, undefined, true);
+  return cartResult(cart, "changed", {
+    drinkTimingOptions: await timingOptionsForCart(db, scope, cart),
+    instruction: "The drink timing was saved in the unsent cart. Read it back to the guest. Resolve each other drink separately before final confirmation. Nothing has been sent.",
+  });
 }
 
 export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder) {
@@ -378,14 +399,15 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
   }
   const described = await describeLines(db, lines);
   const drinkTimingOptions = await timingOptionsForCart(db, scope, described);
-  const drinkTiming = rawArgs.drinkTiming ?? (drinkTimingOptions.length <= 1 ? "NOW" : null);
   const drinks = described.lines.filter(isDrink);
-  if (drinks.some((line) => !drinkTimingOptions.includes(line.drinkTiming ?? drinkTiming))) {
+  const { fallback: drinkTiming, unresolved } = resolveSubmittedDrinkTiming(drinks, drinkTimingOptions, rawArgs.drinkTiming);
+  if (unresolved.length) {
     return {
       ok: false,
       sentToKitchen: false,
       drinkTimingOptions,
-      instruction: "Nothing has been sent. Ask the guest to choose only from drinkTimingOptions, using their language. Then confirm the reviewed order and call submit_order with the selected drinkTiming.",
+      unresolvedDrinkLineIds: unresolved.map((line) => line.lineId),
+      instruction: "Nothing has been sent. Ask the guest to choose timing for each unresolved drink and save each exact line through set_drink_timing. Review the full cart and wait for explicit final confirmation.",
     };
   }
   const version = snap.updateTime;

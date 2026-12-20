@@ -3,6 +3,10 @@ import {
   createBranch,
   createRestaurant,
   createTable,
+  customTableArea,
+  normalizeTableArea,
+  updateTableSettings,
+  deleteTable,
   guestTableEntryUrl,
   setBranchActive,
   setTableActive,
@@ -22,7 +26,7 @@ import { useI18n, type Locale } from "@voice-iot-waiter/i18n";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { entryQrSvg } from "./entryQr";
-import { downloadBytes, tableQrPdf } from "./qrPdf";
+import { downloadBytes, tableQrPdf, tableQrSheetSvg } from "./qrPdf";
 import { getDb } from "./firebase";
 import { httpsCallable } from "firebase/functions";
 import { getFirebaseFunctions } from "./firebase";
@@ -32,6 +36,7 @@ import { platformLabels } from "./platformLabels";
 import { RestaurantOperations } from "./RestaurantOperations";
 import { ConversationsPanel } from "./ConversationsPanel";
 import { KnowledgePanel } from "./KnowledgePanel";
+import { TableSettingsFields, tableSettingsFromForm, customAreaLabels } from "./TableSettingsFields";
 import { SeatingBoard } from "./SeatingBoard";
 import { AdminSettings } from "./AdminSettings";
 import { ThemeSettings } from "./ThemeSettings";
@@ -224,11 +229,13 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     const data = new FormData(event.currentTarget);
     await submit(async () => {
       const area = String(data.get("area") ?? "");
+      const resolvedArea = area === "CUSTOM" ? customTableArea(String(data.get("customArea") ?? "")) : normalizeTableArea(area);
+      if (area === "CUSTOM" && !resolvedArea) throw new Error(customAreaLabels(locale).name);
       await createTable(getDb(), {
         restaurantId: selectedId,
         branchId: String(data.get("branchId") ?? ""),
-        label: String(data.get("label") ?? "").trim(),
-        area: area === "INSIDE" || area === "PATIO" ? area : null,
+        ...tableSettingsFromForm(data),
+        area: resolvedArea,
       });
     });
   }
@@ -477,6 +484,8 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       dir={dir}
                       labels={labels}
                       tokenTables={branchTables}
+                      onSaveTable={(tableId, settings) => updateTableSettings(getDb(), tableId, settings)}
+                      onDeleteTable={(tableId) => deleteTable(getDb(), tableId)}
                       onSetActive={(tableId, active) => void submit(
                         () => setTableActive(getDb(), tableId, active),
                         locale === "he" ? (active ? "השולחן הופעל." : "השולחן הושבת.") : (active ? "Table enabled." : "Table disabled."),
@@ -650,18 +659,23 @@ function FormActions({ labels, busy, onCancel }: BasicFormProps) { return <div c
 function RestaurantForm({ labels, busy, onSubmit, onCancel }: BasicFormProps & { onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <form onSubmit={onSubmit}><h2>{labels.addRestaurant}</h2><Field label={labels.restaurantName}><input name="name" required /></Field><Field label={labels.contactEmail}><input name="contactEmail" type="email" /></Field><Field label={labels.phone}><input name="phone" /></Field><Field label={labels.timezone}><input name="timezone" defaultValue="Asia/Jerusalem" required /></Field><FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
 function BranchForm({ labels, busy, timezone, onSubmit, onCancel }: BasicFormProps & { timezone: string; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) { return <form onSubmit={onSubmit}><h2>{labels.addBranch}</h2><Field label={labels.branchName}><input name="name" required /></Field><Field label={labels.address}><input name="address" /></Field><Field label={labels.timezone}><input name="timezone" defaultValue={timezone} required /></Field><FormActions labels={labels} busy={busy} onCancel={onCancel} /></form>; }
 function TableForm({ labels, busy, branches, onSubmit, onCancel }: BasicFormProps & { branches: BranchProfile[]; onSubmit: (event: React.FormEvent<HTMLFormElement>) => void }) {
+  const { locale } = useI18n();
+  const [area, setArea] = useState("");
+  const areaCopy = customAreaLabels(locale);
   return (
     <form onSubmit={onSubmit}>
       <h2>{labels.addTable}</h2>
       <Field label={labels.branch}><select name="branchId" required>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></Field>
-      <Field label={labels.tableLabel}><input name="label" required /></Field>
+      <TableSettingsFields locale={locale} tableLabel={labels.tableLabel} />
       <Field label={labels.areaInside}>
-        <select name="area" defaultValue="">
+        <select name="area" value={area} onChange={(event) => setArea(event.target.value)}>
           <option value="">{labels.areaUnspecified}</option>
           <option value="INSIDE">{labels.areaInside}</option>
           <option value="PATIO">{labels.areaPatio}</option>
+          <option value="CUSTOM">{areaCopy.custom}</option>
         </select>
       </Field>
+      {area === "CUSTOM" ? <Field label={areaCopy.name}><input name="customArea" required maxLength={40} pattern={".*\\S.*"} /></Field> : null}
       <FormActions labels={labels} busy={busy} onCancel={onCancel} />
     </form>
   );
@@ -735,8 +749,7 @@ function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Loc
         const bytes = await tableQrPdf(rows.map((row) => ({ title: `${labels.table} ${row.label}`, svg: row.svg })));
         downloadBytes("table-qr-codes.pdf", bytes, "application/pdf");
       } else {
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg">${rows.map((row, index) =>
-          `<g transform="translate(0 ${index * 320})"><text y="20">${labels.table} ${row.label}</text>${row.svg}</g>`).join("")}</svg>`;
+        const svg = tableQrSheetSvg(rows.map((row) => ({ title: `${labels.table} ${row.label}`, svg: row.svg })));
         downloadBytes("table-qr-codes.svg", new TextEncoder().encode(svg), "image/svg+xml");
       }
     } catch {

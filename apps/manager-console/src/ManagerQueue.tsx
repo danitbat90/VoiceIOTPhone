@@ -24,7 +24,7 @@ import {
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
@@ -40,12 +40,25 @@ import { AuditHistory } from "./AuditHistory";
 
 type Tab = "floor" | "approvals" | "kitchen" | "bar" | "runners" | "conversations" | "operations" | "entry" | "report" | "stations";
 type Conn = "connected" | "reconnecting" | "disconnected";
+interface BranchIncident {
+  id: string;
+  tableId: string;
+  tableLabel: string;
+  sessionId: string;
+  kinds: string[];
+  destination: "approvals" | "runners" | "floor";
+  approval: boolean;
+  reminderDue: boolean;
+  startedAtMs: number;
+  ageMs: number;
+}
 
 interface Props {
   profile: UserProfile;
   restaurantId: string;
   branchId: string;
   initialTab?: Tab;
+  initialSessionId?: string;
   onBack?: () => void;
 }
 
@@ -57,7 +70,7 @@ export function ManagerQueue(props: Props) {
   return allowed ? <BranchQueue key={`${restaurantId}/${branchId}`} {...props} /> : null;
 }
 
-function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Props) {
+function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessionId, onBack }: Props) {
   const { t, locale, dir } = useI18n();
   const [restaurant, setRestaurant] = useState<RestaurantProfile | null>(null);
   useRestaurantThemeId(restaurant?.themeId);
@@ -76,13 +89,17 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
   const [menuStock, setMenuStock] = useState<MenuStockMaps>({ items: {}, branchSettings: {} });
   const [limitedCounts, setLimitedCounts] = useState<Record<string, string>>({});
   const [approvalCount, setApprovalCount] = useState(0);
-  const [floorAlerts, setFloorAlerts] = useState<string[]>([]);
-  const [reminderDue, setReminderDue] = useState(false);
-  const pendingSince = useRef<number | null>(null);
-  const lastReminderAt = useRef(0);
+  const [incidents, setIncidents] = useState<BranchIncident[]>([]);
+  const [incidentStale, setIncidentStale] = useState(false);
   const shiftConsole = profile.role === "SHIFT_MANAGER";
   const copy = shiftCopy(locale);
-  const reminderMinutes = Math.max(1, Number(restaurant?.approvalReminderMinutes) || 3);
+  const floorAlerts = [...new Set(incidents.flatMap((incident) => incident.kinds))];
+  const reminders = incidents.filter((incident) => incident.reminderDue);
+  const tableAlerts: Record<string, string[]> = {};
+  for (const incident of incidents) {
+    const kinds = tableAlerts[incident.tableId] ?? [];
+    tableAlerts[incident.tableId] = [...new Set([...kinds, ...incident.kinds])];
+  }
 
   useEffect(() => subscribeRestaurantProfile(getDb(), restaurantId, setRestaurant, (error) => {
     setRestaurant(null);
@@ -91,43 +108,24 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
 
   useEffect(() => {
     let active = true;
+    let loading = false;
     const load = () => {
-      void httpsCallable<{ restaurantId: string; branchId: string }, { tables?: Array<{ alerts?: string[] }> }>(
-        getFirebaseFunctions(), "getBranchFloor",
+      if (!active || loading) return;
+      loading = true;
+      void httpsCallable<{ restaurantId: string; branchId: string }, { incidents: BranchIncident[]; approvalCount: number }>(
+        getFirebaseFunctions(), "getBranchIncidents",
       )({ restaurantId, branchId }).then(({ data }) => {
         if (!active) return;
-        const kinds = [...new Set((data.tables ?? []).flatMap((table) => table.alerts ?? []))];
-        setFloorAlerts(kinds);
-      }).catch(() => { if (active) setFloorAlerts([]); });
+        setIncidents(data.incidents ?? []);
+        setApprovalCount(data.approvalCount ?? 0);
+        setIncidentStale(false);
+      }).catch(() => { if (active) setIncidentStale(true); })
+        .finally(() => { loading = false; });
     };
     load();
     const timer = window.setInterval(load, 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [restaurantId, branchId]);
-
-  useEffect(() => {
-    const pending = approvalCount > 0 || floorAlerts.some((kind) => kind === "allergy" || kind === "alcohol" || kind === "quantity");
-    if (!pending) {
-      pendingSince.current = null;
-      lastReminderAt.current = 0;
-      setReminderDue(false);
-      return;
-    }
-    if (pendingSince.current == null) pendingSince.current = Date.now();
-    const tick = () => {
-      const started = pendingSince.current;
-      if (started == null) return;
-      const waitMs = reminderMinutes * 60_000;
-      const dueFrom = lastReminderAt.current || started;
-      if (Date.now() - dueFrom >= waitMs) {
-        lastReminderAt.current = Date.now();
-        setReminderDue(true);
-      }
-    };
-    tick();
-    const timer = window.setInterval(tick, 5000);
-    return () => window.clearInterval(timer);
-  }, [approvalCount, floorAlerts, reminderMinutes]);
 
   useEffect(
     () => {
@@ -217,10 +215,28 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
           {floorAlerts.map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
         </p>
       ) : null}
-      {reminderDue ? (
+      {reminders.length > 0 ? (
         <p className="flash" role="status">
           {he ? "עדיין ממתינים אישורים. בדקו את תור האישורים." : locale === "ru" ? "Подтверждения всё ещё ждут. Откройте очередь." : "Approvals are still waiting. Check the approval queue."}
         </p>
+      ) : null}
+      {incidentStale ? <p className="flash" role="status">{he ? "לא ניתן לרענן את ההתראות. מוצגים הנתונים האחרונים." : locale === "ru" ? "Не удалось обновить оповещения. Показаны последние данные." : "Alerts could not refresh. Showing last available data."}</p> : null}
+      {incidents.length > 0 ? (
+        <details className="floor-alerts-detail">
+          <summary>{he ? "התראות לפי שולחן" : locale === "ru" ? "Оповещения по столам" : "Alerts by table"} ({incidents.length})</summary>
+          <ul className="incident-list">
+            {incidents.map((incident) => (
+              <li key={incident.id}>
+                <button type="button" className="secondary-action" onClick={() => openTab(incident.destination)}>
+                  <strong>{labels.table} {incident.tableLabel}</strong>{" "}
+                  {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
+                  {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}m</small> : null}
+                  {incident.reminderDue ? <small className="incident-reminder"> {he ? "ממתין" : locale === "ru" ? "Ожидает" : "Still waiting"}</small> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       <nav className={shiftConsole ? "tabs tabs-shift" : "tabs"} aria-label={t.manager.queueViewsAria}>
         {shiftConsole ? (
@@ -291,12 +307,14 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
               dir={dir}
               labels={labels}
               tokenTables={tables}
+              tableAlerts={tableAlerts}
+              alertLabel={(kind) => queueAlertLabel(kind, locale)}
             />
           ) : null}
-          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} />
+          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={initialSessionId} />
         </>
       ) : tab === "approvals" ? (
-        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} onCount={setApprovalCount} />
+        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} />
       ) : tab === "kitchen" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="kitchen" />
       ) : tab === "bar" ? (
@@ -466,6 +484,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, onBack }: Pr
 
 function queueAlertLabel(kind: string, locale: string): string {
   const labels: Record<string, [string, string, string]> = {
+    other: ["אישור", "Approval", "Подтверждение"],
     allergy: ["אלרגיה", "Allergy", "Аллергия"],
     alcohol: ["אלכוהול", "Alcohol", "Алкоголь"],
     quantity: ["כמות", "Quantity", "Количество"],

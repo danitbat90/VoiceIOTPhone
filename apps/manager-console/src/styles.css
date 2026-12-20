@@ -1105,6 +1105,12 @@ button.station-job[aria-busy="true"] { cursor: progress; }
 }
 .shift-note { margin: 0 0 0.8rem; color: var(--color-text-secondary); }
 .floor-alerts { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.floor-alerts-detail { margin-block: 0.4rem 0.75rem; }
+.floor-alerts-detail summary { cursor: pointer; font-weight: 600; }
+.incident-list { list-style: none; padding: 0; display: grid; gap: 0.4rem; }
+.incident-list .secondary-action { width: 100%; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; text-align: start; }
+.incident-reminder, .area-incident-badge { color: var(--color-status-error); font-weight: 700; }
+.seating-incident-badge { font-weight: 700; color: var(--color-status-error); background: var(--color-surface); border: 1px solid currentColor; border-radius: 999px; padding: 0.1rem 0.35rem; }
 .floor-alert {
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
@@ -2092,7 +2098,7 @@ button.station-job[aria-busy="true"] { cursor: progress; }
 .seating-swatch { width: 0.75rem; height: 0.75rem; border-radius: 99px; display: inline-block; margin-inline-end: 0.35rem; }
 .seating-map { position: relative; min-height: clamp(28rem, 60dvh, 52rem); border-radius: 18px; background: radial-gradient(circle at 20% 20%, var(--gaia-paper-soft, var(--surface)), var(--gaia-wash, var(--mint))); }
 /* Map 0–100% to the usable center points; pointer math uses the same box. */
-.seating-map-bounds { position: absolute; inset: 4.25rem; }
+.seating-map-bounds { position: absolute; inset: 4.75rem 5.75rem; }
 .seating-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.6rem, 1fr)); gap: 0.75rem; }
 .seating-table { display: grid; place-items: center; align-content: center; gap: 0.1rem; min-width: 6.4rem; min-height: 6.4rem; border-radius: 999px; border: 2px solid transparent; background: var(--surface); color: var(--ink); padding: 0.45rem; text-align: center; cursor: pointer; }
 .seating-table strong { font-size: 1.15rem; }
@@ -2237,3 +2243,14 @@ button.station-job[aria-busy="true"] { cursor: progress; }
   border: 1px solid var(--color-input-border, var(--line));
   border-radius: var(--radius-sm);
 }
+
+/* Owner-configured floor map furniture geometry; status colours remain theme tokens. */
+.seating-table.shape-square, .seating-table.shape-rectangle { border-radius: 0.75rem; }
+.seating-map .seating-table.size-small { inline-size: 6.4rem; block-size: 6.4rem; }
+.seating-map .seating-table.size-large { inline-size: 9rem; block-size: 9rem; }
+.seating-map .seating-table.shape-rectangle { inline-size: 9.5rem; block-size: 6.4rem; }
+.seating-map .seating-table.shape-rectangle.size-small { inline-size: 8rem; block-size: 6.4rem; }
+.seating-map .seating-table.shape-rectangle.size-large { inline-size: 11rem; block-size: 7.5rem; }
+.seating-table-settings { display: grid; gap: 0.75rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.seating-table-settings form { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); gap: 0.6rem; align-items: end; }
+.seating-table-settings form button { grid-column: 1 / -1; }

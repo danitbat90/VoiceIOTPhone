@@ -1,7 +1,8 @@
+import { retainedGuestChatRows as storedThread } from "./guestChatRetention.js";
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
-import { canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonicalOrder.js";
+import { callerCanOperate, canonicalOrderSubtotal, canonicalizeOrderLine } from "./agent/canonicalOrder.js";
 import { mapAiConfig } from "./agent/context.js";
 import { buildLiveVoiceRequiredModifierResult, isLiveVoiceCartSubmitAuthorized } from "./agent/liveVoiceOrder.js";
 import { createAgentToolRuntime, loadCatalog } from "./agent/tools.js";
@@ -29,6 +30,7 @@ import {
   removeGuestChatCartItem,
   removeGuestLiveCartItem,
   setGuestCartPendingConfirmation,
+  setGuestLiveDrinkTiming,
   submitGuestLiveCart,
   updateGuestChatCartQuantity,
   updateGuestLiveCartQuantity,
@@ -442,15 +444,31 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
   };
 }
 
-function storedThread(snap, restaurant) {
-  const policy = resolveRestaurantTranscriptPrivacy(restaurant);
-  if (!policy.storeTranscripts) return [];
-  const rows = snap.exists && Array.isArray(snap.data()?.messages) ? snap.data().messages : [];
-  const cutoff = Date.now() - policy.transcriptRetentionDays * MS_PER_RETENTION_DAY;
-  const legacyTime = snap.data()?.updatedAt?.toMillis?.() ?? snap.updateTime?.toMillis?.() ?? 0;
-  return rows.filter((row) => row && (row.role === "GUEST" || row.role === "ASSISTANT") && typeof row.text === "string"
-    && (row.createdAtMs ?? legacyTime) > cutoff).slice(-20)
-    .map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? legacyTime }));
+export async function staffGuestMenuThreads(db, auth, data) {
+  if (!auth?.uid || auth.uid.includes("/") || auth.token?.firebase?.sign_in_provider === "anonymous") {
+    fail("permission-denied", "Staff authentication is required.");
+  }
+  const sessionId = String(data?.sessionId ?? "").trim();
+  if (!sessionId || sessionId.includes("/")) fail("invalid-argument", "sessionId is required.");
+  const sessionRef = db.collection("tableSessions").doc(sessionId);
+  return db.runTransaction(async (tx) => {
+    const [session, staff] = await Promise.all([tx.get(sessionRef), tx.get(db.collection("users").doc(auth.uid))]);
+    const visit = session.data();
+    if (!visit || visit.status !== "OPEN" || !callerCanOperate(staff.data(), visit.restaurantId, visit.branchId)) {
+      fail("permission-denied", "Caller cannot read this visit.");
+    }
+    const restaurant = (await tx.get(db.collection("restaurants").doc(visit.restaurantId))).data();
+    if (!restaurant || restaurant.active === false || restaurant.storeTranscripts === false) return { threads: [] };
+    const threads = await tx.get(sessionRef.collection("guestMenuThreads"));
+    return { threads: threads.docs.flatMap((thread) => {
+      const scope = thread.data();
+      if (scope.restaurantId !== visit.restaurantId || scope.branchId !== visit.branchId
+        || scope.tableSessionId !== sessionId || scope.authUid !== thread.id) return [];
+      const messages = storedThread(thread, restaurant).map(({ role, text }) => ({ role, text }));
+      if (!messages.length) return [];
+      return [{ id: thread.id, messages, updatedAt: scope.updatedAt?.toDate?.().toISOString() ?? null }];
+    }) };
+  }, { readOnly: true });
 }
 
 function threadMessages(snap, restaurant) {
@@ -1316,7 +1334,7 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
   const rawArgs = data?.args;
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");
   if (name === "get_order_draft") return readGuestLiveCart(db, scope);
-  if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "submit_order") {
+  if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "set_drink_timing" || name === "submit_order") {
     const event = guestEvent(db, scope, "voice", data.idempotencyKey ?? data.callId,
       [name, rawArgs.menuItemId, rawArgs.lineId, rawArgs.quantity, rawArgs.modifierOptionIds, rawArgs.guestConfirmed,
         rawArgs.guestUtterance, rawArgs.drinkTiming, rawArgs.quantityConfirmed]);
@@ -1337,6 +1355,7 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
       }
       if (name === "remove_order_item") return await removeGuestLiveCartItem(writer, scope, rawArgs);
       if (name === "update_order_item_quantity") return await updateGuestLiveCartQuantity(writer, scope, rawArgs);
+      if (name === "set_drink_timing") return await setGuestLiveDrinkTiming(writer, scope, rawArgs);
       return await submitGuestLiveCart(writer, scope, auth, rawArgs, submitGuestOrder);
     } catch (error) {
       if (error instanceof RepeatedGuestEvent) {

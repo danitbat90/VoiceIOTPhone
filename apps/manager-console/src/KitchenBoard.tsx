@@ -22,6 +22,7 @@ export function KitchenBoard({
   onLocaleChange,
   deviceTimers,
   onChime,
+  announceConnection = true,
 }: {
   restaurantId: string;
   branchId: string;
@@ -32,6 +33,7 @@ export function KitchenBoard({
   mode: StationMode;
   onModeChange?: (mode: StationMode) => void;
   onLocaleChange?: (locale: string) => void;
+  announceConnection?: boolean;
 }) {
   const [boardLang, setBoardLang] = useState(() => boardLocale(locale));
   const switched = useRef(false);
@@ -100,7 +102,7 @@ export function KitchenBoard({
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
         {live ? <span className="station-live"><i />{t("online", "מחובר", "متصل", "в сети")}</span>
           : state === "loading" ? <span role="status">{t("Loading", "טוען", "جارٍ التحميل", "Загрузка")}</span>
-            : <span role="alert">{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>}
+            : <span role={announceConnection ? "alert" : "status"}>{t("Offline · retrying", "מנותק · מנסה שוב", "غير متصل · إعادة المحاولة", "Нет связи · повтор")}</span>}
         <div className="lang-switch" role="group" aria-label={copy.language}>
           {BOARD_LOCALES.map((code) => (
             <button key={code} type="button" className={boardLang === code ? "lang-btn is-active" : "lang-btn"}

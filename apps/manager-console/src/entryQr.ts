@@ -4,7 +4,8 @@ import QRCode from "qrcode";
 export async function entryQrSvg(url: string): Promise<string> {
   const svg = await QRCode.toString(url, {
     type: "svg",
-    margin: 1,
+    // The printed symbol needs a full four-module quiet zone for reliable scanning.
+    margin: 4,
     errorCorrectionLevel: "M",
     width: 280,
   });
