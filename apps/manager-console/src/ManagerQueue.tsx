@@ -49,6 +49,7 @@ interface BranchIncident {
   destination: "approvals" | "runners" | "floor";
   approval: boolean;
   reminderDue: boolean;
+  reminderOrdinal?: number;
   startedAtMs: number;
   ageMs: number;
 }
@@ -79,6 +80,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
   const requestNavigation = useRequestNavigation();
   const [flash, setFlash] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab ?? "floor");
+  const [focusedSession, setFocusedSession] = useState(initialSessionId);
   const [connection, setConnection] = useState<Conn>("reconnecting");
   const [tables, setTables] = useState<TableProfile[]>([]);
   const [branch, setBranch] = useState<BranchProfile | null>(null);
@@ -177,7 +179,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
 
   function openTab(next: Tab) {
     if (next === tab) return;
-    requestNavigation(() => setTab(next));
+    requestNavigation(() => { setFocusedSession(undefined); setTab(next); });
   }
 
   function goBack() {
@@ -227,7 +229,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
           <ul className="incident-list">
             {incidents.map((incident) => (
               <li key={incident.id}>
-                <button type="button" className="secondary-action" onClick={() => openTab(incident.destination)}>
+                <button type="button" className="secondary-action" onClick={() => requestNavigation(() => { setFocusedSession(incident.sessionId); setTab(incident.destination); })}>
                   <strong>{labels.table} {incident.tableLabel}</strong>{" "}
                   {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
                   {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}m</small> : null}
@@ -311,7 +313,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
               alertLabel={(kind) => queueAlertLabel(kind, locale)}
             />
           ) : null}
-          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={initialSessionId} />
+          <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={focusedSession} />
         </>
       ) : tab === "approvals" ? (
         <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} />
@@ -352,7 +354,6 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
         </>
       ) : tab === "operations" ? (
         <div className="manager-operations">
-          {shiftConsole ? <p className="shift-note">{copy.menuLimit}</p> : null}
           {!branch ? (
             <div className="empty"><strong>{he ? "טוען סניף" : "Loading branch"}</strong></div>
           ) : (
@@ -510,7 +511,6 @@ interface ShiftCopy {
   conversations: string;
   backStations: string;
   backTables: string;
-  menuLimit: string;
   openKitchen: string;
   openBar: string;
   openRunners: string;
@@ -534,7 +534,6 @@ function shiftCopy(locale: string): ShiftCopy {
       conversations: "שיחות",
       backStations: "חזרה לעמדות",
       backTables: "חזרה לשולחנות",
-      menuLimit: "אפשר לסמן מנה כזמינה או כחסרה. מצבי מלאי נוספים עדיין לא קיימים.",
       openKitchen: "פתיחת מטבח",
       openBar: "פתיחת בר",
       openRunners: "פתיחת רצים",
@@ -557,7 +556,6 @@ function shiftCopy(locale: string): ShiftCopy {
       conversations: "Разговоры",
       backStations: "К станциям",
       backTables: "К столам",
-      menuLimit: "Блюдо можно отметить доступным или недоступным. Остальные состояния запаса ещё не сделаны.",
       openKitchen: "Открыть кухню",
       openBar: "Открыть бар",
       openRunners: "Открыть раннеров",
@@ -579,7 +577,6 @@ function shiftCopy(locale: string): ShiftCopy {
     conversations: "Conversations",
     backStations: "Back to stations",
     backTables: "Back to tables",
-    menuLimit: "A dish can be marked available or unavailable. The other stock states are not built yet.",
     openKitchen: "Open kitchen",
     openBar: "Open bar",
     openRunners: "Open runners",

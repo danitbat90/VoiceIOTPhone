@@ -175,6 +175,15 @@ service cloud.firestore {
       return status in ['OPEN', 'BUSY', 'PAUSED', 'CLOSED'];
     }
 
+    function validPublicRasterImage(value) {
+      return value is string && (value == ''
+        || (value.size() <= 2000 && value.matches('https?://[^ ]+'))
+        || (value.size() <= 40000 && (
+          value.matches('data:image/jpeg;base64,/9j/[A-Za-z0-9+/]*={0,2}')
+          || value.matches('data:image/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}')
+          || value.matches('data:image/webp;base64,UklGR[A-Za-z0-9+/]{6}XRUJQ[A-Za-z0-9+/]*={0,2}'))));
+    }
+
     function validRestaurantData(data) {
       return data.get('active', true) is bool
         && data.get('orderingEnabled', true) is bool
@@ -309,8 +318,11 @@ service cloud.firestore {
         && !request.resource.data.keys().hasAny(['guestMemoryEnabled', 'autoOpenOnScan'])
         && request.resource.data.name is string
         && request.resource.data.ownerIds is list
-        && validRestaurantData(request.resource.data);
+        && validRestaurantData(request.resource.data)
+        && validPublicRasterImage(request.resource.data.get('logoUrl', ''));
       allow update: if validRestaurantData(request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['logoUrl'])
+          || validPublicRasterImage(request.resource.data.get('logoUrl', '')))
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['guestMemoryEnabled', 'autoOpenOnScan'])
         && (isAdmin()
           || (ownsRestaurant(restaurantId)
@@ -369,15 +381,13 @@ service cloud.firestore {
       // publicToken, publicTokenState, activeTableSessionId, seatingStatus, and
       // clearingSessionId and clearingOutstandingMinor are server-owned.
       // posX and posY are both empty or both percentages from 0 to 100.
-      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
-        && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
-          == request.resource.data.restaurantId
-        && floorPlanShape(request.resource.data)
-        && request.resource.data.label is string && request.resource.data.label.size() > 0 && request.resource.data.label.size() <= 24
-        && !request.resource.data.keys().hasAny(['publicToken', 'publicTokenState', 'activeTableSessionId', 'seatingStatus', 'clearingSessionId', 'clearingOutstandingMinor']);
+      // Creation, number changes and deletion use transactional callables to
+      // guarantee branch-wide uniqueness and preserve occupied tables.
+      allow create: if false;
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.label == resource.data.label
         && floorPlanShape(request.resource.data)
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['label', 'seats', 'tableShape', 'tableSize', 'active'])
           || (request.resource.data.label is string && request.resource.data.label.size() > 0 && request.resource.data.label.size() <= 24
@@ -391,11 +401,7 @@ service cloud.firestore {
         && request.resource.data.get('seatingStatus', null) == resource.data.get('seatingStatus', null)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clearingSessionId'])
         && request.resource.data.get('clearingOutstandingMinor', null) == resource.data.get('clearingOutstandingMinor', null);
-      allow delete: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
-        && resource.data.get('activeTableSessionId', null) == null
-        && resource.data.get('clearingSessionId', null) == null
-        && resource.data.get('seatingStatus', 'FREE') == 'FREE'
-        && resource.data.get('clearingOutstandingMinor', 0) == 0;
+      allow delete: if false;
     }
 
     match /devices/{deviceId} {
@@ -430,6 +436,7 @@ service cloud.firestore {
     match /menuItems/{itemId} {
       allow read: if canReadRestaurant(resource.data.restaurantId);
       allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && validPublicRasterImage(request.resource.data.get('imageUrl', ''))
         && request.resource.data.price >= 0
         && request.resource.data.get('servesPeople', 1) >= 1
         && request.resource.data.get('ingredientDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
@@ -443,6 +450,8 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.menuId
           == request.resource.data.menuId;
       allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['imageUrl'])
+          || validPublicRasterImage(request.resource.data.get('imageUrl', '')))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.menuId == resource.data.menuId
         && request.resource.data.categoryId == resource.data.categoryId
@@ -1377,7 +1386,9 @@ service cloud.firestore {
       }
 
       match /guestView/{viewId} {
-        allow get: if viewId == 'current' && isSessionParticipant(sessionId);
+        // Old projections may contain private allergy IDs/notes; require a redacted publisher.
+        allow get: if viewId == 'current' && isSessionParticipant(sessionId)
+          && resource.data.get('privacyVersion', 0) == 2;
         allow list, create, update, delete: if false;
       }
 
@@ -1422,7 +1433,11 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if canReadSessionMoney();
+      // Raw order lines may contain a private allergy selection or guest note.
+      // The table-wide bill and progress use server-filtered projections.
+      allow get: if canReadSessionMoney()
+        && (canReadBranchMoney(resource.data.restaurantId, resource.data.branchId)
+          || resource.data.get('participantAuthUid', null) == request.auth.uid);
       allow list, create, update, delete: if false;
     }
 
@@ -1468,8 +1483,7 @@ service cloud.firestore {
 
     match /preparationTasks/{taskId} {
       allow get: if canOperate(resource.data.restaurantId, resource.data.branchId)
-        || canReadStationTask(resource.data)
-        || (!resource.data.keys().hasAny(['allergyText']) && isSessionParticipant(resource.data.tableSessionId));
+        || canReadStationTask(resource.data);
       allow list: if canListByRestaurant(resource.data) || canReadStationTask(resource.data);
       allow create, update, delete: if false;
     }

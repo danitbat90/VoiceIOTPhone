@@ -17,6 +17,7 @@ import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
 import { applyWriteOff } from "./floorCorrections.js";
+import { runnerCashIdentity } from "./runnerFloorIdentity.js";
 
 export {
   adjustSubmittedOrderLine,
@@ -667,7 +668,25 @@ export async function getBranchFloor(db, uid, data) {
       loadSessionPaymentFailures(null, db, session.id),
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
-    const cashOpen = intents.docs.some((intent) => intent.data().status === "OPEN");
+    const visit = { ...session.data(), id: session.id };
+    const openIntents = intents.docs.filter((intent) => intent.data().status === "OPEN" && sameVisit(intent.data(), visit));
+    const pendingRequests = requests.docs.filter((request) => request.data().status === "PENDING"
+      && (!request.data().restaurantId || request.data().restaurantId === restaurantId)
+      && (!request.data().branchId || request.data().branchId === branchId)
+      && (!request.data().tableSessionId || request.data().tableSessionId === session.id));
+    const [peopleSnap, accountSnap, ordersSnap] = await Promise.all([
+      openIntents.length || pendingRequests.length ? session.ref.collection("participants").get() : null,
+      openIntents.length ? db.collection("itemPaymentAccounts").where("tableSessionId", "==", session.id).get() : null,
+      openIntents.length ? db.collection("orders").where("tableSessionId", "==", session.id).get() : null,
+    ]);
+    const people = new Map((peopleSnap?.docs ?? []).filter((person) =>
+      (!person.data().restaurantId || person.data().restaurantId === restaurantId)
+      && (!person.data().branchId || person.data().branchId === branchId)
+      && (!person.data().tableSessionId || person.data().tableSessionId === session.id))
+      .map((person) => [person.id, String(person.data().displayName ?? "")]));
+    const accounts = new Map((accountSnap?.docs ?? []).map((doc) => [doc.id, { ...doc.data(), id: doc.id }]));
+    const orders = (ordersSnap?.docs ?? []).map((doc) => ({ ...doc.data(), id: doc.id }));
+    const cashOpen = openIntents.length > 0;
     const complaintOpen = requests.docs.some((request) => request.data().complaint === true && request.data().status === "PENDING");
     const paymentFailures = failures.filter((row) => sameVisit(row, session.data())).map(paymentFailureView).filter(Boolean);
     const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen, complaintOpen, paymentFailures.length > 0);
@@ -678,13 +697,16 @@ export async function getBranchFloor(db, uid, data) {
     return {
       sessionId: session.id,
       alerts,
-      serviceRequests: requests.docs.filter((request) => request.data().status === "PENDING").map((request) => ({
+      serviceRequests: pendingRequests.map((request) => ({
         id: request.id,
         requestVersion: request.data().requestVersion ?? 0,
         sessionId: session.id,
         tableLabel,
         kind: request.data().kind,
         note: String(request.data().note ?? ""),
+        guestName: people.get(request.data().authUid) ?? "",
+        ...(request.data().noteTranslationSource === String(request.data().note ?? "").trim() && request.data().noteTranslations
+          ? { noteTranslations: request.data().noteTranslations } : {}),
         requestedAtMs: Number(request.data().requestedAtMs ?? 0),
       })),
       doneServiceRequests: requests.docs.filter((request) => request.data().status === "COMPLETED").map((request) => ({
@@ -695,11 +717,11 @@ export async function getBranchFloor(db, uid, data) {
         kind: request.data().kind,
         completedAtMs: typeof request.data().completedAt?.toMillis === "function" ? request.data().completedAt.toMillis() : 0,
       })),
-      cashRequests: intents.docs.filter((intent) => intent.data().status === "OPEN").map((intent) => ({
+      cashRequests: openIntents.map((intent) => ({
         intentId: intent.id,
         sessionId: session.id,
         tableLabel: String(intent.data().tableLabel ?? tableLabel),
-        guestName: String(intent.data().guestDisplayName ?? ""),
+        ...runnerCashIdentity({ ...intent.data(), id: intent.id }, accounts.get(intent.data().accountId), orders, people, visit),
         billAmountMinor: Number(intent.data().billAmountMinor ?? 0),
         createdAtMs: typeof intent.data().createdAt?.toMillis === "function" ? intent.data().createdAt.toMillis() : 0,
       })),

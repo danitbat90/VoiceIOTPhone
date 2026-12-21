@@ -11,6 +11,8 @@ interface Item {
   name: string;
   available: boolean;
   price: number;
+  stockStatus?: "AVAILABLE" | "LIMITED" | "OUT_OF_STOCK" | "HIDDEN";
+  stockLeft?: number;
   isDrink?: boolean;
   modifierGroups: Array<{
     id: string;
@@ -24,6 +26,7 @@ interface Item {
 
 interface Context {
   currency: string;
+  orderingAvailable?: boolean;
   items: Item[];
   participants: Array<{ id: string; displayName: string; activeFoodCourses: string[] }>;
 }
@@ -77,6 +80,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
+  const [unresolvedAttempt, setUnresolvedAttempt] = useState(false);
   const attempted = useRef<{ snapshot: string; key: string } | null>(null);
   const carts = useRef(new Map<string, { lines: Line[]; attempt: typeof attempted.current }>());
   const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
@@ -84,28 +88,39 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setRefreshing(true);
-    httpsCallable<{ sessionId: string }, Context>(getFirebaseFunctions(), "getStaffOrderEntry")({ sessionId }).then(({ data }) => {
-      if (!active) return;
-      setContext(data);
-      setStale(false);
-    }).catch((cause: unknown) => {
-      if (!active) return;
-      setStale(true);
-      setError(cause instanceof Error ? cause.message : "Menu unavailable");
-    }).finally(() => { if (active) setRefreshing(false); });
-    return () => { active = false; };
+    let pending = false;
+    const refresh = (showLoading: boolean) => {
+      if (pending) return;
+      pending = true;
+      if (showLoading) setRefreshing(true);
+      httpsCallable<{ sessionId: string }, Context>(getFirebaseFunctions(), "getStaffOrderEntry")({ sessionId }).then(({ data }) => {
+        if (!active) return;
+        setContext(data);
+        setStale(false);
+      }).catch((cause: unknown) => {
+        if (!active) return;
+        setStale(true);
+        setError(cause instanceof Error ? cause.message : "Menu unavailable");
+      }).finally(() => { pending = false; if (active) setRefreshing(false); });
+    };
+    refresh(true);
+    const timer = window.setInterval(() => refresh(false), 10_000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [open, reload, sessionId]);
 
   const allergyCopy = (locale === "he" || locale === "ru" ? MESSAGES[locale] : MESSAGES.en).guest;
-  const items = context?.items.filter((item) => item.available) ?? [];
+  const menuItems = context?.items.filter((item) => item.stockStatus !== "HIDDEN") ?? [];
+  const items = menuItems.filter((item) => item.available && item.stockStatus !== "OUT_OF_STOCK");
   const item = items.find((entry) => entry.id === itemId);
   const participant = context?.participants.find((entry) => entry.id === participantId);
   const validDiner = participantId ? Boolean(participant) : Boolean(displayName.trim());
-  const validOptions = item?.modifierGroups.every((group) => {
-    const count = group.options.filter((option) => options.includes(option.id)).length;
-    return count >= Math.max(group.required ? 1 : 0, group.minSelections) && count <= group.maxSelections;
-  });
+  const validSelection = (entry: Item, selected: string[]) => selected.every((id) =>
+    entry.modifierGroups.some((group) => group.options.some((option) => option.id === id && option.available)))
+    && entry.modifierGroups.every((group) => {
+      const count = group.options.filter((option) => option.available && selected.includes(option.id)).length;
+      return count >= Math.max(group.required ? 1 : 0, group.minSelections) && count <= group.maxSelections;
+    });
+  const validOptions = item && validSelection(item, options);
   const timingOptions = lines.some((line) => line.isDrink) ? timingValues.filter((value) =>
     value === "NOW" || lines.some((line) => !line.isDrink)
     || participant?.activeFoodCourses.includes(value === "WITH_STARTERS" ? "starter" : "main")
@@ -117,17 +132,28 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
   const large = [...totals.values()].filter((row) => row.quantity > 3);
   const timingNeeded = lines.some((line) => line.isDrink && (line.drinkTiming
     ? !timingOptions.includes(line.drinkTiming) : timingOptions.length > 1));
+  const currentPrice = (entry: Item, selected: string[]) => entry.price + entry.modifierGroups.flatMap((group) => group.options)
+    .filter((option) => selected.includes(option.id)).reduce((total, option) => total + option.priceDelta, 0);
   const unavailable = lines.some((line) => {
     const current = items.find((entry) => entry.id === line.menuItemId);
-    return !current || line.modifierOptionIds.some((id) =>
-      !current.modifierGroups.some((group) => group.options.some((option) => option.id === id && option.available)));
+    return !current || !validSelection(current, line.modifierOptionIds)
+      || (current.stockStatus === "LIMITED" && (totals.get(line.menuItemId)?.quantity ?? 0) > (current.stockLeft ?? 0));
   });
-  const blockSend = busy || refreshing || stale || unavailable || !validDiner || Boolean(itemId || editingLineId)
-    || !lines.length || timingNeeded || (large.length > 0 && !checkedQuantity);
+  const priceChanged = lines.some((line) => {
+    const current = items.find((entry) => entry.id === line.menuItemId);
+    return current && Math.round(currentPrice(current, line.modifierOptionIds) * 100) !== Math.round(line.unitPrice * 100);
+  });
+  const editorStockApplies = item?.stockStatus === "LIMITED";
+  const editorStockLeft = editorStockApplies && item
+    ? Math.max(0, (item.stockLeft ?? 0) - (totals.get(item.id)?.quantity ?? 0)
+      + (lines.find((line) => line.lineId === editingLineId && line.menuItemId === item.id)?.quantity ?? 0))
+    : 20;
+  const blockSend = busy || (!unresolvedAttempt && (refreshing || stale || context?.orderingAvailable === false || unavailable || priceChanged || !validDiner || Boolean(itemId || editingLineId)
+    || !lines.length || timingNeeded || (large.length > 0 && !checkedQuantity)));
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: "currency", currency: context?.currency ?? "ILS" }).format(amount);
 
   function addLine() {
-    if (!item || !validOptions || !Number.isInteger(quantity) || quantity < 1 || quantity > 20 || (!editingLineId && lines.length >= 20)) return;
+    if (!item || !validOptions || stale || context?.orderingAvailable === false || !Number.isInteger(quantity) || quantity < 1 || quantity > Math.min(20, editorStockLeft) || (!editingLineId && lines.length >= 20)) return;
     const chosen = item.modifierGroups.flatMap((group) => group.options).filter((option) => options.includes(option.id));
     const optionPrice = chosen.reduce((total, option) => total + option.priceDelta, 0);
     const line: Line = {
@@ -178,7 +204,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
 
   async function submit() {
     if (blockSend) return;
-    if (lines.some((line) => line.isDrink && timingOptions.length > 1 && !line.drinkTiming)) return;
+    if (!unresolvedAttempt && lines.some((line) => line.isDrink && timingOptions.length > 1 && !line.drinkTiming)) return;
     const payload = {
       sessionId, participantId, displayName: participantId ? "" : displayName.trim(),
       ...(large.length ? { quantityConfirmed: checkedQuantity } : {}),
@@ -186,10 +212,12 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
         lineId: line.lineId, menuItemId: line.menuItemId, quantity: line.quantity,
         modifierOptionIds: line.modifierOptionIds, notes: line.notes, allergyFlag: line.allergyFlag,
         guestAllergens: line.guestAllergens, allergyText: line.allergyText,
+        expectedUnitPriceMinor: Math.round(line.unitPrice * 100),
         ...(line.isDrink ? { drinkTiming: line.drinkTiming ?? "NOW" } : {}),
       })),
     };
     const snapshot = JSON.stringify(payload);
+    if (unresolvedAttempt && attempted.current?.snapshot !== snapshot) return;
     if (attempted.current?.snapshot !== snapshot) attempted.current = { snapshot, key: crypto.randomUUID() };
     setBusy(true);
     setError("");
@@ -202,12 +230,22 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
       carts.current.delete(participantId);
       if (!participantId) setDisplayName("");
       attempted.current = null;
+      setUnresolvedAttempt(false);
       setLines([]);
       setCheckedQuantity(false);
       setSuccess(true);
       setReload((value) => value + 1);
-      await onSubmitted();
+      // Submission is already confirmed; a failed floor refresh is not a
+      // failed order and must not put its request back into retry state.
+      await onSubmitted().catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Order accepted; floor refresh unavailable.");
+      });
     } catch (cause) {
+      const code = typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code).replace(/^functions\//, "") : "";
+      const definitive = ["invalid-argument", "failed-precondition", "permission-denied", "unauthenticated", "not-found", "already-exists", "resource-exhausted"].includes(code);
+      // After a lost response, retry the same request before allowing edits. A
+      // successful first attempt may already have consumed the remaining stock.
+      setUnresolvedAttempt(!definitive);
       setError(cause instanceof Error ? cause.message : "Order unavailable");
       setReload((value) => value + 1);
     } finally {
@@ -226,30 +264,35 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
         {stale ? <button type="button" className="secondary-action" disabled={refreshing} onClick={() => { setError(""); setReload(reload + 1); }}>{tr("נסה שוב", "Retry", "Повторить")}</button> : null}
         {context ? <>
           <label>{tr("אורח", "Diner", "Гость")}
-            <select value={participantId} disabled={busy || refreshing} onChange={(event) => switchDiner(event.target.value)}>
+            <select value={participantId} disabled={busy || unresolvedAttempt || refreshing} onChange={(event) => switchDiner(event.target.value)}>
               <option value="">{tr("אורח חדש", "New diner", "Новый гость")}</option>
               {participantId && !participant ? <option value={participantId} disabled>{tr("אורח לא זמין", "Diner unavailable", "Гость недоступен")}</option> : null}
               {context.participants.map((entry) => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}
             </select>
           </label>
           {!participantId ? <label>{tr("שם האורח", "Diner name", "Имя гостя")}
-            <input value={displayName} disabled={busy || lines.length > 0} maxLength={60} onChange={(event) => setDisplayName(event.target.value)} />
+            <input value={displayName} disabled={busy || unresolvedAttempt || lines.length > 0} maxLength={60} onChange={(event) => setDisplayName(event.target.value)} />
           </label> : null}
           <label>{tr("מנה", "Menu item", "Блюдо")}
-            <select value={itemId} disabled={busy || !validDiner || stale || refreshing} onChange={(event) => {
+            <select value={itemId} disabled={busy || unresolvedAttempt || !validDiner || stale || refreshing || context.orderingAvailable === false} onChange={(event) => {
               const id = event.target.value;
               clearEditor();
               if (id) setEditingLineId(editingLineId);
               setItemId(id);
             }}>
               <option value="">{tr("בחר מנה", "Choose an item", "Выберите блюдо")}</option>
-              {items.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} ({money(entry.price)})</option>)}
+              {menuItems.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.available || entry.stockStatus === "OUT_OF_STOCK"}>
+                {entry.name} ({money(entry.price)}){entry.stockStatus === "LIMITED" ? ` · ${tr("נותרו", "Remaining", "Осталось")}: ${entry.stockLeft ?? 0}`
+                  : !entry.available || entry.stockStatus === "OUT_OF_STOCK" ? ` · ${tr("אזל מהמלאי", "Out of stock", "Нет в наличии")}` : ""}
+              </option>)}
             </select>
           </label>
+          {!item && itemId ? <button type="button" className="secondary-action" disabled={busy || unresolvedAttempt} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена")}</button> : null}
           {item ? <>
             <label>{tr("כמות", "Quantity", "Количество")}
-              <input type="number" min={1} max={20} value={quantity} disabled={busy} onChange={(event) => setQuantity(event.target.valueAsNumber || 0)} />
+              <input type="number" min={1} max={Math.min(20, editorStockLeft)} value={quantity} disabled={busy} onChange={(event) => setQuantity(event.target.valueAsNumber || 0)} />
             </label>
+            {editorStockApplies ? <small>{tr("נותרו להזמנה", "Remaining for this order", "Осталось для заказа")}: {editorStockLeft}</small> : null}
             {item.modifierGroups.map((group) => <fieldset key={group.id} disabled={busy}>
               <legend>{group.name} ({Math.max(group.required ? 1 : 0, group.minSelections)}–{group.maxSelections})</legend>
               {group.options.filter((option) => option.available).map((option) => <label key={option.id}>
@@ -283,11 +326,12 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
               </label>
               <small>{allergyCopy.allergyTextHint}</small>
             </fieldset> : null}
-            <button type="button" className="secondary-action" disabled={busy || !validDiner || !validOptions || quantity < 1 || quantity > 20 || !Number.isInteger(quantity) || (!editingLineId && lines.length >= 20)} onClick={addLine}>
+            <button type="button" className="secondary-action" disabled={busy || stale || context.orderingAvailable === false || !validDiner || !validOptions || quantity < 1 || quantity > Math.min(20, editorStockLeft) || !Number.isInteger(quantity) || (!editingLineId && lines.length >= 20)} onClick={addLine}>
               {editingLineId ? tr("שמור מנה", "Save item", "Сохранить блюдо") : tr("הוסף להזמנה", "Add to order", "Добавить к заказу")}
             </button>
             <button type="button" className="secondary-action" disabled={busy} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена")}</button>
           </> : null}
+          {context.orderingAvailable === false ? <p role="alert">{tr("ההזמנות אינן זמינות כרגע. הטיוטה נשמרה.", "Ordering is currently unavailable. Your draft is retained.", "Приём заказов сейчас недоступен. Черновик сохранён.")}</p> : null}
           {lines.length ? <>
             <ul className="floor-lines">
               {lines.map((line) => <li key={line.lineId}>
@@ -301,8 +345,8 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
                   </span> : null}
                 </span>
                 <span>{money(line.quantity * line.unitPrice)}</span>
-                <button className="secondary-action" type="button" disabled={busy || Boolean(editingLineId)} onClick={() => editLine(line)}>{tr("ערוך", "Edit", "Изменить")}</button>
-                <button aria-label={`${tr("הסר", "Remove", "Удалить")} ${line.name}`} className="secondary-action" type="button" disabled={busy}
+                <button className="secondary-action" type="button" disabled={busy || unresolvedAttempt || Boolean(editingLineId)} onClick={() => editLine(line)}>{tr("ערוך", "Edit", "Изменить")}</button>
+                <button aria-label={`${tr("הסר", "Remove", "Удалить")} ${line.name}`} className="secondary-action" type="button" disabled={busy || unresolvedAttempt}
                   onClick={() => {
                     setLines(lines.filter((entry) => entry.lineId !== line.lineId));
                     setCheckedQuantity(false);
@@ -310,7 +354,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
                   }}>{tr("הסר", "Remove", "Удалить")}</button>
             {line.isDrink && (timingOptions.length > 1 || (line.drinkTiming && !timingOptions.includes(line.drinkTiming))) ? <label>
               {tr("תזמון משקאות", "Drink timing", "Когда подать напитки")} · <bdi>{line.name}</bdi>
-              <select value={line.drinkTiming && timingOptions.includes(line.drinkTiming) ? line.drinkTiming : ""} disabled={busy} onChange={(event) => {
+              <select value={line.drinkTiming && timingOptions.includes(line.drinkTiming) ? line.drinkTiming : ""} disabled={busy || unresolvedAttempt} onChange={(event) => {
                 const drinkTiming = event.target.value as Timing;
                 setLines(lines.map((entry) => entry.lineId === line.lineId ? { ...entry, drinkTiming } : entry));
               }}>
@@ -323,10 +367,12 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
             </label> : line.isDrink ? <span>{tr("עכשיו", "Now", "Сейчас")}</span> : null}
               </li>)}
             </ul>
+            {unresolvedAttempt ? <p role="status">{tr("תוצאת השליחה עדיין לא ידועה. נסו לאשר שוב בלי לשנות את ההזמנה.", "The last send result is unknown. Confirm again without editing the order.", "Результат последней отправки неизвестен. Подтвердите снова без изменения заказа.")}</p> : null}
             {unavailable ? <p role="alert">{tr("מנה או תוספת לא זמינה. ערכו או הסירו אותה.", "An item or option is unavailable. Edit or remove it.", "Блюдо или опция недоступны. Измените или удалите их.")}</p> : null}
+            {priceChanged ? <p role="alert">{tr("מחיר השתנה. ערכו את הפריט ובדקו את המחיר המעודכן לפני האישור.", "A price has changed. Edit the item and review the updated price before sending.", "Цена изменилась. Измените позицию и проверьте новую цену перед отправкой.")}</p> : null}
             <strong>{tr("סך הכול", "Total", "Итого")}: {money(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))}</strong>
             {large.length ? <label className="staff-quantity-check">
-              <input type="checkbox" checked={checkedQuantity} disabled={busy} onChange={(event) => setCheckedQuantity(event.target.checked)} />
+              <input type="checkbox" checked={checkedQuantity} disabled={busy || unresolvedAttempt} onChange={(event) => setCheckedQuantity(event.target.checked)} />
               {tr("אישרתי את הכמות עם האורח", "I confirmed the quantity with the diner", "Количество подтверждено гостем")}: {large.map((row) => `${row.quantity} × ${row.name}`).join(", ")}
             </label> : null}
             <button type="button" className="secondary-action" disabled={blockSend} onClick={() => void submit()}>

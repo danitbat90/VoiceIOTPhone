@@ -24,3 +24,13 @@ Implementation on the copied main export continued: guest cash chat/voice confir
 Targeted evidence: payment agent 5 guest tests and 7 emulator tests passed; station reminder regression 1 passed; incident and push pure tests 7/7; manager console TypeScript passed. Owner floor parser targeted 2/2 and normalization 4/4 passed. Full consolidated QA, rendered visual review, physical voice/push, and product acceptance remain unverified.
 
 Seven pre-existing requirements were reclassified after product source review (R20, R23, R47, R63, R64, R75, R76), not new development. R44 and R45 have implementation evidence from this wave. Partial requirements remain partial where criteria were not established. Pilot remains NO GO.
+
+## Wave 3 checkpoint (2026-12-21)
+
+Base: local main export 774644abc264315df9592c9b5c24e6edabfa5bb3, with prior independent QA 62/62 functional, 442/442 integration Functions, 53/53 security. Current wave is an isolated copy, not committed or deployed.
+
+Implementation estimate is 85.44% (56 implemented-unverified and 23 partial of 79 in scope, half credit per partial). 16 requirements were reclassified based on pre-existing implementation reviewed by the Product Manager, and 8 were advanced by new implementation. This is a source-based proxy, not a verified readiness percentage. Other partial requirements also received changes.
+
+Current wave evidence: 19 distinct targeted pure tests passed, one table-management emulator test skipped; 32 changed JS/MJS files passed Node syntax check before additional standalone tests, and 173 TypeScript/TSX files transpiled without syntax errors (not full typecheck). Independent QA ran the initial 11 targeted checks successfully, identified notification account re-binding race, and a binding nonce was added; subsequent pure worker regression passed. Full typecheck/build, Vitest, Firebase rules/emulator and functional/visual/accessibility Playwright were not rerun on wave3. Local dependency copy was blocked for unsolicited external telemetry. Multiple subagents reached usage limits before exhaustive validation. No external provider calls, real payments or deployment.
+
+Before integrating this candidate, restore a safe local test environment, run all normal checks, investigate any failures, review privacy/rules changes and revalidate all critical journeys. No product acceptance or live pilot approval. NO GO for pilot.

@@ -2,6 +2,7 @@ import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, type RestaurantProfile
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState, type FormEvent } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
+import { ImageUploadFields, imageValueFromForm } from "./ImageUploadFields";
 
 const COPY = {
   en: {
@@ -148,7 +149,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
     try {
       await updateRestaurantProfile(getDb(), restaurant.id, {
         name: String(data.get("name") ?? "").trim(),
-        logoUrl: String(data.get("logoUrl") ?? "").trim(),
+        logoUrl: await imageValueFromForm(data, "logoUrl", restaurant.logoUrl),
         ...(demoCheckout ? { paymentProviderId: data.get("gaiaPayments") === "on" ? "demo" : "none" } : {}),
         cashPaymentsEnabled: data.get("cash") === "on",
         voiceEnabled: data.get("voice") === "on",
@@ -197,14 +198,18 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <form className="profile-form" onSubmit={(event) => void save(event)}>
         <label className="field"><span>{copy.name}</span><input name="name" defaultValue={restaurant.name} required /></label>
-        <label className="field"><span>{copy.logo}</span><input name="logoUrl" defaultValue={restaurant.logoUrl} /></label>
+        <fieldset className="report-count">
+          <legend>{copy.logo}</legend>
+          <ImageUploadFields name="logoUrl" current={restaurant.logoUrl} locale={locale} disabled={busy} />
+        </fieldset>
         {demoCheckout ? <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label> : null}
         <label className="checkbox-field"><input name="cash" type="checkbox" defaultChecked={restaurant.cashPaymentsEnabled} />{copy.cash}</label>
-        <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{copy.voice}</label>
+        <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled !== false} />{copy.voice}</label>
         <label className="field"><span>{copy.language}</span>
-          <select name="language" defaultValue={restaurant.defaultLanguage === "ru" ? "ru" : restaurant.defaultLanguage === "en" ? "en" : "he"}>
+          <select name="language" defaultValue={["he", "en", "ar", "ru"].includes(restaurant.defaultLanguage) ? restaurant.defaultLanguage : "he"}>
             <option value="he">עברית</option>
             <option value="en">English</option>
+            <option value="ar">العربية</option>
             <option value="ru">Русский</option>
           </select>
         </label>

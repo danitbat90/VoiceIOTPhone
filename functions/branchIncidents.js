@@ -6,9 +6,20 @@ const minutes = (value, fallback) => Number(value) > 0 && Number.isFinite(Number
 const active = (task) => !["CANCELLED", "SERVED"].includes(task.status);
 const sameBranch = (row, scope) => row.restaurantId === scope.restaurantId && row.branchId === scope.branchId;
 
-export function approvalReminderDue(createdAt, configuredMinutes, nowMs = Date.now()) {
+export function approvalReminderOrdinal(createdAt, configuredMinutes, nowMs = Date.now()) {
   const since = millis(createdAt);
-  return since > 0 && nowMs - since >= minutes(configuredMinutes, 3) * 60_000;
+  return since > 0 ? Math.max(0, Math.floor((nowMs - since) / (minutes(configuredMinutes, 3) * 60_000))) : 0;
+}
+
+export function approvalReminderDue(createdAt, configuredMinutes, nowMs = Date.now()) {
+  return approvalReminderOrdinal(createdAt, configuredMinutes, nowMs) > 0;
+}
+
+const drinkCourses = new Set(["drink", "drinks", "beverage"]);
+function isBarWork(task) {
+  if (task.isDrink === true || drinkCourses.has(String(task.course ?? "").toLowerCase())) return true;
+  if (task.isDrink === false || ["starter", "main", "dessert", "starters", "mains", "desserts"].includes(String(task.course ?? "").toLowerCase())) return false;
+  return /bar|beverage|drink|בר/i.test(String(task.preparationStationNameSnapshot ?? ""));
 }
 
 /** One incident per actual outstanding approval or runner job, not per alert category.
@@ -16,6 +27,8 @@ export function approvalReminderDue(createdAt, configuredMinutes, nowMs = Date.n
  */
 export function collectBranchIncidents({ scope, rows, clearing = [], settings = {}, nowMs = Date.now() }) {
   const lateMs = minutes(settings.stationTimers?.runnersRed, 5) * 60_000;
+  const kitchenLateMs = minutes(settings.stationTimers?.kitchenRed, 15) * 60_000;
+  const barLateMs = minutes(settings.stationTimers?.barRed, 7) * 60_000;
   const result = [];
   const add = (session, id, kinds, started, destination, approval = false) => {
     const since = millis(started);
@@ -24,6 +37,7 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
       id, tableId: session.tableId, tableLabel: session.tableLabel ?? "",
       sessionId: session.id, kinds, destination, approval,
       reminderDue: approval && approvalReminderDue(since, settings.approvalReminderMinutes, nowMs),
+      reminderOrdinal: approval ? approvalReminderOrdinal(since, settings.approvalReminderMinutes, nowMs) : 0,
       startedAtMs: since, ageMs,
     });
   };
@@ -32,6 +46,7 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
     if (!sameBranch(session, scope) || session.status !== "OPEN") continue;
     const valid = (row) => sameBranch(row, scope) && row.tableSessionId === session.id;
     const pickups = new Map();
+    const latePreparation = new Map();
     for (const task of tasks.filter(valid)) {
       if (active(task) && task.primaryComponent === true && task.approvalPending === true) {
         const kinds = [["allergyFlag", "allergy"], ["alcoholApproval", "alcohol"], ["quantityApproval", "quantity"]]
@@ -41,12 +56,22 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
       if (task.remake === true && task.primaryComponent === true && !task.remakeCharge && task.status !== "CANCELLED") {
         add(session, `remake:${task.remakeId || task.id}`, ["remake"], task.createdAt, "approvals", true);
       }
+      if (["PENDING", "IN_PROGRESS"].includes(task.status) && !task.approvalPending && !task.approvalRejected) {
+        const eligible = millis(task.eligibleAt);
+        const bar = isBarWork(task);
+        if (eligible && nowMs - eligible >= (bar ? barLateMs : kitchenLateMs)) {
+          const group = `${bar ? "bar" : "kitchen"}:${task.orderId || task.id}`;
+          const current = latePreparation.get(group);
+          if (!current || eligible < current.eligible) latePreparation.set(group, { eligible, bar });
+        }
+      }
       if (task.status === "READY" && isLate(task.readyAt)) {
         const key = task.readyBatchId || task.id;
         const existing = pickups.get(key);
         if (!existing || millis(task.readyAt) < millis(existing.readyAt)) pickups.set(key, task);
       }
     }
+    for (const [key, row] of latePreparation) add(session, `prep:${session.id}:${key}`, ["late", row.bar ? "barLate" : "kitchenLate"], row.eligible, "floor");
     for (const [key, task] of pickups) add(session, `pickup:${session.id}:${key}`, ["late"], task.readyAt, "runners");
     // Requests are loaded from this exact session subcollection; reject any contradictory scope fields.
     for (const request of requests) {

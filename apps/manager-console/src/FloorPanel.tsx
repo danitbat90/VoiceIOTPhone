@@ -121,10 +121,10 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  const initialOpened = useRef(false);
+  const initialOpened = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (initialOpened.current || !initialSessionId || !tables.some(row => row.sessionId === initialSessionId)) return;
-    initialOpened.current = true;
+    if (initialOpened.current === initialSessionId || !initialSessionId || !tables.some(row => row.sessionId === initialSessionId)) return;
+    initialOpened.current = initialSessionId;
     setSelected(initialSessionId);
     void refresh(initialSessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
   }, [initialSessionId, tables, refresh]);

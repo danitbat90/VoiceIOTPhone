@@ -26,11 +26,22 @@ describe("guest rejection copy", () => {
     const salad: GuestMenuItem = { ...hummus, id: "salad", name: "Salad", allergens: [] };
     const wine: GuestMenuItem = { ...hummus, id: "wine", name: "Wine", categoryId: "drinks", allergens: [] };
     expect(groundedSafeAlternative({
-      menuItemId: "hummus", name: "Hummus", allergens: ["sesame"], allergyFlag: true,
+      menuItemId: "hummus", name: "Hummus", allergens: ["sesame"], guestAllergens: ["sesame"], allergyFlag: true, hasUnverifiedAllergy: false,
     }, [hummus, salad, wine])?.id).toBe("salad");
     expect(groundedSafeAlternative({
-      menuItemId: "hummus", name: "Hummus", allergens: ["sesame"], allergyFlag: true,
+      menuItemId: "hummus", name: "Hummus", allergens: ["sesame"], guestAllergens: ["sesame"], allergyFlag: true, hasUnverifiedAllergy: false,
     }, [hummus, { ...salad, allergens: ["sesame"] }])).toBeNull();
     expect(groundedSafeAlternative({ name: "Missing stew" }, [hummus, salad])).toBeNull();
+  });
+
+  it("fails closed with missing context, free text, unverified data, or exhausted stock", () => {
+    const salad = { ...hummus, id: "salad", name: "Salad", allergens: [] };
+    const base = { name: "Hummus", menuItemId: "hummus", allergyFlag: true, guestAllergens: ["sesame"], hasUnverifiedAllergy: false };
+    expect(groundedSafeAlternative({ name: "Hummus" }, [hummus, salad])).toBeNull();
+    expect(groundedSafeAlternative({ ...base, allergyText: "unrecognized allergy" }, [hummus, salad])).toBeNull();
+    expect(groundedSafeAlternative({ ...base, hasUnverifiedAllergy: undefined }, [hummus, salad])).toBeNull();
+    expect(groundedSafeAlternative(base, [hummus, { ...salad, allergenDataStatus: undefined }])).toBeNull();
+    expect(groundedSafeAlternative(base, [hummus, { ...salad, mayContain: ["sesame"] }])).toBeNull();
+    expect(groundedSafeAlternative(base, [hummus, { ...salad, stockStatus: "LIMITED", stockLeft: 0 }])).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ export interface RunnerTask {
   readyAtSeconds?: number;
   eligibleAtSeconds?: number;
   serviceTiming?: string;
+  originalTiming?: string;
   releaseAt?: string;
   priorStatus?: string;
   notes?: string;
@@ -48,6 +49,7 @@ export interface RunnerServiceRequest {
   tableLabel: string;
   kind: string;
   note?: string;
+  guestName?: string;
   noteTranslations?: Record<string, string>;
   requestedAtMs?: number;
 }
@@ -114,7 +116,7 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
 
 export function taskHeading(task: RunnerTask, bar: boolean) {
   if (bar) {
-    const timing = task.serviceTiming || task.releaseAt;
+    const timing = task.originalTiming || task.serviceTiming || task.releaseAt;
     return timing === "WITH_STARTERS" || timing === "WITH_MAINS" ? timing : "NOW";
   }
   const course = task.course?.toLowerCase().trim();
@@ -149,6 +151,7 @@ interface ServiceJob {
   requestId: string;
   requestVersion: number;
   requestKind: string;
+  guestName: string;
   note: string;
   noteTranslations?: Record<string, string>;
   ageSeconds: number;
@@ -162,6 +165,7 @@ interface CashJob {
   sessionId: string;
   intentId: string;
   guestName: string;
+  coveredGuestNames: string[];
   billAmountMinor: number;
   ageSeconds: number;
   tone: RunnerTone;
@@ -183,6 +187,7 @@ export interface RunnerCashRequest {
   sessionId: string;
   tableLabel: string;
   guestName?: string;
+  coveredGuestNames?: string[];
   billAmountMinor: number;
   createdAtMs?: number;
 }
@@ -285,6 +290,7 @@ export function buildRunnerJobs(input: {
       sessionId: cash.sessionId,
       intentId: cash.intentId,
       guestName: cash.guestName ?? "",
+      coveredGuestNames: cash.coveredGuestNames ?? [],
       billAmountMinor: Math.max(0, cash.billAmountMinor),
       ageSeconds,
       tone: tone(ageSeconds),
@@ -302,6 +308,7 @@ export function buildRunnerJobs(input: {
       requestId: request.id,
       requestVersion: request.requestVersion ?? 0,
       requestKind: request.kind,
+      guestName: request.guestName ?? "",
       note: request.note ?? "",
       noteTranslations: request.noteTranslations,
       ageSeconds,
@@ -322,10 +329,10 @@ export function buildRunnerJobs(input: {
     });
   }
   jobs.sort((left, right) => {
-    const remake = Number("remake" in right && right.remake) - Number("remake" in left && left.remake);
-    if (remake !== 0) return remake;
     const tone = TONE_RANK[left.tone] - TONE_RANK[right.tone];
     if (tone !== 0) return tone;
+    const remake = Number("remake" in right && right.remake) - Number("remake" in left && left.remake);
+    if (remake !== 0) return remake;
     return right.ageSeconds - left.ageSeconds;
   });
   return jobs;

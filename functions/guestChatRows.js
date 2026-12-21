@@ -7,6 +7,11 @@ export function selectRetainedGuestChatRows(snap, policy, nowMs) {
   const legacyTime = snap.data()?.updatedAt?.toMillis?.() ?? snap.updateTime?.toMillis?.() ?? 0;
   return rows.filter((row) => row && ["GUEST", "ASSISTANT"].includes(row.role) && typeof row.text === "string"
     && Number.isFinite(row.createdAtMs ?? legacyTime) && (row.createdAtMs ?? legacyTime) > cutoff).slice(-20)
-    .map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? legacyTime }));
+    .map((row) => ({
+      role: row.role, text: row.text, createdAtMs: row.createdAtMs ?? legacyTime,
+      ...(typeof row.eventId === "string" ? { eventId: row.eventId } : {}),
+      ...Object.fromEntries(["menuInformationUnavailable", "orderingUnavailable", "assistantUnavailable"]
+        .filter((key) => typeof row[key] === "boolean").map((key) => [key, row[key]])),
+    }));
 }
 

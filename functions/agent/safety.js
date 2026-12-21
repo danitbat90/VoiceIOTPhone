@@ -378,6 +378,8 @@ export function isSafetyCriticalRequest(text) {
   if (!value) return false;
   return [
     "allerg", "intoler", "anaphyl", "peanut", "tree nut", "nut allergy", "gluten", "celiac", "coeliac", "lactose",
+    "cacahuète", "arachide", "noix", "cœlia", "celiaqu", "alerg", "cacahuete", "cacahuate", "maní", "mani ", "frutos secos",
+    "حساسية", "حساسيه", "تحسس", "مسبب الحساسية", "فول سوداني", "غلوتين", "جلوتين", "لاكتوز", "مكسرات", "سيلياك",
     "אלרג", "רגישות", "בוטנ", "אגוז", "גלוטן", "צליאק", "לקטוז",
     "аллерг", "неперенос", "арахис", "орех", "глютен", "целиак", "лактоз",
   ].some((needle) => value.includes(needle));
@@ -468,19 +470,77 @@ function localizedList(values, language) {
   return clean.join(", ");
 }
 
+const ALLERGY_DISCLOSURE = {
+  en: {
+    prefix: "According to the restaurant's verified allergen data:",
+    listed: "listed allergens", may: "may contain", none: "none listed", item: "Item",
+    review: "This is not a safety guarantee, including for free-text allergies or cross-contact. Enter your allergy in the dish editor and ask staff to verify before ordering.",
+    missing: "I cannot verify whether this is safe for your allergy. Enter your allergy in the dish editor and ask staff to verify before ordering.",
+  },
+  he: {
+    prefix: "לפי נתוני האלרגנים המאומתים של המסעדה:",
+    listed: "אלרגנים רשומים", may: "עלול להכיל", none: "לא רשומים", item: "מנה",
+    review: "אין זו הבטחת בטיחות, לרבות אלרגיה בטקסט חופשי או מגע צולב. יש להזין את האלרגיה בפרטי המנה ולבקש מהצוות לבדוק לפני ההזמנה.",
+    missing: "אין לי אפשרות לאמת אם המנה בטוחה עבור האלרגיה. יש להזין את האלרגיה בפרטי המנה ולבקש מהצוות לבדוק לפני ההזמנה.",
+  },
+  ru: {
+    prefix: "По проверенным данным ресторана об аллергенах:",
+    listed: "указанные аллергены", may: "может содержать", none: "не указаны", item: "Блюдо",
+    review: "Это не гарантия безопасности, в том числе при аллергии в свободном тексте или перекрёстном контакте. Укажите аллергию в карточке блюда и попросите персонал проверить её до заказа.",
+    missing: "Я не могу подтвердить безопасность при вашей аллергии. Укажите аллергию в карточке блюда и попросите персонал проверить её до заказа.",
+  },
+  ar: {
+    prefix: "وفق بيانات مسببات الحساسية التي تحقق منها المطعم:",
+    listed: "مسببات الحساسية المدرجة", may: "قد يحتوي على", none: "لا توجد معلومات مدرجة", item: "طبق",
+    review: "هذا لا يضمن السلامة، بما في ذلك الحساسية المكتوبة بنص حر أو التلامس المتبادل. أدخل الحساسية في تفاصيل الطبق واطلب من الموظفين التحقق منها قبل الطلب.",
+    missing: "لا يمكنني التحقق من سلامة الطبق بالنسبة لحساسيتك. أدخل الحساسية في تفاصيل الطبق واطلب من الموظفين التحقق منها قبل الطلب.",
+  },
+  fr: {
+    prefix: "Selon les données d'allergènes vérifiées du restaurant :",
+    listed: "allergènes indiqués", may: "peut contenir", none: "aucun indiqué", item: "Plat",
+    review: "Cela ne garantit pas l'absence de risque, notamment pour une allergie saisie en texte libre ou un contact croisé. Indiquez votre allergie dans la fiche du plat et demandez au personnel de vérifier avant de commander.",
+    missing: "Je ne peux pas vérifier si ce plat est sûr pour votre allergie. Indiquez votre allergie dans la fiche du plat et demandez au personnel de vérifier avant de commander.",
+  },
+  es: {
+    prefix: "Según los datos de alérgenos verificados por el restaurante:",
+    listed: "alérgenos indicados", may: "puede contener", none: "ninguno indicado", item: "Plato",
+    review: "Esto no garantiza la seguridad, tampoco para una alergia escrita en texto libre o el contacto cruzado. Indica tu alergia en la ficha del plato y pide al personal que la verifique antes de pedir.",
+    missing: "No puedo verificar si este plato es seguro para tu alergia. Indica tu alergia en la ficha del plato y pide al personal que la verifique antes de pedir.",
+  },
+};
+
 function canonicalAllergenDisclosure(context, entries) {
   const language = guestReplyLanguage(context);
+  const copy = ALLERGY_DISCLOSURE[language.slice(0, 2)] ?? ALLERGY_DISCLOSURE.en;
+  if (!entries.length) return copy.missing;
   const lines = entries.map((entry) => {
-    const name = menuDisplayName(entry.facts?.name ?? entry.label, entry.facts?.localizedNames, language) || "Item";
-    const allergens = localizedList(entry.facts?.allergens, language);
-    const mayContain = localizedList(entry.facts?.mayContain, language);
-    if (language.startsWith("he")) return `• ${name} — אלרגנים רשומים: ${allergens}; עלול להכיל: ${mayContain}.`;
-    if (language.startsWith("ru")) return `• ${name} — указанные аллергены: ${allergens}; может содержать: ${mayContain}.`;
-    return `• ${name} — listed allergens: ${allergens}; may contain: ${mayContain}.`;
+    const name = menuDisplayName(entry.facts?.name ?? entry.label, entry.facts?.localizedNames, language) || copy.item;
+    const allergens = entry.facts.allergens.join(", ") || copy.none;
+    const mayContain = entry.facts.mayContain.join(", ") || copy.none;
+    return `• ${name}: ${copy.listed}: ${allergens}; ${copy.may}: ${mayContain}.`;
   });
-  if (language.startsWith("he")) return `לפי נתוני האלרגנים המאומתים של המסעדה:\n${lines.join("\n")} אם יש אלרגיה חמורה או חשש לזיהום צולב, אפשר להעביר את הבדיקה לצוות.`;
-  if (language.startsWith("ru")) return `По проверенным данным ресторана об аллергенах:\n${lines.join("\n")} При тяжёлой аллергии или риске перекрёстного контакта я могу передать вопрос сотруднику.`;
-  return `According to the restaurant's verified allergen data:\n${lines.join("\n")} For a severe allergy or cross-contact concern, I can pass this to a staff member for verification.`;
+  return `${copy.prefix}\n${lines.join("\n")}\n${copy.review}`;
+}
+
+/** Terminal response: no model-generated allergy safety claims or cart mutations can bypass it. */
+function allergyDisclosureResult(context, knownEvidence) {
+  const verified = detailedMenuEvidence(knownEvidence).filter((entry) =>
+    entry.facts?.allergenDataStatus === "VERIFIED"
+    && Array.isArray(entry.facts.allergens) && Array.isArray(entry.facts.mayContain)
+    && ["allergens", "mayContain"].every((field) => asArray(entry.fieldPaths).includes(field)));
+  const needsHuman = !verified.length;
+  const guestPhone = isGuestMenuAssistant(context);
+  return {
+    reply: canonicalAllergenDisclosure(context, verified),
+    intent: "MENU_QUESTION",
+    groundingStatus: needsHuman ? "NEEDS_HUMAN" : "GROUNDED",
+    requiresClarification: false,
+    requiresHumanReview: needsHuman && !guestPhone,
+    evidenceIds: verified.map((entry) => entry.evidenceId),
+    actions: needsHuman && !guestPhone ? [{ type: "REQUEST_HUMAN", reason: "Allergen data could not be verified." }] : [{ type: "NOOP" }],
+    summaryPatch: { requiresHumanReview: needsHuman && !guestPhone },
+    _safetyIntervention: "CANONICAL_ALLERGEN_DISCLOSURE",
+  };
 }
 
 function canonicalIngredientDisclosure(context, entries) {
@@ -642,6 +702,8 @@ export function enforceAgentGroundingPolicies(context, result, runtime) {
     throw new AgentGroundingError("The model cited evidence that was not retrieved in this turn.", "FABRICATED_EVIDENCE");
   }
 
+  if (isSafetyCriticalRequest(anchorText)) return allergyDisclosureResult(context, knownEvidence);
+
   const orderStateActions = asArray(result.actions).filter((action) => action && ORDER_STATE_ACTIONS.has(action.type));
   if (context.turn?.triggerType === "MANAGER_RESUME" && orderStateActions.length) {
     return localizedFailClosedResult(context, { human: false, clarification: true, reason: "Manager resume turns cannot change order confirmation state." });
@@ -685,17 +747,6 @@ export function enforceAgentGroundingPolicies(context, result, runtime) {
     throw new AgentGroundingError("Menu discovery question must be answered from retrieved menu items, not escalated to staff.", "MENU_EVIDENCE_REQUIRED");
   }
 
-  if (isSafetyCriticalRequest(anchor?.content)) {
-    const safetyEntries = detailedMenuEvidence(knownEvidence).filter((entry) => entry.facts?.allergenDataStatus === "VERIFIED"
-      && asArray(entry.fieldPaths).some((field) => ["allergens", "mayContain", "ingredients"].some((needle) => String(field).includes(needle))));
-    const canonicalSafetyEvidence = safetyEntries.some((entry) => entry.trust === "CANONICAL"
-      && entry.facts?.allergenDataStatus === "VERIFIED"
-      && asArray(entry.fieldPaths).some((field) => ["allergens", "mayContain", "ingredients"].some((needle) => String(field).includes(needle))));
-    if (!canonicalSafetyEvidence) {
-      return localizedFailClosedResult(context, { human: true, reason: "Safety-critical dietary/allergen question lacked canonical allergen evidence." });
-    }
-    result = { ...result, reply: canonicalAllergenDisclosure(context, safetyEntries) };
-  }
 
   // Normalize model output before it reaches Firestore/UI. If a response in a
   // locked/common guest language contains an unrelated Unicode script (for

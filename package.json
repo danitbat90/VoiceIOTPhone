@@ -20,7 +20,7 @@
     "build:hosting": "npm run build --workspace manager-console -- --base=/manager/ && npm run build --workspace guest-web -- --base=/g/ && node scripts/assemble-hosting.mjs",
     "lint": "npm run lint --workspaces --if-present",
     "test:unit": "npm run test:contracts && npm run test:frontend && npm run test:functions && npm run test:standalone",
-    "test:standalone": "node --experimental-strip-types --test tests/standalone/qrExport.test.mjs packages/i18n/tests/guestMessages.test.mjs functions/guestChatRows.test.js",
+    "test:standalone": "node --experimental-strip-types --test tests/standalone/qrExport.test.mjs packages/i18n/tests/guestMessages.test.mjs functions/guestChatRows.test.js tests/standalone/managerPushWorker.test.mjs tests/standalone/guestRejection.test.mjs tests/standalone/chatServiceIntent.test.mjs",
     "test:integration": "firebase emulators:exec --config firebase.security.json --only firestore --project demo-voice-iot-waiter \"npm run test:isolated\"",
     "test:isolated": "node -e \"if(process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8180' || process.env.GCLOUD_PROJECT !== 'demo-voice-iot-waiter') throw Error('Use npm run test:integration')\" && npm test --workspace firebase-security-tests -- --run && node --test --test-concurrency=1 functions/*.test.js functions/agent/*.test.js functions/providers/*.test.js functions/payments/*.test.js",
     "test:e2e": "npm test --prefix e2e -- --grep-invert \"visual.spec.ts|accessibility.spec.ts\" --output=test-results/functional",

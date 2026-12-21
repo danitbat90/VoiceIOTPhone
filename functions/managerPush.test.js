@@ -38,3 +38,14 @@ test("one connected device suppresses station outage, while overdue cash alerts 
   assert.equal(managerPushEvents([cash], [], nowMs).length, 0);
   assert.equal(managerPushEvents([{ ...cash, kinds: ["cash", "late"] }], [], nowMs)[0].tab, "runners");
 });
+
+
+test("later reminder intervals replace the old key and do not replay it", () => {
+  const data = { ...incident, reminderDue: true, reminderOrdinal: 3 };
+  const one = managerPushEvents([data], [], nowMs);
+  const duplicate = managerPushEvents([data, data], [], nowMs + 1000);
+  const next = managerPushEvents([{ ...data, reminderOrdinal: 4 }], [], nowMs + 180000);
+  assert.equal(one.length, 1);
+  assert.deepEqual(one, duplicate);
+  assert.notEqual(one[0].key, next[0].key);
+});

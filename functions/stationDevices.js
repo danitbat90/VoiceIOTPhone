@@ -38,18 +38,31 @@ export async function createStationInvite(db, auth, data) {
     fail("invalid-argument", "Select a branch and station.");
   }
   const replace = data?.replace === true;
+  const persistent = data?.persistent === true;
   const secret = randomBytes(32).toString("hex");
   const assignedStation = preparation ? stationId : null;
-  await db.runTransaction(async (tx) => {
-    const [profile, branch, station] = await Promise.all([
+  // Deterministic private lookup serializes concurrent requests for the
+  // permanent station URL. The invite lookup itself remains a SHA256 hash.
+  const linkRef = db.collection("stationLinkKeys").doc(digest(JSON.stringify([restaurantId, branchId, mode, assignedStation])));
+  return db.runTransaction(async (tx) => {
+    const [profile, branch, station, existingLink] = await Promise.all([
       tx.get(db.collection("users").doc(uid)),
       tx.get(db.collection("branches").doc(branchId)),
       preparation ? tx.get(db.collection("preparationStations").doc(stationId)) : null,
+      tx.get(linkRef),
     ]);
     assertManager(auth, profile.data(), restaurantId, branchId);
     if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false || (preparation
       && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
       fail("failed-precondition", "This station is unavailable.");
+    }
+    if (persistent && !replace && existingLink.exists) {
+      const previous = existingLink.data()?.secret;
+      if (typeof previous === "string" && /^[a-f0-9]{64}$/.test(previous)) {
+        const invite = (await tx.get(db.collection("stationInvites").doc(digest(previous)))).data();
+        if (invite?.persistent === true && invite.restaurantId === restaurantId && invite.branchId === branchId
+          && invite.mode === mode && (invite.stationId ?? null) === assignedStation) return { secret: previous };
+      }
     }
     if (replace) {
       const [devices, invites] = await Promise.all([
@@ -68,13 +81,15 @@ export async function createStationInvite(db, auth, data) {
           tx.delete(doc.ref);
         }
       }
+      if (!persistent && existingLink.exists) tx.delete(linkRef);
     }
     tx.create(db.collection("stationInvites").doc(digest(secret)), {
       restaurantId, branchId, mode, stationId: assignedStation,
-      expiresAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
+      ...(persistent ? { persistent: true } : { expiresAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000) }),
     });
+    if (persistent) tx.set(linkRef, { restaurantId, branchId, mode, stationId: assignedStation, secret });
+    return { secret };
   });
-  return { secret };
 }
 
 export async function redeemStationInvite(db, auth, data) {
@@ -90,11 +105,23 @@ export async function redeemStationInvite(db, auth, data) {
     ]);
     if (userSnap.exists) fail("permission-denied", "A station requires a dedicated device identity.");
     const invite = snap.data();
-    if (!invite || invite.expiresAt.toMillis() <= Date.now()) fail("failed-precondition", "This station link has expired or was used.");
+    if (!invite || (invite.persistent !== true && !(invite.expiresAt?.toMillis() > Date.now()))) fail("failed-precondition", "This station link has expired or was used.");
     if (activeDevice(deviceSnap)) fail("failed-precondition", "This browser is already assigned to a station.");
     const { restaurantId, branchId, mode, stationId } = invite;
-    tx.set(deviceRef, { restaurantId, branchId, mode, stationId, active: true, pairedAt: FieldValue.serverTimestamp(), lastSeenAt: FieldValue.serverTimestamp() });
-    tx.delete(inviteRef);
+    const [branch, station] = await Promise.all([
+      tx.get(db.collection("branches").doc(branchId)),
+      stationId ? tx.get(db.collection("preparationStations").doc(stationId)) : null,
+    ]);
+    if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false
+      || (stationId && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
+      fail("failed-precondition", "This station is unavailable.");
+    }
+    if (invite.persistent === true && deviceSnap.data()?.revokedAt && deviceSnap.data()?.stationCredentialId === inviteRef.id) {
+      fail("permission-denied", "This tablet was disconnected. Ask a manager to replace the station link.");
+    }
+    tx.set(deviceRef, { restaurantId, branchId, mode, stationId, active: true, stationCredentialId: inviteRef.id,
+      pairedAt: FieldValue.serverTimestamp(), lastSeenAt: FieldValue.serverTimestamp() });
+    if (invite.persistent !== true) tx.delete(inviteRef);
     return { ok: true };
   });
 }

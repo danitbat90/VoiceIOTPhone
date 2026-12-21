@@ -148,7 +148,7 @@ test("a sent dish is in the kitchen while another guest is still choosing", () =
   assert.equal(ada.status, "CONFIRMED");
 });
 
-test("the confirmation count uses accepted orders, not unsent drafts or latecomers", () => {
+test("the confirmation count includes accepted orders from latecomers but not unsent drafts", () => {
   const session = { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: false };
   const participants = [
     { id: "ada", displayName: "Ada" },
@@ -215,16 +215,16 @@ test("the confirmation count uses accepted orders, not unsent drafts or latecome
   assert.equal(held.course.phase, "waiting");
   assert.equal(held.course.startersFired, false);
   assert.deepEqual(orderingConfirmation(participants, orders.filter((order) => order.restaurantId === "restaurant-a")), {
-    orderingGuests: 2,
-    confirmedGuests: 1,
+    orderingGuests: 3,
+    confirmedGuests: 2,
   });
-  assert.equal(held.course.orderingGuests, 2);
-  assert.equal(held.course.confirmedGuests, 1);
+  assert.equal(held.course.orderingGuests, 3);
+  assert.equal(held.course.confirmedGuests, 2);
   assert.equal(held.participants.find((person) => person.id === "ben").status, "CHOOSING");
 });
 
-test("a rejected dish keeps the recorded manager reason", () => {
-  const view = buildGuestTableView({
+test("a rejected dish withholds a shared manager reason unless the approval is alcohol or quantity", () => {
+  const rejectedDish = (taskExtras = {}) => buildGuestTableView({
     sessionId: "session-a",
     session: { restaurantId: "restaurant-a", branchId: "branch-a", tableLabel: "12", currency: "ILS" },
     participants: [{ id: "ada", displayName: "Ada", ordering: true }],
@@ -256,12 +256,20 @@ test("a rejected dish keeps the recorded manager reason", () => {
       status: "CANCELLED",
       approvalRejected: true,
       rejectedReason: "Cannot confirm ingredients",
+      ...taskExtras,
     }],
     accounts: [],
     menuItems: [{ id: "wine", name: "Wine" }],
   });
-  assert.equal(view.participants[0].dishes[0].approvalRejected, true);
-  assert.equal(view.participants[0].dishes[0].rejectedReason, "Cannot confirm ingredients");
+  const hidden = rejectedDish();
+  assert.equal(hidden.participants[0].dishes[0].approvalRejected, true);
+  assert.equal(hidden.participants[0].dishes[0].rejectedReason, null);
+  const alcohol = rejectedDish({ alcoholApproval: true });
+  assert.equal(alcohol.participants[0].dishes[0].rejectedReason, "Cannot confirm ingredients");
+  const quantity = rejectedDish({ quantityApproval: true });
+  assert.equal(quantity.participants[0].dishes[0].rejectedReason, "Cannot confirm ingredients");
+  const allergyAlcohol = rejectedDish({ alcoholApproval: true, allergyFlag: true });
+  assert.equal(allergyAlcohol.participants[0].dishes[0].rejectedReason, null);
 });
 
 test("a cancelled rejected-only order stays visible with the manager reason", () => {
@@ -307,7 +315,7 @@ test("a cancelled rejected-only order stays visible with the manager reason", ()
   assert.equal(dana.dishes[0].name, "Hummus");
   assert.equal(dana.dishes[0].status, "CANCELLED");
   assert.equal(dana.dishes[0].approvalRejected, true);
-  assert.equal(dana.dishes[0].rejectedReason, "Cannot confirm ingredients");
+  assert.equal(dana.dishes[0].rejectedReason, null);
   assert.equal(dana.status, "CONFIRMED");
   assert.equal(view.course.confirmedGuests, 1);
   assert.equal(view.course.phase, "waiting");
@@ -349,10 +357,10 @@ test("a guest allergy flag stays separate from the dish allergen list", () => {
   assert.equal(dishes.find((dish) => dish.name === "Shakshuka").allergyFlag, true);
   assert.deepEqual(dishes.find((dish) => dish.name === "Shakshuka").allergens, ["egg"]);
   assert.deepEqual(dishes.find((dish) => dish.name === "Hummus").guestAllergens, []);
-  assert.deepEqual(dishes.find((dish) => dish.name === "Shakshuka").guestAllergens, ["gluten", "egg"]);
+  assert.deepEqual(dishes.find((dish) => dish.name === "Shakshuka").guestAllergens, []);
 });
 
-test("table prices include modifier extras and a shared dish keeps the allergy note", () => {
+test("table prices include modifier extras and shared allergy labels stay private", () => {
   const view = buildGuestTableView({
     sessionId: "session-a",
     session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS" },
@@ -398,8 +406,8 @@ test("table prices include modifier extras and a shared dish keeps the allergy n
   });
   assert.equal(view.participants[0].dishes[0].unitPriceMinor, 5300);
   assert.equal(view.sharedItems[0].allergyFlag, true);
-  assert.deepEqual(view.sharedItems[0].guestAllergens, ["gluten"]);
-  assert.equal(view.sharedItems[0].notes, "no salt");
+  assert.deepEqual(view.sharedItems[0].guestAllergens, []);
+  assert.equal(view.sharedItems[0].notes, "");
   assert.equal(view.sharedItems[0].totalMinor, 1200);
 });
 

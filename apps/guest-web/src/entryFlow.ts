@@ -295,19 +295,22 @@ export interface GuestTableBill {
   }>;
 }
 
-export type GuestServiceKind = "CUTLERY" | "NAPKINS" | "WATER" | "STAFF" | "TAKEAWAY" | "HIGH_CHAIR" | "BILL" | "MISSING_ITEM" | "RETURN_DISH" | "OTHER";
+export type GuestServiceKind = "CUTLERY" | "NAPKINS" | "WATER" | "STAFF" | "TAKEAWAY" | "HIGH_CHAIR" | "BILL" | "MISSING_ITEM" | "RETURN_DISH" | "COLD" | "WRONG" | "OTHER";
 
-export type GuestComplaintKind = "MISSING_ITEM" | "RETURN_DISH";
+export type GuestComplaintKind = "MISSING_ITEM" | "RETURN_DISH" | "COLD" | "WRONG" | "OTHER";
 
 export interface GuestComplaintInput {
   kind: GuestComplaintKind;
   note: string;
   remakeRequested: boolean;
+  requestId?: string;
   orderId?: string;
   lineId?: string;
 }
 
 export interface GuestServiceRequestRow {
+  requestId?: string;
+  complaint?: boolean;
   kind: GuestServiceKind;
   status: "PENDING" | "COMPLETED";
   requestedAtMs: number;
@@ -522,9 +525,9 @@ export interface GuestServices {
     },
     idempotencyKey: string,
   ) => Promise<void>;
-  requestService?: (sessionId: string, kind: GuestServiceKind, note?: string) => Promise<void>;
-  requestComplaint?: (sessionId: string, input: GuestComplaintInput) => Promise<void>;
-  cancelService?: (sessionId: string, kind: GuestServiceKind) => Promise<void>;
+  requestService?: (sessionId: string, kind: GuestServiceKind, note?: string, idempotencyKey?: string) => Promise<void>;
+  requestComplaint?: (sessionId: string, input: GuestComplaintInput, idempotencyKey?: string) => Promise<void | { requestId: string }>;
+  cancelService?: (sessionId: string, kind: GuestServiceKind, requestId?: string) => Promise<void>;
   subscribeServiceRequests?: (sessionId: string, onRows: (rows: GuestServiceRequestRow[]) => void) => () => void;
   preparePlayback?: () => void;
   speakReply?: (sessionId: string) => Promise<void>;

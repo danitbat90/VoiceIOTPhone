@@ -235,15 +235,21 @@ async function readDocs(db, collectionName, ids) {
   return new Map(snaps.filter((snap) => snap.exists).map((snap) => [snap.id, snap.data()]));
 }
 
+function validLocalizedNames(canonical, names, stored) {
+  if (stored.translationStatus && stored.translationStatus !== "READY") return {};
+  if (stored.translationSourceName != null && cleanText(stored.translationSourceName, NAME_MAX) !== cleanText(canonical, NAME_MAX)) return {};
+  if (stored.name != null && cleanText(stored.name, NAME_MAX) !== cleanText(canonical, NAME_MAX)) return {};
+  return names && typeof names === "object" && !Array.isArray(names)
+    ? Object.fromEntries(Object.entries(names).filter(([key, value]) => MENU_CACHE_LANGUAGES.includes(key) && typeof value === "string" && value.trim()).map(([key, value]) => [key, cleanText(value, NAME_MAX)]))
+    : {};
+}
 export function applyCachedGuestMenu(menu, cache, language) {
   const categories = (menu.categories ?? []).map((category) => {
     const stored = cache.categories.get(category.id) ?? {};
-    const localizedNames = stored.localizedNames && typeof stored.localizedNames === "object"
-      ? stored.localizedNames
-      : category.localizedNames;
+    const localizedNames = validLocalizedNames(category.name, stored.localizedNames ?? category.localizedNames, stored);
     return {
       ...category,
-      name: serveCachedText(stored.name ?? category.name, localizedNames, language, {
+      name: serveCachedText(category.name, localizedNames, language, {
         status: stored.translationStatus,
         source: stored.translationSourceName,
       }),
@@ -252,14 +258,12 @@ export function applyCachedGuestMenu(menu, cache, language) {
   });
   const items = (menu.items ?? []).map((item) => {
     const stored = cache.items.get(item.id) ?? {};
-    const localizedNames = stored.localizedNames && typeof stored.localizedNames === "object"
-      ? stored.localizedNames
-      : item.localizedNames;
+    const localizedNames = validLocalizedNames(item.name, stored.localizedNames ?? item.localizedNames, stored);
     return {
       ...item,
-      name: cleanText(stored.name ?? item.name, NAME_MAX),
+      name: cleanText(item.name, NAME_MAX),
       localizedNames,
-      description: serveCachedText(stored.description ?? item.description, stored.localizedDescriptions, language, {
+      description: serveCachedText(item.description, stored.localizedDescriptions, language, {
         status: stored.translationStatus,
         source: stored.translationSourceDescription,
       }),
@@ -268,7 +272,7 @@ export function applyCachedGuestMenu(menu, cache, language) {
         const storedOptions = new Map((Array.isArray(storedGroup.options) ? storedGroup.options : []).map((option) => [String(option.id ?? ""), option]));
         return {
           ...group,
-          name: serveCachedText(storedGroup.name ?? group.name, storedGroup.localizedNames, language, {
+          name: serveCachedText(group.name, validLocalizedNames(group.name, storedGroup.localizedNames, storedGroup), language, {
             status: storedGroup.translationStatus,
             source: storedGroup.translationSourceName,
           }),
@@ -276,7 +280,7 @@ export function applyCachedGuestMenu(menu, cache, language) {
             const storedOption = storedOptions.get(option.id) ?? {};
             return {
               ...option,
-              name: serveCachedText(storedOption.name ?? option.name, storedOption.localizedNames, language, {
+              name: serveCachedText(option.name, validLocalizedNames(option.name, storedOption.localizedNames, storedOption), language, {
                 status: storedGroup.translationStatus,
                 source: storedOption.name,
               }),

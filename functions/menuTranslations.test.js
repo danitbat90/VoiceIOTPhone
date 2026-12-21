@@ -162,3 +162,12 @@ test("guest menu overlay serves cached category, description, and option text", 
   assert.equal(served.items[0].modifierGroups[0].name, "Sauces");
   assert.equal(served.items[0].modifierGroups[0].options[0].name, "Tahini");
 });
+
+test("guest menu never displays a stale cached name over a newly edited canonical item", () => {
+  const menu = { items: [{ id: "i", name: "New dish", description: "New description" }], categories: [] };
+  const cache = { categories: new Map(), items: new Map([["i", { name: "Old dish", localizedNames: { en: "Stale translation" }, localizedDescriptions: { en: "Stale description" }, translationSourceName: "Old dish", translationSourceDescription: "Old description", translationStatus: "READY" }]]), modifiers: new Map() };
+  const result = applyCachedGuestMenu(menu, cache, "en");
+  assert.equal(result.items[0].name, "New dish");
+  assert.deepEqual(result.items[0].localizedNames, {});
+  assert.equal(result.items[0].description, "New description");
+});

@@ -1,6 +1,7 @@
 import { selectRetainedGuestChatRows } from "./guestChatRows.js";
+import { sweepLegacyChatCopies } from "./legacyConversationPrivacy.js";
 import { FieldPath, Timestamp } from "firebase-admin/firestore";
-import { MS_PER_RETENTION_DAY, resolveRestaurantTranscriptPrivacy } from "./agent/transcriptPrivacy.js";
+import { MS_PER_RETENTION_DAY, resolveRestaurantTranscriptPrivacy, failClosedTranscriptPrivacy } from "./agent/transcriptPrivacy.js";
 
 export function retainedGuestChatRows(snap, restaurant, nowMs = Date.now()) {
   return selectRetainedGuestChatRows(snap, resolveRestaurantTranscriptPrivacy(restaurant), nowMs);
@@ -38,11 +39,18 @@ export async function cleanGuestChatThreads(db, { limit = 160, nowMs = Date.now(
       const expiry = Math.max(...messages.map((row) => row.createdAtMs)) + policy.transcriptRetentionDays * MS_PER_RETENTION_DAY;
       const previous = thread.data();
       if (previous.expiresAt?.toMillis?.() !== expiry || previous.messages.length !== messages.length
-        || previous.messages.some((row, index) => row?.createdAtMs !== messages[index].createdAtMs)) {
+        || JSON.stringify(previous.messages) !== JSON.stringify(messages)) {
         tx.update(thread.ref, { messages, expiresAt: Timestamp.fromMillis(expiry) });
       }
     });
   }
   await cursorRef.set({ lastPath: page.size === limit ? page.docs.at(-1).ref.path : null });
-  return { examined: page.size };
+  const legacyExamined = await sweepLegacyChatCopies(db, {
+    documentId: FieldPath.documentId(),
+    resolvePolicy: resolveRestaurantTranscriptPrivacy,
+    failClosedPolicy: failClosedTranscriptPrivacy,
+    nowMs,
+    limit: Math.min(80, limit),
+  });
+  return { examined: page.size, legacyExamined };
 }

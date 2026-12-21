@@ -337,6 +337,24 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).participants.length, 1);
   const staffBill = await getGuestTableBill(db, guest, { sessionId });
   assert.equal(staffBill.orders.filter((order) => order.guestName === "No phone").length, 2);
+
+  const stockRef = db.collection("menuItemBranchSettings").doc(`${branchId}_${softDrink}`);
+  await stockRef.set({ restaurantId, branchId, menuItemId: softDrink, available: true, stockStatus: "LIMITED", stockLeft: 1 });
+  const staffStock = await loadStaffOrderEntry(db, staff, { sessionId });
+  assert.equal(staffStock.orderingAvailable, true);
+  assert.equal(staffStock.items.find((item) => item.id === softDrink).stockLeft, 1);
+  const confirmDrink = {
+    sessionId, idempotencyKey: "staff-stock-final-round", participantId: staffOrder.participantId,
+    lines: [{ ...drinkLine, drinkTiming: "NOW", expectedUnitPriceMinor: 900 }],
+  };
+  await assert.rejects(submitStaffOrder(db, staff, confirmDrink), /menu price changed/i);
+  assert.equal((await stockRef.get()).data().stockLeft, 1);
+  const correct = { ...confirmDrink, lines: [{ ...confirmDrink.lines[0], expectedUnitPriceMinor: 1000 }] };
+  const finalRound = await submitStaffOrder(db, staff, correct);
+  assert.equal((await stockRef.get()).data().stockStatus, "OUT_OF_STOCK");
+  assert.equal((await submitStaffOrder(db, staff, correct)).orderId, finalRound.orderId);
+  assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).items.find((item) => item.id === softDrink).available, false);
+  await assert.rejects(submitStaffOrder(db, staff, { ...correct, idempotencyKey: "staff-sold-out-round" }), /unavailable/i);
 });
 
 emulatorTest("course release then manager approval both unlock a held drink, and unpaid rejection updates the bill", async () => {

@@ -374,7 +374,7 @@ function selectedModifiers(groups, selectedIds, itemName) {
   for (const group of groups) {
     const options = asArray(group.options);
     const selected = options.filter((option) => remaining.has(String(option.id)));
-    const minimum = Math.max(0, Number(group.minSelections ?? (group.required === true ? 1 : 0)));
+    const minimum = Math.max(group.required === true ? 1 : 0, Number(group.minSelections ?? 0));
     const maximum = Math.max(minimum, Number(group.maxSelections ?? options.length));
     if (selected.length < minimum || selected.length > maximum) {
       fail("failed-precondition", `Invalid modifier selection for ${itemName}.`);
@@ -446,6 +446,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         || table.data().restaurantId !== session.restaurantId || table.data().branchId !== session.branchId) {
         fail("failed-precondition", "This table session is no longer active.");
       }
+      if (!idemSnap.exists && table.data().active === false) fail("failed-precondition", "This table is inactive.");
     }
     const participant = participantSnap.data();
     if (staff ? (participant ? participant.source !== "STAFF_ENTRY" : !staff.createParticipant)
@@ -482,8 +483,12 @@ async function submitOrder(db, participantId, data, staff = null) {
       fail("failed-precondition", "The table hierarchy is inconsistent.");
     }
     const branch = branchSnap.data();
-    if (branch.orderingEnabled === false || branch.kitchenStatus !== "OPEN") {
+    if (branch.active === false || branch.orderingEnabled === false || branch.kitchenStatus !== "OPEN") {
       fail("failed-precondition", "Ordering is not currently available.");
+    }
+    if (staff) {
+      const restaurant = await tx.get(db.collection("restaurants").doc(session.restaurantId));
+      if (!restaurant.exists || restaurant.data().active === false) fail("failed-precondition", "Ordering is not currently available.");
     }
 
     const itemIds = [...new Set(lines.map((line) => line.menuItemId))];
@@ -527,7 +532,7 @@ async function submitOrder(db, participantId, data, staff = null) {
     groupQueries.forEach((snap, index) => {
       groupsByItem.set(itemIds[index], snap.docs
         .map((doc) => ({ id: doc.id, ...doc.data() }))
-        .filter((group) => group.restaurantId === session.restaurantId));
+        .filter((group) => group.restaurantId === session.restaurantId && group.active !== false));
     });
 
     const categories = await loadMenuCategories(
@@ -536,6 +541,7 @@ async function submitOrder(db, participantId, data, staff = null) {
     );
     const stationIds = new Set();
     const built = [];
+    const staffQuotes = staff ? new Map(asArray(data?.lines).map(line => [String(line?.lineId ?? "").trim().slice(0, 80), line?.expectedUnitPriceMinor])) : null;
     for (const line of lines) {
       const item = items.get(line.menuItemId);
       const chosen = selectedModifiers(groupsByItem.get(line.menuItemId) ?? [], line.modifierOptionIds, item.name || "Menu item");
@@ -558,6 +564,11 @@ async function submitOrder(db, participantId, data, staff = null) {
           preparationStationId: stationId,
         };
       });
+      const quoted = staffQuotes?.get(line.lineId);
+      if (quoted !== undefined && (!Number.isSafeInteger(quoted)
+        || quoted !== minorUnits(item.price) + modifiers.reduce((sum, modifier) => sum + modifier.unitPriceMinor, 0))) {
+        fail("failed-precondition", "The menu price changed. Review the updated order and confirm again.");
+      }
       built.push({
         lineId: line.lineId,
         menuItemId: item.id,

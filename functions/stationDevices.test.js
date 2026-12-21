@@ -103,3 +103,36 @@ test("replacement ends old station access and unused invites without dropping ti
   assert.equal((await db.collection("preparationTasks").doc("ticket-keep").get()).data().status, "PENDING");
   assert.deepEqual((await listStationDevices(db, manager, scope)).devices.map((device) => device.id), [second.uid]);
 });
+
+test("persistent station addresses are scoped, reusable, stable, and atomically rotated", { skip: !emulator }, async () => {
+  const db = getFirestore();
+  const restaurantId = randomUUID();
+  const branchId = randomUUID();
+  const stationId = randomUUID();
+  const scope = { restaurantId, branchId, stationId, mode: "KITCHEN", persistent: true };
+  const manager = { uid: randomUUID(), token: { firebase: { sign_in_provider: "password" } } };
+  const outsider = { ...manager, uid: randomUUID() };
+  const device = () => ({ uid: randomUUID(), token: { firebase: { sign_in_provider: "anonymous" } } });
+  const [first, second, third] = [device(), device(), device()];
+  await Promise.all([
+    db.collection("users").doc(manager.uid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId }),
+    db.collection("users").doc(outsider.uid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId: randomUUID() }),
+    db.collection("branches").doc(branchId).set({ restaurantId, active: true }),
+    db.collection("preparationStations").doc(stationId).set({ restaurantId, branchId, status: "ACTIVE" }),
+  ]);
+  const [link, concurrent] = await Promise.all([createStationInvite(db, manager, scope), createStationInvite(db, manager, scope)]);
+  assert.equal(concurrent.secret, link.secret);
+  await assert.rejects(createStationInvite(db, outsider, scope), { code: "permission-denied" });
+  await redeemStationInvite(db, first, link);
+  await redeemStationInvite(db, second, link);
+  assert.equal((await listStationDevices(db, manager, scope)).devices.length, 2);
+  await revokeStationDevice(db, manager, { deviceId: first.uid });
+  await assert.rejects(redeemStationInvite(db, first, link), { code: "permission-denied" });
+  const replacement = await createStationInvite(db, manager, { ...scope, replace: true });
+  assert.notEqual(replacement.secret, link.secret);
+  await assert.rejects(getStationAppearance(db, second), { code: "permission-denied" });
+  await assert.rejects(redeemStationInvite(db, third, link), { code: "failed-precondition" });
+  assert.equal((await createStationInvite(db, manager, scope)).secret, replacement.secret);
+  await redeemStationInvite(db, third, replacement);
+  assert.deepEqual((await listStationDevices(db, manager, scope)).devices.map(row => row.id), [third.uid]);
+});

@@ -198,6 +198,47 @@ describe("guest experience", () => {
     expect(requested).toEqual(["WATER"]);
   });
 
+  it("routes explicit typed requests and records a complaint before asking about a remake", async () => {
+    const requests: string[] = [];
+    const complaints: GuestComplaintInput[] = [];
+    let answerCalls = 0;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { answerCalls++; throw Error(); },
+      viewerId: () => "guest",
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 3200, grossTotalMinor: 3200, serviceChargeMinor: 0,
+        outstandingMinor: 3200, paidMinor: 0,
+        orders: [{ orderId: "order-1", guestId: "guest", status: "SUBMITTED", subtotalMinor: 3200,
+          lines: [{ lineId: "line-hummus", name: "Hummus", quantity: 1, modifiers: [] }] }],
+      }),
+      requestService: async (_, kind) => { requests.push(kind); },
+      requestComplaint: async (_, input) => { complaints.push(input); return { requestId: "complaint-1" }; },
+    }} />);
+    async function typeAndSend(text: string) {
+      const input = host?.querySelector<HTMLTextAreaElement>("#guest-question");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(input, text);
+        input?.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-chat-send")?.click(); });
+    }
+    await typeAndSend("Napkins please");
+    expect(requests).toEqual(["NAPKINS"]);
+    await typeAndSend("My dish is cold");
+    expect(complaints).toEqual([{ kind: "COLD", note: "My dish is cold", remakeRequested: false }]);
+    expect(host?.textContent).toContain("I've notified the staff and shift manager");
+    expect(host?.textContent).toContain("Would you like this dish prepared again?");
+    await act(async () => { host?.querySelector<HTMLInputElement>('[name="chat-complaint-dish"]')?.click(); });
+    await click("Ask for a remake");
+    expect(complaints[1]).toEqual({ kind: "COLD", note: "My dish is cold", requestId: "complaint-1", remakeRequested: true,
+      orderId: "order-1", lineId: "line-hummus" });
+    expect(host?.textContent).toContain("Your remake request has been sent.");
+    await typeAndSend("I have a complaint");
+    expect(complaints[2]).toEqual({ kind: "OTHER", note: "I have a complaint", remakeRequested: false });
+    expect(answerCalls).toBe(0);
+  });
+
   it("requires explicit mixed drink timing and aggregated quantity review; retries only the same order", async () => {
     const mixed = { ...menu, items: [
       { ...menu.items[0], available: true },

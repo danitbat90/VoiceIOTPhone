@@ -24,22 +24,28 @@ interface Device {
 }
 
 const STATION_LOCALE_KEY = "gaia-station-locale";
+const STATION_LOCALES = ["he", "en", "ar"] as const;
+type StationLocale = (typeof STATION_LOCALES)[number];
 
-function stationLocaleValue(value: string): string {
-  return value === "en" || value === "ar" || value === "he" ? value : "he";
+function isStationLocale(value: string): value is StationLocale {
+  return value === "he" || value === "en" || value === "ar";
 }
 
-function readStoredStationLocale(): string | null {
+function stationLocaleValue(value: string): StationLocale {
+  return isStationLocale(value) ? value : "he";
+}
+
+function readStoredStationLocale(): StationLocale | null {
   try {
     const stored = localStorage.getItem(STATION_LOCALE_KEY);
-    if (stored === "he" || stored === "en" || stored === "ar") return stored;
+    if (stored && isStationLocale(stored)) return stored;
   } catch {
     // Ignore private-mode storage failures.
   }
   return null;
 }
 
-function readStationLocale(fallback: string): string {
+function readStationLocale(fallback: string): StationLocale {
   return readStoredStationLocale() ?? stationLocaleValue(fallback);
 }
 
@@ -271,12 +277,13 @@ export function StationConsole() {
 
   const blocked = offline || assignmentStale;
   const kitchenBar = device?.mode === "KITCHEN" || device?.mode === "BAR";
-  const boardLocale = kitchenBar ? stationLocale : locale;
-  const boardDir = kitchenBar ? stationDir(stationLocale) : dir;
+  const boardLocale = stationLocale;
+  const boardDir = stationDir(stationLocale);
   const boardText = stationText(boardLocale);
   const changeStationLocale = (next: string) => {
-    setStationLocale(next);
-    try { localStorage.setItem(STATION_LOCALE_KEY, next); } catch { /* Ignore private-mode storage failures. */ }
+    const locale = stationLocaleValue(next);
+    setStationLocale(locale);
+    try { localStorage.setItem(STATION_LOCALE_KEY, locale); } catch { /* Ignore private-mode storage failures. */ }
   };
   if (!device) return (
     <div className="login-screen" dir={dir}>
@@ -310,7 +317,11 @@ export function StationConsole() {
             {wakeFailed ? <button type="button" className="secondary-action" onClick={() => setWakeRetry((n) => n + 1)}>
               {boardText("Retry keeping screen on", "נסו שוב להשאיר את המסך פעיל", "إعادة محاولة إبقاء الشاشة مضاءة", "Повторить запрет сна")}
             </button> : null}
-            {kitchenBar ? null : <LanguageSwitcher />}
+            {kitchenBar ? null : <div className="lang-switch" role="group" aria-label={boardText("Station language", "שפת התחנה", "لغة المحطة", "Язык станции")}>
+              {[["he", "עברית"], ["en", "English"], ["ar", "العربية"]].map(([code, label]) =>
+                <button key={code} type="button" className={boardLocale === code ? "lang-btn is-active" : "lang-btn"}
+                  aria-pressed={boardLocale === code} onClick={() => changeStationLocale(code)}>{label}</button>)}
+            </div>}
           </div>
         </header>
         {(!navigator.wakeLock || !document.fullscreenEnabled || fullscreenFailed || typeof AudioContext === "undefined" || soundFailed) ?
@@ -320,7 +331,7 @@ export function StationConsole() {
             {typeof AudioContext === "undefined" || soundFailed ? boardText("Sound unavailable.", "צלילים לא זמינים.", "الصوت غير متاح.", "Звук недоступен.") : null}
           </p> : null}
         {device.mode === "HOSTESS" && !blocked && lastSync ? <span className="station-live">
-          <i />{t("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(locale), { hour: "2-digit", minute: "2-digit" })}
+          <i />{boardText("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
         </span> : null}
         {kitchenBar && !blocked && lastSync ? <span className="station-live">
           <i />{boardText("online", "מחובר", "متصل", "в сети")} · {device.mode === "BAR" ? boardText("Bar", "בר", "البار", "Бар") : boardText("Kitchen", "מטבח", "المطبخ", "Кухня")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
@@ -337,10 +348,10 @@ export function StationConsole() {
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
           <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} />
         ) : device.mode === "RUNNERS" ? (
-          <RunnersBoard {...scope} he={locale === "he"} locale={locale} deviceTimers={timers} onChime={chime} announceConnection={!blocked} />
+          <RunnersBoard {...scope} he={boardLocale === "he"} locale={boardLocale} deviceTimers={timers} onChime={chime} announceConnection={!blocked} />
         ) : (
           <SeatingBoard {...scope} profile={{ ...scope, uid: "", role: "HOSTESS", displayName: "", email: "", active: true, restaurantIds: [] }}
-            locale={locale} dir={dir} labels={platformLabels(locale)} tokenTables={[]} />
+            locale={boardLocale} dir={boardDir} labels={platformLabels(boardLocale)} tokenTables={[]} />
         )}
         </div>
       </div>

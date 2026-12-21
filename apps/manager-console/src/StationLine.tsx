@@ -77,8 +77,9 @@ export function StationNote({ locale, notes, translations }: {
   const t = stationText(locale);
   const localized = translations?.[locale];
   const translated = typeof localized === "string" && localized.trim();
-  return <span>{translated ? t("Note", "הערה", "ملاحظة", "Заметка")
-    : t("Original note", "הערה במקור", "الملاحظة الأصلية", "Исходная заметка")}: <bdi>{translated || notes}</bdi></span>;
+  const original = t("Original note", "הערה במקור", "الملاحظة الأصلية", "Исходная заметка");
+  return <span>{translated ? t("Note", "הערה", "ملاحظة", "Заметка") : original}: <bdi>{translated || notes}</bdi>
+    {translated && translated !== notes.trim() ? <small className="station-original-note"> ({original}: <bdi>{notes}</bdi>)</small> : null}</span>;
 }
 
 export function StationLine({ item, locale }: { item: RunnerJobItem; locale: string }) {

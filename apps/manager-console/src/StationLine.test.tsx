@@ -25,11 +25,20 @@ it("keeps distinct diner disclosures, approvers, notes and option parents throug
   });
   expect(text[0]).toContain("חומוס");
   expect(text[0]).toContain("No salt");
+  expect(text[0]).toContain("Original note:");
   expect(text[0]).toMatch(/Dana.*unverified.*cumin.*Lee/);
   expect(text[0]).not.toContain("Alex");
   expect(text[1]).toMatch(/Alex.*Egg.*Sam.*Original note: חם/);
   expect(text[1]).not.toContain("cumin");
   expect(text[2]).toMatch(/Option חומוס.*טחינה.*Dana.*cumin/);
+});
+
+it("ignores translations from a superseded note and reads the original timing snapshot", () => {
+  const task = readTask("task", { notes: "new", noteTranslationSource: "old", noteTranslations: { en: "stale" },
+    serviceTiming: "NOW", originalTiming: "WITH_MAINS", serviceOrderId: "round-two" }, "Bar");
+  expect(task.noteTranslations).toBeUndefined();
+  expect(task.originalTiming).toBe("WITH_MAINS");
+  expect(task.serviceOrderId).toBe("round-two");
 });
 
 it("attributes each allergy line, formats readable timers and names the source table", () => {

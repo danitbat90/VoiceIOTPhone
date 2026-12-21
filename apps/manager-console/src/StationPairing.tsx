@@ -16,7 +16,7 @@ export interface StationDeviceStatus {
 export interface StationPairingServices {
   listStations: (input: { restaurantId: string; branchId: string }) => Promise<Station[]>;
   listDevices: (input: { restaurantId: string; branchId: string }) => Promise<StationDeviceStatus[]>;
-  createInvite: (input: { restaurantId: string; branchId: string; mode: DeviceMode; stationId: string; replace?: boolean }) => Promise<{ secret: string }>;
+  createInvite: (input: { restaurantId: string; branchId: string; mode: DeviceMode; stationId: string; replace?: boolean; persistent?: boolean }) => Promise<{ secret: string }>;
   revokeDevice: (deviceId: string) => Promise<void>;
   copyText: (value: string) => Promise<void>;
   openLink: (url: string) => void;
@@ -86,6 +86,7 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
   const [stations, setStations] = useState<Station[]>([]);
   const [devices, setDevices] = useState<StationDeviceStatus[]>([]);
   const [link, setLink] = useState("");
+  const [persistentLink, setPersistentLink] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
   const [showQr, setShowQr] = useState(false);
   const [error, setError] = useState("");
@@ -121,7 +122,7 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
     return () => { cancelled = true; };
   }, [showQr, link]);
 
-  async function create(replace: boolean) {
+  async function create(replace: boolean, persistent = false) {
     if (replace && !api.confirm(tr(
       "להחליף את קישור התחנה? הטאבלטים הנוכחיים יאבדו גישה. הכרטיסים נשארים על הלוח.",
       "Replace this station link? Current tablets will lose access. Tickets stay on the board.",
@@ -133,8 +134,9 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
     setShowQr(false);
     setBusy(true);
     try {
-      const data = await api.createInvite({ restaurantId, branchId, mode, stationId, ...(replace ? { replace: true } : {}) });
+      const data = await api.createInvite({ restaurantId, branchId, mode, stationId, ...(replace ? { replace: true } : {}), ...(persistent ? { persistent: true } : {}) });
       if (!/^[a-f0-9]{64}$/.test(data.secret)) throw new Error("invalid-station-link");
+      setPersistentLink(persistent);
       setLink(stationLinkUrl(api.origin, api.path, data.secret));
       const rows = await api.listDevices({ restaurantId, branchId });
       setDevices(rows);
@@ -177,16 +179,20 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
             {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
           </select>
         </label> : null}
+        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false, true)}>
+          {tr("קישור קבוע לתחנה", "Get station link", "Постоянная ссылка станции")}
+        </button>
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false)}>
           {tr("צור קישור חד פעמי", "Create one-time link", "Создать одноразовую ссылку")}
         </button>
-        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true)}>
+        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true, !link || persistentLink)}>
           {tr("החלפת קישור תחנה", "Replace station link", "Заменить ссылку станции")}
         </button>
         {link ? <>
-          <label>{tr("קישור לטאבלט בתוקף ל־10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут")}
+          <label>{persistentLink ? tr("כתובת התחנה, תקפה עד להחלפה", "Station address, valid until replaced", "Адрес станции, действителен до замены") : tr("קישור לטאבלט תקף ל-10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут")}
             <input value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
           </label>
+          {persistentLink ? <small>{tr("יש לשתף רק עם טאבלטים מורשים. החליפו את הקישור אם נחשף.", "Share only with authorized tablets. Replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Замените ссылку при её раскрытии.")}</small> : null}
           <button type="button" className="secondary-action" onClick={() => void api.copyText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.")))}>
             {copied ? tr("הועתק", "Copied", "Скопировано") : tr("העתק קישור", "Copy link", "Копировать")}
           </button>
@@ -202,6 +208,7 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
           {devices.map((device) => <li key={device.id}>
             <span>{modes.find(([value]) => value === device.mode)?.[1]} {stations.find((station) => station.id === device.stationId)?.name}</span>
             <small>{device.id.slice(-6)} · {device.online ? tr("מחובר", "Online", "В сети") : tr("מנותק", "Offline", "Не в сети")}</small>
+            {device.lastSeenMs !== null ? <small>{tr("חיבור אחרון", "Last seen", "Последнее подключение")}: <time dateTime={new Date(device.lastSeenMs).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(device.lastSeenMs)}</time></small> : null}
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void revoke(device.id)}>
               {tr("נתק טאבלט", "Disconnect tablet", "Отключить планшет")}
             </button>

@@ -83,7 +83,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, complaintReview, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -104,6 +104,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   onConfirm?: () => void;
   drinkTimingControls?: ReactNode;
   cashReview?: ReactNode;
+  complaintReview?: ReactNode;
   confirming: boolean;
   orderError: string | null;
 }) {
@@ -165,6 +166,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             </article>
           ))}
           {cashReview}
+          {complaintReview}
           {busy ? <p className="guest-status" role="status">{t.guest.thinking}</p> : null}
           {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}
             {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}

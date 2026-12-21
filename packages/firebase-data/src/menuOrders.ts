@@ -14,6 +14,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { normalizeRasterImageUrl } from "./rasterImage";
 import {
   canTransitionOrder,
   type ConversationSession,
@@ -291,18 +292,7 @@ export async function setMenuCategoryActive(db: Firestore, categoryId: string, a
 }
 
 export function normalizeMenuItemImageUrl(value: unknown): string {
-  const imageUrl = String(value ?? "").trim();
-  if (!imageUrl) return "";
-  let parsed: URL;
-  try {
-    parsed = new URL(imageUrl);
-  } catch {
-    throw new Error("Dish image URL must be a valid http(s) link.");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Dish image URL must use http or https.");
-  }
-  return parsed.toString();
+  return normalizeRasterImageUrl(value);
 }
 
 export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">): Promise<string> {

@@ -72,3 +72,27 @@ test("callable rejects unauthenticated, wrong role, and cross-branch manager bef
   await assert.rejects(readBranchIncidents(db, "manager", scope), { code: "permission-denied" });
   await assert.rejects(readBranchIncidents(db, "manager", { ...scope, branchId: "../b1" }), { code: "invalid-argument" });
 });
+
+test("manager escalates actual kitchen and bar eligibility, not old held orders", () => {
+  const rows = { tasks: [
+    task("k1", { status: "PENDING", orderId: "kitchen", course: "main", eligibleAt: nowMs - 900_000 }),
+    task("k2", { status: "IN_PROGRESS", orderId: "kitchen", course: "main", eligibleAt: nowMs - 910_000 }),
+    task("b1", { status: "PENDING", orderId: "drinks", course: "drink", eligibleAt: nowMs - 420_000 }),
+    task("held", { status: "HELD", course: "drink", eligibleAt: 1 }),
+    task("noEligibility", { status: "PENDING", course: "drink", createdAt: 1 }),
+    task("recent", { status: "PENDING", course: "drink", eligibleAt: nowMs - 419_999 }),
+  ] };
+  const result = collect(rows);
+  assert.equal(result.incidents.length, 2);
+  assert.deepEqual(result.incidents.map(row => row.kinds), [["late", "kitchenLate"], ["late", "barLate"]]);
+  assert.ok(result.incidents.every(row => row.destination === "floor"));
+  assert.equal(collect(rows, [], { stationTimers: { kitchenRed: 20, barRed: 10 }}).incidents.length, 0);
+});
+
+test("reminder ordinals are stable until the next configured interval", () => {
+  const row = { tasks: [task("approval", { status: "HELD", primaryComponent: true, approvalPending: true, createdAt: nowMs - 360_000 })] };
+  assert.equal(collect(row).incidents[0].reminderOrdinal, 2);
+  assert.equal(collect(row, [], { approvalReminderMinutes: 4 }).incidents[0].reminderOrdinal, 1);
+  row.tasks[0].approvalPending = false;
+  assert.equal(collect(row).incidents.length, 0);
+});

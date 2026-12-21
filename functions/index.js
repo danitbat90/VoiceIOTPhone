@@ -1,4 +1,6 @@
+import { handleStationNoteChange } from "./stationNoteTranslations.js";
 import { cleanGuestChatThreads } from "./guestChatRetention.js";
+import { manageTable } from "./tableManagement.js";
 import { dispatchManagerPush, managerPushStatus, registerManagerPush, unregisterManagerPush } from "./managerPush.js";
 import { getMessaging } from "firebase-admin/messaging";
 import * as stationDevices from "./stationDevices.js";
@@ -1135,6 +1137,16 @@ export const getStaffGuestMenuThreads = onCall({ region: "europe-west1", enforce
   catch (error) { mapTableSessionError(error); }
 });
 
+// Station translation is advisory; the original operational note remains available.
+export const onPreparationNoteChanged = onDocumentWritten(
+  { document: "preparationTasks/{taskId}", region: "europe-west1", secrets: [openAiApiKey, geminiApiKey] },
+  async event => handleStationNoteChange(db, event.data?.before, event.data?.after, "notes"),
+);
+export const onServiceNoteChanged = onDocumentWritten(
+  { document: "tableSessions/{sessionId}/serviceRequests/{requestId}", region: "europe-west1", secrets: [openAiApiKey, geminiApiKey] },
+  async event => handleStationNoteChange(db, event.data?.before, event.data?.after, "note"),
+);
+
 export const getManagerPushStatus = onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
   try { return await managerPushStatus(db, request.auth, request.data); }
   catch (error) { mapTableSessionError(error); }
@@ -1183,6 +1195,16 @@ function mapTableSessionError(error) {
   }
   throw new HttpsError("internal", "Table entry failed.");
 }
+
+function managedTableCallable(action) {
+  return onCall({ region: "europe-west1", enforceAppCheck }, async (request) => {
+    try { return await manageTable(db, request.auth?.uid, action, request.data); }
+    catch (error) { mapTableSessionError(error); }
+  });
+}
+export const createManagedTable = managedTableCallable("create");
+export const updateManagedTable = managedTableCallable("update");
+export const deleteManagedTable = managedTableCallable("delete");
 
 export const getGuestTablePreview = onCall(
   { region: "europe-west1", enforceAppCheck },

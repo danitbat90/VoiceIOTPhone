@@ -6,7 +6,7 @@ const CACHE = "gaia-manager-push-optin-v1";
 const LOCAL = "gaia-manager-push-registration";
 const markerUrl = () => new URL("/manager/.gaia-manager-push-marker", window.location.origin).href;
 type Scope = { uid: string; restaurantId: string; branchId: string; language: string };
-type Marker = Scope & { subscriptionId: string; expiresAtMs: number };
+type Marker = Scope & { subscriptionId: string; leaseId: string; expiresAtMs: number };
 const vapid = () => String(import.meta.env.VITE_FIREBASE_WEB_PUSH_VAPID_KEY ?? "").trim();
 let operationVersion = 0;
 let enabling = false;
@@ -21,7 +21,7 @@ export function managerPushConfigured(): boolean {
 function readMarker(): Marker | null {
   try {
     const value = JSON.parse(localStorage.getItem(LOCAL) || "null") as Marker | null;
-    return value && /^[a-f0-9]{64}$/.test(value.subscriptionId) && typeof value.expiresAtMs === "number" ? value : null;
+    return value && /^[a-f0-9]{64}$/.test(value.subscriptionId) && /^[a-f0-9]{64}$/.test(value.leaseId) && typeof value.expiresAtMs === "number" ? value : null;
   } catch { return null; }
 }
 
@@ -29,6 +29,15 @@ export function managerPushLocalEnabled(scope?: Pick<Scope, "uid" | "restaurantI
   const value = readMarker();
   return !!value && value.expiresAtMs > Date.now() && typeof Notification !== "undefined" && Notification.permission === "granted"
     && (!scope || (scope.uid === value.uid && scope.restaurantId === value.restaurantId && scope.branchId === value.branchId));
+}
+
+/** An expired or switched account must never leave a previous device marker active. */
+export async function reconcileManagerPushScope(scope?: Pick<Scope, "uid" | "restaurantId" | "branchId">): Promise<void> {
+  const old = readMarker();
+  if (!old) { operationVersion++; return; }
+  if (!scope || old.uid !== scope.uid || old.restaurantId !== scope.restaurantId || old.branchId !== scope.branchId || old.expiresAtMs <= Date.now()) {
+    await disableManagerPush();
+  }
 }
 
 export function managerPushInitialTab(search: string): "floor" | "approvals" | "runners" | "stations" | undefined {
@@ -51,7 +60,7 @@ export async function managerPushServerEnabled(scope: Scope): Promise<boolean> {
 
 async function writeMarker(marker: Marker) {
   const cache = await caches.open(CACHE);
-  await cache.put(markerUrl(), new Response(JSON.stringify({ subscriptionId: marker.subscriptionId, expiresAtMs: marker.expiresAtMs })));
+  await cache.put(markerUrl(), new Response(JSON.stringify({ subscriptionId: marker.subscriptionId, leaseId: marker.leaseId, expiresAtMs: marker.expiresAtMs })));
   localStorage.setItem(LOCAL, JSON.stringify(marker));
 }
 
@@ -78,7 +87,7 @@ export async function enableManagerPush(scope: Scope, renewal = false): Promise<
   if (!active.scope.endsWith("/manager/")) throw new Error("Manager notification worker is not active.");
   const token = await getToken(getMessaging(initFirebase()), { vapidKey: vapid(), serviceWorkerRegistration: active });
   if (!token) throw new Error("This device could not register.");
-  const send = httpsCallable<Scope & { token: string }, { subscriptionId: string; expiresAtMs: number }>(
+  const send = httpsCallable<Scope & { token: string }, { subscriptionId: string; leaseId: string; expiresAtMs: number }>(
     getFirebaseFunctions(), "enableManagerPush", { timeout: 10_000 },
   );
   const { data } = await send({ ...scope, token });

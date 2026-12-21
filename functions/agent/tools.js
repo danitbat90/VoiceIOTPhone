@@ -4,6 +4,7 @@ import { prefetchOrderDisambiguation } from "./orderDisambiguation.js";
 import { isOperationsRequest, isRestaurantProfileRequest, latestAnchorMessage } from "./safety.js";
 import { searchVectorStore } from "./openaiHttp.js";
 import { getCachedMenuCatalog } from "./menuCatalogCache.js";
+import { assertBranchStock } from "../branchStock.js";
 import { prefetchConversationReference } from "./conversationReference.js";
 import { isDuplicateQuantityComplaint, isKitchenSendRequest, isOrderReviewRequest } from "./orderReview.js";
 import { isPendingOrderSubmit } from "./modifierFollowUp.js";
@@ -90,14 +91,18 @@ export async function loadCatalog(db, context) {
     const menuBranches = compactStrings(menu?.branchIds);
     const canonicalPrice = finiteNumber(item.price);
     if (canonicalPrice === null || canonicalPrice < 0) return null;
+    let hasStock = true;
+    try { assertBranchStock(item, setting, 1); } catch (error) {
+      if (error?.code !== "failed-precondition") throw error;
+      hasStock = false;
+    }
     const available = Boolean(
-      menu?.active !== false
-      && category?.active !== false
+      menu && menu.active !== false
+      && category && category.active !== false
       && category?.menuId === item.menuId
       && (!item.branchId || item.branchId === branchId)
       && (menuBranches.length === 0 || menuBranches.includes(branchId))
-      && item.available !== false
-      && setting?.available !== false
+      && hasStock
     );
     return {
       id: String(item.id),
@@ -112,7 +117,8 @@ export async function loadCatalog(db, context) {
       description: String(item.description ?? ""),
       price: canonicalPrice,
       currency: String(item.currency ?? context.restaurant.currency ?? "ILS"),
-      imageUrl: String(item.imageUrl ?? "").trim(),
+      // Inline raster photos belong to public UI, not AI tool payloads.
+      imageUrl: /^https:\/\//i.test(String(item.imageUrl ?? "")) ? String(item.imageUrl).trim() : "",
       ingredients: compactStrings(item.ingredients),
       ingredientDataStatus: ["UNKNOWN", "PARTIAL", "VERIFIED"].includes(String(item.ingredientDataStatus)) ? String(item.ingredientDataStatus) : "UNKNOWN",
       allergens: compactStrings(item.allergens),
@@ -163,7 +169,7 @@ function publicMenuItem(item, includeDetail = false, language = "he") {
     categoryName: item.categoryName,
     price: item.price,
     currency: item.currency,
-    imageUrl: String(item.imageUrl ?? "").trim(),
+    imageUrl: /^https:\/\//i.test(String(item.imageUrl ?? "")) ? String(item.imageUrl).trim() : "",
     available: item.available,
     dietaryTags: item.dietaryTags,
     flavorTags: item.flavorTags,

@@ -33,6 +33,7 @@ export interface SeatingTableView {
   posY: number | null;
   seatingStatus: SeatingVisualStatus;
   clearingSessionId?: string | null;
+  clearingSinceMs?: number | null;
   seats?: number | null;
   tableShape?: TableShape;
   tableSize?: TableSize;
@@ -152,6 +153,8 @@ function normalizeTable(value: unknown): SeatingTableView | null {
     seatingStatus: status,
     clearingSessionId: status === "NEEDS_CLEARING" && typeof row.clearingSessionId === "string"
       ? row.clearingSessionId.trim() || null : null,
+    clearingSinceMs: status === "NEEDS_CLEARING" && typeof row.clearingSinceMs === "number" && Number.isFinite(row.clearingSinceMs)
+      && row.clearingSinceMs > 0 ? row.clearingSinceMs : null,
     seats: tableSeatsOf(row.seats),
     tableShape: tableShapeOf(row.tableShape),
     tableSize: tableSizeOf(row.tableSize),

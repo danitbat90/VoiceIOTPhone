@@ -1060,7 +1060,7 @@ button.station-job[aria-busy="true"] { cursor: progress; }
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--card);
-  box-shadow: 0 24px 80px rgba(89, 70, 51, 0.22);
+  box-shadow: 0 24px 80px var(--shadow);
 }
 
 .field { display: block; margin-top: 0.9rem; }

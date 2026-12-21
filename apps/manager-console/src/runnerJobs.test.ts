@@ -79,7 +79,7 @@ describe("runner jobs", () => {
     expect(recentRunnerPickups(served, now).map((job) => job.items.map((item) => item.taskId))).toEqual([["a"], ["b"], ["c"]]);
   });
 
-  it("keeps moved-from labels and pins stored remake pickups", () => {
+  it("keeps red jobs above a newer remake and preserves moved-from labels", () => {
     const jobs = buildRunnerJobs({
       nowSeconds: now,
       requests: [],
@@ -90,12 +90,28 @@ describe("runner jobs", () => {
         { id: "again", status: "READY", tableSessionId: "s-remake", tableLabel: "8", nameSnapshot: "Fish", course: "main", readyAtSeconds: now - 5, remakeFlag: true, remakeReason: "wrong dish" },
       ],
     });
-    expect(jobs.map((job) => job.kind === "food" || job.kind === "drinks" ? job.tableLabel : job.id)).toEqual(["8", "4", "12"]);
-    const remake = jobs[0];
+    expect(jobs.map((job) => job.kind === "food" || job.kind === "drinks" ? job.tableLabel : job.id)).toEqual(["4", "8", "12"]);
+    const remake = jobs[1];
     const moved = jobs[2];
     expect(remake.kind === "food" && remake.remake && remake.remakeReason).toBe("wrong dish");
     expect(moved.kind === "food" && moved.movedFromTableLabel).toBe("4");
     expect(moved.kind === "food" && moved.movedFromTableId).toBe("t4");
+  });
+
+  it("uses recorded timing and carries cash coverage and service guest identity", () => {
+    const jobs = buildRunnerJobs({
+      nowSeconds: now,
+      tasks: [{ id: "drink", status: "READY", tableSessionId: "s", course: "drink", isDrink: true,
+        serviceTiming: "NOW", originalTiming: "WITH_MAINS", readyAtSeconds: now - 2 }],
+      cash: [{ intentId: "i", sessionId: "s", tableLabel: "8", guestName: "Yossi", coveredGuestNames: ["Mia", "Dana"],
+        billAmountMinor: 11000, createdAtMs: (now - 3) * 1000 }],
+      requests: [{ id: "req", sessionId: "s", tableLabel: "8", kind: "WATER", guestName: "Mia", requestedAtMs: (now - 4) * 1000 }],
+      clearing: [{ id: "t", label: "8", clearingSessionId: "closed", clearingOutstandingMinor: 0, clearingSinceMs: (now - 300) * 1000 }],
+    });
+    expect(jobs[0]).toMatchObject({ kind: "clearing", ageSeconds: 300, tone: "red" });
+    expect(jobs.find((job) => job.kind === "drinks")).toMatchObject({ heading: "WITH_MAINS" });
+    expect(jobs.find((job) => job.kind === "cash")).toMatchObject({ guestName: "Yossi", coveredGuestNames: ["Mia", "Dana"] });
+    expect(jobs.find((job) => job.kind === "service")).toMatchObject({ guestName: "Mia" });
   });
 
   it("keeps a kitchen undo visible as Recalled until the pickup is ready again", () => {

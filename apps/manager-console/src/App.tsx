@@ -9,7 +9,7 @@ import { KitchenBoard } from "./KitchenBoard";
 import { getDb, getFirebaseAuth, initFirebase, sendResetEmail } from "./firebase";
 import { ManagerQueue } from "./ManagerQueue";
 import { ManagerPushSettings } from "./ManagerPushSettings";
-import { disableManagerPush, managerPushInitialTab, managerPushInitialSession } from "./managerPushClient";
+import { disableManagerPush, reconcileManagerPushScope, managerPushInitialTab, managerPushInitialSession } from "./managerPushClient";
 import { NavigationGuardProvider, useRequestNavigation } from "./navigationGuard";
 import { platformLabels } from "./platformLabels";
 import { routeForProfile } from "./profileRouting";
@@ -50,6 +50,7 @@ function PersonalApp() {
       const generation = ++authGeneration;
       if (!user) {
         if (cancelled || generation !== authGeneration) return;
+        void reconcileManagerPushScope();
         setProfile(null);
         setLiveQueue(null);
         setBooting(false);
@@ -74,6 +75,7 @@ function PersonalApp() {
           return;
         }
         if (cancelled || generation !== authGeneration) return;
+        void reconcileManagerPushScope(route.kind === "SHIFT_QUEUE" ? { uid: user.uid, restaurantId: route.restaurantId, branchId: route.branchId } : undefined);
         setProfile(loaded);
         setLiveQueue(
           route.kind === "SHIFT_QUEUE"

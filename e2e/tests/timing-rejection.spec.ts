@@ -139,7 +139,7 @@ test.describe("rendered per-drink timing", () => {
 test.describe("rendered guest rejection reasons", () => {
   test.use({ dishes: ["starter"] });
 
-  test("58 R25 R28 Table and Chat show the manager rejection reason and ask staff", async ({ gaia }, info) => {
+  test("58 R25 R28 Table withholds the shared allergy rejection reason; Chat still shows it and asks staff", async ({ gaia }, info) => {
     const manager = await gaia.staff();
     await gaia.openTable(manager);
     const page = await phone(gaia);
@@ -164,11 +164,14 @@ test.describe("rendered guest rejection reasons", () => {
 
     await openTableView(page);
     await durableCapture(gaia, page, info, "table-rejection");
-    await expect.soft(page.getByText(`Not approved: ${reason}`)).toBeVisible();
+    await expect.soft(page.getByText("Not approved", { exact: true })).toBeVisible();
+    await expect.soft(page.getByText(`Not approved: ${reason}`)).toHaveCount(0);
+    await expect.soft(page.getByText(reason)).toHaveCount(0);
     await expect.soft(page.getByText("This item was not approved. You can ask staff.")).toBeVisible();
     await expect.soft(page.getByText(/From the menu:/)).toHaveCount(0);
     await page.locator(".guest-person").filter({ hasText: "Dana" }).click();
-    await expect.soft(page.locator(".guest-order-detail")).toContainText(`Not approved: ${reason}`);
+    await expect.soft(page.locator(".guest-order-detail")).toContainText("Not approved");
+    await expect.soft(page.locator(".guest-order-detail")).not.toContainText(reason);
 
     await openChat(page);
     await expect(page.locator(".guest-chat-held")).toContainText(`Not approved: ${reason}`);

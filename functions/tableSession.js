@@ -1,4 +1,5 @@
 import { activeDevice, deviceMatches } from "./stationDevices.js";
+import { publicRasterImage } from "./publicRasterImage.js";
 import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
@@ -284,9 +285,7 @@ export async function performGuestTablePreview(db, auth, data) {
     return {
       tableLabel: displayNameOrNull(table.label) ?? "",
       restaurantName: displayNameOrNull(restaurant.name) ?? "",
-      logoUrl: typeof restaurant.logoUrl === "string" && /^https:\/\//i.test(restaurant.logoUrl)
-        ? restaurant.logoUrl
-        : null,
+      logoUrl: publicRasterImage(restaurant.logoUrl) || null,
       branchName: displayNameOrNull(branch.name),
       themeId: publicRestaurantThemeId(restaurant.themeId),
       voiceEnabled: restaurant.voiceEnabled !== false,

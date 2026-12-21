@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { loadBranchIncidents } from "./branchIncidents.js";
 import { STATION_OFFLINE_MS } from "./stationDevices.js";
@@ -61,15 +61,17 @@ export async function registerManagerPush(db, auth, input, { enabled = managerPu
   const language = locales.has(input?.language) ? input.language : "he";
   const subscriptionId = hash(token);
   const ref = db.collection(COLLECTION).doc(subscriptionId);
-  await db.runTransaction(async (tx) => {
+  const leaseId = await db.runTransaction(async (tx) => {
     const old = (await tx.get(ref)).data();
     const profile = (await tx.get(db.collection("users").doc(uid))).data();
     if (!mayReceiveManagerPush(profile, scope)) fail("permission-denied", "Manager access has changed.");
     const same = old?.uid === uid && old.restaurantId === scope.restaurantId && old.branchId === scope.branchId;
-    tx.set(ref, { ...scope, uid, token, language, expiresAt: Timestamp.fromMillis(nowMs + LEASE_MS),
-      updatedAt: FieldValue.serverTimestamp(), deliveries: same ? (old.deliveries ?? {}) : {} });
+    const binding = same && /^[a-f0-9]{64}$/.test(old.leaseId ?? "") ? old.leaseId : randomBytes(32).toString("hex");
+    tx.set(ref, { ...scope, uid, token, language, leaseId: binding, expiresAt: Timestamp.fromMillis(nowMs + LEASE_MS),
+      updatedAt: FieldValue.serverTimestamp(), deliveries: same && old.leaseId === binding ? (old.deliveries ?? {}) : {} });
+    return binding;
   });
-  return { subscriptionId, expiresAtMs: nowMs + LEASE_MS };
+  return { subscriptionId, leaseId, expiresAtMs: nowMs + LEASE_MS };
 }
 
 export async function unregisterManagerPush(db, auth, input) {
@@ -96,7 +98,8 @@ export function managerPushEvents(incidents, devices, nowMs = Date.now()) {
       : kinds.has("payment") ? "payment" : incident.approval ? "approval" : kinds.has("late") ? "late" : null;
     if (!kind) continue;
     const tab = ["approvals", "runners", "floor"].includes(incident.destination) ? incident.destination : "floor";
-    const eventKey = hash(`${incident.id}:${incident.startedAtMs || 0}:${kind}`);
+    const ordinal = kind === "reminder" ? Math.max(1, Number(incident.reminderOrdinal ?? 1)) : 0;
+    const eventKey = hash(`${incident.id}:${incident.startedAtMs || 0}:${kind}:${ordinal}`);
     events.set(eventKey, {
       key: eventKey, kind, tab, tableLabel: String(incident.tableLabel ?? "").slice(0, 40),
       sessionId: id(incident.sessionId), stationMode: "", stationLabel: "",
@@ -122,9 +125,9 @@ export function managerPushEvents(incidents, devices, nowMs = Date.now()) {
   return [...events.values()];
 }
 
-export function managerPushData(subscriptionId, language, event) {
+export function managerPushData(subscriptionId, language, event, leaseId = "") {
   // Never send guest names, order contents, allergy descriptions, balance or credentials.
-  return { subscriptionId, eventKey: event.key, language: locales.has(language) ? language : "he",
+  return { subscriptionId, leaseId, eventKey: event.key, language: locales.has(language) ? language : "he",
     kind: event.kind, tab: event.tab, tableLabel: event.tableLabel, sessionId: event.sessionId,
     stationMode: event.stationMode, stationLabel: event.stationLabel };
 }
@@ -138,7 +141,7 @@ async function claimEvents(db, ref, scope, events, nowMs) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const row = snap.data();
-    if (!currentLease(row, nowMs) || row.restaurantId !== scope.restaurantId || row.branchId !== scope.branchId) return null;
+    if (!currentLease(row, nowMs) || !/^[a-f0-9]{64}$/.test(row.leaseId ?? "") || row.restaurantId !== scope.restaurantId || row.branchId !== scope.branchId) return null;
     const profile = (await tx.get(db.collection("users").doc(row.uid))).data();
     if (!mayReceiveManagerPush(profile, row)) { tx.delete(ref); return null; }
     const currentKeys = new Set(events.map((event) => event.key));
@@ -151,11 +154,11 @@ async function claimEvents(db, ref, scope, events, nowMs) {
   });
 }
 
-async function finalize(db, ref, uid, token, key, sent, nowMs) {
+async function finalize(db, ref, uid, token, leaseId, key, sent, nowMs) {
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const row = snap.data();
-    if (!row || row.uid !== uid || row.token !== token || !row.deliveries?.[key]) return;
+    if (!row || row.uid !== uid || row.token !== token || row.leaseId !== leaseId || !row.deliveries?.[key]) return;
     tx.update(ref, { [`deliveries.${key}`]: { sent, retryAtMs: sent ? 0 : nowMs + SEND_RETRY_MS } });
   });
 }
@@ -201,9 +204,9 @@ export async function dispatchManagerPush(db, send, { enabled = managerPushEnabl
         if (!claimed || claimed.row.restaurantId !== scope.restaurantId || claimed.row.branchId !== scope.branchId) continue;
         for (const event of claimed.selected) {
           try {
-            await send({ token: claimed.row.token, data: managerPushData(doc.id, claimed.row.language, event),
+            await send({ token: claimed.row.token, data: managerPushData(doc.id, claimed.row.language, event, claimed.row.leaseId),
               webpush: { headers: { TTL: "90", Urgency: "high" } } });
-            await finalize(db, doc.ref, claimed.row.uid, claimed.row.token, event.key, true, nowMs);
+            await finalize(db, doc.ref, claimed.row.uid, claimed.row.token, claimed.row.leaseId, event.key, true, nowMs);
             results.sent++;
           } catch (error) {
             results.failed++;
@@ -214,7 +217,7 @@ export async function dispatchManagerPush(db, send, { enabled = managerPushEnabl
               });
               break;
             }
-            await finalize(db, doc.ref, claimed.row.uid, claimed.row.token, event.key, false, nowMs);
+            await finalize(db, doc.ref, claimed.row.uid, claimed.row.token, claimed.row.leaseId, event.key, false, nowMs);
           }
         }
       } catch { results.failed++; }

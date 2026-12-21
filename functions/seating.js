@@ -452,6 +452,17 @@ function publicEntry(table) {
   return { publicToken: token, publicTokenState: state };
 }
 
+async function clearingSince(db, tableId, table, restaurantId, branchId) {
+  const id = table.clearingSessionId;
+  if (typeof id !== "string" || !id || id.includes("/") || table.activeTableSessionId) return null;
+  const snap = await db.collection("tableSessions").doc(id).get();
+  const visit = snap.data();
+  if (!snap.exists || visit.status !== "CLOSED" || visit.tableId !== tableId
+    || !sameBranch(visit, restaurantId, branchId)) return null;
+  const time = visit.closedAt?.toMillis?.();
+  return Number.isFinite(time) && time > 0 ? time : null;
+}
+
 export async function performGetSeatingBoard(db, staffUid, data) {
   const profile = await staffProfile(db, staffUid);
   const restaurantId = normalizeDocId(data?.restaurantId, "restaurantId");
@@ -461,11 +472,12 @@ export async function performGetSeatingBoard(db, staffUid, data) {
     await assertBranch(db, restaurantId, branchId);
     const clearing = await db.collection("tables").where("restaurantId", "==", restaurantId)
       .where("branchId", "==", branchId).get();
-    return { restaurantId, branchId, canManageWaitlist: false, waitlist: [], tables: clearing.docs
-      .filter((doc) => doc.data().seatingStatus === "NEEDS_CLEARING")
-      .map((doc) => ({ id: doc.id, label: doc.data().label, seatingStatus: "NEEDS_CLEARING",
+    const tables = await Promise.all(clearing.docs.filter((doc) => doc.data().seatingStatus === "NEEDS_CLEARING")
+      .map(async (doc) => ({ id: doc.id, label: doc.data().label, seatingStatus: "NEEDS_CLEARING",
         clearingSessionId: doc.data().clearingSessionId ?? null,
-        clearingOutstandingMinor: Number(doc.data().clearingOutstandingMinor ?? 0) })) };
+        clearingSinceMs: await clearingSince(db, doc.id, doc.data(), restaurantId, branchId),
+        clearingOutstandingMinor: Number(doc.data().clearingOutstandingMinor ?? 0) })));
+    return { restaurantId, branchId, canManageWaitlist: false, waitlist: [], tables };
   }
   if (!deviceMatches(profile, "HOSTESS", restaurantId, branchId) && !staffMaySeat(profile, scopeTable)) fail("permission-denied", "Caller cannot view this seating board.");
   await assertBranch(db, restaurantId, branchId);
@@ -524,6 +536,8 @@ export async function performGetSeatingBoard(db, staffUid, data) {
       posY: percent(table.posY),
       seatingStatus: visualStatus(table, session, attentionTables.has(doc.id) || floorAttention),
       clearingSessionId: !session && table.seatingStatus === "NEEDS_CLEARING" ? table.clearingSessionId ?? null : null,
+      clearingSinceMs: !session && table.seatingStatus === "NEEDS_CLEARING"
+        ? await clearingSince(db, doc.id, table, restaurantId, branchId) : null,
       clearingOutstandingMinor: Number(table.clearingOutstandingMinor ?? 0),
       session: session && session.status === "OPEN" ? {
         sessionId: session.id,

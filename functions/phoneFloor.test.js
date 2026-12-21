@@ -1398,6 +1398,32 @@ emulatorTest("a guest complaint can request a pinned remake that the manager pri
   assert.equal((await db.collection("tableSessions").doc(twiceTable.sessionId).get()).data().outstandingMinor, 8000);
 });
 
+emulatorTest("chat complaints notify staff once and upgrade the same request to a remake", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const initial = { sessionId: table.sessionId, kind: "COLD", note: "My dish is cold", remakeRequested: false, idempotencyKey: key("complaint") };
+  const [first, retry] = await Promise.all([requestGuestComplaint(db, table.guest, initial), requestGuestComplaint(db, table.guest, initial)]);
+  assert.equal(first.requestId, retry.requestId);
+  assert.equal(first.remakeId, null);
+  const session = db.collection("tableSessions").doc(table.sessionId);
+  assert.equal((await session.collection("serviceRequests").get()).size, 1);
+  assert.equal((await session.collection("participants").doc(table.guest.uid).get()).data().serviceRequests[0].complaint, true);
+  const floor = await getTableFloor(db, table.managerUid, { sessionId: table.sessionId });
+  assert.equal(floor.complaints[0].requestId, first.requestId);
+  const upgrade = { ...initial, idempotencyKey: key("remake-upgrade"), requestId: first.requestId,
+    remakeRequested: true, orderId: submitted.orderId, lineId };
+  const [remake, repeated] = await Promise.all([requestGuestComplaint(db, table.guest, upgrade), requestGuestComplaint(db, table.guest, upgrade)]);
+  assert.equal(remake.requestId, first.requestId);
+  assert.equal(remake.remakeId, repeated.remakeId);
+  assert.equal((await session.collection("serviceRequests").get()).size, 1);
+  const other = anonymous(id("other"));
+  const token = (await db.collection("tables").doc(table.tableId).get()).data().publicToken;
+  await performGuestJoin(db, other, { publicToken: token, displayName: "Other guest" });
+  await assert.rejects(requestGuestComplaint(db, other, { ...upgrade, idempotencyKey: key("wrong-guest") }), { code: "permission-denied" });
+});
+
 emulatorTest("a shift manager can close one unpaid seat without inventing a payment", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 40 });

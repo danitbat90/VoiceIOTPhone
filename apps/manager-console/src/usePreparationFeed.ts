@@ -24,8 +24,11 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
     isDrink: typeof data.isDrink === "boolean" ? data.isDrink : undefined,
     readyBatchId: text("readyBatchId"), servedBatchId: text("servedBatchId"),
     course: text("course"), releaseAt: text("releaseAt"), serviceTiming: text("serviceTiming"),
+    originalTiming: text("originalTiming"),
+    serviceOrderId: text("serviceOrderId"), serviceCourse: text("serviceCourse"), serviceParticipantId: text("serviceParticipantId"),
     nameSnapshot: text("nameSnapshot"), quantity: Number(data.quantity ?? 0),
-    notes: text("notes"), noteTranslations: data.noteTranslations,
+    notes: text("notes"), noteTranslations: !data.noteTranslationSource || data.noteTranslationSource === text("notes").trim()
+      ? data.noteTranslations : undefined,
     allergyFlag: data.allergyFlag === true, hasAllergyDisclosure: data.hasAllergyDisclosure === true,
     guestAllergens: Array.isArray(data.guestAllergens) ? data.guestAllergens.map(String) : [],
     allergyText: text("allergyText"), guestDisplayName: text("guestDisplayName"),

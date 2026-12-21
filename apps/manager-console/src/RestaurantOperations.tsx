@@ -35,6 +35,7 @@ import { LOCALES, type Locale } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
+import { ImageUploadFields, imageValueFromForm } from "./ImageUploadFields";
 
 type Props = {
   mode: "profile" | "menu";
@@ -1300,6 +1301,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       {createPanel === "dish" ? (
         <MenuItemForm
           restaurant={restaurant}
+          locale={locale}
           categories={activeCategoriesForCreate}
           defaultCategoryId={selectedCategoryId !== "all" ? selectedCategoryId : undefined}
           busy={busy}
@@ -1558,13 +1560,9 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
-                        void run(() => setMenuItemImageUrl(getDb(), item.id, String(data.get("imageUrl") ?? "")), he ? "תמונת המנה נשמרה" : "Dish image saved");
+                        void run(async () => setMenuItemImageUrl(getDb(), item.id, await imageValueFromForm(data, "imageUrl", item.imageUrl)), he ? "תמונת המנה נשמרה" : "Dish image saved");
                       }}>
-                        <label className="field">
-                          <span>{he ? "קישור לתמונה" : "Image URL"}</span>
-                          <input name="imageUrl" type="url" defaultValue={item.imageUrl} placeholder="https://..." />
-                        </label>
-                        {item.imageUrl ? <a className="muted-copy" href={item.imageUrl} target="_blank" rel="noreferrer">{he ? "פתיחת תמונה" : "Open image"}</a> : null}
+                        <ImageUploadFields key={item.imageUrl} name="imageUrl" current={item.imageUrl} locale={locale} disabled={busy} />
                         <button type="submit" disabled={busy}>{he ? "שמירת תמונה" : "Save image"}</button>
                       </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
@@ -1866,12 +1864,13 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
   );
 }
 
-function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run, cacheTranslations }: {
+function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, locale, run, cacheTranslations }: {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
   defaultCategoryId?: string;
   busy: boolean;
   he: boolean;
+  locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
   cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
 }) {
@@ -1886,7 +1885,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
         const data = new FormData(event.currentTarget);
         const category = categories.find((row) => row.id === data.get("categoryId"));
         if (!category) return;
-        void run(() => createMenuItem(getDb(), {
+        void run(async () => createMenuItem(getDb(), {
           restaurantId: restaurant.id,
           menuId: category.menuId,
           categoryId: category.id,
@@ -1896,7 +1895,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
           description: String(data.get("description")),
           price: Number(data.get("price")),
           currency: restaurant.currency,
-          imageUrl: String(data.get("imageUrl") ?? ""),
+          imageUrl: await imageValueFromForm(data, "imageUrl"),
           ingredients: csv(data.get("ingredients")),
           ingredientDataStatus: String(data.get("ingredientDataStatus") ?? "UNKNOWN") as MenuItem["ingredientDataStatus"],
           allergens: csv(data.get("allergens")),
@@ -1934,7 +1933,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, run
         <GuestNameFields restaurant={restaurant} he={he} />
         <Field label={he ? "תיאור" : "Description"}><input name="description" /></Field>
         <Field label={he ? "מחיר" : "Price"}><input name="price" type="number" min="0" step="0.01" required /></Field>
-        <Field label={he ? "קישור לתמונה" : "Image URL"}><input name="imageUrl" type="url" placeholder="https://..." /></Field>
+        <ImageUploadFields name="imageUrl" locale={locale} disabled={busy} />
         <Field label={he ? "שמות חלופיים" : "Aliases"}><input name="aliases" /></Field>
         <Field label={he ? "מרכיבים" : "Ingredients"}><input name="ingredients" /></Field>
         <Field label={he ? "אלרגנים" : "Allergens"}><input name="allergens" /></Field>

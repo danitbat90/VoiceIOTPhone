@@ -58,7 +58,7 @@ vi.mock("./KitchenBoard", () => ({
   KitchenBoard: ({ mode, restaurantId, branchId, locale }: { mode: string; restaurantId: string; branchId: string; locale: string }) =>
     <p>Station {mode} {restaurantId} {branchId} {locale}</p>,
 }));
-vi.mock("./RunnersBoard", () => ({ RunnersBoard: () => <p>Runner station</p> }));
+vi.mock("./RunnersBoard", () => ({ RunnersBoard: ({ locale }: { locale: string }) => <p>Runner station {locale}</p> }));
 vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <p>Hostess station</p> }));
 
 it("redeems the invitation for this tablet, removes the token from its URL and locks the screen on revocation", async () => {
@@ -155,4 +155,26 @@ it("alerts for a multi-tablet station only when all its tablets are offline", ()
   expect(offlineStationGroups([active, offline])).toEqual([]);
   expect(offlineStationGroups([{ ...active, online: false }, offline]).map(([key, state]) => [key, state.lastSeenMs]))
     .toEqual([["RUNNERS:", 50]]);
+});
+
+it("switches a runner station independently to Arabic and retains its scope", async () => {
+  history.replaceState(null, "", "#station");
+  localStorage.removeItem("gaia-station-locale");
+  h.auth.currentUser = h.anonymous;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<StationConsole />));
+    await act(async () => h.deviceChanged?.({ data: () => ({ active: true, mode: "RUNNERS", restaurantId: "r1", branchId: "b1" }) }));
+    expect(host.textContent).toContain("Runner station en");
+    await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "العربية")?.click());
+    expect(host.textContent).toContain("Runner station ar");
+    expect(host.querySelector(".station-kiosk")?.getAttribute("dir")).toBe("rtl");
+    expect(localStorage.getItem("gaia-station-locale")).toBe("ar");
+  } finally {
+    act(() => root.unmount());
+    h.auth.currentUser = null;
+    localStorage.removeItem("gaia-station-locale");
+    history.replaceState(null, "", "/");
+  }
 });

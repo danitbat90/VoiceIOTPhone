@@ -1,4 +1,5 @@
 import { retainedGuestChatRows as storedThread } from "./guestChatRetention.js";
+import { publicRasterImage } from "./publicRasterImage.js";
 import { randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
@@ -37,6 +38,7 @@ import {
 } from "./guestLiveCart.js";
 import { assertStaffOrderRole, submitGuestOrder } from "./phoneOrdering.js";
 import { activeFoodCourses, guestCourseTasks } from "./drinkTiming.js";
+import { menuItemIsAlcohol } from "./alcohol.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertBranchStock } from "./branchStock.js";
 import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
@@ -87,9 +89,7 @@ function displayText(value) {
 }
 
 function publicImageUrl(value) {
-  const url = displayText(value);
-  if (!/^https:\/\//i.test(url)) return "";
-  return url.slice(0, 2000);
+  return publicRasterImage(value);
 }
 
 function publicPrice(value) {
@@ -130,8 +130,8 @@ async function readRows(db, collectionName, restaurantId) {
  * The authenticated participant and the OPEN session decide restaurant, branch, and table.
  * Payload restaurant, branch, table, and token fields are ignored.
  */
-export const GUEST_SERVICE_KINDS = ["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "OTHER"];
-const NOTE_SERVICE_KINDS = ["MISSING_ITEM", "RETURN_DISH", "OTHER"];
+export const GUEST_SERVICE_KINDS = ["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "COLD", "WRONG", "OTHER"];
+const NOTE_SERVICE_KINDS = ["MISSING_ITEM", "RETURN_DISH", "COLD", "WRONG", "OTHER"];
 
 function serviceNote(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
@@ -149,7 +149,7 @@ export async function mirrorGuestServiceRequests(db, sessionId, authUid) {
       if (!["PENDING", "COMPLETED"].includes(data.status)) return [];
       return [{
         requestId: snap.id, kind: data.kind, status: data.status,
-        requestedAtMs: Number(data.requestedAtMs ?? 0), note: String(data.note ?? ""),
+        requestedAtMs: Number(data.requestedAtMs ?? 0), note: String(data.note ?? ""), complaint: data.complaint === true,
       }];
     }).sort((a, b) => b.requestedAtMs - a.requestedAtMs);
     tx.update(participant, { serviceRequests });
@@ -216,6 +216,7 @@ export async function cancelGuestServiceRequest(db, auth, data) {
     const pending = rows.filter((row) => row.exists && row.data().authUid === scope.authUid
       && row.data().kind === kind && row.data().status === "PENDING");
     if (pending.length > 1) fail("failed-precondition", "Choose the specific request to cancel.");
+    if (pending[0]?.data().complaint === true) fail("failed-precondition", "Please ask staff to resolve this complaint.");
     if (pending.length) tx.update(pending[0].ref, { status: "CANCELLED", cancelledAt: FieldValue.serverTimestamp() });
   });
   await mirrorGuestServiceRequests(db, scope.sessionId, scope.authUid);
@@ -323,6 +324,10 @@ function resolveGuestStock(item, setting) {
   if (!itemStock.available || !branchStock.available) {
     return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
   }
+  if (itemStock.stockStatus === "LIMITED" && branchStock.stockStatus === "LIMITED") {
+    return { ...branchStock, stockLeft: Math.min(itemStock.stockLeft, branchStock.stockLeft) };
+  }
+  if (itemStock.stockStatus === "LIMITED") return itemStock;
   if (recordedStockStatus(setting)) return branchStock;
   return itemStock;
 }
@@ -353,7 +358,7 @@ function publicModifierGroups(groups) {
         available: true,
       })).filter((option) => option.id && option.name),
     };
-  }).filter((group) => group.options.length > 0);
+  }).filter((group) => group.required || group.options.length > 0);
 }
 
 export function projectGuestBranchMenu(scope, menus, categories, items, branchSettings, modifierGroups = []) {
@@ -402,7 +407,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       allergens: publicTags(item.allergens),
       mayContain: publicTags(item.mayContain),
       allergenDataStatus: publicVerification(item.allergenDataStatus),
-      isDrink: item.isAlcohol === true || item.alcoholic === true || ["drink", "drinks", "beverage"].includes(String(item.courseType ?? "").toLowerCase().trim()),
+      isDrink: menuItemIsAlcohol(item, categoryById) || ["drink", "drinks", "beverage"].includes(String(item.courseType ?? "").toLowerCase().trim()),
     });
   }
   projected.sort((a, b) => a.name.localeCompare(b.name));
@@ -562,6 +567,8 @@ export async function loadStaffOrderEntry(db, auth, data) {
       restaurant: { ...restaurant.data(), id: restaurant.id },
       branch: { ...branch.data(), id: branch.id },
     }, menus, categories, items, branchSettings, modifierGroups),
+    orderingAvailable: restaurant.data()?.active !== false && branch.data()?.active !== false
+      && table.data()?.active !== false && branch.data()?.orderingEnabled !== false && branch.data()?.kitchenStatus === "OPEN",
     participants: rows(participants).map((person) => {
       const courses = guestCourseTasks(orders, tasks, person.id);
       const starters = courses.filter((task) => ["starter", "starters"].includes(task.course));

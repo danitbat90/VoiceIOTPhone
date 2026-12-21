@@ -231,7 +231,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       const area = String(data.get("area") ?? "");
       const resolvedArea = area === "CUSTOM" ? customTableArea(String(data.get("customArea") ?? "")) : normalizeTableArea(area);
       if (area === "CUSTOM" && !resolvedArea) throw new Error(customAreaLabels(locale).name);
-      await createTable(getDb(), {
+      await createTable(getFirebaseFunctions(), {
         restaurantId: selectedId,
         branchId: String(data.get("branchId") ?? ""),
         ...tableSettingsFromForm(data),
@@ -484,8 +484,8 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       dir={dir}
                       labels={labels}
                       tokenTables={branchTables}
-                      onSaveTable={(tableId, settings) => updateTableSettings(getDb(), tableId, settings)}
-                      onDeleteTable={(tableId) => deleteTable(getDb(), tableId)}
+                      onSaveTable={(tableId, settings) => updateTableSettings(getFirebaseFunctions(), tableId, settings)}
+                      onDeleteTable={(tableId) => deleteTable(getFirebaseFunctions(), tableId)}
                       onSetActive={(tableId, active) => void submit(
                         () => setTableActive(getDb(), tableId, active),
                         locale === "he" ? (active ? "השולחן הופעל." : "השולחן הושבת.") : (active ? "Table enabled." : "Table disabled."),

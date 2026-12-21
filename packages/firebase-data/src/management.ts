@@ -3,7 +3,6 @@ import {
   arrayUnion,
   collection,
   doc,
-  deleteDoc,
   documentId,
   getDoc,
   getDocs,
@@ -20,6 +19,8 @@ import {
   type Firestore,
   type Unsubscribe,
 } from "firebase/firestore";
+import { httpsCallable, type Functions } from "firebase/functions";
+import { normalizeRasterImageUrl } from "./rasterImage";
 import {
   normalizeGuestLanguageCode,
   normalizeSupportedLanguageCodes,
@@ -405,6 +406,7 @@ export async function updateRestaurantProfile(
   assertGaiaSettingsPatch(patch);
 
   const normalizedPatch: Partial<Omit<RestaurantProfile, "id">> = { ...patch };
+  if (patch.logoUrl !== undefined) normalizedPatch.logoUrl = normalizeRasterImageUrl(patch.logoUrl);
   if (patch.defaultLanguage !== undefined) {
     normalizedPatch.defaultLanguage = normalizeGuestLanguageCode(patch.defaultLanguage, "he");
   }
@@ -504,28 +506,24 @@ export async function setBranchActive(db: Firestore, branchId: string, active: b
 }
 
 export async function createTable(
-  db: Firestore,
+  functions: Functions,
   input: { restaurantId: string; branchId: string; label: string; area?: TableArea | null } & Partial<Omit<TableSettings, "label">>,
 ): Promise<string> {
-  const ref = await addDoc(collection(db, "tables"), {
+  const result = await httpsCallable<Record<string, unknown>, { tableId: string }>(functions, "createManagedTable")({
     restaurantId: input.restaurantId,
     branchId: input.branchId,
     ...validateTableSettings({ label: input.label, seats: input.seats ?? 4, tableShape: input.tableShape ?? "ROUND", tableSize: input.tableSize ?? "MEDIUM" }),
     ...(normalizeTableArea(input.area) ? { area: normalizeTableArea(input.area) } : {}),
-    active: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   });
-  return ref.id;
+  return result.data.tableId;
 }
 
-export async function updateTableSettings(db: Firestore, tableId: string, settings: TableSettings): Promise<void> {
-  await updateDoc(doc(db, "tables", tableId), { ...validateTableSettings(settings), updatedAt: serverTimestamp() });
+export async function updateTableSettings(functions: Functions, tableId: string, settings: TableSettings): Promise<void> {
+  await httpsCallable(functions, "updateManagedTable")({ tableId, ...validateTableSettings(settings) });
 }
 
-export async function deleteTable(db: Firestore, tableId: string): Promise<void> {
-  // Firestore rules atomically reject deletion if the table has a live or clearing session.
-  await deleteDoc(doc(db, "tables", tableId));
+export async function deleteTable(functions: Functions, tableId: string): Promise<void> {
+  await httpsCallable(functions, "deleteManagedTable")({ tableId });
 }
 
 export async function setTableActive(db: Firestore, tableId: string, active: boolean): Promise<void> {

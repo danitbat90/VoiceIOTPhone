@@ -265,12 +265,35 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable({ sessionId });
       return result.data;
     },
-    subscribeTableView: (sessionId, onView) => onSnapshot(
-      doc(getFirebaseFirestore(), "tableSessions", sessionId, "guestView", "current"),
-      (snapshot) => {
-        if (snapshot.exists()) onView(snapshot.data() as GuestTableView);
-      },
-    ),
+    subscribeTableView: (sessionId, onView) => {
+      let disposed = false;
+      let retried = false;
+      let unsubscribe: (() => void) | undefined;
+      const attach = () => {
+        if (disposed) return;
+        unsubscribe = onSnapshot(
+          doc(getFirebaseFirestore(), "tableSessions", sessionId, "guestView", "current"),
+          (snapshot) => {
+            if (!disposed && snapshot.exists()) onView(snapshot.data() as GuestTableView);
+          },
+          (error) => {
+            // A legacy projection is intentionally unreadable. Ask the scoped
+            // server callable to publish the current redacted format and reattach.
+            if (disposed || retried || error.code !== "permission-denied") return;
+            retried = true;
+            unsubscribe?.();
+            const refresh = httpsCallable<{ sessionId: string }, GuestTableView>(getFirebaseFunctions(), "getGuestTableView");
+            void refresh({ sessionId }).then(({ data }) => {
+              if (disposed) return;
+              onView(data);
+              attach();
+            }).catch(() => undefined);
+          },
+        );
+      };
+      attach();
+      return () => { disposed = true; unsubscribe?.(); };
+    },
     setSharedAllocation: async (sessionId, orderId, mode, participantIds) => {
       const callable = httpsCallable(getFirebaseFunctions(), "setSharedDishAllocation");
       await callable({ sessionId, orderId, mode, participantIds });
@@ -370,21 +393,24 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);
     },
     setVoiceMuted: (muted) => { activeVoice?.setMuted(muted); },
-    requestService: async (sessionId: string, kind: GuestServiceKind, note?: string) => {
-      await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind, note: note ?? "" });
+    requestService: async (sessionId: string, kind: GuestServiceKind, note?: string, idempotencyKey?: string) => {
+      await httpsCallable(getFirebaseFunctions(), "requestGuestService")({ sessionId, kind, note: note ?? "", ...(idempotencyKey ? { idempotencyKey } : {}) });
     },
-    requestComplaint: async (sessionId: string, input: GuestComplaintInput) => {
-      await httpsCallable(getFirebaseFunctions(), "requestGuestComplaint")({
+    requestComplaint: async (sessionId: string, input: GuestComplaintInput, idempotencyKey?: string) => {
+      const result = await httpsCallable<unknown, { requestId: string }>(getFirebaseFunctions(), "requestGuestComplaint")({
         sessionId,
         kind: input.kind,
         note: input.note,
         remakeRequested: input.remakeRequested,
         ...(input.orderId ? { orderId: input.orderId } : {}),
         ...(input.lineId ? { lineId: input.lineId } : {}),
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
+      return result.data;
     },
-    cancelService: async (sessionId: string, kind: GuestServiceKind) => {
-      await httpsCallable(getFirebaseFunctions(), "cancelGuestService")({ sessionId, kind });
+    cancelService: async (sessionId: string, kind: GuestServiceKind, requestId?: string) => {
+      await httpsCallable(getFirebaseFunctions(), "cancelGuestService")({ sessionId, kind, ...(requestId ? { requestId } : {}) });
     },
     subscribeServiceRequests: (sessionId, onRows) => {
       const uid = getFirebaseAuth().currentUser?.uid;
@@ -392,7 +418,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         onRows([]);
         return () => undefined;
       }
-      const kinds = new Set(["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "OTHER"]);
+      const kinds = new Set(["CUTLERY", "NAPKINS", "WATER", "STAFF", "TAKEAWAY", "HIGH_CHAIR", "BILL", "MISSING_ITEM", "RETURN_DISH", "COLD", "WRONG", "OTHER"]);
       return onSnapshot(
         doc(getFirebaseFirestore(), "tableSessions", sessionId, "participants", uid),
         (snapshot) => {
@@ -402,7 +428,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
             const status = row?.status === "COMPLETED" ? "COMPLETED" : row?.status === "PENDING" ? "PENDING" : "";
             const requestedAtMs = Number(row?.requestedAtMs ?? 0);
             if (!kinds.has(kind) || !status || !Number.isFinite(requestedAtMs)) return [];
-            return [{ kind: kind as GuestServiceKind, status, requestedAtMs, note: String(row?.note ?? "") }];
+            return [{ requestId: typeof row.requestId === "string" ? row.requestId : undefined, complaint: row.complaint === true, kind: kind as GuestServiceKind, status, requestedAtMs, note: String(row?.note ?? "") }];
           }) : []);
         },
         () => onRows([]),

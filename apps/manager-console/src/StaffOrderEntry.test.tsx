@@ -3,11 +3,12 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { StaffOrderEntry } from "./StaffOrderEntry";
 
-const { submit } = vi.hoisted(() => ({ submit: vi.fn() }));
+const { submit, menuOverride } = vi.hoisted(() => ({ submit: vi.fn(), menuOverride: vi.fn() }));
 vi.mock("./firebase", () => ({ getFirebaseFunctions: () => ({}) }));
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async (input: unknown) => {
     if (name === "submitStaffOrder") return submit(input);
+    const override = menuOverride();
     return { data: {
       currency: "ILS",
       participants: [
@@ -19,11 +20,12 @@ vi.mock("firebase/functions", () => ({
         { id: "soup", name: "Soup", price: 30, available: true, modifierGroups: [] },
         { id: "juice", name: "Juice", price: 10, isDrink: true, available: true, modifierGroups: [] },
       ],
+      ...override,
     } };
   },
 }));
 
-beforeEach(() => { submit.mockReset(); });
+beforeEach(() => { submit.mockReset(); menuOverride.mockReset(); });
 
 function setup() {
   const host = document.createElement("div");
@@ -159,5 +161,51 @@ it("does not send mixed drinks until each drink has an explicit timing", async (
   } finally {
     close();
   }
+});
+
+it("shows limited and sold-out stock, hides hidden stock, and rejects aggregate over-stock", async () => {
+  menuOverride.mockReturnValue({ items: [
+    { id: "soup", name: "Soup", price: 30, available: true, stockStatus: "LIMITED", stockLeft: 2, modifierGroups: [] },
+    { id: "juice", name: "Juice", price: 10, available: false, stockStatus: "OUT_OF_STOCK", modifierGroups: [] },
+    { id: "hidden", name: "Hidden", price: 10, available: false, stockStatus: "HIDDEN", modifierGroups: [] },
+  ] });
+  const { host, root, click, change, onSubmitted, close } = setup();
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+    await change(host.querySelectorAll("select")[0], "first");
+    const itemSelect = host.querySelectorAll("select")[1];
+    expect(itemSelect.querySelector<HTMLOptionElement>('[value="juice"]')?.disabled).toBe(true);
+    expect(itemSelect.querySelector('[value="hidden"]')).toBeNull();
+    expect(itemSelect.textContent).toContain("Remaining: 2");
+    await change(itemSelect, "soup");
+    await change(host.querySelector<HTMLInputElement>('input[type="number"]')!, "2");
+    await click("Add to order");
+    await change(itemSelect, "soup");
+    const add = [...host.querySelectorAll("button")].find((button) => button.textContent === "Add to order");
+    expect(add?.disabled).toBe(true);
+  } finally { close(); }
+});
+
+it("can retry the same ambiguous order even when its first attempt consumed the entire stock", async () => {
+  const offer = { id: "soup", name: "Soup", price: 30, available: true, stockStatus: "LIMITED", stockLeft: 1, modifierGroups: [] };
+  menuOverride.mockImplementation(() => ({ items: [submit.mock.calls.length ? { ...offer, available: false, stockStatus: "OUT_OF_STOCK" } : offer] }));
+  submit.mockRejectedValueOnce(new Error("Connection lost"));
+  submit.mockResolvedValueOnce({ data: { participantId: "first" } });
+  const { host, root, click, change, onSubmitted, close, send } = setup();
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+    await change(host.querySelectorAll("select")[0], "first");
+    await change(host.querySelectorAll("select")[1], "soup");
+    await click("Add to order");
+    await click("Confirm and send");
+    expect(send()?.disabled).toBe(false);
+    expect(host.textContent).toContain("The last send result is unknown");
+    expect(host.querySelector<HTMLSelectElement>("select")?.disabled).toBe(true);
+    await click("Confirm and send");
+    expect(submit.mock.calls[1][0]).toEqual(submit.mock.calls[0][0]);
+    expect(submit.mock.calls[0][0].lines[0].expectedUnitPriceMinor).toBe(3000);
+  } finally { close(); }
 });
 

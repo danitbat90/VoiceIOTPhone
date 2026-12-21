@@ -896,7 +896,7 @@ describe("phone waiter phase 1 access", () => {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", authUid: "guest-a", displayName: null,
         }),
         setDoc(doc(db, "orders/order-a"), {
-          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", subtotalMinor: 8000,
+          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", participantAuthUid: "guest-a", subtotalMinor: 8000,
         }),
         setDoc(doc(db, "payments/payment-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", billAmountMinor: 5000, tipAmountMinor: 200, totalCollectedMinor: 5200,
@@ -908,7 +908,7 @@ describe("phone waiter phase 1 access", () => {
           restaurantId: "restaurant-a", branchId: "branch-a", name: "Grill", status: "ACTIVE",
         }),
         setDoc(doc(db, "preparationTasks/task-a"), {
-          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", preparationStationId: "station-a", status: "PENDING",
+          restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", preparationStationId: "station-a", status: "PENDING", notes: "Private note", guestAllergens: ["egg"],
         }),
         setDoc(doc(db, "stationDevices/kitchen-device"), {
           active: true, mode: "KITCHEN", restaurantId: "restaurant-a", branchId: "branch-a", stationId: "station-a",
@@ -937,6 +937,7 @@ describe("phone waiter phase 1 access", () => {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", tableId: "table-a", authUid: "guest-a", lines: [],
         }),
         setDoc(doc(db, "tableSessions/session-a/guestView/current"), {
+          privacyVersion: 2,
           sessionId: "session-a",
           tableLabel: "7",
           currency: "ILS",
@@ -992,7 +993,7 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(kitchen, "tableSessions/session-a")));
     await assertFails(getDoc(doc(kitchen, "auditLogs/audit-a")));
     await assertFails(getDoc(doc(kitchen, "preparationTasks/task-a")));
-    await assertSucceeds(getDoc(doc(guest, "preparationTasks/task-a")));
+    await assertFails(getDoc(doc(guest, "preparationTasks/task-a")));
     await assertFails(getDoc(doc(kitchen, "preparationTasks/task-allergy-a")));
     await assertSucceeds(getDoc(doc(manager, "preparationTasks/task-allergy-a")));
     await assertFails(getDoc(doc(guest, "preparationTasks/task-allergy-a")));
@@ -1097,6 +1098,26 @@ describe("phone waiter phase 1 access", () => {
       where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
   });
 
+  test("keeps station link credentials and invite records inaccessible to every client", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "stationLinkKeys/private-key"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", mode: "KITCHEN", stationId: "station-a", secret: "test-secret",
+      });
+      await setDoc(doc(db, "stationInvites/private-digest"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", mode: "KITCHEN", stationId: "station-a", persistent: true,
+      });
+    });
+    for (const uid of ["admin", "owner-a", "manager-a", "guest-a", "kitchen-device"]) {
+      const db = environment.authenticatedContext(uid).firestore();
+      await assertFails(getDoc(doc(db, "stationLinkKeys/private-key")));
+      await assertFails(getDocs(collection(db, "stationLinkKeys")));
+      await assertFails(getDoc(doc(db, "stationInvites/private-digest")));
+      await assertFails(updateDoc(doc(db, "stationLinkKeys/private-key"), { secret: "replacement" }));
+      await assertFails(setDoc(doc(db, "stationInvites/forged"), { persistent: true }));
+    }
+  });
+
   test("rejects client writes of payments, orders, and audit logs", async () => {
     const guest = environment.authenticatedContext("guest-a").firestore();
     const waiter = environment.authenticatedContext("waiter-a").firestore();
@@ -1110,6 +1131,24 @@ describe("phone waiter phase 1 access", () => {
       restaurantId: "restaurant-a", branchId: "branch-a", action: "PAYMENT_RECORDED",
     }));
     await assertFails(updateDoc(doc(guest, "itemPaymentAccounts/account-a"), { status: "CANCELLED" }));
+  });
+
+  test("rejects an old sensitive guest projection and denies raw order access to another diner", async () => {
+    const guest = environment.authenticatedContext("guest-a").firestore();
+    const peer = environment.authenticatedContext("guest-c").firestore();
+    await environment.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "tableSessions/session-a/guestView/current"), {
+        sessionId: "session-a", participants: [{ id: "guest-a", guestAllergens: ["egg"] }],
+      });
+      await setDoc(doc(db, "orders/privacy-test-order"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", participantAuthUid: "guest-a",
+        lines: [{ guestAllergens: ["egg"], notes: "Private" }],
+      });
+    });
+    await assertFails(getDoc(doc(guest, "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(peer, "orders/privacy-test-order")));
+    await assertSucceeds(getDoc(doc(guest, "orders/privacy-test-order")));
   });
 
   test("lets a participant edit only their display name and their own draft cart", async () => {
@@ -1391,7 +1430,7 @@ describe("phone waiter phase 1 access", () => {
 
   test("clients cannot set a table entry token or the active session pointer", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
-    await assertSucceeds(setDoc(doc(owner, "tables/table-phase2"), {
+    await assertFails(setDoc(doc(owner, "tables/table-phase2"), {
       restaurantId: "restaurant-a",
       branchId: "branch-a",
       label: "9",
@@ -1448,12 +1487,13 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(getDoc(doc(owner, "waitlistEntries/wait-a")));
   });
 
-  test("only an owner can configure or delete a free table, with valid physical settings", async () => {
+  test("only an owner can configure a free table; numbers and deletion require the trusted command", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();
     const other = environment.authenticatedContext("owner-b").firestore();
     const table = doc(owner, "tables/table-a");
-    await assertSucceeds(updateDoc(table, { label: "14", seats: 6, tableShape: "RECTANGLE", tableSize: "LARGE" }));
+    await assertSucceeds(updateDoc(table, { seats: 6, tableShape: "RECTANGLE", tableSize: "LARGE" }));
+    await assertFails(updateDoc(table, { label: "14" }));
     await assertFails(updateDoc(table, { seats: 0 }));
     await assertFails(updateDoc(table, { seats: 2.5 }));
     await assertFails(updateDoc(table, { seats: 41 }));
@@ -1471,7 +1511,7 @@ describe("phone waiter phase 1 access", () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       await updateDoc(doc(context.firestore(), "tables/table-a"), { activeTableSessionId: null, seatingStatus: "FREE" });
     });
-    await assertSucceeds(deleteDoc(table));
+    await assertFails(deleteDoc(table));
   });
 
   test("floor plan coordinates stay in range and staff other than the owner cannot write them", async () => {

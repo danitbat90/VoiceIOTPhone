@@ -3,6 +3,8 @@ import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { TableSessionError } from "./tableSession.js";
+import { guestEvent } from "./guestEvent.js";
+import { mirrorGuestServiceRequests } from "./guestExperience.js";
 
 const REASON_MAX = 200;
 const COMPLAINT_KINDS = ["MISSING_ITEM", "RETURN_DISH", "COLD", "WRONG", "OTHER"];
@@ -377,29 +379,57 @@ export async function requestGuestComplaint(db, auth, data) {
     const order = orderId ? visit.orders.find((entry) => entry.id === orderId) : null;
     const line = order && lineId ? componentOf(order, lineId) : null;
     if (remakeRequested && (!order || !line)) fail("invalid-argument", "A remake needs the original dish.");
+    if (remakeRequested && (order.status === "DRAFT" || order.status === "CANCELLED" || remainingUnits(line) === 0)) {
+      fail("failed-precondition", "This dish is not eligible for a remake.");
+    }
+    if (guest && remakeRequested && !order.shared && (order.beneficiaryParticipantId || order.participantAuthUid) !== guestId) {
+      fail("permission-denied", "This dish belongs to another guest.");
+    }
     if (order && !sameVisit(order, visit.session)) fail("permission-denied", "That order is not on this table.");
-    const requestRef = visit.sessionRef.collection("serviceRequests").doc();
-    tx.set(requestRef, {
+    const event = guestEvent(db, { sessionId, authUid: actorId, restaurant: { id: restaurantId }, branch: { id: branchId } },
+      "complaint", data.idempotencyKey, [kind, note, remakeRequested, data.requestId ?? null, orderId, lineId, guestId]);
+    const receipt = await event?.read(tx);
+    if (receipt) return { ...receipt.result, guestId };
+    let existing = data.requestId ? visit.requests.find((entry) => entry.id === requireId(data.requestId, "requestId")) : null;
+    if (data.requestId && (!existing || existing.authUid !== guestId || existing.complaint !== true
+      || existing.kind !== kind || existing.note !== note || existing.status !== "PENDING")) {
+      fail("failed-precondition", "This complaint is no longer available.");
+    }
+    if (!data.requestId && !event) {
+      // Legacy retry safety: the same pending complaint is not another runner job.
+      existing = visit.requests.find((entry) => entry.authUid === guestId && entry.complaint === true
+        && entry.status === "PENDING" && entry.kind === kind && entry.note === note);
+    }
+    if (existing?.remakeRequested && remakeRequested && (existing.orderId !== orderId || existing.lineId !== lineId)) {
+      fail("failed-precondition", "This complaint already has a remake.");
+    }
+    const requestRef = existing?.ref ?? visit.sessionRef.collection("serviceRequests").doc();
+    if (!existing) tx.set(requestRef, {
       restaurantId, branchId, tableId: visit.session.tableId, tableSessionId: sessionId,
       authUid: guestId, kind, note, status: "PENDING", complaint: true, remakeRequested,
       orderId: order?.id ?? null, lineId: line?.lineId ?? null, requestedAtMs: Date.now(),
       createdAt: FieldValue.serverTimestamp(),
     });
+    else if (remakeRequested && !existing.remakeRequested) tx.update(requestRef, { remakeRequested: true, orderId, lineId });
     let remake = null;
     if (remakeRequested) {
       remake = await createRemake(tx, db, visit, {
         order, line, reason: note, actorId, role, actorName, complaintId: requestRef.id,
       });
     }
-    audit(tx, db, {
+    if (!existing) audit(tx, db, {
       restaurantId, branchId, actorId, role, actorName, action: "GUEST_COMPLAINT_RECORDED",
       detail: { sessionId, requestId: requestRef.id, kind, remakeRequested, orderId: order?.id ?? null, lineId: line?.lineId ?? null },
     });
     writeProjection(tx, visit);
-    return { ok: true, requestId: requestRef.id, remakeId: remake?.remakeId ?? null, taskId: remake?.taskId ?? null };
+    const result = { ok: true, requestId: requestRef.id, remakeId: remake?.remakeId ?? null, taskId: remake?.taskId ?? null };
+    event?.save(tx, { result });
+    return { ...result, guestId };
   });
+  if (result.guestId) await mirrorGuestServiceRequests(db, sessionId, result.guestId);
   await touchGuestTableView(db, sessionId);
-  return result;
+  const { guestId: _guestId, ...publicResult } = result;
+  return publicResult;
 }
 
 export async function requestRemake(db, uid, data) {

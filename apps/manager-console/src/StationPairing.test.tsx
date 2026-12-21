@@ -73,4 +73,24 @@ describe("StationPairing", () => {
     expect((host.querySelector("input") as HTMLInputElement).value).toContain(NEXT);
     expect(host.textContent).not.toContain(SECRET);
   });
+
+  it("requests an existing reusable station address and rotates it with persistent mode", async () => {
+    const createInvite = vi.fn(async (input: { replace?: boolean }) => ({ secret: input.replace ? NEXT : SECRET }));
+    await render({ createInvite });
+    const station = host.querySelectorAll("select")[1] as HTMLSelectElement;
+    await act(async () => {
+      station.value = "grill";
+      station.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => { button("Get station link")?.click(); });
+    expect(createInvite).toHaveBeenLastCalledWith({
+      restaurantId: "restaurant-a", branchId: "branch-a", mode: "KITCHEN", stationId: "grill", persistent: true,
+    });
+    expect(host.textContent).toContain("Station address, valid until replaced");
+    await act(async () => { button("Replace station link")?.click(); });
+    expect(createInvite).toHaveBeenLastCalledWith({
+      restaurantId: "restaurant-a", branchId: "branch-a", mode: "KITCHEN", stationId: "grill", replace: true, persistent: true,
+    });
+    expect((host.querySelector("input") as HTMLInputElement).value).toContain(NEXT);
+  });
 });

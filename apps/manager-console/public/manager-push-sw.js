@@ -11,12 +11,17 @@ const labels = {
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
-async function show(data) {
-  if (!data || !/^[a-f0-9]{64}$/.test(data.subscriptionId || "") || !/^[a-f0-9]{64}$/.test(data.eventKey || "")) return;
+async function activeMarker() {
   const cache = await caches.open(CACHE);
   const response = await cache.match(MARKER);
   const marker = response && await response.json();
-  if (!marker || marker.subscriptionId !== data.subscriptionId || marker.expiresAtMs <= Date.now()) return;
+  return marker && marker.expiresAtMs > Date.now() ? marker : null;
+}
+
+async function show(data) {
+  if (!data || !/^[a-f0-9]{64}$/.test(data.subscriptionId || "") || !/^[a-f0-9]{64}$/.test(data.eventKey || "")) return;
+  const marker = await activeMarker();
+  if (!marker || marker.subscriptionId !== data.subscriptionId || !/^[a-f0-9]{64}$/.test(data.leaseId || "") || marker.leaseId !== data.leaseId) return;
   const copy = labels[data.language] || labels.he;
   if (!copy[data.kind] || !tabs.has(data.tab)) return;
   const url = new URL("/manager/", self.location.origin);
@@ -27,7 +32,7 @@ async function show(data) {
     : data.tableLabel ? `${copy.table} ${String(data.tableLabel).slice(0, 40)}` : "";
   await self.registration.showNotification(`GAIA · ${copy[data.kind]}`, {
     body, tag: `gaia-manager-${data.eventKey}`, renotify: false, icon: "/manager/gaia-icon-192.png",
-    data: { url: url.href },
+    data: { url: url.href, subscriptionId: data.subscriptionId, leaseId: data.leaseId },
   });
 }
 
@@ -40,6 +45,8 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {
+    const marker = await activeMarker();
+    if (!marker || marker.subscriptionId !== event.notification.data?.subscriptionId || marker.leaseId !== event.notification.data?.leaseId) return;
     const url = new URL(event.notification.data?.url || "/manager/", self.location.origin);
     if (url.origin !== self.location.origin || url.pathname !== "/manager/") return;
     const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

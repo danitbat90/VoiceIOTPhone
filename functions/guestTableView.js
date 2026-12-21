@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { publicRasterImage } from "./publicRasterImage.js";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { TableSessionError } from "./tableSession.js";
 import { sharesFor } from "./payments/allocations.js";
@@ -31,8 +32,7 @@ function lineTotalMinor(line) {
 }
 
 function httpsUrl(value) {
-  const url = String(value ?? "").trim();
-  return /^https:\/\//i.test(url) ? url : null;
+  return publicRasterImage(value) || null;
 }
 
 function sameVisit(row, session) {
@@ -100,9 +100,9 @@ export function courseProgress(tasks, session) {
   };
 }
 
-/** Guests who joined before starters fired, and how many of them have a server-accepted personal order. */
+/** Informational counts include every diner, regardless of when their visit began. */
 export function orderingConfirmation(participants, orders) {
-  const ordering = asArray(participants).filter((participant) => participant.joinedAfterStarters !== true);
+  const ordering = asArray(participants);
   const confirmed = ordering.filter((participant) => submittedPersonalOrders(participant, orders).length > 0);
   return { orderingGuests: ordering.length, confirmedGuests: confirmed.length };
 }
@@ -126,6 +126,10 @@ function textName(value) {
 }
 
 function guestRejectedReason(task, line) {
+  // Manager rejection text may mention a private disclosure, even on a legacy record.
+  // Only known non-allergy approval context is safe to project to every diner.
+  if (task?.allergyFlag === true || line?.allergyFlag === true || task?.hasAllergyDisclosure === true
+    || !(task?.alcoholApproval === true || task?.quantityApproval === true)) return null;
   const reason = String(task?.rejectedReason ?? line?.rejectedReason ?? "").trim();
   return reason ? reason.slice(0, 200) : null;
 }
@@ -133,7 +137,7 @@ function guestRejectedReason(task, line) {
 function unsentRows(participant, draft, orderDrafts, names) {
   const rows = [];
   const seen = new Set();
-  const push = (lineId, menuItemId, name, quantity, allergyFlag = false, guestAllergens = []) => {
+  const push = (lineId, menuItemId, name, quantity, allergyFlag = false) => {
     const id = String(lineId || menuItemId || "");
     const item = names.get(menuItemId);
     const label = textName(name) || textName(item?.name);
@@ -151,7 +155,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
       unitPriceMinor: Number(item?.priceMinor ?? 0),
       alcohol: item?.alcohol === true,
       allergens: asArray(item?.allergens),
-      guestAllergens: asArray(guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean),
+      guestAllergens: [], // Actual guest declarations are private to the diner and authorized staff.
       approvalPending: false,
       approvalRejected: false,
       rejectedReason: null,
@@ -161,7 +165,7 @@ function unsentRows(participant, draft, orderDrafts, names) {
   };
   for (const line of asArray(draft?.lines)) {
     if (line.shared === true) continue;
-    push(line.lineId, line.menuItemId, line.name, line.quantity, line.allergyFlag === true, line.guestAllergens);
+    push(line.lineId, line.menuItemId, line.name, line.quantity, line.allergyFlag === true);
   }
   for (const order of asArray(orderDrafts)) {
     if (String(order.status ?? "DRAFT") !== "DRAFT") continue;
@@ -197,7 +201,7 @@ function dishRows(order, tasks, participants, names) {
       unitPriceMinor: Number(line.unitPriceMinor ?? item?.priceMinor ?? 0) + asArray(line.modifiers).reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0),
       alcohol: line.alcohol === true || task?.alcoholApproval === true || item?.alcohol === true,
       allergens: asArray(item?.allergens),
-      guestAllergens: asArray(line.guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean),
+      guestAllergens: [],
       allergyFlag: line.allergyFlag === true,
       approvalPending: task?.approvalPending === true,
       approvalRejected: task?.approvalRejected === true,
@@ -255,8 +259,8 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       paidQuantity: lines.reduce((sum, line) => sum + Number(line.quantityPaid ?? 0), 0),
       status: String(task?.status ?? order.status ?? ""),
       allergyFlag: lines.some((line) => line.allergyFlag === true),
-      guestAllergens: [...new Set(lines.flatMap((line) => asArray(line.guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean)))],
-      notes: lines.map((line) => String(line.notes ?? "").trim()).filter(Boolean).join(" · "),
+      guestAllergens: [],
+      notes: "", // Free text can contain a private allergy; never publish it to other diners.
     };
   });
   return {
@@ -312,6 +316,7 @@ export async function publishGuestTableView(db, sessionId) {
   if (!view) return null;
   await db.collection("tableSessions").doc(sessionId).collection("guestView").doc("current").set({
     ...view,
+    privacyVersion: 2,
     updatedAt: FieldValue.serverTimestamp(),
   });
   return view;

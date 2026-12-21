@@ -7,6 +7,7 @@ import {
   guestShellCompact,
   type GuestAnswer,
   type GuestChatMessage,
+  type GuestComplaintKind,
   type GuestCartLine,
   type GuestDrinkTiming,
   type GuestJoinResult,
@@ -28,7 +29,8 @@ import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { DemoCardForm } from "./DemoCardForm";
 import { GuestDishCard } from "./GuestDishCard";
 import { GuestDishDetailsSheet } from "./GuestDishDetailsSheet";
-import { GuestServiceScreen } from "./GuestServiceScreen";
+import { GuestServiceScreen, submittedBillDishes } from "./GuestServiceScreen";
+import { chatServiceIntent, type ChatServiceIntent } from "./chatServiceIntent";
 import { GuestTableAllocationEditor, GuestTableView } from "./GuestTableView";
 import { groundedSafeAlternative } from "./guestRejection";
 import { matchNamedDrinkTiming } from "./guestDrinkTiming";
@@ -256,6 +258,11 @@ export function GuestExperience({
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<GuestChatMessage[]>(joinedVisit.menu?.messages ?? []);
   const [submittedInChat, setSubmittedInChat] = useState(false);
+  const [chatComplaint, setChatComplaint] = useState<{ kind: GuestComplaintKind; note: string; requestId: string } | null>(null);
+  const [remakeChoice, setRemakeChoice] = useState("");
+  const serviceAttempt = useRetryKey();
+  const servicePending = useRef(false);
+  const handledVoiceServiceTurns = useRef(new Set<number>());
   const [chatBusy, setChatBusy] = useState(false);
   const [chatNotice, setChatNotice] = useState<GuestNotice | null>(null);
   const [chatCashIntent, setChatCashIntent] = useState<CashPaymentIntent | null>(null);
@@ -343,6 +350,14 @@ export function GuestExperience({
       const latest = visible.find((payment) => !ids.has(payment.paymentId)
         && (payment.payerId === viewerId || payment.coverage.some((line) => line.guestId === viewerId)));
       if (latest) setPaymentUpdate({ scope: paymentScope, id: latest.paymentId });
+      for (const payment of visible) {
+        const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
+        if (payment.method === "CASH" && !ids.has(payment.paymentId) && !cashGoodbyes.current.has(receiptKey)
+          && (payment.payerId === viewerId || payment.coverage.some((line) => line.guestId === viewerId))) {
+          cashGoodbyes.current.add(receiptKey);
+          noteOrderChange(labels.goodbye);
+        }
+      }
     }
     for (const payment of visible) ids.add(payment.paymentId);
     paymentHistory.current = { scope: paymentScope, ids };
@@ -350,12 +365,13 @@ export function GuestExperience({
   const participants = tableState.view?.participants;
   const shouldNudge = participants?.some((person) => person.id === viewerId && person.status === "CHOOSING")
     && participants.some((person) => person.id !== viewerId && person.status !== "CHOOSING");
-  const nudged = useRef(false);
+  const nudged = useRef<string | null>(null);
   useEffect(() => {
-    if (!shouldNudge || !chatOpen || nudged.current || submittedInChat || tableState.error || tableState.loading) return;
-    nudged.current = true;
+    if (!shouldNudge || !chatOpen || nudged.current === paymentScope || submittedInChat
+      || tableState.view?.sessionId !== sessionId || tableState.error || tableState.loading || billUnavailable) return;
+    nudged.current = paymentScope;
     noteOrderChange(labels.nudge);
-  }, [shouldNudge, chatOpen, submittedInChat, tableState.error, tableState.loading, labels.nudge]);
+  }, [shouldNudge, chatOpen, submittedInChat, tableState.error, tableState.loading, tableState.view?.sessionId, sessionId, paymentScope, billUnavailable, labels.nudge]);
   const figures = bill ? billFigures(bill) : null;
   const myShare = rows.filter(row => viewerId && row.guestId === viewerId && row.available);
   const myTotal = myShare.reduce((sum, row) => sum + row.unitMinor * row.available, 0);
@@ -597,6 +613,11 @@ export function GuestExperience({
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number) {
     if (!text.trim()) return;
     if (role === "GUEST") {
+      const service = chatServiceIntent(text);
+      if (service && !handledVoiceServiceTurns.current.has(turn)) {
+        handledVoiceServiceTurns.current.add(turn);
+        void processServiceIntent(text, service, true);
+      }
       const cash = cashPaymentIntent(text);
       if (cash) setChatCashIntent(cash);
       else {
@@ -869,9 +890,81 @@ export function GuestExperience({
     }
   }
 
+  async function processServiceIntent(text: string, intent: ChatServiceIntent, fromVoice = false) {
+    if (servicePending.current) return false;
+    servicePending.current = true;
+    setChatBusy(true);
+    setChatNotice(null);
+    setChatCashIntent(null);
+    if (fromVoice) {
+      setMode("text");
+      await stopVoice();
+    }
+    try {
+      if (intent.type === "service") {
+        if (!services.requestService || billUnavailable || bill?.serviceButtons?.[intent.kind] === false) {
+          noteOrderChange(labels.serviceDisabled);
+          return true;
+        }
+        await services.requestService(sessionId, intent.kind, "", serviceAttempt.get([sessionId, text, intent]));
+        noteOrderChange(labels.serviceSent);
+      } else {
+        if (!services.requestComplaint) { noteOrderChange(labels.serviceDisabled); return true; }
+        const result = await services.requestComplaint(sessionId, { kind: intent.kind, note: text, remakeRequested: false },
+          serviceAttempt.get([sessionId, text, intent]));
+        noteOrderChange(labels.complaintApology);
+        // An explicitly filed issue stays visible to staff even if the guest declines a remake or leaves.
+        if (result && result.requestId && intent.kind !== "OTHER") {
+          setRemakeChoice("");
+          setChatComplaint({ kind: intent.kind, note: text, requestId: result.requestId });
+        }
+      }
+      serviceAttempt.reset();
+      return true;
+    } catch (error) {
+      setChatNotice(classifyGuestError(error, "assistant"));
+      setDraft(text);
+      return false;
+    } finally {
+      servicePending.current = false;
+      setChatBusy(false);
+    }
+  }
+
+  async function chooseComplaintRemake() {
+    const complaint = chatComplaint;
+    const dish = submittedBillDishes(bill, viewerId).find((entry) => `${entry.orderId}:${entry.lineId}` === remakeChoice);
+    if (!complaint || !dish || !services.requestComplaint || servicePending.current || billUnavailable) return;
+    servicePending.current = true;
+    setChatBusy(true);
+    setChatNotice(null);
+    try {
+      await services.requestComplaint(sessionId, { ...complaint, remakeRequested: true, orderId: dish.orderId, lineId: dish.lineId },
+        serviceAttempt.get([sessionId, complaint.requestId, dish.orderId, dish.lineId]));
+      serviceAttempt.reset();
+      setChatComplaint(null);
+      noteOrderChange(labels.complaintRemakeSent);
+    } catch (error) {
+      setChatNotice(classifyGuestError(error, "assistant"));
+    } finally {
+      servicePending.current = false;
+      setChatBusy(false);
+    }
+  }
+
   async function sendQuestion(visit: GuestJoinResult) {
     const text = draft.trim();
     if (!text || chatBusy || savingTiming || submitting || chatPending.current) return;
+    const service = chatServiceIntent(text);
+    if (service) {
+      setDraft("");
+      setMessages((current) => [...current, { role: "GUEST", text,
+        menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false }]);
+      if (!await processServiceIntent(text, service)) {
+        setMessages((current) => current.at(-1)?.role === "GUEST" && current.at(-1)?.text === text ? current.slice(0, -1) : current);
+      }
+      return;
+    }
     const cash = cashPaymentIntent(text);
     if (cash) {
       setDraft("");
@@ -1763,11 +1856,6 @@ export function GuestExperience({
                           <button type="button" className="guest-secondary" onClick={() => {
                             setReceipt({ paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency, last4: cash ? "" : "4242", covered });
                             setReceiptOpen(true);
-                            const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
-                            if (cash && !cashGoodbyes.current.has(receiptKey)) {
-                              cashGoodbyes.current.add(receiptKey);
-                              noteOrderChange(labels.goodbye);
-                            }
                           }}>{labels.viewReceipt}</button> : null}
                       </li>;
                     })}
@@ -1966,6 +2054,20 @@ export function GuestExperience({
           cashReview={chatCashIntent ? billUnavailable ? <p role="status">{t.guest.billUnavailable}</p> : cashCheckout ? (
             <button type="button" className="guest-secondary" disabled={payBlocked} onClick={reviewChatCash}>{labels.reviewCash}</button>
           ) : <p role="status">{labels.cashUnavailable}</p> : null}
+          complaintReview={chatComplaint ? <section className="guest-card guest-complaint-review" role="group" aria-label={labels.complaintOffer}>
+            <p>{labels.complaintOffer}</p>
+            {submittedBillDishes(bill, viewerId).length ? <fieldset className="guest-service-dishes">
+              <legend>{labels.remakeDish}</legend>
+              {submittedBillDishes(bill, viewerId).map(dish => <label key={`${dish.orderId}:${dish.lineId}`}>
+                <input type="radio" name="chat-complaint-dish" value={`${dish.orderId}:${dish.lineId}`}
+                  checked={remakeChoice === `${dish.orderId}:${dish.lineId}`} onChange={event => setRemakeChoice(event.target.value)} />
+                {dish.name}
+              </label>)}
+            </fieldset> : <p>{labels.remakeDishEmpty}</p>}
+            <button type="button" className="guest-secondary" disabled={!remakeChoice || chatBusy || billUnavailable}
+              onClick={() => void chooseComplaintRemake()}>{labels.remakeRequested}</button>
+            <button type="button" className="guest-secondary" disabled={chatBusy} onClick={() => setChatComplaint(null)}>{labels.complaintDecline}</button>
+          </section> : null}
           drinkTimingControls={chatOrderChecks}
           onConfirm={services.submitOrder && cart.length ? () => void submitCart(visit.session.id, drinkTimingForCart) : undefined}
           confirming={submitBlocked}
@@ -1979,7 +2081,10 @@ export function GuestExperience({
           onRelease={() => setHolding(false)}
           enabledButtons={bill?.serviceButtons}
           requestService={services.requestService && !billUnavailable
-            ? (kind) => services.requestService!(visit.session.id, kind)
+            ? async (kind) => {
+              await services.requestService!(visit.session.id, kind, "", serviceAttempt.get([visit.session.id, kind, "button"]));
+              serviceAttempt.reset();
+            }
             : undefined}
           onOpenService={() => {
             setServiceFromChat(true);

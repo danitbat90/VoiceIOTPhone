@@ -1,5 +1,5 @@
 import type { Locale, Messages } from "@voice-iot-waiter/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GuestComplaintKind, GuestServiceKind, GuestServiceRequestRow, GuestServices, GuestTableBill } from "./entryFlow";
 import { guestFlowLabels } from "./guestFlowLabels";
 
@@ -8,10 +8,10 @@ const REPORTS: GuestComplaintKind[] = ["MISSING_ITEM", "RETURN_DISH"];
 
 export type GuestComplaintDish = { orderId: string; lineId: string; name: string; quantity: number };
 
-export function submittedBillDishes(bill: GuestTableBill | null | undefined): GuestComplaintDish[] {
+export function submittedBillDishes(bill: GuestTableBill | null | undefined, viewerId?: string | null): GuestComplaintDish[] {
   if (!bill) return [];
   return bill.orders.flatMap((ticket) => {
-    if (ticket.status === "CANCELLED" || ticket.status === "DRAFT") return [];
+    if (ticket.status === "CANCELLED" || ticket.status === "DRAFT" || (viewerId && !ticket.shared && ticket.guestId && ticket.guestId !== viewerId)) return [];
     return ticket.lines.flatMap((line) => {
       if (!line.lineId) return [];
       return [{ orderId: ticket.orderId, lineId: line.lineId, name: line.name, quantity: line.quantity }];
@@ -84,7 +84,7 @@ export function GuestServiceScreen({
   onOpenChat?: () => void;
 }) {
   const labels = guestFlowLabels(locale);
-  const dishes = submittedBillDishes(bill);
+  const dishes = submittedBillDishes(bill, services.viewerId?.());
   const [rows, setRows] = useState<GuestServiceRequestRow[]>([]);
   const [sheet, setSheet] = useState<GuestComplaintKind | null>(null);
   const [note, setNote] = useState("");
@@ -92,6 +92,12 @@ export function GuestServiceScreen({
   const [selectedDish, setSelectedDish] = useState("");
   const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
   const [error, setError] = useState(false);
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  function requestKey(input: unknown) {
+    const signature = JSON.stringify([sessionId, input]);
+    if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
+    return attempt.current.key;
+  }
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => services.subscribeServiceRequests?.(sessionId, setRows) ?? (() => undefined), [services, sessionId]);
   useEffect(() => {
@@ -119,12 +125,14 @@ export function GuestServiceScreen({
       setBusyKind(kind);
       setError(false);
       try {
-        await services.requestComplaint(sessionId, {
+        const input = {
           kind: kind as GuestComplaintKind,
           note: requestNote.trim(),
           remakeRequested,
           ...(dish ? { orderId: dish.orderId, lineId: dish.lineId } : {}),
-        });
+        };
+        await services.requestComplaint(sessionId, input, requestKey(input));
+        attempt.current = null;
         closeSheet();
         return true;
       } catch {
@@ -138,7 +146,8 @@ export function GuestServiceScreen({
     setBusyKind(kind);
     setError(false);
     try {
-      await services.requestService(sessionId, kind, requestNote.trim());
+      await services.requestService(sessionId, kind, requestNote.trim(), requestKey([kind, requestNote.trim()]));
+      attempt.current = null;
       closeSheet();
       return true;
     } catch {
@@ -148,12 +157,13 @@ export function GuestServiceScreen({
       setBusyKind(null);
     }
   }
-  async function cancel(kind: GuestServiceKind) {
+  async function cancel(kind: GuestServiceKind, requestId?: string) {
     if (!services.cancelService || busyKind) return;
     setBusyKind(kind);
     setError(false);
     try {
-      await services.cancelService(sessionId, kind);
+      if (requestId) await services.cancelService(sessionId, kind, requestId);
+      else await services.cancelService(sessionId, kind);
     } catch {
       setError(true);
     } finally {
@@ -198,18 +208,18 @@ export function GuestServiceScreen({
           {visible.length === 0 ? <p>{t.guest.serviceMineEmpty}</p> : (
             <ul>
               {visible.map((row) => (
-                <li key={row.kind}>
+                <li key={row.requestId ?? `${row.kind}:${row.requestedAtMs}`}>
                   <span>
-                    <strong>{labelFor(row.kind, t)}</strong>
+                    <strong>{row.kind === "COLD" ? labels.complaintCold : row.kind === "WRONG" ? labels.complaintWrong : labelFor(row.kind, t)}</strong>
                     {row.note ? <small>{row.note}</small> : null}
                     <small>{ageLabel(row.requestedAtMs, t, now)}</small>
                   </span>
                   <span className="guest-status-badge" data-status={row.status === "COMPLETED" ? "SERVED" : "SENT"}>
                     {row.status === "COMPLETED" ? t.guest.serviceDone : t.guest.serviceSent}
                   </span>
-                  {row.status === "PENDING" ? (
-                    <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind)}>{t.guest.serviceCancel}</button>
-                  ) : <span className="guest-service-check" aria-hidden="true">✓</span>}
+                  {row.status === "PENDING" && !row.complaint ? (
+                    <button type="button" disabled={busyKind !== null} onClick={() => void cancel(row.kind, row.requestId)}>{t.guest.serviceCancel}</button>
+                  ) : row.status === "COMPLETED" ? <span className="guest-service-check" aria-hidden="true">✓</span> : null}
                 </li>
               ))}
             </ul>

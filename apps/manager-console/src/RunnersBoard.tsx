@@ -80,8 +80,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
           setDoneServices(floor.doneServiceRequests ?? []);
         }
         if (seating) {
-          const observedAt = Date.now();
-          setClearing((previous) => seating
+          setClearing(seating
             .filter((table) => table.seatingStatus === "NEEDS_CLEARING")
             .map((table) => {
               const clearingSessionId = "clearingSessionId" in table && typeof table.clearingSessionId === "string"
@@ -89,7 +88,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
               return {
                 id: table.id, label: table.label, clearingSessionId, clearingOutstandingMinor: table.clearingOutstandingMinor,
                 clearingSinceMs: "clearingSinceMs" in table && typeof table.clearingSinceMs === "number" ? table.clearingSinceMs
-                  : previous.find((row) => row.id === table.id && row.clearingSessionId === clearingSessionId)?.clearingSinceMs ?? observedAt,
+                  : undefined,
               };
             }));
         }
@@ -271,8 +270,17 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
               {"remake" in job ? <StationRemakeBadge locale={language} remake={job.remake} remakeReason={job.remakeReason} /> : null}
               <span>{jobLabel(job)}{"heading" in job ? ` · ${stationHeading(language, job.heading)}` : ""}</span>
               <span className="station-sr">{job.kind === "cash" ? t("Record payment", "רישום תשלום", "تسجيل الدفع", "Записать оплату") : t("Mark done", "סימון כבוצע", "تأكيد الإنجاز", "Завершить")}</span>
-              {job.kind === "service" ? <StationNote notes={job.note} translations={job.noteTranslations} locale={language} /> : null}
-              {job.kind === "cash" ? <span>{job.guestName ? `${job.guestName} · ` : ""}₪{(job.billAmountMinor / 100).toFixed(2)}</span> : null}
+              {job.kind === "service" ? <>
+                {job.guestName ? <bdi>{job.guestName}</bdi> : null}
+                <StationNote notes={job.note} translations={job.noteTranslations} locale={language} />
+              </> : null}
+              {job.kind === "cash" ? <span>
+                {job.coveredGuestNames.length ? <>
+                  {t("For", "עבור", "لـ", "За")} <bdi>{job.coveredGuestNames.join(", ")}</bdi>
+                  {job.guestName ? <> ({t("by", "משלם", "دافع", "плательщик")} <bdi>{job.guestName}</bdi>) </> : " "}
+                </> : job.guestName ? <><bdi>{job.guestName}</bdi>{" · "}</> : null}
+                <bdi>₪{(job.billAmountMinor / 100).toFixed(2)}</bdi>
+              </span> : null}
               {job.kind === "clearing" && job.outstandingMinor > 0 ? (
                 <span>{t("Balance", "יתרה", "الرصيد", "Остаток")} ₪{(job.outstandingMinor / 100).toFixed(2)}</span>
               ) : null}
