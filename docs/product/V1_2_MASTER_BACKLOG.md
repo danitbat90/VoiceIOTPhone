@@ -51,3 +51,7 @@ No package is independently accepted. PM re-review after 49–55 kept 0/100. Poi
 ## Resume checkpoint 2026-12-19
 
 The user removed the intermediate milestone. Continue to full scope without pausing. R09, R12, R22 and R69 improved; see updated requirement rows and execution state. No package is formally accepted. Targeted current-tree evidence only; prior suite results must not be added to current results.
+
+## Five-P0 checkpoint 2026-12-21
+
+Uncommitted local main implemented R12, R13, R17, R28 and R31. Independent QA and the required local suites passed. Those five rows are IMPLEMENTED_UNVERIFIED, not VERIFIED. Remaining P0 partial work is R38, R42, R57 and R74. No package is formally accepted.

@@ -10,6 +10,7 @@ import {
   parseLiveVoiceRemoveOrderArgs,
   parseLiveVoiceUpdateQuantityArgs,
 } from "./liveVoiceOrder.js";
+import { guestAddCommand } from "./orderUtterance.js";
 
 test("Live Voice add authorization accepts explicit HE/EN confirmations", () => {
   assert.equal(isLiveVoiceAddAuthorized("תוסיף לי את הסטייק"), true);
@@ -17,6 +18,13 @@ test("Live Voice add authorization accepts explicit HE/EN confirmations", () => 
   assert.equal(isLiveVoiceAddAuthorized("yes, add it"), true);
   assert.equal(isLiveVoiceAddAuthorized("כן"), true);
   assert.equal(isLiveVoiceAddAuthorized("okay"), true);
+});
+
+test("Live Voice add authorization accepts explicit six-language named adds", () => {
+  for (const text of ["Add hummus", "תוסיף חומוס", "добавь хумус", "añade hummus", "ajoute le houmous", "أضف الحمص"]) {
+    assert.equal(isLiveVoiceAddAuthorized(text), true, text);
+    assert.ok(guestAddCommand(text)?.target, text);
+  }
 });
 
 test("Live Voice add authorization rejects browsing / soft interest", () => {

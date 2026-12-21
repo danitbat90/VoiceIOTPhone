@@ -469,7 +469,7 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
           && excluded.every((allergen) => ![...item.allergens, ...item.mayContain].map(normalize)
             .some((candidate) => candidate.includes(allergen) || allergen.includes(candidate)))))
         .filter((item) => !spice.size || spice.has(item.spiceLevel))
-        .filter((item) => args.maxPrice === null || Number(item.price) <= Number(args.maxPrice))
+        .filter((item) => args.maxPrice == null || Number(item.price) <= Number(args.maxPrice))
         .filter((item) => !args.quickOnly || item.quickPreparation);
       const results = rankMenuItems(query, filteredCatalog, {
         maxResults: clampInt(args.maxResults, 1, 8, 5),

@@ -44,4 +44,15 @@ describe("guest rejection copy", () => {
     expect(groundedSafeAlternative(base, [hummus, { ...salad, mayContain: ["sesame"] }])).toBeNull();
     expect(groundedSafeAlternative(base, [hummus, { ...salad, stockStatus: "LIMITED", stockLeft: 0 }])).toBeNull();
   });
+
+  it("offers a grounded alternative for a non-allergy rejection when allergy context is clear", () => {
+    const cola: GuestMenuItem = { ...hummus, id: "cola", name: "Cola", categoryId: "drinks", allergens: [] };
+    const wine: GuestMenuItem = { ...hummus, id: "wine", name: "Wine", categoryId: "drinks", allergens: [] };
+    expect(groundedSafeAlternative({
+      menuItemId: "wine", name: "Wine", allergyFlag: false, guestAllergens: [], hasUnverifiedAllergy: false,
+    }, [wine, cola])?.id).toBe("cola");
+    expect(groundedSafeAlternative({
+      menuItemId: "wine", name: "Wine", allergyFlag: true, guestAllergens: [], hasUnverifiedAllergy: true,
+    }, [wine, cola])).toBeNull();
+  });
 });

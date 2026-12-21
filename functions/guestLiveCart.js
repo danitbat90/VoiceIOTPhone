@@ -29,7 +29,7 @@ function cartSignature(line) {
     : [];
   const notes = String(line?.notes ?? "").trim();
   const shared = line?.shared === true ? "1" : "0";
-  const allocationMode = line?.shared === true ? String(line.allocationMode ?? "ALL") : "";
+  const allocationMode = line?.shared === true ? String(line.allocationMode ?? "") : "";
   const allocationIds = line?.shared === true && Array.isArray(line.allocationParticipantIds)
     ? line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean).sort().join(",")
     : "";
@@ -40,7 +40,7 @@ function sharedCartFields(line) {
   if (line?.shared !== true) return {};
   return {
     shared: true,
-    allocationMode: line.allocationMode === "SUBSET" ? "SUBSET" : "ALL",
+    ...(line.allocationMode === "SUBSET" || line.allocationMode === "ALL" ? { allocationMode: line.allocationMode } : {}),
     allocationParticipantIds: Array.isArray(line.allocationParticipantIds)
       ? line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean)
       : [],

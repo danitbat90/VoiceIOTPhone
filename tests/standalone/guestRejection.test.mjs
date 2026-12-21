@@ -15,3 +15,9 @@ test("unknown or free-text allergy context never returns a recommendation", () =
     assert.equal(groundedSafeAlternative(row, [base, salad]), null);
   }
 });
+test("alcohol or quantity rejection can offer a grounded same-category dish when allergy context is clear", () => {
+  const wine = { id: "w", name: "Wine", categoryId: "drinks", available: true, allergenDataStatus: "VERIFIED", allergens: [] };
+  const cola = { ...wine, id: "c", name: "Cola" };
+  assert.equal(groundedSafeAlternative({ menuItemId: "w", name: "Wine", allergyFlag: false, guestAllergens: [], hasUnverifiedAllergy: false }, [wine, cola])?.id, "c");
+  assert.equal(groundedSafeAlternative({ menuItemId: "w", name: "Wine", allergyFlag: true, guestAllergens: [], hasUnverifiedAllergy: true }, [wine, cola]), null);
+});

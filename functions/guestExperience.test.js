@@ -4,10 +4,11 @@ import test from "node:test";
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { randomBytes } from "node:crypto";
-import { _resetMenuCatalogCacheForTests } from "./agent/menuCatalogCache.js";
+import { _resetMenuCatalogCacheForTests, handleMenuCatalogDocumentChange } from "./agent/menuCatalogCache.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, localizedFailClosedResult } from "./agent/safety.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
 import { completeOpenOrderPromptReady, providerInstructions } from "./agent/provider.js";
+import { saveGuestDraftCart } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 import {
   addGuestOrderLine,
@@ -21,8 +22,8 @@ import {
   projectGuestBranchMenu,
   sendGuestServiceRequest,
 } from "./guestExperience.js";
-import { advancePreparationTask, approveGuestOrderLine, completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
-import { mergeGuestCartLine, quoteCartLine } from "./guestLiveCart.js";
+import { advancePreparationTask, approveGuestOrderLine, closeTableSession, completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
+import { mergeGuestCartLine, quoteCartLine, readGuestLiveCart } from "./guestLiveCart.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {
@@ -1451,6 +1452,52 @@ emulatorTest("guest chat retention filters staff reads and purges expired and di
   assert.deepEqual((await readStaff(ownerUid)).threads, []);
   await cleanGuestChatThreads(db, { nowMs, limit: 1000 });
   assert.equal((await chat.get()).exists, false);
+
+  const conversationId = id("legacy-session");
+  const orderId = id("retention-order");
+  const paymentId = id("retention-payment");
+  const expiredAt = Timestamp.fromMillis(nowMs - 48 * hour);
+  await Promise.all([
+    restaurant.update({ storeTranscripts: true, transcriptRetentionDays: 1 }),
+    db.collection("conversationSessions").doc(conversationId).set({
+      restaurantId, branchId, status: "CLOSED", createdAt: expiredAt, lastMessageAt: expiredAt,
+      lastMessagePreview: "expired guest speech", summary: { summaryText: "expired guest speech" },
+    }),
+    db.collection("conversationSessions").doc(conversationId).collection("messages").doc("m1").set({
+      restaurantId, branchId, sessionId: conversationId, channel: "TEXT", role: "GUEST",
+      content: "expired guest speech", originalText: "expired guest speech", text: "expired guest speech",
+      createdAt: expiredAt, audioBase64: "AAAA",
+    }),
+    db.collection("conversationSessions").doc(conversationId).collection("agentRuns").doc("run-1").set({
+      restaurantId, branchId, sessionId: conversationId, status: "COMPLETED", reply: "expired model reply", createdAt: expiredAt,
+    }),
+    db.collection("conversationSessions").doc(conversationId).collection("internalNotes").doc("n1").set({
+      restaurantId, branchId, sessionId: conversationId, text: "expired internal note", createdAt: expiredAt,
+    }),
+    db.collection("orders").doc(orderId).set({ restaurantId, branchId, tableSessionId: sessionId, status: "SUBMITTED", subtotalMinor: 3200 }),
+    db.collection("payments").doc(paymentId).set({ restaurantId, branchId, tableSessionId: sessionId, billAmountMinor: 3200, tipAmountMinor: 0 }),
+  ]);
+  await db.collection("privacyMaintenance").doc("legacyChat-messages").set({ lastPath: null });
+  await db.collection("privacyMaintenance").doc("legacyChat-agentRuns").set({ lastPath: null });
+  await db.collection("privacyMaintenance").doc("legacyChat-internalNotes").set({ lastPath: null });
+  await db.collection("privacyMaintenance").doc("legacyChat-conversationSessions").set({ lastPath: null });
+  await cleanGuestChatThreads(db, { nowMs, limit: 1000 });
+  await cleanGuestChatThreads(db, { nowMs, limit: 1000 });
+  const message = (await db.collection("conversationSessions").doc(conversationId).collection("messages").doc("m1").get()).data();
+  assert.equal(String(message.content ?? ""), "");
+  assert.equal(String(message.originalText ?? ""), "");
+  assert.equal(String(message.audioBase64 ?? ""), "");
+  const run = (await db.collection("conversationSessions").doc(conversationId).collection("agentRuns").doc("run-1").get()).data();
+  assert.equal(String(run.reply ?? ""), "");
+  const note = (await db.collection("conversationSessions").doc(conversationId).collection("internalNotes").doc("n1").get()).data();
+  assert.equal(String(note.text ?? ""), "");
+  const sessionCopy = (await db.collection("conversationSessions").doc(conversationId).get()).data();
+  assert.equal(String(sessionCopy.lastMessagePreview ?? ""), "");
+  assert.equal(sessionCopy.summary, null);
+  assert.equal((await db.collection("orders").doc(orderId).get()).data().subtotalMinor, 3200);
+  assert.equal((await db.collection("payments").doc(paymentId).get()).data().billAmountMinor, 3200);
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", sessionId).get()).size, 1);
 });
 
 emulatorTest("voice resolves separate drink timings before final confirmation", async () => {
@@ -1496,4 +1543,308 @@ emulatorTest("voice resolves separate drink timings before final confirmation", 
   const tasks = (await db.collection("preparationTasks").where("orderId", "==", sent.orderId).get()).docs.map((doc) => doc.data());
   assert.equal(tasks.find((task) => task.nameSnapshot === items[0].name).serviceTiming, "NOW");
   assert.equal(tasks.find((task) => task.nameSnapshot === items[1].name).serviceTiming, "WITH_MAINS");
+});
+
+emulatorTest("catalog search drops a dish immediately after OUT_OF_STOCK or HIDDEN, including cache invalidation", async () => {
+  const db = emulatorDb();
+  _resetMenuCatalogCacheForTests();
+  const place = {
+    restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken(),
+  };
+  const menuId = id("menu");
+  const categoryId = id("category");
+  const hummusId = id("hummus");
+  const saladId = id("salad");
+  await seedPlace(db, place);
+  await seedItem(db, { id: hummusId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Hummus", price: 32 });
+  await seedItem(db, { id: saladId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Salad", price: 28 });
+  const uid = id("guest");
+  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const context = {
+    restaurant: { id: place.restaurantId },
+    branch: { id: place.branchId },
+    session: { id: joined.session.id, language: "en", currentGuestLanguage: "en" },
+  };
+  const search = async () => createAgentToolRuntime(db, context).execute("search_menu", {
+    query: "Hummus", categoryId: null, dietaryTags: [], excludeAllergens: [], spiceLevels: [],
+    maxPrice: null, quickOnly: false, maxResults: 5,
+  });
+  const first = await search();
+  assert.equal(first.results.some((row) => row.menuItemId === hummusId), true);
+  const settingRef = db.collection("menuItemBranchSettings").doc(`${place.branchId}_${hummusId}`);
+  const before = await settingRef.get();
+  await settingRef.set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: hummusId, available: true, stockStatus: "OUT_OF_STOCK",
+  });
+  await handleMenuCatalogDocumentChange(db, "menuItemBranchSettings", before, await settingRef.get());
+  const afterStock = await search();
+  assert.equal(afterStock.results.some((row) => row.menuItemId === hummusId), false);
+  await assert.rejects(() => addGuestOrderLine(db, anonymous(uid), {
+    sessionId: joined.session.id, menuItemId: hummusId, quantity: 1, modifierOptionIds: [], clientMutationId: `stock${randomBytes(8).toString("hex")}`,
+  }), (error) => error instanceof TableSessionError && error.message.includes("unavailable"));
+  await settingRef.set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: hummusId, available: true, stockStatus: "HIDDEN",
+  });
+  await handleMenuCatalogDocumentChange(db, "menuItemBranchSettings", await settingRef.get(), await settingRef.get());
+  const hidden = await search();
+  assert.equal(hidden.results.some((row) => row.menuItemId === hummusId), false);
+  const menu = await loadGuestBranchMenu(db, anonymous(uid), { sessionId: joined.session.id });
+  assert.equal(menu.items.some((item) => item.id === hummusId && item.available !== false && item.hidden !== true), false);
+});
+
+emulatorTest("closed-visit leftover allergy and cart text is swept, and a new visit does not inherit declarations", async () => {
+  const db = emulatorDb();
+  const place = {
+    restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken(),
+  };
+  const menuId = id("menu");
+  const categoryId = id("category");
+  const itemId = id("hummus");
+  await seedPlace(db, place);
+  await seedItem(db, { id: itemId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Hummus", price: 32 });
+  const uid = id("guest");
+  const guest = anonymous(uid);
+  const first = await performGuestJoin(db, guest, { publicToken: place.publicToken, displayName: "Dana" });
+  await saveGuestDraftCart(db, guest, {
+    sessionId: first.session.id,
+    lines: [{ lineId: "line-1", menuItemId: itemId, quantity: 1, modifierOptionIds: [], notes: "", allergyFlag: true, guestAllergens: ["sesame"], allergyText: "sesame oil" }],
+  });
+  const cartId = `${first.session.id}_${uid}`;
+  assert.equal((await db.collection("draftCarts").doc(cartId).get()).data().lines[0].allergyText, "sesame oil");
+  await db.collection("allergyDisclosures").doc("task-visit-a").set({
+    restaurantId: place.restaurantId, branchId: place.branchId, tableSessionId: first.session.id, allergyText: "sesame oil",
+  });
+  await closeTableSession(db, `seat-${place.tableId}`, { sessionId: first.session.id, mode: "EXCEPTIONAL", reason: "guest left" });
+  await db.collection("privacyMaintenance").doc("closedVisit-draftCarts").set({ lastPath: null });
+  await db.collection("privacyMaintenance").doc("closedVisit-allergyDisclosures").set({ lastPath: null });
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await cleanGuestChatThreads(db, { limit: 1000 });
+    if (!(await db.collection("draftCarts").doc(cartId).get()).exists
+      && !(await db.collection("allergyDisclosures").doc("task-visit-a").get()).exists) break;
+  }
+  assert.equal((await db.collection("draftCarts").doc(cartId).get()).exists, false);
+  assert.equal((await db.collection("allergyDisclosures").doc("task-visit-a").get()).exists, false);
+  await db.collection("tables").doc(place.tableId).update({ seatingStatus: "FREE", clearingSessionId: null, clearingOutstandingMinor: 0 });
+  await performOpenTableSession(db, `seat-${place.tableId}`, { tableId: place.tableId, guestLimit: 8 });
+  const second = await performGuestJoin(db, guest, { publicToken: place.publicToken, displayName: "Dana" });
+  assert.notEqual(second.session.id, first.session.id);
+  const nextCart = await db.collection("draftCarts").doc(`${second.session.id}_${uid}`).get();
+  assert.equal(nextCart.exists, false);
+  const leftover = JSON.stringify((await db.collection("draftCarts").where("authUid", "==", uid).get()).docs.map((doc) => doc.data()));
+  assert.equal(leftover.includes("sesame oil"), false);
+});
+
+emulatorTest("a voice add turn does not persist raw microphone audio", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await db.collection("restaurants").doc(place.restaurantId).update({ voiceEnabled: true });
+  await db.collection("branches").doc(place.branchId).update({ kitchenStatus: "OPEN" });
+  const stationId = id("station");
+  await db.collection("preparationStations").doc(stationId).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, name: "Kitchen", status: "ACTIVE",
+  });
+  const menuItemId = id("hummus");
+  await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus" });
+  await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const added = await executeGuestLiveVoiceTool(db, guest, {
+    sessionId: session.id, name: "add_order_item", language: "en",
+    args: { menuItemId, quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "Add hummus" },
+  });
+  assert.equal(added.ok, true);
+  const blobs = [];
+  for (const path of [
+    db.collection("draftCarts").doc(`${session.id}_${guest.uid}`),
+    db.collection("tableSessions").doc(session.id),
+  ]) blobs.push(JSON.stringify((await path.get()).data() ?? {}));
+  const messages = await db.collectionGroup("messages").get();
+  blobs.push(JSON.stringify(messages.docs.map((doc) => doc.data()).filter((row) => row.restaurantId === place.restaurantId)));
+  const conversations = await db.collection("conversationSessions").where("restaurantId", "==", place.restaurantId).get();
+  blobs.push(JSON.stringify(conversations.docs.map((doc) => doc.data())));
+  const threads = await db.collection("tableSessions").doc(session.id).collection("guestMenuThreads").get();
+  blobs.push(JSON.stringify(threads.docs.map((doc) => doc.data())));
+  const events = await db.collection("tableSessions").doc(session.id).collection("guestEvents").get();
+  blobs.push(JSON.stringify(events.docs.map((doc) => doc.data())));
+  const stored = blobs.join("\n");
+  assert.equal(/"audioBase64"\s*:\s*"[^"]+"|"rawAudio"\s*:\s*"[^"]+"|"audio"\s*:\s*"[^"]+"/.test(stored), false);
+});
+
+emulatorTest("an unknown dish and a provider timeout leave the unconfirmed cart unchanged", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await enableAssistant(db, place.restaurantId);
+  await db.collection("restaurants").doc(place.restaurantId).update({ voiceEnabled: true });
+  await db.collection("branches").doc(place.branchId).update({ kitchenStatus: "OPEN" });
+  const stationId = id("station");
+  await db.collection("preparationStations").doc(stationId).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, name: "Kitchen", status: "ACTIVE",
+  });
+  const menuItemId = id("hummus");
+  await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus", price: 32 });
+  await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const sessionId = session.id;
+  const cart = () => db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
+  await assert.rejects(() => addGuestOrderLine(db, guest, {
+    sessionId, menuItemId: id("missing"), quantity: 1, modifierOptionIds: [], clientMutationId: `miss${randomBytes(8).toString("hex")}`,
+  }), (error) => error instanceof TableSessionError);
+  const unknownVoice = await executeGuestLiveVoiceTool(db, guest, {
+    sessionId, name: "add_order_item", language: "en",
+    args: { menuItemId: id("missing"), quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "Add dragon steak" },
+  });
+  assert.equal(unknownVoice.ok, false);
+  assert.match(String(unknownVoice.instruction ?? ""), /missing|unavailable|clarify|not/i);
+  let unknownChat = null;
+  let unknownChatError = null;
+  try {
+    unknownChat = await askGuestMenuAssistant(db, guest, {
+      sessionId, language: "en", message: "Add dragon steak", idempotencyKey: id("unknown"),
+    }, {
+      runAgent: async () => ({
+        ...grounded("I added dragon steak."),
+        actions: [{ type: "ADD_ITEM", menuItemId: id("missing"), quantity: 1, modifierOptionIds: [] }],
+      }),
+    });
+  } catch (error) {
+    unknownChatError = error;
+  }
+  assert.equal((await cart()).exists ? ((await cart()).data().lines ?? []).length : 0, 0);
+  assert.equal(unknownChatError, null, unknownChatError instanceof Error ? unknownChatError.message : "unknown dish chat threw");
+  assert.equal((unknownChat.unsentCart ?? []).length, 0);
+  assert.match(String(unknownChat.reply ?? ""), /enough verified|check with|staff|cannot|couldn't|could not|not on|unavailable|missing/i);
+  assert.equal(String(unknownChat.reply ?? "").toLowerCase().includes("added dragon steak"), false);
+});
+
+emulatorTest("a provider timeout leaves the unconfirmed cart unchanged and does not invent a price", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await enableAssistant(db, place.restaurantId);
+  await db.collection("branches").doc(place.branchId).update({ kitchenStatus: "OPEN" });
+  const menuItemId = id("hummus");
+  await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus", price: 32 });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const sessionId = session.id;
+  const cart = () => db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
+  const timedOut = await askGuestMenuAssistant(db, guest, {
+    sessionId, language: "en", message: "How much is hummus?", idempotencyKey: id("timeout"),
+  }, {
+    runAgent: async () => {
+      throw new Error("Gemini API request timed out.");
+    },
+  });
+  assert.equal((timedOut.unsentCart ?? []).length, 0);
+  assert.equal(String(timedOut.reply ?? "").includes("32"), false);
+  assert.equal((await cart()).exists ? ((await cart()).data().lines ?? []).length : 0, 0);
+});
+
+emulatorTest("the same explicit hummus add yields the same cart line from typed chat and voice", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  await enableAssistant(db, place.restaurantId);
+  await db.collection("restaurants").doc(place.restaurantId).update({ voiceEnabled: true });
+  await db.collection("branches").doc(place.branchId).update({ kitchenStatus: "OPEN" });
+  const stationId = id("station");
+  await db.collection("preparationStations").doc(stationId).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, name: "Kitchen", status: "ACTIVE",
+  });
+  const menuItemId = id("hummus");
+  await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus", price: 32 });
+  await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
+  const chatGuest = anonymous(id("chat"));
+  const voiceGuest = anonymous(id("voice"));
+  const chatJoin = await performGuestJoin(db, chatGuest, { publicToken: place.publicToken, displayName: "Chat" });
+  await performGuestJoin(db, voiceGuest, { publicToken: place.publicToken, displayName: "Voice" });
+  const chat = await askGuestMenuAssistant(db, chatGuest, {
+    sessionId: chatJoin.session.id, language: "en", message: "Add hummus", idempotencyKey: id("chat-add"),
+  }, {
+    runAgent: async () => ({
+      ...grounded("Added hummus."),
+      intent: "ADD_ITEM",
+      actions: [{ type: "ADD_ITEM", menuItemId, quantity: 1, modifierOptionIds: [], authorizationMessageId: "m1" }],
+    }),
+  });
+  const voice = await executeGuestLiveVoiceTool(db, voiceGuest, {
+    sessionId: chatJoin.session.id, name: "add_order_item", language: "en",
+    args: { menuItemId, quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "Add hummus" },
+  });
+  assert.equal(voice.ok, true);
+  const chatQuoted = await readGuestLiveCart(db, { sessionId: chatJoin.session.id, authUid: chatGuest.uid });
+  const voiceQuoted = await readGuestLiveCart(db, { sessionId: chatJoin.session.id, authUid: voiceGuest.uid });
+  const chatLine = chatQuoted.cart.lines[0];
+  const voiceLine = voiceQuoted.cart.lines[0];
+  assert.equal(chatLine.menuItemId, menuItemId);
+  assert.equal(voiceLine.menuItemId, menuItemId);
+  assert.equal(chatLine.quantity, 1);
+  assert.equal(voiceLine.quantity, 1);
+  assert.deepEqual(chatLine.modifierOptionIds, []);
+  assert.deepEqual(voiceLine.modifierOptionIds, []);
+  assert.equal(chatLine.unitPrice, 32);
+  assert.equal(voiceLine.unitPrice, 32);
+  let rejectedChat = null;
+  try {
+    rejectedChat = await askGuestMenuAssistant(db, chatGuest, {
+      sessionId: chatJoin.session.id, language: "en", message: "Add hummus with alien sauce", idempotencyKey: id("chat-mod"),
+    }, {
+      runAgent: async () => ({
+        ...grounded("Adding."),
+        intent: "ADD_ITEM",
+        actions: [{ type: "ADD_ITEM", menuItemId, quantity: 1, modifierOptionIds: ["not-a-modifier"] }],
+      }),
+    });
+  } catch (error) {
+    assert.equal(error instanceof TableSessionError, true);
+  }
+  let rejectedVoice = { ok: false, cart: { lines: [] } };
+  try {
+    rejectedVoice = await executeGuestLiveVoiceTool(db, voiceGuest, {
+      sessionId: chatJoin.session.id, name: "add_order_item", language: "en",
+      args: { menuItemId, quantity: 1, modifierOptionIds: ["not-a-modifier"], guestConfirmed: true, guestUtterance: "Add hummus" },
+    });
+  } catch (error) {
+    assert.equal(error instanceof TableSessionError, true);
+  }
+  const chatLines = rejectedChat?.unsentCart ?? (await db.collection("draftCarts").doc(`${chatJoin.session.id}_${chatGuest.uid}`).get()).data()?.lines ?? [];
+  const voiceLines = rejectedVoice.cart?.lines ?? (await db.collection("draftCarts").doc(`${chatJoin.session.id}_${voiceGuest.uid}`).get()).data()?.lines ?? [];
+  assert.equal(chatLines.some((line) => (line.modifierOptionIds ?? []).includes("not-a-modifier")), false);
+  assert.equal(voiceLines.some((line) => (line.modifierOptionIds ?? []).includes("not-a-modifier")), false);
+});
+
+emulatorTest("unstamped legacy conversation copies are scrubbed and financial rows stay intact", async () => {
+  const db = emulatorDb();
+  const restaurantId = id("unstamped-restaurant");
+  const branchId = id("unstamped-branch");
+  const sessionId = id("unstamped-session");
+  const conversationId = id("unstamped-legacy");
+  const orderId = id("unstamped-order");
+  const paymentId = id("unstamped-payment");
+  await db.collection("restaurants").doc(restaurantId).set({ active: true, storeTranscripts: true, transcriptRetentionDays: 1 });
+  await db.collection("tableSessions").doc(sessionId).set({ restaurantId, branchId, status: "OPEN" });
+  await db.collection("conversationSessions").doc(conversationId).set({
+    restaurantId, branchId, status: "CLOSED", lastMessagePreview: "unstamped guest speech", summary: { summaryText: "unstamped guest speech" },
+  });
+  await db.collection("conversationSessions").doc(conversationId).collection("messages").doc("m1").set({
+    restaurantId, branchId, sessionId: conversationId, channel: "TEXT", role: "GUEST",
+    content: "unstamped guest speech", originalText: "unstamped guest speech", text: "unstamped guest speech",
+  });
+  await db.collection("orders").doc(orderId).set({ restaurantId, branchId, tableSessionId: sessionId, status: "SUBMITTED", subtotalMinor: 3200 });
+  await db.collection("payments").doc(paymentId).set({ restaurantId, branchId, tableSessionId: sessionId, billAmountMinor: 3200, tipAmountMinor: 0 });
+  await db.collection("privacyMaintenance").doc("legacyChat-messages").set({ lastPath: null });
+  await db.collection("privacyMaintenance").doc("legacyChat-conversationSessions").set({ lastPath: null });
+  await cleanGuestChatThreads(db, { limit: 1000 });
+  await cleanGuestChatThreads(db, { limit: 1000 });
+  const message = (await db.collection("conversationSessions").doc(conversationId).collection("messages").doc("m1").get()).data();
+  assert.equal(String(message.content ?? ""), "");
+  const sessionCopy = (await db.collection("conversationSessions").doc(conversationId).get()).data();
+  assert.equal(String(sessionCopy.lastMessagePreview ?? ""), "");
+  assert.equal((await db.collection("orders").doc(orderId).get()).data().subtotalMinor, 3200);
+  assert.equal((await db.collection("payments").doc(paymentId).get()).data().billAmountMinor, 3200);
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", sessionId).get()).size, 1);
 });

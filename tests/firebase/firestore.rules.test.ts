@@ -1147,6 +1147,10 @@ describe("phone waiter phase 1 access", () => {
       });
     });
     await assertFails(getDoc(doc(guest, "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(peer, "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("manager-b").firestore(), "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("owner-b").firestore(), "tableSessions/session-a/guestView/current")));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "tableSessions/session-a/guestView/current")));
     await assertFails(getDoc(doc(peer, "orders/privacy-test-order")));
     await assertSucceeds(getDoc(doc(guest, "orders/privacy-test-order")));
   });
@@ -1370,6 +1374,30 @@ describe("phone waiter phase 1 access", () => {
     const otherParticipant = environment.authenticatedContext("guest-c").firestore();
     await assertFails(getDoc(doc(otherParticipant, "tableSessions/session-a/guestMenuThreads/guest-a")));
     await assertFails(getDoc(doc(owner, "tableSessions/session-a/guestMenuThreads/guest-a")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("owner-b").firestore(), "tableSessions/session-a/guestMenuThreads/guest-a")));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "tableSessions/session-a/guestMenuThreads/guest-a")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("owner-b").firestore(), "allergyDisclosures/task-a")));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "allergyDisclosures/task-a")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("owner-b").firestore(), "draftCarts/session-a_guest-a")));
+    await assertFails(getDoc(doc(otherParticipant, "draftCarts/session-a_guest-a")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("manager-b").firestore(), "draftCarts/session-a_guest-a")));
+    await assertFails(getDoc(doc(environment.authenticatedContext("manager-b").firestore(), "allergyDisclosures/task-a")));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), "draftCarts/session-a_guest-a")));
+  });
+
+  test("closed visits hide leftover draft allergy fields from the guest who wrote them", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, "tableSessions/session-closed/participants/guest-a"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-closed", authUid: "guest-a", displayName: "Dana",
+      });
+      await setDoc(doc(db, "draftCarts/session-closed_guest-a"), {
+        restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-closed", tableId: "table-a", authUid: "guest-a",
+        lines: [{ lineId: "1", menuItemId: "burger", quantity: 1, modifierOptionIds: [], notes: "", allergyText: "sesame oil" }],
+      });
+    });
+    const guest = environment.authenticatedContext("guest-a").firestore();
+    await assertFails(getDoc(doc(guest, "draftCarts/session-closed_guest-a")));
   });
 
   test("service requests are readable by floor staff and never writable by clients", async () => {

@@ -19,6 +19,7 @@ describe("active restaurant settings", () => {
       id: "restaurant-a", name: "Port", supportedLanguages: ["he"], defaultLanguage: "he",
       restaurantInfo: {}, serviceButtons: {}, approvalReminderMinutes: 3, cashPaymentsEnabled: true,
       guestMemoryEnabled: true, autoOpenOnScan: true, paymentProviderId: "demo",
+      storeTranscripts: true, transcriptRetentionDays: 30,
     } as unknown as RestaurantProfile;
     const host = document.createElement("div");
     const root = createRoot(host);
@@ -32,7 +33,9 @@ describe("active restaurant settings", () => {
         host.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
       const patch = vi.mocked(updateRestaurantProfile).mock.lastCall?.[2];
-      expect(patch).toMatchObject({ name: "Port", cashPaymentsEnabled: true });
+      expect(host.querySelector('[name="storeTranscripts"]')).not.toBeNull();
+      expect(host.querySelector('[name="retention"]')).not.toBeNull();
+      expect(patch).toMatchObject({ name: "Port", cashPaymentsEnabled: true, storeTranscripts: true, transcriptRetentionDays: 30 });
       expect(patch).not.toHaveProperty("guestMemoryEnabled");
       expect(patch).not.toHaveProperty("autoOpenOnScan");
       if (capabilities.demoCheckout) expect(patch?.paymentProviderId).toBe("demo");

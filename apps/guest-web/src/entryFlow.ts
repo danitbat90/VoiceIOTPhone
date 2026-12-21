@@ -206,6 +206,8 @@ export interface GuestTableSharedItem {
   guestAllergens?: string[];
   allergyText?: string;
   notes?: string;
+  approvalRejected?: boolean;
+  rejectedReason?: string | null;
 }
 
 export interface GuestTableView {
@@ -239,7 +241,8 @@ export interface PaySelection {
 
 export interface GuestTableBill {
   sharedDraftsEnabled?: boolean;
-  heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null }[];
+  heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
+  rejectedItems?: { name: string; menuItemId?: string; notCharged?: boolean; rejectedReason?: string | null }[];
   hasHeldItems?: boolean;
   voiceEnabled?: boolean;
   payments?: Array<{

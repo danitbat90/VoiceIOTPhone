@@ -7,8 +7,8 @@ import { callerCanOperate, canonicalOrderSubtotal, canonicalizeOrderLine } from 
 import { mapAiConfig } from "./agent/context.js";
 import { buildLiveVoiceRequiredModifierResult, isLiveVoiceCartSubmitAuthorized } from "./agent/liveVoiceOrder.js";
 import { createAgentToolRuntime, loadCatalog } from "./agent/tools.js";
-import { exactNamedTargetMatches } from "./agent/conversationReference.js";
-import { englishAddCommand } from "./agent/orderUtterance.js";
+import { canonicalNamedTargetMatches } from "./agent/conversationReference.js";
+import { guestAddCommand } from "./agent/orderUtterance.js";
 import { restaurantInfoAnswer } from "./agent/restaurantInfo.js";
 import { resolveRestaurantTranscriptPrivacy, MS_PER_RETENTION_DAY } from "./agent/transcriptPrivacy.js";
 import { guestEvent, guestMutationDb, RepeatedGuestEvent } from "./guestEvent.js";
@@ -16,6 +16,7 @@ import { synthesizeGeminiSpeech } from "./providers/geminiTts.js";
 import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
 import {
   guestMenuAssistantDownReply,
+  guestMenuCannotAddReply,
   guestMenuOrderingDeferredReply,
   guestMenuSessionClosedReply,
   guestMenuUnverifiedReply,
@@ -45,6 +46,13 @@ import { assertAnonymousGuest, TableSessionError } from "./tableSession.js";
 
 const GUEST_LANGUAGES = new Set(["he", "en", "ru", "ar", "es", "fr"]);
 const CART_MUTATING_ACTIONS = new Set(["ADD_ITEM", "REMOVE_ITEM", "UPDATE_QUANTITY", "CONFIRM_ORDER"]);
+const UNKNOWN_OR_UNAVAILABLE_DISH = /missing or belongs to another restaurant|is unavailable|menuItemId is required/i;
+
+function guestChatCannotAdd(error) {
+  if (!(error instanceof TableSessionError)) return false;
+  if (["permission-denied", "unauthenticated"].includes(error.code)) return false;
+  return UNKNOWN_OR_UNAVAILABLE_DISH.test(String(error.message ?? ""));
+}
 
 function fail(code, message) {
   throw new TableSessionError(code, message);
@@ -950,6 +958,15 @@ async function answerGuestTurn(db, auth, data, deps, scope, question, language, 
         await rememberTurn(db, scope, question, answer, event);
         return answer;
       }
+      if (guestChatCannotAdd(error)) {
+        const answer = presentGuestMenuAnswer({
+          reply: guestMenuCannotAddReply(language),
+          groundingStatus: "NEEDS_CLARIFICATION",
+          actions: [{ type: "NOOP" }],
+        }, language, { unsentCart: await readGuestCartLines(db, scope) });
+        await rememberTurn(db, scope, question, answer, event);
+        return answer;
+      }
       if (error instanceof TableSessionError) throw error;
       const answer = presentGuestMenuAnswer(
         localizedFailClosedResult(context, { human: false, clarification: true, reason: "guest-cart" }),
@@ -1350,10 +1367,10 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
       if (prior) throw new RepeatedGuestEvent(prior);
       const writer = guestMutationDb(db, event, name);
       if (name === "add_order_item") {
-        const command = englishAddCommand(String(rawArgs.guestUtterance ?? ""));
+        const command = guestAddCommand(String(rawArgs.guestUtterance ?? ""));
         if (command && !/^(?:it|this|that|this one|that one)$/u.test(command.target)) {
           const catalog = await loadCatalog(db, scope);
-          const matches = exactNamedTargetMatches(command.target, catalog.filter((dish) => dish.available));
+          const matches = canonicalNamedTargetMatches(command.target, catalog.filter((dish) => dish.available));
           if (matches.length !== 1 || matches[0].id !== rawArgs.menuItemId) {
             fail("failed-precondition", "Ask the guest to clarify the exact available dish.");
           }

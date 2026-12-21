@@ -1851,11 +1851,11 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
         <label className="checkbox-field"><input name="active" type="checkbox" defaultChecked={restaurant.active} />{he ? "המסעדה פעילה" : "Restaurant active"}</label>
         <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={restaurant.orderingEnabled} />{he ? "הזמנות פעילות" : "Ordering enabled"}</label>
         <label className="checkbox-field"><input name="voiceEnabled" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{he ? "שיחה קולית פעילה" : "Voice enabled"}</label>
-        <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts} />{he ? "שמירת תמלילי שיחות קוליות" : "Store voice transcripts"}</label>
+        <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts} />{he ? "שמירת תמלילי צ'אט וקול" : "Store guest chat and voice transcripts"}</label>
         <p className="field-help">{he
-          ? "כשהאפשרות כבויה, הדיבור מעובד כדי לתת שירות, אבל תמליל הקול לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר."
-          : "When disabled, voice is processed to provide service, but the transcript is not kept after that turn. Raw microphone audio is not stored."}</p>
-        <Field label={he ? "שמירת תמלילי קול (ימים)" : "Keep voice transcripts for (days)"}>
+          ? "כשהאפשרות כבויה, השיחה והקול מעובדים כדי לתת שירות, אבל התמליל לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר."
+          : "When disabled, chat and voice are processed to provide service, but transcripts are not kept after that turn. Raw microphone audio is not stored."}</p>
+        <Field label={he ? "שמירת תמלילי צ'אט וקול (ימים)" : "Keep guest chat and voice transcripts for (days)"}>
           <input name="retention" type="number" min="1" max="365" defaultValue={restaurant.transcriptRetentionDays} />
         </Field>
         <button className="primary-action" disabled={busy}>{he ? "שמירה" : "Save"}</button>

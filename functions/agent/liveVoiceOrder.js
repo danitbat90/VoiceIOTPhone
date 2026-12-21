@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { resolveAgentActionsInTransaction } from "./actions.js";
 import { menuDisplayName } from "./menuNames.js";
-import { englishAddCommand, splitDishCount, uncertainOrder } from "./orderUtterance.js";
+import { guestAddCommand, splitDishCount, uncertainOrder } from "./orderUtterance.js";
 
 function asArray(value) {
   return Array.isArray(value) ? value : [];
@@ -35,7 +35,8 @@ function requireGuestConfirmation(rawArgs, { actionLabel, authorize }) {
 export function isLiveVoiceAddAuthorized(guestUtterance) {
   const value = normalizeUtterance(guestUtterance).toLocaleLowerCase();
   if (!value || value.length > 500 || uncertainOrder(value)) return false;
-  if (/\badd\b/u.test(value)) return Boolean(englishAddCommand(value));
+  if (/\badd\b/u.test(value)) return Boolean(guestAddCommand(value));
+  if (guestAddCommand(guestUtterance)) return true;
   if (/^(?:תוסיף|תוסיפ|אקח|ניקח|תביא|תזמין|להוסיף|אני רוצה|אנחנו רוצים|order the |get me |give me |i'll have |i will have |we'll have |we will have |i want (?!to know|to ask)|добав|закаж|хочу|возьм|ajoute[z]? |añade |agrega |أضف )/u.test(value)) {
     return true;
   }
@@ -71,7 +72,7 @@ export function parseLiveVoiceAddOrderArgs(rawArgs = {}) {
     actionLabel: "add/confirm",
     authorize: isLiveVoiceAddAuthorized,
   });
-  const spoken = englishAddCommand(guestUtterance)?.quantity;
+  const spoken = guestAddCommand(guestUtterance)?.quantity;
   const quantity = Number(rawArgs.quantity ?? spoken ?? 1);
   if (spoken != null && quantity !== spoken) throw new Error("Confirm the requested quantity first.");
   const modifierOptionIds = asArray(rawArgs.modifierOptionIds)

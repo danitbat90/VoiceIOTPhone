@@ -257,12 +257,51 @@ export async function getGuestTableBill(db, auth, data) {
   const orders = ordersSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit);
   const bill = publicBill(session, orders);
   const visitTasks = tasksSnap.docs.map((doc) => doc.data()).filter(sameVisit);
-  const ownOrders = new Set(orders.filter((order) => order.participantAuthUid === auth.uid).map((order) => order.id));
-  bill.heldItems = visitTasks.filter((task) => (task.status === "HELD" || task.approvalRejected || task.courseCancelled || (task.approvalGranted && task.status === "PENDING")) && task.primaryComponent && ownOrders.has(task.orderId))
-    .map((task) => ({ name: task.nameSnapshot, menuItemId: String(task.menuItemId ?? ""), approvalPending: task.approvalPending === true, approvalRejected: task.approvalRejected === true,
-      approvalReminderDue: task.approvalPending === true && task.status === "HELD" && approvalReminderDue(task.createdAt, restaurantSnap.data()?.approvalReminderMinutes),
-      rejectedReason: task.rejectedReason ?? null, courseCancelled: task.courseCancelled === true,
-      approvedAndSent: task.approvalGranted === true && task.status === "PENDING" }));
+  const ordersByIdEarly = new Map(orders.map((order) => [order.id, order]));
+  const allocatedToViewer = (order) => {
+    if (!order) return false;
+    if (order.shared === true) {
+      if (order.allocationMode === "SUBSET") return asArray(order.allocationParticipantIds).includes(auth.uid);
+      return true;
+    }
+    return order.participantAuthUid === auth.uid || order.beneficiaryParticipantId === auth.uid;
+  };
+  const declaringGuest = (order) => order?.participantAuthUid === auth.uid;
+  const heldStatus = (task) => task.status === "HELD" || task.approvalRejected || task.courseCancelled
+    || (task.approvalGranted && task.status === "PENDING");
+  bill.heldItems = visitTasks.filter((task) => heldStatus(task) && task.primaryComponent && allocatedToViewer(ordersByIdEarly.get(task.orderId)))
+    .map((task) => {
+      const order = ordersByIdEarly.get(task.orderId);
+      const mine = declaringGuest(order);
+      const unverified = task.hasAllergyDisclosure === true || task.allergenReview === true
+        || (task.allergyFlag === true && !(Array.isArray(task.guestAllergens) && task.guestAllergens.length));
+      return {
+        name: task.nameSnapshot,
+        menuItemId: String(task.menuItemId ?? ""),
+        approvalPending: task.approvalPending === true,
+        approvalRejected: task.approvalRejected === true,
+        approvalReminderDue: task.approvalPending === true && task.status === "HELD" && approvalReminderDue(task.createdAt, restaurantSnap.data()?.approvalReminderMinutes),
+        rejectedReason: mine ? (task.rejectedReason ?? null) : null,
+        courseCancelled: task.courseCancelled === true,
+        approvedAndSent: task.approvalGranted === true && task.status === "PENDING",
+        allergyFlag: task.allergyFlag === true,
+        guestAllergens: mine && Array.isArray(task.guestAllergens) ? task.guestAllergens : [],
+        hasUnverifiedAllergy: unverified,
+        alcoholApproval: task.alcoholApproval === true,
+        quantityApproval: task.quantityApproval === true,
+      };
+    });
+  bill.rejectedItems = visitTasks.filter((task) => task.approvalRejected === true && task.primaryComponent
+    && allocatedToViewer(ordersByIdEarly.get(task.orderId)))
+    .map((task) => {
+      const order = ordersByIdEarly.get(task.orderId);
+      return {
+        name: String(task.nameSnapshot ?? ""),
+        menuItemId: String(task.menuItemId ?? ""),
+        notCharged: true,
+        rejectedReason: declaringGuest(order) ? (task.rejectedReason ?? null) : null,
+      };
+    });
   const ownCourses = guestCourseTasks(orders, visitTasks, auth.uid);
   bill.activeFoodCourses = activeFoodCourses(ownCourses);
   bill.canStartMains = false;

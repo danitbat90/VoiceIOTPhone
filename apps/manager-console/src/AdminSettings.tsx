@@ -1,4 +1,4 @@
-import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
+import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, normalizeTranscriptRetentionDays, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState, type FormEvent } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
@@ -12,6 +12,9 @@ const COPY = {
     gaia: "Demo Card (test only)",
     cash: "Cash",
     voice: "Gaia voice",
+    storeTranscripts: "Store guest chat and voice transcripts",
+    storeTranscriptsHelp: "When off, chat and voice are processed to provide service, but transcripts are not kept after that turn. Raw microphone audio is not stored.",
+    retentionDays: "Keep guest chat and voice transcripts for (days)",
     language: "Staff screen language",
     timers: "Station timers (orange / red minutes)",
     kitchen: "Kitchen",
@@ -45,6 +48,9 @@ const COPY = {
     gaia: "כרטיס הדגמה (לבדיקות בלבד)",
     cash: "מזומן",
     voice: "קול של גאיה",
+    storeTranscripts: "שמירת תמלילי צ'אט וקול",
+    storeTranscriptsHelp: "כשהאפשרות כבויה, השיחה והקול מעובדים כדי לתת שירות, אבל התמליל לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר.",
+    retentionDays: "שמירת תמלילי צ'אט וקול (ימים)",
     language: "שפת מסכי הצוות",
     timers: "שעוני תחנות (כתום / אדום, בדקות)",
     kitchen: "מטבח",
@@ -78,6 +84,9 @@ const COPY = {
     gaia: "Демо-карта (только для тестов)",
     cash: "Наличные",
     voice: "Голос Gaia",
+    storeTranscripts: "Хранить расшифровки чата и голоса",
+    storeTranscriptsHelp: "Если выключено, чат и голос обрабатываются для сервиса, но расшифровка не хранится после ответа. Сырой звук микрофона не сохраняется.",
+    retentionDays: "Хранить расшифровки чата и голоса (дней)",
     language: "Язык экранов персонала",
     timers: "Таймеры станций (оранжевый / красный, минуты)",
     kitchen: "Кухня",
@@ -153,6 +162,8 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
         ...(demoCheckout ? { paymentProviderId: data.get("gaiaPayments") === "on" ? "demo" : "none" } : {}),
         cashPaymentsEnabled: data.get("cash") === "on",
         voiceEnabled: data.get("voice") === "on",
+        storeTranscripts: data.get("storeTranscripts") === "on",
+        transcriptRetentionDays: normalizeTranscriptRetentionDays(Number(data.get("retention"))),
         defaultLanguage: language,
         supportedLanguages: Array.from(new Set([language, ...restaurant.supportedLanguages])),
         ...(String(data.get("timezone") ?? "").trim() ? { timezone: String(data.get("timezone") ?? "").trim() } : {}),
@@ -205,6 +216,9 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
         {demoCheckout ? <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label> : null}
         <label className="checkbox-field"><input name="cash" type="checkbox" defaultChecked={restaurant.cashPaymentsEnabled} />{copy.cash}</label>
         <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled !== false} />{copy.voice}</label>
+        <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts !== false} />{copy.storeTranscripts}</label>
+        <p className="muted-copy">{copy.storeTranscriptsHelp}</p>
+        <label className="field"><span>{copy.retentionDays}</span><input name="retention" type="number" min="1" max="365" defaultValue={restaurant.transcriptRetentionDays || 30} required /></label>
         <label className="field"><span>{copy.language}</span>
           <select name="language" defaultValue={["he", "en", "ar", "ru"].includes(restaurant.defaultLanguage) ? restaurant.defaultLanguage : "he"}>
             <option value="he">עברית</option>

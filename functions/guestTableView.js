@@ -107,12 +107,19 @@ export function orderingConfirmation(participants, orders) {
   return { orderingGuests: ordering.length, confirmedGuests: confirmed.length };
 }
 
+function shareIsReservedOrPaid(share) {
+  const status = String(share?.status ?? "OPEN").toUpperCase();
+  return status === "RESERVED" || status === "PAID";
+}
+
 function allocationLocked(order, accounts) {
-  const paidOnOrder = asArray(order.lines).some((line) => Number(line.quantityPaid ?? 0) > 0
-    || Number(line.quantityReserved ?? 0) > 0 || line.shares?.some((share) => share.status !== "OPEN")
-    || asArray(line.modifiers).some((modifier) => Number(modifier.quantityPaid ?? 0) > 0));
-  if (paidOnOrder) return true;
-  return accounts.some((account) => ["PAID", "CLOSED", "RESERVED"].includes(account.status)
+  const reservedOrPaidOnOrder = asArray(order.lines).some((line) => Number(line.quantityPaid ?? 0) > 0
+    || Number(line.quantityReserved ?? 0) > 0
+    || asArray(line.shares).some(shareIsReservedOrPaid)
+    || asArray(line.modifiers).some((modifier) => Number(modifier.quantityPaid ?? 0) > 0
+      || Number(modifier.quantityReserved ?? 0) > 0));
+  if (reservedOrPaidOnOrder) return true;
+  return accounts.some((account) => ["PAID", "CLOSED", "RESERVED"].includes(String(account.status ?? "").toUpperCase())
     && asArray(account.lines).some((line) => line.orderId === order.id));
 }
 
@@ -236,11 +243,14 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       dishes: [...waiting, ...dishes],
     };
   });
-  const sharedItems = visitOrders.filter((order) => order.shared === true && order.status !== "CANCELLED").map((order) => {
+  const sharedItems = visitOrders.filter((order) => order.shared === true
+    && (order.status !== "CANCELLED" || rejectedCancellation(order))).map((order) => {
     const lines = asArray(order.lines);
     const mode = order.allocationMode === "SUBSET" ? "SUBSET" : "ALL";
     const members = people.map((participant) => participant.id);
-    const shares = lines.flatMap((line) => sharesFor(order, line, members).map((share) => ({ ...share, lineId: line.lineId ?? "" })));
+    const shares = order.status === "CANCELLED"
+      ? []
+      : lines.flatMap((line) => sharesFor(order, line, members).map((share) => ({ ...share, lineId: line.lineId ?? "" })));
     const participantIds = [...new Set(shares.map((share) => share.participantId))];
     const task = visitTasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true);
     const imageUrl = lines.map((line) => httpsUrl(line.imageUrl)).find(Boolean) ?? null;
@@ -255,12 +265,14 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       participantIds,
       participantCount: participantIds.length,
       shares,
-      locked: allocationLocked(order, visitAccounts),
+      locked: order.status === "CANCELLED" || allocationLocked(order, visitAccounts),
       paidQuantity: lines.reduce((sum, line) => sum + Number(line.quantityPaid ?? 0), 0),
       status: String(task?.status ?? order.status ?? ""),
       allergyFlag: lines.some((line) => line.allergyFlag === true),
       guestAllergens: [],
       notes: "", // Free text can contain a private allergy; never publish it to other diners.
+      approvalRejected: task?.approvalRejected === true || order.status === "CANCELLED",
+      rejectedReason: null, // Shared cards are visible to every diner; private reasons stay on Chat/Bill.
     };
   });
   return {
@@ -376,6 +388,7 @@ export async function setSharedDishAllocation(db, auth, data) {
     tx.update(orderRef, {
       allocationMode: mode,
       allocationParticipantIds: mode === "ALL" ? [] : requestedIds,
+      allocationVersion: Number(order.allocationVersion ?? 0) + 1,
       updatedAt: FieldValue.serverTimestamp(),
     });
   });

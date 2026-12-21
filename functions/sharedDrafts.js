@@ -9,9 +9,10 @@ function asArray(value) {
 }
 
 export function parseAllocation(source) {
-  const allocationMode = source?.allocationMode == null || source?.allocationMode === ""
-    ? "ALL"
-    : String(source.allocationMode);
+  if (source?.allocationMode == null || source?.allocationMode === "") {
+    fail("invalid-argument", "Choose who shares this dish.");
+  }
+  const allocationMode = String(source.allocationMode);
   if (allocationMode !== "ALL" && allocationMode !== "SUBSET") {
     fail("invalid-argument", "Allocation mode must be ALL or SUBSET.");
   }
@@ -33,6 +34,10 @@ export function assertAllocationMembers(allocation, memberIds) {
 
 export function sharedFields(line) {
   if (line?.shared !== true) return {};
+  // A shared draft can wait for the guest's all-or-subset choice.
+  if (line.allocationMode == null || line.allocationMode === "") {
+    return { shared: true };
+  }
   return { shared: true, ...parseAllocation(line) };
 }
 
@@ -46,7 +51,7 @@ export function applySubmitAllocations(lines, data, memberIds) {
     if (!shared) return line;
     const allocation = line.shared === true
       ? parseAllocation(line)
-      : (requestAllocation ?? { allocationMode: "ALL", allocationParticipantIds: [] });
+      : (requestAllocation ?? parseAllocation(data));
     assertAllocationMembers(allocation, memberIds);
     return { ...line, shared: true, ...allocation };
   });
@@ -55,6 +60,7 @@ export function applySubmitAllocations(lines, data, memberIds) {
 export function assertCartAllocations(lines, memberIds) {
   for (const line of lines) {
     if (line.shared !== true) continue;
+    if (line.allocationMode == null || line.allocationMode === "") continue;
     assertAllocationMembers(parseAllocation(line), memberIds);
   }
 }

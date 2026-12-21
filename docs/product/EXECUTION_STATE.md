@@ -1,6 +1,20 @@
 # GAIA V1.2 execution state
 
-Latest checkpoint: 2026-12-19, resumed from ZIP export `60bf5032ce6e3dffc4863346697c43c12bf9b9a2` (`VoiceIOTPhone-main (2).zip`). Work performed on a separate copy, for later integration onto main. No push, deployment, production data changes or real payments.
+Latest checkpoint: 2026-12-21, uncommitted local `main` at `12102c1239cd5968795e1bf9bea9d4dfb08fb12c`. R12, R13, R17, R28 and R31 were implemented on this tree. No commit, push, deployment, production data change or real payment.
+
+Current phase: five selected P0 requirements are IMPLEMENTED_UNVERIFIED. Remaining P0 partial requirements are R38, R42, R57 and R74. No requirement is formally VERIFIED.
+
+## Five-P0 checkpoint (2026-12-21)
+
+Implementation estimate is 88.61% (61 implemented-unverified and 18 partial of 79 in scope, half credit per partial). This is a source-and-test proxy, not a verified readiness percentage.
+
+Evidence on the current uncommitted tree: typecheck passed; lint 0 errors / 6 pre-existing warnings; contracts 81+35; guest-web 133/133; manager-console 140/140; functions unit 342 pass / 123 emulator skips; standalone 26/26; isolated security 56/56; Functions integration 481/481; hosting build passed; functional Playwright 66/66; visual 12/12; accessibility 12/12. Independent QA retested the five requirements after the last privacy-copy and Floor Approve-gate edits: security 56/56, targeted Functions 163/163, guest-web 133/133, manager-console 140/140, and Playwright journeys 11/12/13/50/58–62. Journey 58 first failed with a network suspend and passed on retry. Those five remain IMPLEMENTED_UNVERIFIED, not VERIFIED. Live Gemini, physical devices, scheduled Blaze cleanup, and designer visual acceptance were not claimed.
+
+Do not start R38, R42, R57 or R74 from this checkpoint unless separately requested.
+
+## Earlier checkpoint
+
+Previous checkpoint: 2026-12-19, resumed from ZIP export `60bf5032ce6e3dffc4863346697c43c12bf9b9a2` (`VoiceIOTPhone-main (2).zip`). Work performed on a separate copy, for later integration onto main. No push, deployment, production data changes or real payments.
 
 Current phase: implementation and targeted verification. There is no intermediate milestone gate. Continue through all V1.2 requirements; record independent acceptance per requirement. No new requirement is formally VERIFIED.
 

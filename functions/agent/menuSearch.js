@@ -26,6 +26,9 @@ const MENU_QUERY_STOPWORDS = new Set([
   "is", "there", "the", "a", "an", "menu", "dish", "dishes", "food", "please",
   // Russian interrogatives / glue words.
   "есть", "какие", "какой", "какая", "что", "меню", "у", "вас", "блюдо", "блюда",
+  "qué", "que", "cuál", "cuales", "cuáles", "tienen", "hay", "carta", "plato", "platos",
+  "quoi", "quel", "quelle", "avez", "avez-vous", "carte", "plat", "plats",
+  "ماذا", "أي", "هل", "عندكم", "قائمة", "طبق", "أطباق",
 ]);
 
 function meaningfulQueryTokens(value) {
@@ -43,8 +46,9 @@ const MENU_CATEGORY_GROUPS = [
     triggers: [
       "דג", "דגים", "דגית", "fish", "seafood", "סלמון", "salmon", "טונה", "tuna", "דניס", "bass", "branzino",
       "рыба", "рыбу", "рыбы", "рыбе", "рыбой", "рыбн", "рыбк", "морепродукт",
+      "pescado", "poisson", "سمك", "أسماك",
     ],
-    synonyms: ["דג", "דגים", "סלמון", "salmon", "טונה", "tuna", "דניס", "bass", "branzino", "fish", "seafood"],
+    synonyms: ["דג", "דגים", "סלמון", "salmon", "טונה", "tuna", "דניס", "bass", "branzino", "fish", "seafood", "pescado", "poisson", "سمك"],
   },
   {
     id: "pasta",
@@ -59,8 +63,8 @@ const MENU_CATEGORY_GROUPS = [
   {
     id: "meat",
     tags: ["meat"],
-    triggers: ["בשר", "meat", "steak", "בקר", "המבורגר", "burger", "hamburger", "סטייק", "мясо", "мяса", "мясу", "мясн"],
-    synonyms: ["בשר", "meat", "steak", "סטייק", "burger", "hamburger", "המבורגר", "בקר"],
+    triggers: ["בשר", "meat", "steak", "בקר", "המבורגר", "burger", "hamburger", "סטייק", "мясо", "мяса", "мясу", "мясн", "carne", "viande", "لحم"],
+    synonyms: ["בשר", "meat", "steak", "סטייק", "burger", "hamburger", "המבורגר", "בקר", "carne", "viande", "لحم"],
   },
   {
     id: "chicken",
@@ -70,20 +74,20 @@ const MENU_CATEGORY_GROUPS = [
   {
     id: "vegetarian",
     tags: ["vegetarian"],
-    triggers: ["צמחונ", "vegetarian", "plant", "вегетариан"],
-    synonyms: ["צמחוני", "vegetarian"],
+    triggers: ["צמחונ", "vegetarian", "plant", "вегетариан", "vegetariano", "végétarien", "vegetarien", "نباتي"],
+    synonyms: ["צמחוני", "vegetarian", "vegetariano", "végétarien", "نباتي"],
   },
   {
     id: "vegan",
     tags: ["vegan"],
-    triggers: ["טבעונ", "vegan", "טבעוני", "веган"],
-    synonyms: ["טבעוני", "vegan", "טבעונית"],
+    triggers: ["טבעונ", "vegan", "טבעוני", "веган", "vegano", "végan", "نباتي صرف"],
+    synonyms: ["טבעוני", "vegan", "טבעונית", "vegano", "végan"],
   },
   {
     id: "dairy",
     tags: ["dairy"],
-    triggers: ["חלבי", "חלביות", "גבינה", "גבינות", "מוצרי חלב", "dairy", "cheese", "молок", "молочн"],
-    synonyms: ["חלבי", "גבינה", "dairy", "cheese"],
+    triggers: ["חלבי", "חלביות", "גבינה", "גבינות", "מוצרי חלב", "dairy", "cheese", "молок", "молочн", "lácteo", "lacteo", "laitage", "fromage", "ألبان", "جبن"],
+    synonyms: ["חלבי", "גבינה", "dairy", "cheese", "lácteo", "fromage", "ألبان"],
   },
   {
     id: "dessert",
@@ -253,7 +257,7 @@ export function laneMembershipCorrection(text) {
 export function directedCategoryGroups(text) {
   const value = normalizeMenuText(text);
   if (!value) return [];
-  if (["תפתיע", "תפתיעי", "תפתיעו", "surprise me", "surprise us", "удиви"].some((needle) => value.includes(needle))) {
+  if (["תפתיע", "תפתיעי", "תפתיעו", "surprise me", "surprise us", "удиви", "sorpréndeme", "sorprendeme", "surprenez-moi", "surprends-moi", "فاجئني"].some((needle) => value.includes(needle))) {
     return [];
   }
   const correction = laneMembershipCorrection(value);
@@ -497,7 +501,10 @@ export function isSoftTasteOrOpenFoodDesire(text) {
   ].some((needle) => value.includes(needle));
   const english = /\b(?:something\s+(?:tasty|good|yummy)|to\s+order\s+(?:food|something)|feel\s+like\s+(?:something|food))\b/u.test(value);
   const russian = /(?:что[- ]?нибудь\s+вкусн|заказать\s+(?:еду|что[- ]?нибудь))/u.test(value);
-  return hebrew || english || russian;
+  const spanish = /(?:algo\s+(?:rico|bueno|sabroso|para\s+comer)|quiero\s+algo|queremos\s+algo)/u.test(value);
+  const french = /(?:quelque\s+chose\s+de\s+(?:bon|savoureux)|je\s+veux\s+quelque\s+chose|nous\s+voulons\s+quelque\s+chose)/u.test(value);
+  const arabic = /(?:شيء\s+لذيذ|شيئا\s+لذيذا|شيئاً\s+لذيذاً|شيء\s+طيب|أريد\s+شيئا)/u.test(value);
+  return hebrew || english || russian || spanish || french || arabic;
 }
 
 export function isExplicitMenuOrderRequest(text) {
@@ -529,7 +536,21 @@ export function isExplicitMenuOrderRequest(text) {
     /^(?:я\s+возьму|мы\s+возьмем)(?:\s|$)/u,
     /^(?:я|мы)\s+хоч(?:у|им)\s+\S+/u,
   ];
-  return [...hebrewPatterns, ...englishPatterns, ...russianPatterns].some((pattern) => pattern.test(value));
+  const spanishPatterns = [
+    /^(?:(?:sí|si|por favor)[,.!\s-]*)?(?:añade|añadir|agrega|agregar|pon|poner)(?:\s|$)/u,
+    /^(?:quiero|queremos)\s+(?!pedir|ordenar)(?:el |la |los |las |un |una )?\S+/u,
+    /^(?:me gustaría|nos gustaría)\s+(?!pedir|ordenar)(?:el |la |un |una )?\S+/u,
+  ];
+  const frenchPatterns = [
+    /^(?:(?:oui|s'il vous plaît)[,.!\s-]*)?(?:ajoute|ajoutez|ajouter)(?:\s|$)/u,
+    /^(?:je|nous)\s+(?:prends|prenons|voudrais|voudrions)\s+(?!commander)(?:le |la |les |un |une )?\S+/u,
+  ];
+  const arabicPatterns = [
+    /^(?:(?:نعم|من فضلك)[,.!\s-]*)?(?:أضف|أضيفي|أضيفوا|ضيف)(?:\s|$)/u,
+    /^(?:أريد|نريد)\s+(?!أن\s+(?:أطلب|نطلب)|أطلب|نطلب)(?:ال)?\S+/u,
+  ];
+  return [...hebrewPatterns, ...englishPatterns, ...russianPatterns, ...spanishPatterns, ...frenchPatterns, ...arabicPatterns]
+    .some((pattern) => pattern.test(value));
 }
 
 /**
@@ -558,7 +579,19 @@ export function isUndirectedOrderStart(text) {
     /^(?:я|мы)\s+хо(?:чу|тим)\s+заказать(?:\s+еду)?[.!?…]*$/u,
     /^(?:можно\s+)?заказать(?:\s+еду)?[.!?…]*$/u,
   ].some((pattern) => pattern.test(value));
-  return hebrew || english || russian;
+  const spanish = [
+    /^(?:quiero|queremos)\s+(?:pedir|ordenar)(?:\s+comida)?(?:\s+por favor)?[.!?…]*$/u,
+    /^(?:me gustaría|nos gustaría)\s+pedir(?:\s+comida)?[.!?…]*$/u,
+  ].some((pattern) => pattern.test(value));
+  const french = [
+    /^(?:je|nous)\s+(?:veux|voulons|voudrais|voudrions)\s+commander(?:\s+(?:à manger|de la nourriture))?[.!?…]*$/u,
+    /^je voudrais commander[.!?…]*$/u,
+  ].some((pattern) => pattern.test(value));
+  const arabic = [
+    /^(?:أريد|نريد)\s+(?:أن\s+)?(?:أطلب|نطلب|نطلبوا)(?:\s+طعاماً|\s+طعام)?[.!?…؟]*$/u,
+    /^هل يمكن(?:نا)? الطلب[.!?…؟]*$/u,
+  ].some((pattern) => pattern.test(value));
+  return hebrew || english || russian || spanish || french || arabic;
 }
 
 /** Soft recommendation / "something tasty" asks — not yet a concrete dish order. */
@@ -575,13 +608,16 @@ export function isRecommendationRequest(text) {
     || /\b(i|we)\s+(?:want|feel like)\s+(?:something|food)\b/u.test(value)
     || /\bwant to order food\b/u.test(value);
   const russian = ["посоветуй", "посоветуйте", "рекоменд", "что вкусн", "что взять"].some((needle) => value.includes(needle));
-  return hebrew || english || russian || isSurpriseRecommendationRequest(value);
+  const spanish = ["recomienda", "recomiéndame", "recomendacion", "recomendación", "algo rico", "qué me recomiendas", "que me recomiendas", "sorpréndeme", "sorprendeme"].some((needle) => value.includes(needle));
+  const french = ["recommande", "recommandation", "quelque chose de bon", "que me conseillez", "surprenez-moi", "surprends-moi"].some((needle) => value.includes(needle));
+  const arabic = ["اقترح", "توصية", "أوصي", "توصي", "هل توصي", "شيء لذيذ", "ماذا تنصح", "فاجئني"].some((needle) => value.includes(needle));
+  return hebrew || english || russian || spanish || french || arabic || isSurpriseRecommendationRequest(value);
 }
 
 export function isSurpriseRecommendationRequest(text) {
   const value = normalizeMenuText(text);
   if (!value) return false;
-  return ["תפתיע", "תפתיעי", "תפתיעו", "surprise me", "surprise us", "удиви"].some((needle) => value.includes(needle));
+  return ["תפתיע", "תפתיעי", "תפתיעו", "surprise me", "surprise us", "удиви", "sorpréndeme", "sorprendeme", "surprenez-moi", "surprends-moi", "فاجئني"].some((needle) => value.includes(needle));
 }
 
 /**
@@ -661,7 +697,13 @@ export function isMenuDiscoveryQuestion(text) {
     || /(?:^|[^\p{L}])מה יש/u.test(value);
   const russianDiscovery = ["есть", "какие", "какой", "какая", "что есть", "в меню"]
     .some((needle) => value.includes(needle));
-  if (hebrewDiscovery || russianDiscovery || discoveryPatterns.some((pattern) => pattern.test(value))) return true;
+  const spanishDiscovery = ["qué tienen", "que tienen", "hay ", "en la carta", "qué hay", "que hay"]
+    .some((needle) => value.includes(needle));
+  const frenchDiscovery = ["avez-vous", "qu'est-ce que vous avez", "sur la carte", "y a-t-il"]
+    .some((needle) => value.includes(needle));
+  const arabicDiscovery = ["هل لديكم", "ماذا عندكم", "في القائمة", "هل يوجد"]
+    .some((needle) => value.includes(needle));
+  if (hebrewDiscovery || russianDiscovery || spanishDiscovery || frenchDiscovery || arabicDiscovery || discoveryPatterns.some((pattern) => pattern.test(value))) return true;
 
   // Bare food words ("סלט", "פסטה") are usually selections or orders, not category discovery.
   // Short preference answers like "בשר" / "דגים" / "צמחוני" are intentional browse lanes.

@@ -150,6 +150,15 @@ ${lines.join("\n")}
   if (language.startsWith("ru")) return `Вот что я нашёл в подтверждённом меню:
 ${lines.join("\n")}
 Хотите подробнее о какой-нибудь позиции?`;
+  if (language.startsWith("es")) return `Estos son los platos que encontré en el menú verificado:
+${lines.join("\n")}
+¿Quieres detalles de alguno?`;
+  if (language.startsWith("fr")) return `Voici les plats trouvés dans le menu vérifié :
+${lines.join("\n")}
+Voulez-vous des précisions sur l'un d'eux ?`;
+  if (language.startsWith("ar")) return `هذه الأطباق التي وجدتها في القائمة المؤكدة:
+${lines.join("\n")}
+هل تريدون تفاصيل عن أحدها؟`;
   return `Here are the matching items from the verified menu:
 ${lines.join("\n")}
 Would you like details about any of them?`;
@@ -220,9 +229,21 @@ export function localizedFailClosedResult(context, { human = true, clarification
       ? (human
         ? "У меня сейчас недостаточно подтверждённых данных, чтобы безопасно ответить. Я передам вопрос сотруднику для проверки."
         : "Я здесь. Могу помочь с меню, текущим заказом или его отправкой. Что вам нужно?")
-      : (human
-        ? "I do not have enough verified information to answer that safely right now. I’ll pass this to the team to verify for you."
-        : "I’m here. I can help with the menu, the current order, or sending it. What would you like?");
+      : language.startsWith("es")
+        ? (human
+          ? "No tengo ahora información verificada suficiente para responder con seguridad. Pasaré la pregunta al personal para que la compruebe."
+          : "Estoy aquí. Puedo ayudar con el menú, el pedido actual o enviarlo. ¿Qué desea?")
+        : language.startsWith("fr")
+          ? (human
+            ? "Je n'ai pas assez d'informations vérifiées pour répondre en sécurité. Je transmets la demande à l'équipe pour vérification."
+            : "Je suis là. Je peux aider avec le menu, la commande en cours ou son envoi. Que souhaitez-vous ?")
+          : language.startsWith("ar")
+            ? (human
+              ? "ليست لدي معلومات مؤكدة كافية للإجابة بأمان. سأحيل الطلب إلى الطاقم للتحقق."
+              : "أنا هنا. يمكنني المساعدة في القائمة أو الطلب الحالي أو إرساله. ماذا تريدون؟")
+            : (human
+              ? "I do not have enough verified information to answer that safely right now. I’ll pass this to the team to verify for you."
+              : "I’m here. I can help with the menu, the current order, or sending it. What would you like?");
   return {
     reply,
     _safetyIntervention: human ? "FAIL_CLOSED_HUMAN" : "TRANSACTION_CONFIRMATION_REQUIRED",
@@ -243,7 +264,13 @@ export function localizedTransientFailureResult(context, reason = "Temporary age
     ? "נתקלתי בתקלה רגעית ולא הצלחתי להשלים את התשובה. אפשר לנסות שוב או לנסח את הבקשה בקצרה?"
     : language.startsWith("ru")
       ? "Возникла временная ошибка, и я не смог завершить ответ. Попробуйте ещё раз или сформулируйте запрос короче."
-      : "I hit a temporary problem and could not finish that answer. Please try again or rephrase the request briefly.";
+      : language.startsWith("es")
+        ? "Hubo un problema temporal y no pude terminar esa respuesta. ¿Puedes intentarlo de nuevo o reformular la petición?"
+        : language.startsWith("fr")
+          ? "Un problème temporaire m'a empêché de terminer cette réponse. Réessayez ou reformulez brièvement la demande."
+          : language.startsWith("ar")
+            ? "حدثت مشكلة مؤقتة ولم أتمكن من إكمال الإجابة. يمكن المحاولة مرة أخرى أو إعادة صياغة الطلب باختصار."
+            : "I hit a temporary problem and could not finish that answer. Please try again or rephrase the request briefly.";
   return {
     reply,
     _safetyIntervention: "TRANSIENT_AGENT_FAILURE",
@@ -264,7 +291,13 @@ export function localizedStayActiveResult(context, reason = "Stay AI-active and 
     ? "אני כאן. אפשר לעזור עם התפריט, ההזמנה הנוכחית, או לשלוח אותה לתחנה שלה. מה תרצו?"
     : language.startsWith("ru")
       ? "Я здесь. Могу помочь с меню, текущим заказом или его отправкой. Что вам нужно?"
-      : "I’m here. I can help with the menu, the current order, or sending it. What would you like?";
+      : language.startsWith("es")
+        ? "Estoy aquí. Puedo ayudar con el menú, el pedido actual o enviarlo. ¿Qué desea?"
+        : language.startsWith("fr")
+          ? "Je suis là. Je peux aider avec le menu, la commande en cours ou son envoi. Que souhaitez-vous ?"
+          : language.startsWith("ar")
+            ? "أنا هنا. يمكنني المساعدة في القائمة أو الطلب الحالي أو إرساله. ماذا تريدون؟"
+            : "I’m here. I can help with the menu, the current order, or sending it. What would you like?";
   return {
     reply,
     _safetyIntervention: "SERVER_STAY_ACTIVE",
@@ -286,7 +319,13 @@ export function localizedEmptyMenuDiscoveryResult(context, reason = "No verified
     ? "לא מצאתי כרגע מנות שמתאימות לכיוון הזה בתפריט המאומת. רוצים לנסות כיוון אחר — בשרי, דגים או חלבי? אפשר גם להגיד ״תפתיע אותי״."
     : language.startsWith("ru")
       ? "Пока не нашёл подходящих блюд в подтверждённом меню. Попробуем другое направление — мясо, рыба или молочное? Можно сказать «удиви меня»."
-      : "I couldn’t find matching dishes in the verified menu for that direction. Want to try meat, fish, or dairy instead? You can also say “surprise me.”";
+      : language.startsWith("es")
+        ? "No encontré platos de esa dirección en el menú verificado. ¿Prefieres carne, pescado o lácteos? También puedes decir «sorpréndeme»."
+        : language.startsWith("fr")
+          ? "Je n'ai pas trouvé de plats correspondants dans le menu vérifié. Voulez-vous essayer viande, poisson ou laitages ? Vous pouvez aussi dire « surprenez-moi »."
+          : language.startsWith("ar")
+            ? "لم أجد أطباقاً مطابقة لهذا الاتجاه في القائمة المؤكدة. هل نجرب اللحم أو السمك أو الألبان؟ يمكن أيضاً قول «فاجئني»."
+            : "I couldn’t find matching dishes in the verified menu for that direction. Want to try meat, fish, or dairy instead? You can also say “surprise me.”";
   return {
     reply,
     _safetyIntervention: "SERVER_RESOLVED_MENU_EMPTY",
@@ -308,7 +347,13 @@ export function localizedRecommendationPreferenceResult(context, reason = "Undir
     ? "בשמחה. מה הכיוון שתרצו — בשרי, דגים, חלבי או צמחוני? אפשר גם להגיד ״תפתיע אותי״."
     : language.startsWith("ru")
       ? "С удовольствием. Какое направление вам ближе — мясо, рыба, молочное или вегетарианское? Можно сказать «удиви меня»."
-      : "Happy to help. Which direction sounds good — meat, fish, dairy, or vegetarian? You can also say “surprise me.”";
+      : language.startsWith("es")
+        ? "Con gusto. ¿Qué dirección prefieres: carne, pescado, lácteos o vegetariano? También puedes decir «sorpréndeme»."
+        : language.startsWith("fr")
+          ? "Avec plaisir. Quelle direction préférez-vous : viande, poisson, laitages ou végétarien ? Vous pouvez aussi dire « surprenez-moi »."
+          : language.startsWith("ar")
+            ? "بكل سرور. أي اتجاه تفضلون: لحم، سمك، ألبان أم نباتي؟ يمكن أيضاً قول «فاجئني»."
+            : "Happy to help. Which direction sounds good — meat, fish, dairy, or vegetarian? You can also say “surprise me.”";
   return {
     reply,
     _safetyIntervention: "SERVER_RECOMMENDATION_PREFERENCE",
@@ -330,7 +375,13 @@ export function localizedOpenOrderPromptResult(context, reason = "Guest wants to
     ? "בשמחה! מה תרצו להזמין? אפשר להגיד שם מנה, קטגוריה כמו דגים או פסטה, או לבקש המלצה."
     : language.startsWith("ru")
       ? "С удовольствием! Что хотите заказать? Можно назвать блюдо, категорию вроде рыбы или пасты, или попросить рекомендацию."
-      : "Happy to help! What would you like to order? You can name a dish, a category like fish or pasta, or ask for a recommendation.";
+      : language.startsWith("es")
+        ? "¡Con gusto! ¿Qué desea pedir? Puede nombrar un plato, una categoría como pescado o pasta, o pedir una recomendación."
+        : language.startsWith("fr")
+          ? "Avec plaisir ! Que souhaitez-vous commander ? Vous pouvez nommer un plat, une catégorie comme le poisson ou les pâtes, ou demander une recommandation."
+          : language.startsWith("ar")
+            ? "بكل سرور! ماذا تريدون أن تطلبوا؟ يمكن ذكر اسم طبق أو فئة مثل السمك أو المعكرونة، أو طلب توصية."
+            : "Happy to help! What would you like to order? You can name a dish, a category like fish or pasta, or ask for a recommendation.";
   return {
     reply,
     _safetyIntervention: "SERVER_OPEN_ORDER_PROMPT",
@@ -351,7 +402,13 @@ export function localizedUnavailableFactResult(context, reason = "Requested fact
     ? "אין לי כרגע מידע מאומת מספיק כדי לענות על הפרט הזה בוודאות. אני יכול לעזור עם מידע אחר מהתפריט, ואם תרצו שאבקש מאיש צוות לבדוק — תגידו לי."
     : language.startsWith("ru")
       ? "Сейчас у меня недостаточно подтверждённых данных, чтобы уверенно ответить на этот вопрос. Я могу помочь с другой информацией из меню, а если хотите — попросите меня подключить сотрудника."
-      : "I do not currently have enough verified data to answer that detail confidently. I can help with other menu information, and if you want staff to check it, just ask me.";
+      : language.startsWith("es")
+        ? "No tengo ahora datos verificados suficientes para responder ese detalle con seguridad. Puedo ayudar con otra información del menú, y si quieres que lo compruebe el personal, dímelo."
+        : language.startsWith("fr")
+          ? "Je n'ai pas assez de données vérifiées pour répondre à ce détail avec certitude. Je peux aider avec d'autres informations du menu, et si vous voulez que le personnel vérifie, dites-le-moi."
+          : language.startsWith("ar")
+            ? "ليست لدي بيانات مؤكدة كافية للإجابة عن هذا التفصيل بثقة. يمكنني المساعدة بمعلومات أخرى من القائمة، وإذا أردتم أن يتحقق الطاقم فأخبروني."
+            : "I do not currently have enough verified data to answer that detail confidently. I can help with other menu information, and if you want staff to check it, just ask me.";
   return {
     reply,
     _safetyIntervention: "UNVERIFIED_NON_SAFETY_FACT",
@@ -394,7 +451,7 @@ function likelyExplicitAddItem(text) {
   if (!value) return false;
   if (detectConversationReferenceIntent(text)?.directAdd === true) return true;
   if (guestWantsBothMainAndSeparate(value) && /(?:רוצה|רוצים|תוסיף|כן|add|want|yes)/u.test(value)) return true;
-  return /(תוסיף|תוסיפ|אקח|ניקח|תביא|תזמין|להוסיף|add it|add this|add the|order the|get me|give me|i'll have|we'll have)/u.test(value);
+  return /(תוסיף|תוסיפ|אקח|ניקח|תביא|תזמין|להוסיף|add it|add this|add the|order the|get me|give me|i'll have|we'll have|añade|añadir|agrega|agregar|ajoute|ajouter|добавь|добавьте|أضف|أضيفي|ضيف)/u.test(value);
 }
 
 function likelyExplicitTransaction(text, actionType) {
@@ -405,6 +462,7 @@ function likelyExplicitTransaction(text, actionType) {
     /\b(add|order|get me|give me|i want|i'll have|we'll have|we will have|make it|change|remove|cancel)\b/u,
     /(תוסיף|תוסיפ|אני רוצה|אנחנו רוצים|אקח|ניקח|תביא|תזמין|תוריד|תסיר|תשנה|תבטל|להוסיף|להוריד|לשנות)/u,
     /(добав|закаж|хочу|возьм|принес|убер|удал|измени|отмени)/u,
+    /(añade|añadir|agrega|agregar|quiero|queremos|ajoute|ajouter|je prends|nous prenons|أضف|أضيفي|ضيف|أريد|نريد)/u,
   ];
   if (actionType === "CONFIRM_ORDER") {
     return /(^|\b)(yes|confirm|confirmed|correct|go ahead|submit)(\b|$)|(^|\s)(כן|מאשר|מאשרת|אישור|תאשר|תאשרי|הגש|להגיש|תגיש)(\s|$)|(подтверж|да[,!. ]|верно)/u.test(value);
@@ -466,7 +524,14 @@ function detailedMenuEvidence(rows) {
 
 function localizedList(values, language) {
   const clean = asArray(values).map((value) => String(value).trim()).filter(Boolean);
-  if (!clean.length) return language.startsWith("he") ? "ללא פריטים רשומים" : language.startsWith("ru") ? "нет указанных позиций" : "none listed";
+  if (!clean.length) {
+    if (language.startsWith("he")) return "ללא פריטים רשומים";
+    if (language.startsWith("ru")) return "нет указанных позиций";
+    if (language.startsWith("es")) return "ninguno indicado";
+    if (language.startsWith("fr")) return "aucun indiqué";
+    if (language.startsWith("ar")) return "لا توجد معلومات مدرجة";
+    return "none listed";
+  }
   return clean.join(", ");
 }
 
@@ -550,10 +615,16 @@ function canonicalIngredientDisclosure(context, entries) {
     const ingredients = localizedList(entry.facts?.ingredients, language);
     if (language.startsWith("he")) return `• ${name} — מרכיבים: ${ingredients}.`;
     if (language.startsWith("ru")) return `• ${name} — ингредиенты: ${ingredients}.`;
+    if (language.startsWith("es")) return `• ${name} — ingredientes: ${ingredients}.`;
+    if (language.startsWith("fr")) return `• ${name} — ingrédients : ${ingredients}.`;
+    if (language.startsWith("ar")) return `• ${name} — المكونات: ${ingredients}.`;
     return `• ${name} — ingredients: ${ingredients}.`;
   });
   if (language.startsWith("he")) return `לפי נתוני המרכיבים המאומתים של המסעדה:\n${lines.join("\n")}`;
   if (language.startsWith("ru")) return `По проверенным данным ресторана об ингредиентах:\n${lines.join("\n")}`;
+  if (language.startsWith("es")) return `Según los datos de ingredientes verificados del restaurante:\n${lines.join("\n")}`;
+  if (language.startsWith("fr")) return `Selon les données d'ingrédients vérifiées du restaurant :\n${lines.join("\n")}`;
+  if (language.startsWith("ar")) return `وفق بيانات المكونات التي تحقق منها المطعم:\n${lines.join("\n")}`;
   return `According to the restaurant's verified ingredient data:\n${lines.join("\n")}`;
 }
 

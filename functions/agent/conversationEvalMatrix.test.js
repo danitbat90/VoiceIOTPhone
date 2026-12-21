@@ -74,6 +74,13 @@ const MATRIX = [
   { text: "can you recommend?", route: "RECOMMENDATION_PREFERENCE" },
   { text: "Can you recommend something tasty?", route: "RECOMMENDATION_PREFERENCE" },
   { text: "I want something tasty", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "посоветуй что-нибудь", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "¿me recomiendas algo?", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "quiero algo rico", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "tu peux me recommander quelque chose ?", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "je veux quelque chose de bon", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "هل توصي بشيء؟", route: "RECOMMENDATION_PREFERENCE" },
+  { text: "أريد شيئا لذيذا", route: "RECOMMENDATION_PREFERENCE" },
 
   // Directed preference / browse lanes — local menu completion path.
   { text: "צמחוני", route: "MENU_DISCOVERY" },
@@ -99,6 +106,10 @@ const MATRIX = [
   { text: "I'll have the salmon", route: "EXPLICIT_ORDER" },
   { text: "add the burger", route: "EXPLICIT_ORDER" },
   { text: "Add hummus", route: "EXPLICIT_ORDER" },
+  { text: "добавь хумус", route: "EXPLICIT_ORDER" },
+  { text: "añade hummus", route: "EXPLICIT_ORDER" },
+  { text: "ajoute le houmous", route: "EXPLICIT_ORDER" },
+  { text: "أضف الحمص", route: "EXPLICIT_ORDER" },
 ];
 
 test("free-tier agent model stays gemini-3.5-flash-lite", () => {
@@ -129,6 +140,21 @@ test("social / open-order / soft-recommend short-circuits resolve without a mode
     const drafted = completeRecommendationPreferenceIfReady(guestContext(row.text));
     assert.ok(drafted, row.text);
     assert.equal(drafted._safetyIntervention, "SERVER_RECOMMENDATION_PREFERENCE", row.text);
+  }
+
+  const languages = [
+    ["he", "תמליץ לי על משהו", /בשמחה/],
+    ["en", "can you recommend?", /Happy to help/],
+    ["ru", "посоветуй что-нибудь", /С удовольствием/],
+    ["es", "¿me recomiendas algo?", /Con gusto/],
+    ["fr", "tu peux me recommander quelque chose ?", /Avec plaisir/],
+    ["ar", "هل توصي بشيء؟", /بكل سرور/],
+  ];
+  for (const [language, text, pattern] of languages) {
+    const drafted = completeRecommendationPreferenceIfReady(guestContext(text, language));
+    assert.ok(drafted, text);
+    assert.match(drafted.reply, pattern, text);
+    assert.equal(drafted.reply.includes("Here are the matching items"), false, text);
   }
 });
 
@@ -244,6 +270,53 @@ test("directed preference lanes complete from menu prefetch without Gemini", () 
   assert.match(englishMeat.reply, /Here are the matching items from the verified menu/);
   assert.match(englishMeat.reply, /Beef steak/);
   assert.equal(englishMeat.reply.includes("אלה המנות"), false);
+
+  const languages = [
+    ["he", "דגים", /אלה המנות שמצאתי בתפריט המאומת/, "סלמון"],
+    ["en", "what fish dishes can you recommend?", /Here are the matching items from the verified menu/, "Salmon"],
+    ["ru", "посоветуй рыбу", /Вот что я нашёл в подтверждённом меню/, "Лосось"],
+    ["es", "recomienda pescado", /Estos son los platos que encontré en el menú verificado/, "Salmón"],
+    ["fr", "recommande du poisson", /Voici les plats trouvés dans le menu vérifié/, "Saumon"],
+    ["ar", "هل توصي بسمك؟", /هذه الأطباق التي وجدتها في القائمة المؤكدة/, "سلمون"],
+  ];
+  for (const [language, text, heading, dish] of languages) {
+    const fish = {
+      evidenceId: `menu:fish-${language}`,
+      trust: "CANONICAL",
+      source: "FIRESTORE",
+      sourceId: `menuItems/fish-${language}`,
+      label: "Salmon",
+      fieldPaths: ["name", "price", "currency", "dietaryTags"],
+      facts: {
+        name: "סלמון",
+        localizedNames: { he: "סלמון", en: "Salmon", ru: "Лосось", es: "Salmón", fr: "Saumon", ar: "سلمون" },
+        prices: [72],
+        currency: "ILS",
+        dietaryTags: ["fish"],
+      },
+    };
+    const listed = completePrefetchedCanonicalIfReady(
+      guestContext(text, language),
+      {
+        kind: "MENU_DISCOVERY_PREFETCHED",
+        trust: "CANONICAL",
+        results: [{ name: dish, price: 72, currency: "ILS", evidenceId: fish.evidenceId }],
+      },
+      {
+        internalEvidence(ids) {
+          return ids.map((id) => (id === fish.evidenceId ? fish : null)).filter(Boolean);
+        },
+        publicEvidence(ids) {
+          return this.internalEvidence(ids);
+        },
+      },
+    );
+    assert.equal(listed?._safetyIntervention, "SERVER_RESOLVED_MENU_LISTING", text);
+    assert.match(listed.reply, heading, text);
+    assert.match(listed.reply, new RegExp(dish), text);
+    assert.equal(listed.reply.includes("Dragon steak"), false, text);
+    assert.equal(listed.reply.includes("Sold-out tuna"), false, text);
+  }
 
   const empty = completePrefetchedCanonicalIfReady(
     guestContext("צמחוני"),
@@ -524,6 +597,27 @@ test("provider-timeout conversational fallback stays local for known phrases", (
 
   const social = resolveConversationalFallback(guestContext("מה נשמע?"), "high demand");
   assert.equal(social?._safetyIntervention, "SERVER_RESOLVED_SOCIAL_ACK");
+});
+
+test("an unknown named dish is not added and does not invent a catalog match", async () => {
+  const hummus = { id: "hummus", name: "Hummus", aliases: [], description: "", price: 32, currency: "ILS", available: true };
+  const runtime = {
+    getCatalog: async () => [hummus],
+    execute: async (_name, args) => {
+      if (args.menuItemId !== hummus.id) return { found: false };
+      return {
+        found: true, trust: "CANONICAL", evidenceId: "menu-detail:hummus",
+        item: { menuItemId: hummus.id, name: hummus.name, description: "", price: 32, currency: "ILS", available: true, modifierGroups: [] },
+      };
+    },
+    internalEvidence() { return []; },
+    publicEvidence() { return []; },
+  };
+  const turn = { ...guestContext("Add dragon steak", "en"), guestMenuAssistant: true };
+  const prefetch = await prefetchConversationReference(turn, runtime);
+  const completed = completeResolvedDirectAddForGuestIfReady(turn, prefetch, runtime);
+  assert.equal(completed?.actions?.some((action) => action.type === "ADD_ITEM") ?? false, false);
+  assert.equal(JSON.stringify(prefetch ?? {}).toLowerCase().includes("dragon"), false);
 });
 
 test("soft tasty desires are never classified as named-dish explicit orders", () => {

@@ -52,6 +52,9 @@ it("previews the table and only joins after a name is entered and submitted", as
   expect(host.textContent).toContain("Dana");
   expect(host.textContent).toContain("Noam");
   expect(host.querySelectorAll(".guest-join-languages button")).toHaveLength(6);
+  expect(host.textContent).toContain("Raw microphone audio is not stored");
+  expect(host.textContent).toContain("Transcripts are kept only when the restaurant enables retention");
+  expect(host.textContent).toContain("Transcripts are kept only when the restaurant enables retention");
   expect(services.join).not.toHaveBeenCalled();
   expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   const input = host.querySelector("input")!;
@@ -128,6 +131,27 @@ it("hides the voice hint when the preview says voice is disabled", async () => {
   await render(token, { preview: async () => ({ ...table, voiceEnabled: false }) });
   expect(host.querySelector(".guest-join-voice")).toBeNull();
   expect(host.textContent).not.toContain("GAIA speaks by default");
+});
+
+it("shows private-chat retention copy in every guest language", async () => {
+  const copy = {
+    en: "Raw microphone audio is not stored",
+    he: "אודיו גולמי מהמיקרופון לא נשמר",
+    ru: "Сырой звук микрофона не сохраняется",
+    ar: "لا يُحفظ صوت الميكروفون الخام",
+    es: "El audio del micrófono no se guarda",
+    fr: "L’audio brut du micro n’est pas conservé",
+  } as const;
+  for (const [locale, text] of Object.entries(copy)) {
+    localStorage.setItem("voice-iot-locale", locale);
+    await render(token);
+    expect(host.textContent).toContain(text);
+    act(() => root.unmount());
+    host.remove();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  }
 });
 
 it("retries a temporary preview failure without joining", async () => {

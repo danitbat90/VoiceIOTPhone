@@ -13,6 +13,7 @@ const labels = {
     empty: "Be the first to join",
     join: "Join the table",
     voice: "GAIA speaks by default. You can mute it at any time.",
+    privacy: "This chat is private to you. Raw microphone audio is not stored. Transcripts are kept only when the restaurant enables retention, and then only for its retention window.",
     powered: "Powered by",
     closed: "The table is not open yet",
     askStaff: "Please ask a host or staff member to open the table.",
@@ -35,6 +36,7 @@ const labels = {
     empty: "עדיין אין מצטרפים",
     join: "הצטרפות לשולחן",
     voice: "גאיה מדברת בקול. ניתן להשתיק בכל רגע.",
+    privacy: "הצ'אט פרטי לכם. אודיו גולמי מהמיקרופון לא נשמר. תמלילים נשמרים רק אם המסעדה מפעילה שמירה, ורק למשך חלון השמירה שלה.",
     powered: "מופעל על ידי",
     closed: "השולחן עדיין לא נפתח",
     askStaff: "נא לפנות למארחת או לאיש צוות כדי לפתוח את השולחן.",
@@ -57,6 +59,7 @@ const labels = {
     empty: "Пока никто не присоединился",
     join: "Присоединиться к столу",
     voice: "Гайя отвечает голосом. Звук можно отключить.",
+    privacy: "Этот чат виден только вам. Сырой звук микрофона не сохраняется. Расшифровки хранятся только если ресторан включил хранение, и только в пределах его срока.",
     powered: "Работает на",
     closed: "Стол ещё не открыт",
     askStaff: "Попросите сотрудника открыть стол.",
@@ -79,6 +82,7 @@ const labels = {
     empty: "لم ينضم أحد بعد",
     join: "الانضمام إلى الطاولة",
     voice: "تتحدث غايا بصوت مسموع. يمكنك كتم الصوت في أي وقت.",
+    privacy: "هذه الدردشة خاصة بك. لا يُحفظ صوت الميكروفون الخام. تُحفظ النصوص فقط إذا فعّل المطعم الاحتفاظ، ولمدة الاحتفاظ لديه فقط.",
     powered: "بدعم من",
     closed: "الطاولة ليست مفتوحة بعد",
     askStaff: "يرجى الطلب من أحد أفراد الطاقم فتح الطاولة.",
@@ -101,6 +105,7 @@ const labels = {
     empty: "Todavía no se ha unido nadie",
     join: "Unirme a la mesa",
     voice: "GAIA habla por defecto. Puedes silenciarla en cualquier momento.",
+    privacy: "Este chat es privado. El audio del micrófono no se guarda. Las transcripciones se conservan solo si el restaurante activa la retención, y solo durante su plazo.",
     powered: "Con tecnología de",
     closed: "La mesa aún no está abierta",
     askStaff: "Pide al personal que abra la mesa.",
@@ -123,6 +128,7 @@ const labels = {
     empty: "Personne n’a encore rejoint la table",
     join: "Rejoindre la table",
     voice: "GAIA parle par défaut. Vous pouvez couper le son à tout moment.",
+    privacy: "Cette discussion est privée. L’audio brut du micro n’est pas conservé. Les transcriptions ne sont conservées que si le restaurant active la rétention, et seulement pendant sa durée.",
     powered: "Propulsé par",
     closed: "La table n’est pas encore ouverte",
     askStaff: "Demandez au personnel d’ouvrir la table.",
@@ -272,6 +278,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
                     {joining ? copy.joining : copy.join} <span aria-hidden="true">{dir === "rtl" ? "←" : "→"}</span>
                   </button>
                   {preview.voiceEnabled === false ? null : <p className="guest-join-voice">{copy.voice}</p>}
+                  <p className="guest-join-privacy">{copy.privacy}</p>
                 </form>
               </>
             ) : null}

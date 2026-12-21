@@ -145,6 +145,18 @@ describe("Approvals board", () => {
     });
   });
 
+  it("uses Arabic approve, reject, reason, and allergy labels", async () => {
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} locale="ar" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("حساسية");
+    expect(host.textContent).toContain("موافقة");
+    expect(host.textContent).toContain("رفض");
+    expect(host.querySelector("input[aria-label='سبب الرفض']")).not.toBeNull();
+  });
+
   it("prices an unpriced remake only after a reason and shows pending complaints", async () => {
     await act(async () => {
       root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} />);

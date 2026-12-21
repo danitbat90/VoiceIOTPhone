@@ -12,6 +12,15 @@ const copy = {
   fr: ["Votre hôtesse numérique · Prête à prendre votre commande", "Votre commande (pas encore envoyée)", "Modifier", "Envoyer"],
 } as const;
 
+const privacyCopy = {
+  he: "הצ'אט פרטי. אודיו גולמי לא נשמר. תמלילים נשמרים רק אם המסעדה מפעילה שמירה, ורק למשך חלון השמירה שלה.",
+  en: "This chat is private. Raw microphone audio is not stored. Transcripts are kept only when the restaurant enables retention, and then only for its retention window.",
+  ru: "Этот чат личный. Сырой звук микрофона не сохраняется. Расшифровки хранятся только если ресторан включил хранение, и только в пределах его срока.",
+  ar: "هذه الدردشة خاصة. لا يُحفظ صوت الميكروفون الخام. تُحفظ النصوص فقط إذا فعّل المطعم الاحتفاظ، ولمدة الاحتفاظ لديه فقط.",
+  es: "Este chat es privado. El audio del micrófono no se guarda. Las transcripciones se conservan solo si el restaurante activa la retención, y solo durante su plazo.",
+  fr: "Cette discussion est privée. L’audio brut du micro n’est pas conservé. Les transcriptions ne sont conservées que si le restaurant active la rétention, et seulement pendant sa durée.",
+} as const;
+
 const controls = {
   he: ["השתקת גאיה", "הפעלת קול", "לחיצה ממושכת לדיבור", "בקשות שירות", "ההזמנה נשלחה"],
   en: ["Mute GAIA", "Turn sound on", "Hold to talk", "Service requests", "Order sent"],
@@ -149,6 +158,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
         <div>
           <strong>{t.brand} <span className="guest-chat-ai">AI</span></strong>
           <p>{privateChat}</p>
+          <p className="guest-note">{privacyCopy[locale]}</p>
         </div>
       </header>
 
@@ -171,7 +181,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
           {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}
             {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}
           </p> : null}
-          {heldItems.filter((item) => item.approvalRejected || (item.approvalPending && item.approvalReminderDue)).map((item, index) => (
+          {heldItems.filter((item) => item.approvalPending && item.approvalReminderDue && !item.approvalRejected).map((item, index) => (
             <p key={`notice-${index}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
           ))}
         </div>

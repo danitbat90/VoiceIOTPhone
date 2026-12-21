@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Bounded voice-transcript retention/scrub pass.
+ * Bounded transcript retention/scrub pass for voice messages, TEXT copies,
+ * and phone guest chat threads.
  *
  * Does not print transcript text. Defaults to dry-run.
  *
@@ -8,10 +9,13 @@
  *   node scripts/apply-transcript-retention.mjs --apply --restaurant restaurant-a --limit 40
  */
 import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, FieldPath, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanGuestChatThreads } from "../functions/guestChatRetention.js";
+import { sweepLegacyChatCopies } from "../functions/legacyConversationPrivacy.js";
+import { resolveRestaurantTranscriptPrivacy, failClosedTranscriptPrivacy } from "../functions/agent/transcriptPrivacy.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -61,8 +65,12 @@ const db = getFirestore();
 function hasText(message) {
   return Boolean(String(message.content ?? "").trim()
     || String(message.originalText ?? "").trim()
+    || String(message.text ?? "").trim()
     || message.staffTranslation?.text
-    || message.guestTranslation?.text);
+    || message.guestTranslation?.text
+    || message.audio
+    || message.rawAudio
+    || message.audioBase64);
 }
 
 const restaurantSnap = await db.collection("restaurants").doc(restaurantId).get();
@@ -76,7 +84,6 @@ console.info("transcript_retention_start", { restaurantId, storeTranscripts, dry
 const now = Timestamp.now();
 const pending = await db.collectionGroup("messages")
   .where("restaurantId", "==", restaurantId)
-  .where("channel", "==", "VOICE")
   .limit(limit)
   .get();
 
@@ -86,21 +93,27 @@ let written = 0;
 for (const snap of pending.docs) {
   examined += 1;
   const message = snap.data();
-  const expired = message.transcriptStored === true && message.expiresAt && message.expiresAt.toMillis() <= now.toMillis();
-  const mustScrub = !storeTranscripts || expired || message.privacyCleanupPending === true;
+  const expired = Boolean(message.expiresAt && message.expiresAt.toMillis() <= now.toMillis());
+  const unstamped = !message.expiresAt && !message.createdAt;
+  const mustScrub = !storeTranscripts || expired || unstamped || message.privacyCleanupPending === true
+    || (message.transcriptStored === true && expired);
   if (!mustScrub || !hasText(message)) continue;
   eligible += 1;
   if (dryRun) {
-    console.info("would_scrub", { sessionId: message.sessionId, messageId: snap.id, expired, pending: message.privacyCleanupPending === true });
+    console.info("would_scrub", { sessionId: message.sessionId, messageId: snap.id, channel: message.channel ?? null, expired, pending: message.privacyCleanupPending === true });
     continue;
   }
   await snap.ref.set({
     content: "",
     originalText: "",
+    text: "",
     staffTranslation: null,
     guestTranslation: null,
     translationError: null,
     translationStatus: "NOT_NEEDED",
+    audio: "",
+    rawAudio: "",
+    audioBase64: "",
     transcriptStored: false,
     privacyScrubbedAt: FieldValue.serverTimestamp(),
     privacyCleanupPending: false,
@@ -110,7 +123,34 @@ for (const snap of pending.docs) {
   console.info("scrubbed", { sessionId: message.sessionId, messageId: snap.id });
 }
 
-console.info("transcript_retention_done", { restaurantId, examined, eligible, written, dryRun });
+const retentionDays = resolveRestaurantTranscriptPrivacy(restaurantSnap.data()).transcriptRetentionDays;
+const retentionCutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+const threads = await db.collectionGroup("guestMenuThreads").where("restaurantId", "==", restaurantId).limit(limit).get();
+const threadEligible = threads.docs.filter((snap) => {
+  const messages = Array.isArray(snap.get("messages")) ? snap.get("messages") : [];
+  if (!storeTranscripts) return messages.length > 0 || snap.get("expiresAt");
+  return messages.some((row) => {
+    const created = Number(row?.createdAtMs);
+    return String(row?.text ?? "").trim() && (!Number.isFinite(created) || created <= retentionCutoffMs);
+  });
+}).length;
+if (dryRun) {
+  console.info("would_sweep_guest_threads", { restaurantId, examined: threads.size, eligible: threadEligible });
+}
+
+let chat = { examined: 0, leftover: {}, legacyExamined: {} };
+if (!dryRun) {
+  chat = await cleanGuestChatThreads(db, { limit });
+  await sweepLegacyChatCopies(db, {
+    documentId: FieldPath.documentId(),
+    resolvePolicy: resolveRestaurantTranscriptPrivacy,
+    failClosedPolicy: failClosedTranscriptPrivacy,
+    nowMs: Date.now(),
+    limit: Math.min(80, limit),
+  });
+}
+
+console.info("transcript_retention_done", { restaurantId, examined, eligible, written, chat, dryRun });
 if (examined === limit) {
   console.info("more_remaining", { hint: "Re-run the same command to continue the next batch." });
 }

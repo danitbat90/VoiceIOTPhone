@@ -45,6 +45,7 @@ export async function cleanGuestChatThreads(db, { limit = 160, nowMs = Date.now(
     });
   }
   await cursorRef.set({ lastPath: page.size === limit ? page.docs.at(-1).ref.path : null });
+  const leftover = await sweepClosedVisitPrivateRows(db, { limit: Math.min(80, limit) });
   const legacyExamined = await sweepLegacyChatCopies(db, {
     documentId: FieldPath.documentId(),
     resolvePolicy: resolveRestaurantTranscriptPrivacy,
@@ -52,5 +53,29 @@ export async function cleanGuestChatThreads(db, { limit = 160, nowMs = Date.now(
     nowMs,
     limit: Math.min(80, limit),
   });
-  return { examined: page.size, legacyExamined };
+  return { examined: page.size, leftover, legacyExamined };
+}
+
+async function sweepClosedVisitPrivateRows(db, { limit = 80 } = {}) {
+  const counts = { draftCarts: 0, allergyDisclosures: 0 };
+  for (const kind of Object.keys(counts)) {
+    const cursorRef = db.collection("privacyMaintenance").doc(`closedVisit-${kind}`);
+    const lastPath = (await cursorRef.get()).data()?.lastPath;
+    let scan = db.collection(kind).orderBy(FieldPath.documentId()).limit(limit);
+    if (typeof lastPath === "string" && lastPath) scan = scan.startAfter(lastPath);
+    const page = await scan.get();
+    for (const candidate of page.docs) {
+      const row = candidate.data();
+      const sessionId = String(row.tableSessionId ?? "").trim();
+      if (!sessionId || sessionId.includes("/")) {
+        await candidate.ref.delete();
+        continue;
+      }
+      const session = (await db.collection("tableSessions").doc(sessionId).get()).data();
+      if (session?.status === "CLOSED") await candidate.ref.delete();
+    }
+    counts[kind] = page.size;
+    await cursorRef.set({ lastPath: page.size === limit ? page.docs.at(-1).id : null });
+  }
+  return counts;
 }

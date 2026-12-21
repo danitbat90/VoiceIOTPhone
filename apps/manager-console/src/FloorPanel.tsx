@@ -20,7 +20,7 @@ interface TableRow {
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
   orders: Array<{ orderId: string; status: string; guestName?: string | null; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; notes?: string; comped?: boolean }> }>;
-  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
+  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; hasAllergyDisclosure?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
   participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean }>;
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
@@ -144,6 +144,10 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 
   const currency = detail?.session.currency ?? "ILS";
   const ru = locale === "ru";
+  const ar = locale === "ar";
+  const floorCopy = (hebrew: string, english: string, russian: string, arabic: string) => (
+    ar ? arabic : ru ? russian : he ? hebrew : english
+  );
 
   return (
     <section className="floor-board">
@@ -283,24 +287,24 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                     </span>
                     {task.approvalPending && staffCanDecideApproval(role, task) ? (
                       <span className="floor-inline-actions">
-                        {task.alcoholApproval ? <strong>{he ? "אלכוהול" : ru ? "Алкоголь" : "Alcohol"}</strong> : null}
-                        {task.quantityApproval ? <strong>{he ? "כמות" : ru ? "Количество" : "Quantity"}</strong> : null}
+                        {task.alcoholApproval ? <strong>{floorCopy("אלכוהול", "Alcohol", "Алкоголь", "كحول")}</strong> : null}
+                        {task.quantityApproval ? <strong>{floorCopy("כמות", "Quantity", "Количество", "الكمية")}</strong> : null}
                         {task.allergyFlag ? (
                           <strong className="floor-allergy-label">
-                            {he ? "אלרגיה" : "Allergy"}
+                            {floorCopy("אלרגיה", "Allergy", "Аллергия", "حساسية")}
                             {task.guestAllergens?.length ? ` (${allergenList(locale, task.guestAllergens)})` : ""}
                       {task.allergyText ? ` (${unverifiedAllergy(locale, task.allergyText)})` : ""}
                           </strong>
                         ) : null}
-                        <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() =>
+                        <button type="button" className="secondary-action" disabled={busy || (task.hasAllergyDisclosure === true && !task.allergyText)} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "approveTableOrderLine")({ sessionId: selected, taskId: task.taskId, decision: "APPROVE" })
-                        )}>{he ? "אישור מנהל" : ru ? "Подтвердить позицию" : "Approve item"}</button>
+                        )}>{floorCopy("אישור מנהל", "Approve item", "Подтвердить позицию", "موافقة")}</button>
                         <input
                           className="floor-reject-reason"
                           value={rejectReasons[task.taskId] ?? ""}
                           maxLength={200}
-                          aria-label={he ? "סיבת דחייה" : "Rejection reason"}
-                          placeholder={he ? "סיבת דחייה" : "Rejection reason"}
+                          aria-label={floorCopy("סיבת דחייה", "Rejection reason", "Причина отказа", "سبب الرفض")}
+                          placeholder={floorCopy("סיבת דחייה", "Rejection reason", "Причина отказа", "سبب الرفض")}
                           onChange={(event) => setRejectReasons((current) => ({ ...current, [task.taskId]: event.target.value }))}
                         />
                         <button type="button" className="secondary-action" disabled={busy || !(rejectReasons[task.taskId] ?? "").trim()} onClick={() => void run(() =>
@@ -310,7 +314,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                             decision: "REJECT",
                             reason: (rejectReasons[task.taskId] ?? "").trim(),
                           })
-                        )}>{he ? "דחייה" : "Reject item"}</button>
+                        )}>{floorCopy("דחייה", "Reject item", "Отклонить", "رفض")}</button>
                       </span>
                     ) : null}
                     {task.status !== "HELD" && task.status !== "SERVED" && task.status !== "CANCELLED" ? (

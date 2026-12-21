@@ -20,11 +20,11 @@ interface Station { id: string; name: string }
 type RemakeCharge = "ONCE" | "TWICE" | "NONE";
 type RemakeRow = RemakeIssue & { status?: string; primaryComponent?: boolean };
 
-const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string }> = {
-  allergy: { he: "אלרגיה", en: "Allergy", ru: "Аллергия" },
-  alcohol: { he: "אלכוהול ראשון", en: "First alcohol", ru: "Первый алкоголь" },
-  quantity: { he: "כמות מעל 3", en: "Quantity over 3", ru: "Количество больше 3" },
-  other: { he: "אישור מנהל", en: "Manager approval", ru: "Подтверждение менеджера" },
+const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string; ar: string }> = {
+  allergy: { he: "אלרגיה", en: "Allergy", ru: "Аллергия", ar: "حساسية" },
+  alcohol: { he: "אלכוהול ראשון", en: "First alcohol", ru: "Первый алкоголь", ar: "كحول أول" },
+  quantity: { he: "כמות מעל 3", en: "Quantity over 3", ru: "Количество больше 3", ar: "الكمية أكثر من 3" },
+  other: { he: "אישור מנהל", en: "Manager approval", ru: "Подтверждение менеджера", ar: "موافقة المدير" },
 };
 
 const COMPLAINT_KIND: Record<string, { he: string; en: string; ru: string }> = {
@@ -46,8 +46,18 @@ function secondsOf(value: unknown): number | undefined {
   return typeof stamp?.seconds === "number" ? stamp.seconds : undefined;
 }
 
-function labelOf(row: { he: string; en: string; ru: string }, language: string): string {
-  return language === "he" ? row.he : language === "ru" ? row.ru : row.en;
+function labelOf(row: { he: string; en: string; ru: string; ar?: string }, language: string): string {
+  if (language === "he") return row.he;
+  if (language === "ru") return row.ru;
+  if (language === "ar") return row.ar ?? row.en;
+  return row.en;
+}
+
+function approvalsCopy(language: string, hebrew: string, english: string, russian: string, arabic: string): string {
+  if (language === "he") return hebrew;
+  if (language === "ru") return russian;
+  if (language === "ar") return arabic;
+  return english;
 }
 
 function remakeFromTask(id: string, data: Record<string, unknown>): RemakeRow {
@@ -333,7 +343,7 @@ export function ApprovalsBoard({
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
               <span>{item.quantity} × {item.name}</span>
               <span>{item.kinds.map((kind) => {
-                const label = language === "he" ? KIND_LABEL[kind].he : language === "ru" ? KIND_LABEL[kind].ru : KIND_LABEL[kind].en;
+                const label = labelOf(KIND_LABEL[kind], language);
                 if (kind !== "allergy") return label;
                 const names = [allergenList(language, item.guestAllergens), allergyNotes[item.taskId] ? unverifiedAllergy(language, allergyNotes[item.taskId]) : ""].filter(Boolean).join(", ");
                 return names ? `${label}: ${item.name} (${names})` : label;
@@ -341,16 +351,16 @@ export function ApprovalsBoard({
             </span>
             <span className="station-job-meta">{Math.floor(item.ageSeconds / 60)}m</span>
             <div className="floor-inline-actions">
-              <button type="button" className="primary-action" disabled={busyId !== null || (item.hasAllergyDisclosure && !allergyNotes[item.taskId])} onClick={() => void decide(item, "APPROVE")}>{he ? "אישור" : "Approve"}</button>
+              <button type="button" className="primary-action" disabled={busyId !== null || (item.hasAllergyDisclosure && !allergyNotes[item.taskId])} onClick={() => void decide(item, "APPROVE")}>{approvalsCopy(language, "אישור", "Approve", "Подтвердить", "موافقة")}</button>
               <input
                 className="floor-reject-reason"
                 value={reasons[item.taskId] ?? ""}
                 maxLength={200}
-                aria-label={he ? "סיבת דחייה" : "Rejection reason"}
-                placeholder={he ? "סיבת דחייה" : "Rejection reason"}
+                aria-label={approvalsCopy(language, "סיבת דחייה", "Rejection reason", "Причина отказа", "سبب الرفض")}
+                placeholder={approvalsCopy(language, "סיבת דחייה", "Rejection reason", "Причина отказа", "سبب الرفض")}
                 onChange={(event) => setReasons((current) => ({ ...current, [item.taskId]: event.target.value }))}
               />
-              <button type="button" className="secondary-action" disabled={busyId !== null || !(reasons[item.taskId] ?? "").trim()} onClick={() => void decide(item, "REJECT")}>{he ? "דחייה" : "Reject"}</button>
+              <button type="button" className="secondary-action" disabled={busyId !== null || !(reasons[item.taskId] ?? "").trim()} onClick={() => void decide(item, "REJECT")}>{approvalsCopy(language, "דחייה", "Reject", "Отклонить", "رفض")}</button>
             </div>
           </article>
         ))}

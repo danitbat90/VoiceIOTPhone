@@ -30,11 +30,37 @@ export function uncertainOrder(text) {
   return /[?؟]|\b(?:don['’]?t|wouldn['’]?t|not|never|no|maybe|perhaps|if|or|instead|without|unless|wait|cancel|stop|except|pourquoi|pas|quizás)\b|(?:^|\s)(?:לא|בלי|אולי|או|אל|не|нет|или|لا|أو)(?=$|[\s,.!])/iu.test(text);
 }
 
+function cleanedAddTarget(target) {
+  const value = String(target ?? "").trim();
+  if (!value || /^(?:a|the|some|something|anything|whatever|please|more|another|one|two|three|\d+|un|une|el|la|los|las|le|les|al|algo|quelque chose)$/iu.test(value)
+    || /\b(?:and|then|send|submit|remove|what|how|why|which|when|y|luego|et|puis)\b/iu.test(value)
+    || /(?:^|\s)(?:و|ثم)(?:\s|$)/u.test(value)) return null;
+  return splitDishCount(value);
+}
+
 export function englishAddCommand(text) {
-  const match = text.trim().toLowerCase().match(/^(?:(?:yes|ok|okay|please)[, ]+)?add\s+(.+?)\s*[.!]*$/u);
-  if (!match || uncertainOrder(text)) return null;
-  const target = match[1].replace(/^(?:the|a|an)\s+/u, "").replace(/(?:\s+to (?:my|the) (?:order|cart))?(?:,? please)?$/u, "");
-  if (!target || /^(?:a|the|some|something|anything|whatever|please|more|another|one|two|three|\d+)$/u.test(target)
-    || /\b(?:and|then|send|submit|remove|what|how|why|which|when)\b/u.test(target)) return null;
-  return splitDishCount(target);
+  return guestAddCommand(text);
+}
+
+/** Explicit add phrasing in the six guest languages; returns the named dish target. */
+export function guestAddCommand(text) {
+  const raw = String(text ?? "").trim();
+  if (!raw || uncertainOrder(raw)) return null;
+  const value = raw.toLocaleLowerCase();
+  const english = value.match(/^(?:(?:yes|ok|okay|please)[, ]+)?add\s+(.+?)\s*[.!]*$/u);
+  if (english) {
+    const target = english[1].replace(/^(?:the|a|an)\s+/u, "").replace(/(?:\s+to (?:my|the) (?:order|cart))?(?:,? please)?$/u, "");
+    return cleanedAddTarget(target);
+  }
+  const hebrew = raw.match(/^(?:(?:כן|בבקשה)[, ]+)?(?:תוסיף|תוסיפי|תוסיפו|להוסיף|אקח|ניקח|תביא|תביאי)\s+(?:את\s+)?(.+?)\s*[.!?]*$/u);
+  if (hebrew) return cleanedAddTarget(hebrew[1]);
+  const russian = raw.match(/^(?:(?:да|пожалуйста)[, ]+)?(?:добавь|добавьте|добавить|закажи|закажите)\s+(.+?)\s*[.!?]*$/iu);
+  if (russian) return cleanedAddTarget(russian[1]);
+  const spanish = value.match(/^(?:(?:sí|si|por favor)[, ]+)?(?:añade|añadir|agrega|agregar|pon|poner)\s+(?:el |la |los |las |un |una )?(.+?)\s*[.!]*$/u);
+  if (spanish) return cleanedAddTarget(spanish[1].replace(/(?:\s+a (?:mi|el) (?:pedido|carrito))?(?:,? por favor)?$/u, ""));
+  const french = value.match(/^(?:(?:oui|s'il vous plaît|s'il te plaît)[, ]+)?(?:ajoute|ajoutez|ajouter)\s+(?:le |la |les |un |une |l['’])?(.+?)\s*[.!]*$/u);
+  if (french) return cleanedAddTarget(french[1].replace(/(?:\s+(?:à|a) (?:ma|la) commande)?(?:,? s'il vous plaît)?$/u, ""));
+  const arabic = raw.match(/^(?:(?:نعم|من فضلك)[, ]+)?(?:أضف|أضيفي|أضيفوا|ضيف)\s+(.+?)\s*[.!?؟]*$/u);
+  if (arabic) return cleanedAddTarget(arabic[1]);
+  return null;
 }

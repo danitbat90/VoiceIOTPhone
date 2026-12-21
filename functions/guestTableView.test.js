@@ -459,6 +459,49 @@ test("a paid share locks the shared dish allocation in the table view", () => {
   assert.equal(locked.sharedItems[0].paidQuantity, 1);
 });
 
+test("a reserved cash share locks the shared dish allocation in the table view", () => {
+  const reserved = buildGuestTableView({
+    sessionId: "session-a",
+    session: { restaurantId: "restaurant-a", branchId: "branch-a", currency: "ILS", startersFired: true },
+    participants: [{ id: "ada", displayName: "Ada", ordering: true }, { id: "ben", displayName: "Ben", ordering: true }],
+    drafts: [],
+    orders: [{
+      id: "shared-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "SUBMITTED",
+      shared: true,
+      allocationMode: "ALL",
+      allocationParticipantIds: [],
+      participantAuthUid: "ada",
+      lines: [{
+        lineId: "line-s",
+        nameSnapshot: "Bread",
+        quantity: 1,
+        unitPriceMinor: 4000,
+        quantityPaid: 0,
+        quantityReserved: 0,
+        modifiers: [],
+        shares: [
+          { participantId: "ada", status: "RESERVED", amountMinor: 2000 },
+          { participantId: "ben", status: "OPEN", amountMinor: 2000 },
+        ],
+      }],
+    }],
+    tasks: [],
+    accounts: [{
+      id: "account-1",
+      restaurantId: "restaurant-a",
+      branchId: "branch-a",
+      status: "RESERVED",
+      lines: [{ orderId: "shared-1", lineId: "line-s", shareParticipantId: "ada" }],
+    }],
+    menuItems: [],
+  });
+  assert.equal(reserved.sharedItems[0].locked, true);
+  assert.equal(reserved.sharedItems[0].shares.some((share) => share.status === "RESERVED"), true);
+});
+
 async function openVisit(db) {
   const restaurantId = id("restaurant");
   const branchId = id("branch");
@@ -545,6 +588,7 @@ emulatorTest("shared allocation can change until a share is paid, including a co
     sessionId: joined.session.id,
     idempotencyKey: "shared-key-bread01",
     shared: true,
+    allocationMode: "ALL",
     lines: [{ lineId: "line-bread", menuItemId: itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
   });
   const orderRef = db.collection("orders").doc(submitted.orderId);
@@ -583,5 +627,51 @@ emulatorTest("shared allocation can change until a share is paid, including a co
     (error) => error instanceof TableSessionError && error.code === "failed-precondition",
   );
   assert.equal((await orderRef.get()).data().lines[0].quantityPaid, 1);
+});
+
+emulatorTest("unpaid concurrent allocation edits leave one valid roster, and a non-participant cannot change the split", async () => {
+  const db = getFirestore();
+  const place = await openVisit(db);
+  const itemId = id("bread");
+  await db.collection("menuItems").doc(itemId).set({
+    restaurantId: place.restaurantId, branchId: place.branchId, menuId: place.menuId, name: "Bread",
+    price: 40, currency: "ILS", available: true, courseType: "main", preparationStationId: place.stationId,
+  });
+  const ada = anonymous(id("guest"));
+  const ben = anonymous(id("guest"));
+  const stranger = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, ben, { publicToken: place.token, displayName: "Ben" });
+  const submitted = await submitGuestOrder(db, ada, {
+    sessionId: joined.session.id, idempotencyKey: "shared-concurrent-01", shared: true, allocationMode: "ALL",
+    lines: [{ lineId: "line-bread", menuItemId: itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
+  });
+  await assert.rejects(
+    () => setSharedDishAllocation(db, stranger, {
+      sessionId: joined.session.id, orderId: submitted.orderId, mode: "SUBSET", participantIds: [ada.uid],
+    }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+  await Promise.all([
+    setSharedDishAllocation(db, ada, {
+      sessionId: joined.session.id, orderId: submitted.orderId, mode: "SUBSET", participantIds: [ada.uid],
+    }),
+    setSharedDishAllocation(db, ben, {
+      sessionId: joined.session.id, orderId: submitted.orderId, mode: "ALL", participantIds: [],
+    }),
+  ]);
+  const order = (await db.collection("orders").doc(submitted.orderId).get()).data();
+  assert.equal(["ALL", "SUBSET"].includes(order.allocationMode), true);
+  if (order.allocationMode === "SUBSET") {
+    assert.equal(order.allocationParticipantIds.length >= 1, true);
+    assert.equal(order.allocationParticipantIds.every((id) => id === ada.uid || id === ben.uid), true);
+  }
+  await setSharedDishAllocation(db, ada, {
+    sessionId: joined.session.id, orderId: submitted.orderId, mode: "SUBSET", participantIds: [ada.uid, ben.uid],
+  });
+  const view = (await db.collection("tableSessions").doc(joined.session.id).collection("guestView").doc("current").get()).data();
+  const shares = view.sharedItems[0].shares;
+  assert.equal(shares.reduce((sum, share) => sum + share.amountMinor, 0), 4000);
+  assert.equal(shares.every((share) => Number.isInteger(share.amountMinor)), true);
 });
 

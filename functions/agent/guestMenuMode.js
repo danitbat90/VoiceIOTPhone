@@ -36,6 +36,16 @@ export function guestMenuUnverifiedReply(language) {
   return "I don't have that information on this branch's menu, so I won't guess.";
 }
 
+export function guestMenuCannotAddReply(language) {
+  const code = languageCode(language);
+  if (code.startsWith("he")) return "המנה הזו לא נמצאת בתפריט של הסניף, אז אני לא יכול להוסיף אותה. אפשר לשאול את הצוות.";
+  if (code.startsWith("ru")) return "Этого блюда нет в меню филиала, поэтому я не могу его добавить. Можно уточнить у персонала.";
+  if (code.startsWith("es")) return "Ese plato no está en el menú de esta sucursal, así que no puedo añadirlo. Puedes consultar al personal.";
+  if (code.startsWith("fr")) return "Ce plat n’est pas au menu de cet établissement, je ne peux donc pas l’ajouter. Vous pouvez demander au personnel.";
+  if (code.startsWith("ar")) return "هذا الطبق غير موجود في قائمة الفرع، لذلك لا أستطيع إضافته. يمكن الاستفسار من الطاقم.";
+  return "That dish is not on this menu, so I cannot add it. Check with staff if you need help.";
+}
+
 export function guestMenuSessionClosedReply(language) {
   const code = languageCode(language);
   if (code.startsWith("he")) return "הביקור בשולחן הסתיים, אז ההודעה לא נשמרה.";

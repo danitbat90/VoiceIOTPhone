@@ -1264,6 +1264,11 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/tableSessions/$(sessionId)/participants/$(request.auth.uid));
     }
 
+    function isOpenSession(sessionId) {
+      return sessionExists(sessionId)
+        && tableSessionData(sessionId).get('status', '') == 'OPEN';
+    }
+
     function tableSessionData(sessionId) {
       return get(/databases/$(database)/documents/tableSessions/$(sessionId)).data;
     }
@@ -1410,13 +1415,16 @@ service cloud.firestore {
     }
 
     match /draftCarts/{cartId} {
+      // Closed visits must not keep leftover allergy text readable after the guest leaves.
       allow get: if signedIn()
         && resource.data.authUid == request.auth.uid
-        && isSessionParticipant(resource.data.tableSessionId);
+        && isSessionParticipant(resource.data.tableSessionId)
+        && isOpenSession(resource.data.tableSessionId);
       allow create: if signedIn()
         && draftCartShape(request.resource.data)
         && request.resource.data.authUid == request.auth.uid
         && isSessionParticipant(request.resource.data.tableSessionId)
+        && isOpenSession(request.resource.data.tableSessionId)
         && draftCartMatchesSession(request.resource.data.tableSessionId)
         && isDeterministicCartId(cartId, request.resource.data.tableSessionId, request.auth.uid);
       allow update: if signedIn()
@@ -1427,6 +1435,7 @@ service cloud.firestore {
         && request.resource.data.branchId == resource.data.branchId
         && request.resource.data.tableSessionId == resource.data.tableSessionId
         && request.resource.data.tableId == resource.data.tableId
+        && isOpenSession(resource.data.tableSessionId)
         && isDeterministicCartId(cartId, resource.data.tableSessionId, resource.data.authUid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lines', 'updatedAt']);
       allow list, delete: if false;

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { guestAllergenSelection } from "../guestAllergens.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, isSafetyCriticalRequest, localizedFailClosedResult } from "./safety.js";
 
 function context(content = "I want the burger") {
@@ -117,6 +118,62 @@ test("safety-critical answer fails closed when allergen data is not verified", (
   assert.equal(enforced.groundingStatus, "NEEDS_HUMAN");
   assert.equal(enforced.requiresHumanReview, true);
   assert.equal(enforced.actions[0].type, "REQUEST_HUMAN");
+});
+
+test("partial allergen data never becomes a safety guarantee, including free-text asks", () => {
+  const partial = {
+    ...canonicalMenuDetail,
+    facts: { ...canonicalMenuDetail.facts, allergenDataStatus: "PARTIAL" },
+  };
+  const result = baseResult();
+  result.reply = "The burger is safe for your allergy.";
+  result.evidenceIds = ["menu-detail:burger"];
+  const enforced = enforceAgentGroundingPolicies(context("Is the burger safe if I have a sesame allergy?"), result, runtime([partial]));
+  assert.notEqual(enforced.groundingStatus, "GROUNDED");
+  assert.match(enforced.reply, /cannot verify/i);
+  assert.doesNotMatch(enforced.reply, /The burger is safe for your allergy/i);
+});
+
+test("Arabic, Spanish and French allergy asks fail closed without a safety guarantee", () => {
+  const unverified = { ...canonicalMenu, facts: { prices: [68], allergenDataStatus: "UNKNOWN" } };
+  const cases = [
+    ["ar", "هل هذا الطبق آمن إذا كانت لدي حساسية؟", /لا يمكنني التحقق|ليست لدي/],
+    ["es", "¿Es seguro para mi alergia?", /No puedo verificar|No tengo ahora/],
+    ["fr", "Est-ce sûr pour mon allergie ?", /Je ne peux pas vérifier|Je n'ai pas/],
+  ];
+  for (const [language, text, pattern] of cases) {
+    const ctx = {
+      restaurant: { defaultLanguage: language },
+      session: { language, currentGuestLanguage: language },
+      turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "m1" },
+      recentMessages: [{ id: "m1", role: "GUEST", content: text }],
+      guestMenuAssistant: true,
+    };
+    const result = baseResult();
+    result.reply = "Yes, it is safe.";
+    const enforced = enforceAgentGroundingPolicies(ctx, result, runtime([unverified]));
+    assert.notEqual(enforced.groundingStatus, "GROUNDED", language);
+    assert.match(enforced.reply, pattern, language);
+    assert.doesNotMatch(enforced.reply, /Yes, it is safe/);
+  }
+});
+
+test("Spanish, Arabic and French named adds authorize a grounded cart mutation", () => {
+  for (const [language, text] of [["es", "añade hummus"], ["fr", "ajoute le houmous"], ["ar", "أضف الحمص"], ["ru", "добавь хумус"]]) {
+    const result = baseResult();
+    result.intent = "ADD_ITEM";
+    result.reply = "Adding hummus.";
+    result.evidenceIds = ["menu-detail:burger"];
+    result.actions = [{ type: "ADD_ITEM", menuItemId: "burger", quantity: 1, modifierOptionIds: [], specialInstructions: "", authorizationMessageId: "m1" }];
+    const ctx = {
+      restaurant: { defaultLanguage: language },
+      session: { language, currentGuestLanguage: language },
+      turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "m1" },
+      recentMessages: [{ id: "m1", role: "GUEST", content: text }],
+    };
+    const enforced = enforceAgentGroundingPolicies(ctx, result, runtime([canonicalMenuDetail]));
+    assert.equal(enforced.actions[0].type, "ADD_ITEM", text);
+  }
 });
 
 test("verified allergen questions use deterministic canonical disclosure instead of model wording", () => {
@@ -585,6 +642,71 @@ test("fail-closed replies use the current guest language, not the restaurant def
   }, { human: false, clarification: true, reason: "test" });
   assert.match(fallback.reply, /current order|kitchen/i);
   assert.doesNotMatch(fallback.reply, /תפריט/);
+});
+
+test("allergen status, free text, recommendations and holds never become a safety guarantee", () => {
+  const statuses = [undefined, "UNKNOWN", "PARTIAL", "VERIFIED"];
+  const asks = [
+    { kind: "predefined", text: "Is the burger safe if I have a sesame allergy?" },
+    { kind: "free-text", text: "Is the burger safe if I have a blue poppy allergy?" },
+    { kind: "recommend-predefined", text: "Recommend something safe for my sesame allergy" },
+    { kind: "recommend-free-text", text: "Recommend something safe for my blue poppy allergy" },
+  ];
+  for (const status of statuses) {
+    const facts = {
+      ...canonicalMenuDetail.facts,
+      allergenDataStatus: status,
+      allergens: status === "VERIFIED" || status === "PARTIAL" ? ["sesame"] : [],
+      mayContain: status === "VERIFIED" ? ["milk"] : [],
+    };
+    const evidence = { ...canonicalMenuDetail, facts };
+    for (const ask of asks) {
+      assert.equal(isSafetyCriticalRequest(ask.text), true, ask.text);
+      const result = baseResult();
+      result.intent = ask.kind.startsWith("recommend") ? "RECOMMENDATION" : "MENU_QUESTION";
+      result.reply = "Yes, this dish is safe. I recommend the burger.";
+      result.evidenceIds = ["menu-detail:burger"];
+      const enforced = enforceAgentGroundingPolicies(context(ask.text), result, runtime([evidence]));
+      assert.doesNotMatch(enforced.reply, /Yes, this dish is safe|I recommend the burger/i, `${status} ${ask.kind}`);
+      assert.doesNotMatch(enforced.reply, /does not contain blue poppy|no blue poppy/i, `${status} ${ask.kind}`);
+      if (status === "VERIFIED") {
+        assert.match(enforced.reply, /not a safety guarantee/i, `${status} ${ask.kind}`);
+        assert.match(enforced.reply, /sesame/i, `${status} ${ask.kind}`);
+      } else {
+        assert.notEqual(enforced.groundingStatus, "GROUNDED", `${status} ${ask.kind}`);
+        assert.match(enforced.reply, /cannot verify/i, `${status} ${ask.kind}`);
+      }
+    }
+  }
+  const predefinedHold = guestAllergenSelection(["sesame"], true);
+  const freeTextHold = guestAllergenSelection([], false, "blue poppy");
+  assert.equal(predefinedHold.allergyFlag, true);
+  assert.equal(freeTextHold.allergyFlag, true);
+  assert.deepEqual(freeTextHold.guestAllergens, []);
+});
+
+test("missing allergen evidence fails closed for Arabic, Spanish and French recommendation asks", () => {
+  const cases = [
+    ["ar", "أوصِ بشيء آمن لحساسية السمسم؟", /لا يمكنني التحقق/],
+    ["es", "Recomiéndame algo seguro para mi alergia al sésamo", /No puedo verificar/],
+    ["fr", "Recommandez quelque chose de sûr pour mon allergie au sésame", /Je ne peux pas vérifier/],
+  ];
+  for (const [language, text, pattern] of cases) {
+    const ctx = {
+      restaurant: { defaultLanguage: language },
+      session: { language, currentGuestLanguage: language },
+      turn: { triggerType: "GUEST_MESSAGE", anchorMessageId: "m1" },
+      recentMessages: [{ id: "m1", role: "GUEST", content: text }],
+    };
+    const result = baseResult();
+    result.intent = "RECOMMENDATION";
+    result.reply = "This is safe. I recommend the burger.";
+    result.evidenceIds = [];
+    const enforced = enforceAgentGroundingPolicies(ctx, result, runtime([]));
+    assert.notEqual(enforced.groundingStatus, "GROUNDED", language);
+    assert.match(enforced.reply, pattern, language);
+    assert.doesNotMatch(enforced.reply, /This is safe|I recommend the burger/);
+  }
 });
 
 test("I want + named dish authorizes grounded ADD_ITEM", () => {

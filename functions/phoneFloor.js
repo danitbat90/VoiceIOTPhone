@@ -878,6 +878,7 @@ export async function getTableFloor(db, uid, data) {
       taskId: task.id,
       approvalPending: task.primaryComponent === true && task.approvalPending === true,
       allergyFlag: task.primaryComponent === true && task.allergyFlag === true,
+      hasAllergyDisclosure: task.primaryComponent === true && task.hasAllergyDisclosure === true,
       ...(canReadAllergy && task.primaryComponent && (task.allergyText || allergyNotes.has(task.id))
         ? { allergyText: String(task.allergyText ?? allergyNotes.get(task.id)) } : {}),
       guestAllergens: task.primaryComponent === true && task.allergyFlag === true
@@ -1056,7 +1057,7 @@ export async function createGuestPaymentRequest(db, auth, data) {
   if (!sessionId || !KEY.test(key) || billAmountMinor <= 0) fail("invalid-argument", "A session, key, and bill amount are required.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
-  return db.runTransaction(async (tx) => {
+  const created = await db.runTransaction(async (tx) => {
     const [sessionSnap, participantSnap, idemSnap] = await Promise.all([
       tx.get(sessionRef),
       tx.get(sessionRef.collection("participants").doc(auth.uid)),
@@ -1176,6 +1177,8 @@ export async function createGuestPaymentRequest(db, auth, data) {
     tx.set(idemRef, { authUid: auth.uid, intentId: intentRef.id, createdAt: FieldValue.serverTimestamp() });
     return { intentId: intentRef.id, alreadyCreated: false };
   });
+  await touchGuestTableView(db, sessionId);
+  return created;
 }
 
 function writePayment(tx, db, {

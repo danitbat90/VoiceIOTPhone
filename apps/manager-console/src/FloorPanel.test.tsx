@@ -33,7 +33,10 @@ vi.mock("firebase/functions", () => ({
     if (name === "getTableFloor") {
       return { data: {
         session: { status: "OPEN", sessionId: "session-1", tableLabel: "6", currency: "ILS", outstandingMinor: 23200 },
-        tasks: [{ taskId: "first", name: "Wine", quantity: 1, status: "HELD", approvalPending: true, alcoholApproval: true }],
+        tasks: [
+          { taskId: "first", name: "Wine", quantity: 1, status: "HELD", approvalPending: true, alcoholApproval: true },
+          { taskId: "allergy-missing", name: "Hummus", quantity: 1, status: "HELD", approvalPending: true, allergyFlag: true, hasAllergyDisclosure: true },
+        ],
         accounts: [{ accountId: "reserved", status: "RESERVED", billAmountMinor: 500, lines: [] }],
         payments: [{ paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 }],
         requests: [],
@@ -103,6 +106,16 @@ describe("floor alerts", () => {
     },
   );
 
+  it("uses Arabic approve, reject, reason, and allergy labels", async () => {
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="ar" />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
+    expect(host.textContent).toContain("موافقة");
+    expect(host.textContent).toContain("رفض");
+    expect(host.querySelector("input[aria-label='سبب الرفض']")).not.toBeNull();
+  });
+
   it("lets a shift manager void, comp, price a remake and close an unpaid seat with a reason", async () => {
     await act(async () => {
       root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="en" />);
@@ -117,5 +130,16 @@ describe("floor alerts", () => {
     expect(host.textContent).toContain("cold");
     const voidButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Void item");
     expect(voidButton?.disabled).toBe(true);
+  });
+
+  it("blocks floor approve until a free-text allergy disclosure is loaded", async () => {
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="en" />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
+    const approveButtons = [...host.querySelectorAll("button")].filter((button) => button.textContent === "Approve item");
+    expect(approveButtons).toHaveLength(2);
+    expect(approveButtons[0]?.disabled).toBe(false);
+    expect(approveButtons[1]?.disabled).toBe(true);
   });
 });

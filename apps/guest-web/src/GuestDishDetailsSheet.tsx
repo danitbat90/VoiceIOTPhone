@@ -13,7 +13,7 @@ import {
   toggleGroupOption,
   toggleGuestAllergen,
 } from "./guestDishDetails";
-import { dishStockState } from "./guestMenuBrowse";
+import { allergenNotice, dishStockState, displayedAllergenTags } from "./guestMenuBrowse";
 
 export function GuestDishDetailsSheet({
   item,
@@ -49,6 +49,8 @@ export function GuestDishDetailsSheet({
   const stock = dishStockState(item);
   const out = stock === "out" || stock === "hidden";
   const title = menuDisplayName(item.name, item.localizedNames, locale);
+  const allergenTags = displayedAllergenTags(item);
+  const allergenStatus = allergenNotice(item);
   const issue = draftIssue(item, draft);
   const total = draftLineTotal(item, draft);
   const totalLabel = formatMenuPrice(total, item.currency || currency, locale);
@@ -117,6 +119,9 @@ export function GuestDishDetailsSheet({
           <div className="guest-dish-copy">
             <h2 id={titleId} tabIndex={-1}>{title}</h2>
             {item.description ? <p>{item.description}</p> : null}
+            {allergenTags.length ? <p className="guest-dish-allergens-data">{t.guest.dishAllergens(allergenTags.map((id) => t.guest.allergenLabels[id as keyof typeof t.guest.allergenLabels] ?? id).join(", "))}</p> : null}
+            {allergenStatus === "partial" ? <p className="guest-tag is-warning">{t.guest.allergensPartial}</p> : null}
+            {allergenStatus === "unverified" ? <p className="guest-tag is-warning">{t.guest.allergensUnverified}</p> : null}
             <div className="guest-dish-meta">
               {baseLabel ? <span className="guest-dish-price">{baseLabel}</span> : null}
               <button type="button" className="guest-dish-ask" disabled={busy} onClick={() => onAskGaia(title)}>

@@ -6,6 +6,8 @@ import {
   catalogItemsMentionedInText,
   deriveConversationFocus,
   detectConversationReferenceIntent,
+  canonicalNamedTargetMatches,
+  exactNamedTargetMatches,
   isBareGreeting,
   isSocialAcknowledgement,
   isSocialCheckIn,
@@ -654,4 +656,20 @@ test("explicit Pepsi add after a Pepsi or Pepsi Max offer selects Pepsi and not 
   );
   assert.equal(unresolved.kind, "CONVERSATION_REFERENCE_AMBIGUOUS");
   assert.equal(buildResolvedDirectAddResult(contextWithFocus(null, "תוסיפי"), unresolved), null);
+});
+
+test("spoken add names canonicalize exactly, or uniquely, and stay fail-closed when ambiguous", () => {
+  const catalog = [
+    menuItem("pepsi", "פפסי"),
+    menuItem("pepsi-max", "פפסי מקס"),
+    menuItem("tartare", "טרטר דג ים"),
+    menuItem("hummus", "חומוס", { localizedNames: { en: "Hummus" } }),
+  ];
+  assert.deepEqual(exactNamedTargetMatches("פפסי", catalog).map((item) => item.id), ["pepsi"]);
+  assert.deepEqual(canonicalNamedTargetMatches("פפסי", catalog).map((item) => item.id), ["pepsi"]);
+  assert.deepEqual(canonicalNamedTargetMatches("טרטר", catalog).map((item) => item.id), ["tartare"]);
+  assert.deepEqual(canonicalNamedTargetMatches("hummus", catalog).map((item) => item.id), ["hummus"]);
+  assert.equal(canonicalNamedTargetMatches("פפסי מקס לימון", catalog).length, 0);
+  const twoTartares = [...catalog, menuItem("beef-tartare", "טרטר בקר")];
+  assert.equal(canonicalNamedTargetMatches("טרטר", twoTartares).length, 2);
 });

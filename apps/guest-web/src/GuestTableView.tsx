@@ -73,11 +73,16 @@ function rejectionNotes(
   t: Messages,
   menuItems: GuestMenuItem[],
   locale: string,
+  showReason = false,
 ): Array<{ text: string; flag: boolean }> {
   if (!dish.approvalRejected) return [];
-  const reason = recordedRejectionReason(dish.rejectedReason);
+  const reason = showReason ? recordedRejectionReason(dish.rejectedReason) : null;
   const notes = [{ text: reason ? t.guest.tableView.approvalRejectedReason(reason) : t.guest.tableView.approvalRejected, flag: false }];
-  const alternative = groundedSafeAlternative(dish, menuItems);
+  const alternative = showReason ? groundedSafeAlternative({
+    ...dish,
+    allergyFlag: dish.allergyFlag === true,
+    hasUnverifiedAllergy: dish.allergyFlag === true && !(dish.guestAllergens ?? []).length,
+  }, menuItems) : null;
   notes.push({
     text: alternative
       ? t.guest.tableView.approvalRejectedAlternative(shownDishName(alternative.name, menuItems, locale, alternative.id))
@@ -92,20 +97,19 @@ function dishNotes(
   t: Messages,
   menuItems: GuestMenuItem[] = [],
   locale = "en",
+  showReason = false,
 ): Array<{ text: string; flag: boolean }> {
   const names = [...new Set((dish.allergens ?? []).map((id) => allergenName(t, id)).filter(Boolean))];
   const pending = dish.status === "UNSENT" || dish.approvalPending;
   const notes: Array<{ text: string; flag: boolean }> = [];
   if (dish.allergyFlag) {
-    const named = (dish.guestAllergens ?? []).map((id) => allergenName(t, id)).filter(Boolean);
-    const base = pending ? t.guest.tableView.allergyFlagHold : t.guest.tableView.allergyFlag;
-    notes.push({ text: named.length ? `${base} (${named.join(", ")})` : base, flag: true });
+    notes.push({ text: pending ? t.guest.tableView.allergyFlagHold : t.guest.tableView.allergyFlag, flag: true });
   }
   if (dish.alcohol && dish.approvalPending) notes.push({ text: t.guest.tableView.alcoholHold, flag: false });
   else if (dish.alcohol && dish.status === "UNSENT") notes.push({ text: t.guest.tableView.alcoholReview, flag: false });
   if (names.length) notes.push({ text: pending ? t.guest.tableView.allergyReview(names.join(", ")) : t.guest.tableView.allergy(names.join(", ")), flag: false });
   else if (dish.approvalPending && !dish.alcohol && !dish.allergyFlag) notes.push({ text: t.guest.tableView.approvalPending, flag: false });
-  notes.push(...rejectionNotes(dish, t, menuItems, locale));
+  notes.push(...rejectionNotes(dish, t, menuItems, locale, showReason));
   if (dish.orderedByName) notes.push({ text: t.guest.tableView.orderedBy(dish.orderedByName), flag: false });
   return notes;
 }
@@ -156,7 +160,7 @@ export function GuestParticipantOrder({
                     <strong>{dishTitle(dish)}</strong>
                     {dish.description ? <em>{dish.description}</em> : null}
                     {price ? <span className="guest-order-price">{price}</span> : null}
-                    {dishNotes(dish, t, menuItems, locale).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
+                    {dishNotes(dish, t, menuItems, locale, mine).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
                   </span>
                 </div>
                 <span className="guest-status-badge" data-status={badge.tone}>{badge.label}</span>
@@ -177,14 +181,17 @@ export function GuestTableParticipantCard({
   t,
   menuItems = [],
   locale = "en",
+  viewerId = null,
   onOpen,
 }: {
   participant: GuestTableParticipant;
   t: Messages;
   menuItems?: GuestMenuItem[];
   locale?: string;
+  viewerId?: string | null;
   onOpen: () => void;
 }) {
+  const mine = viewerId != null && participant.id === viewerId;
   const status = personStatus(participant, t);
   const allergy = allergyNote(participant, t);
   const alcoholHeld = participant.dishes.some((dish) => dish.alcohol && dish.approvalPending);
@@ -213,7 +220,7 @@ export function GuestTableParticipantCard({
       {allergy ? <p className="guest-person-note">{allergy}</p> : null}
       {alcoholHeld ? <p className="guest-person-note">{t.guest.tableView.alcoholHold}</p> : null}
       {otherHeld ? <p className="guest-person-note">{t.guest.tableView.approvalPending}</p> : null}
-      {rejectedDishes.flatMap((dish) => rejectionNotes(dish, t, menuItems, locale)).map((note) => (
+      {rejectedDishes.flatMap((dish) => rejectionNotes(dish, t, menuItems, locale, mine)).map((note) => (
         <p key={note.text} className="guest-person-note is-rejected">{note.text}</p>
       ))}
       {orderedBy.map((name) => <p key={name} className="guest-person-note">{t.guest.tableView.orderedBy(name)}</p>)}
@@ -254,6 +261,7 @@ export function GuestTableParticipants({
           t={t}
           menuItems={menuItems}
           locale={locale}
+          viewerId={viewerId}
           onOpen={() => onOpen(participant.id)}
         />
       ))}
@@ -261,26 +269,51 @@ export function GuestTableParticipants({
   );
 }
 
+function previewShares(totalMinor: number, ids: string[]): Array<{ id: string; amountMinor: number }> {
+  const roster = [...new Set(ids.filter(Boolean))].sort();
+  if (!roster.length || totalMinor <= 0) return [];
+  return roster.map((id, index) => ({
+    id,
+    amountMinor: Math.floor(totalMinor / roster.length) + Number(index < totalMinor % roster.length),
+  }));
+}
+
 export function GuestTableAllocationEditor({
   item,
   participants,
   t,
   busy,
+  currency = "ILS",
+  locale = "en",
   onClose,
   onSave,
 }: {
-  item: Pick<GuestTableSharedItem, "orderId" | "name" | "allocationMode" | "participantIds" | "locked">;
+  item: {
+    orderId: string;
+    name: string;
+    allocationMode?: "ALL" | "SUBSET";
+    participantIds: string[];
+    locked: boolean;
+    totalMinor?: number;
+  };
   participants: GuestTableParticipant[];
   t: Messages;
   busy: boolean;
+  currency?: string;
+  locale?: string;
   onClose: () => void;
   onSave: (mode: "ALL" | "SUBSET", participantIds: string[]) => void;
 }) {
-  const [mode, setMode] = useState<"ALL" | "SUBSET">(item.allocationMode);
+  const [mode, setMode] = useState<"ALL" | "SUBSET" | "">(
+    item.allocationMode === "SUBSET" || item.allocationMode === "ALL" ? item.allocationMode : "",
+  );
   const [selected, setSelected] = useState<string[]>(item.allocationMode === "SUBSET" ? item.participantIds : []);
+  const shareIds = mode === "ALL" ? participants.map((participant) => participant.id) : mode === "SUBSET" ? selected : [];
+  const shares = previewShares(item.totalMinor ?? 0, shareIds);
   return (
     <div className="guest-allocation" role="dialog" aria-label={t.guest.tableView.allocationTitle}>
       <p>{item.name}</p>
+      <p className="guest-note">{t.guest.shareAskPrompt}</p>
       {item.locked ? <p className="guest-hold-badge">{t.guest.tableView.allocationLocked}</p> : (
         <>
           <label>
@@ -313,10 +346,22 @@ export function GuestTableAllocationEditor({
               ))}
             </ul>
           ) : null}
+          {shares.length ? (
+            <ul className="guest-allocation-shares">
+              {shares.map((share) => (
+                <li key={share.id}>
+                  {t.guest.allocationShare(
+                    participants.find((participant) => participant.id === share.id)?.displayName || t.guest.tableView.guestFallback,
+                    formatMenuPrice(share.amountMinor / 100, currency, locale) ?? "",
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <button
             type="button"
-            disabled={busy || (mode === "SUBSET" && selected.length < 1)}
-            onClick={() => onSave(mode, mode === "ALL" ? [] : selected)}
+            disabled={busy || !mode || (mode === "SUBSET" && selected.length < 1)}
+            onClick={() => { if (mode === "ALL" || mode === "SUBSET") onSave(mode, mode === "ALL" ? [] : selected); }}
           >
             {t.guest.tableView.saveAllocation}
           </button>
@@ -345,9 +390,7 @@ export function GuestTableSharedItemCard({
   onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const namedAllergens = (item.guestAllergens ?? []).map((id) => allergenName(t, id)).filter(Boolean);
-  const allergy = !item.allergyFlag ? null
-    : namedAllergens.length ? `${t.guest.tableView.allergyFlag} (${namedAllergens.join(", ")})` : t.guest.tableView.allergyFlag;
+  const allergy = item.allergyFlag ? t.guest.tableView.allergyFlag : null;
   const price = formatMenuPrice(item.totalMinor / 100, currency, locale);
   const each = !item.shares?.length && item.participantCount > 0 && item.totalMinor % item.participantCount === 0
     ? formatMenuPrice(item.totalMinor / item.participantCount / 100, currency, locale) : null;
@@ -366,19 +409,24 @@ export function GuestTableSharedItemCard({
             {" · "}{share.status === "PAID" ? t.guest.billPaid : share.status === "RESERVED" ? t.guest.billReserved : t.guest.billOpen}
           </span>)}
           {allergy ? <span className="guest-allergy-notice">{allergy}</span> : null}
+          {item.approvalRejected ? <span className="guest-hold-badge">{t.guest.tableView.approvalRejected}</span> : null}
           {item.notes ? <span>{item.notes}</span> : null}
         </span>
         {price ? <span className="guest-price-chip">{price}</span> : null}
       </div>
+      {item.approvalRejected ? null : (
       <button type="button" className="guest-shared-open" onClick={() => setOpen(true)}>
         {locked ? t.guest.tableView.allocationLocked : t.guest.tableView.editAllocation}
       </button>
+      )}
       {open ? (
         <GuestTableAllocationEditor
           item={{ ...item, locked }}
           participants={participants}
           t={t}
           busy={busy}
+          currency={currency}
+          locale={locale}
           onClose={() => setOpen(false)}
           onSave={(mode, participantIds) => {
             onSave(item.orderId, mode, participantIds);

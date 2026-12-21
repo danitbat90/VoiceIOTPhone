@@ -92,8 +92,9 @@ function toCartLine(line: Partial<GuestCartLine> | null | undefined): GuestCartL
     ...(line?.serviceOrderId ? { serviceOrderId: line.serviceOrderId } : {}),
     ...(line?.shared ? {
       shared: true,
-      allocationMode: line.allocationMode ?? "ALL",
-      allocationParticipantIds: line.allocationParticipantIds ?? [],
+      ...(line.allocationMode === "ALL" || line.allocationMode === "SUBSET"
+        ? { allocationMode: line.allocationMode, allocationParticipantIds: line.allocationParticipantIds ?? [] }
+        : {}),
     } : {}),
     quantity: Number(line?.quantity ?? 1) || 1,
     modifierOptionIds: Array.isArray(line?.modifierOptionIds) ? line.modifierOptionIds.map((id) => text(id)).filter(Boolean) : [],

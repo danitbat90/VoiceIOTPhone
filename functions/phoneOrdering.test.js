@@ -641,6 +641,68 @@ emulatorTest("a guest allergy flag is held until an explicit decision, then keep
   assert.equal((await getGuestTableBill(db, guest, { sessionId })).grossTotalMinor, 7900);
 });
 
+emulatorTest("a multi-hold alcohol and allergy line stays held until one manager decision, and shared reject is not charged", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const wineId = await addDish(db, place, "House wine", { courseType: "wine", isAlcohol: true, price: 40 });
+  const breadId = await addDish(db, place, "Bread", { price: 40 });
+  const ada = anonymous(id("guest"));
+  const ben = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await performGuestJoin(db, ben, { publicToken: place.token, displayName: "Ben" });
+  const sessionId = joined.session.id;
+  const managerUid = (await db.collection("users").where("restaurantId", "==", place.restaurantId).limit(1).get()).docs[0].id;
+  await saveGuestDraftCart(db, ada, {
+    sessionId,
+      lines: [{ lineId: "wine", menuItemId: wineId, quantity: 1, modifierOptionIds: [], notes: "", allergyFlag: true, guestAllergens: ["sesame"] }],
+  });
+  const submitted = await submitGuestOrder(db, ada, { sessionId, idempotencyKey: "multi-hold-wine-01", drinkTiming: "NOW" });
+  const wineTask = (await db.collection("preparationTasks").where("orderId", "==", submitted.orderId).get()).docs
+    .find((doc) => doc.data().primaryComponent === true);
+  assert.equal(wineTask.data().status, "HELD");
+  assert.equal(wineTask.data().alcoholApproval, true);
+  assert.equal(wineTask.data().allergyFlag, true);
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: wineTask.id, decision: "APPROVE" });
+  const afterApprove = (await wineTask.ref.get()).data();
+  assert.equal(afterApprove.approvalPending, false);
+  assert.equal(afterApprove.status, "PENDING");
+  assert.equal((await db.collection("tableSessions").doc(sessionId).get()).data().alcoholApproved, true);
+
+  await saveGuestDraftCart(db, ada, {
+    sessionId,
+    lines: [{
+      lineId: "bread", menuItemId: breadId, quantity: 1, modifierOptionIds: [], notes: "",
+      shared: true, allocationMode: "ALL", allergyFlag: true, allergyText: "sesame oil",
+    }],
+  });
+  const shared = await submitGuestOrder(db, ada, { sessionId, idempotencyKey: "shared-reject-01" });
+  const sharedOrder = (await db.collection("orders").where("tableSessionId", "==", sessionId).get()).docs
+    .find((doc) => doc.data().shared === true);
+  const sharedTask = (await db.collection("preparationTasks").where("orderId", "==", sharedOrder.id).get()).docs
+    .find((doc) => doc.data().primaryComponent === true);
+  assert.equal(sharedTask.data().status, "HELD");
+  const reason = "Cannot confirm ingredients";
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: sharedTask.id, decision: "REJECT", reason });
+  await approveGuestOrderLine(db, managerUid, { sessionId, taskId: sharedTask.id, decision: "REJECT", reason: "retry" });
+  assert.equal((await sharedTask.ref.get()).data().status, "CANCELLED");
+  const adaBill = await getGuestTableBill(db, ada, { sessionId });
+  const benBill = await getGuestTableBill(db, ben, { sessionId });
+  assert.equal(adaBill.rejectedItems.some((item) => item.name === "Bread" && item.notCharged === true && item.rejectedReason === reason), true);
+  assert.equal(benBill.rejectedItems.some((item) => item.name === "Bread" && item.notCharged === true && item.rejectedReason == null), true);
+  assert.equal(adaBill.outstandingMinor, 4000);
+  assert.equal(benBill.heldItems.some((item) => item.approvalRejected && item.rejectedReason === reason), false);
+  const view = (await db.collection("tableSessions").doc(sessionId).collection("guestView").doc("current").get()).data();
+  assert.equal(JSON.stringify(view).includes("sesame oil"), false);
+  assert.equal(JSON.stringify(view).includes(reason), false);
+  await assert.rejects(
+    approveGuestOrderLine(db, managerUid, { sessionId, taskId: sharedTask.id, decision: "APPROVE" }),
+    { code: "failed-precondition" },
+  );
+  const audits = (await db.collection("auditLogs").where("restaurantId", "==", place.restaurantId).get()).docs
+    .map((doc) => doc.data()).filter((entry) => entry.action === "ORDER_LINE_REJECTED" && entry.detail?.taskId === sharedTask.id);
+  assert.equal(audits.length, 1);
+});
+
 emulatorTest("first alcohol needs management and clears only the alcohol condition across concurrent holds", async () => {
   const db = getFirestore();
   const restaurantId = id("restaurant");
@@ -854,6 +916,23 @@ emulatorTest("shared draft fields persist, reload, and submit with stored subset
   assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 2);
 });
 
+emulatorTest("submit without an explicit shared allocation fails closed", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const breadId = await addDish(db, place, "Bread", { price: 40 });
+  const ada = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, ada, { publicToken: place.token, displayName: "Ada" });
+  await saveGuestDraftCart(db, ada, {
+    sessionId: joined.session.id,
+    lines: [{ lineId: "bread", menuItemId: breadId, quantity: 1, modifierOptionIds: [], notes: "", shared: true }],
+  });
+  await assert.rejects(
+    () => submitGuestOrder(db, ada, { sessionId: joined.session.id, idempotencyKey: "shared-no-mode-01" }),
+    (error) => error instanceof TableSessionError && error.message.includes("Choose who shares"),
+  );
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", joined.session.id).get()).size, 0);
+});
+
 emulatorTest("submit decrements limited stock, marks zero out of stock, and rejects hidden dishes", async () => {
   const db = getFirestore();
   const place = await openStockVisit(db);
@@ -1002,4 +1081,35 @@ emulatorTest("shared unpaid write-off drops gross and outstanding without double
   assert.equal(bill.grossItemsMinor, 1000);
   assert.equal(bill.outstandingMinor, 1000);
   assert.equal(bill.orders.find((order) => order.shared).subtotalMinor, 1000);
+});
+
+emulatorTest("submit rejects a foreign modifier and keeps the canonical hummus price", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const hummusId = await addDish(db, place, "Hummus", { price: 32 });
+  await db.collection("modifierGroups").doc(id("extras")).set({
+    restaurantId: place.restaurantId, menuItemId: hummusId, name: "Extras", required: false, minSelections: 0, maxSelections: 1,
+    options: [{ id: "cheese", name: "Cheese", priceDelta: 5, available: true }],
+  });
+  const guest = anonymous(id("guest"));
+  const joined = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" });
+  const sessionId = joined.session.id;
+  await saveGuestDraftCart(db, guest, {
+    sessionId,
+    lines: [{ lineId: "hummus", menuItemId: hummusId, quantity: 1, modifierOptionIds: ["cheese"], notes: "" }],
+  });
+  const submitted = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "canonical-mod-ok-01" });
+  const order = (await db.collection("orders").doc(submitted.orderId).get()).data();
+  assert.equal(order.lines[0].unitPriceMinor, 3200);
+  assert.equal(order.lines[0].modifiers[0].nameSnapshot, "Cheese");
+  assert.equal(order.subtotalMinor, 3700);
+  await saveGuestDraftCart(db, guest, {
+    sessionId,
+    lines: [{ lineId: "hummus-bad", menuItemId: hummusId, quantity: 1, modifierOptionIds: ["not-a-modifier"], notes: "" }],
+  });
+  await assert.rejects(
+    () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: "canonical-mod-bad-01" }),
+    (error) => error instanceof TableSessionError && /modifier/i.test(error.message),
+  );
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
 });

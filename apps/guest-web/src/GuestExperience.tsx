@@ -200,6 +200,7 @@ function chatDraftLines(
   order: GuestOrder | null,
   locale: string,
   sharedLabel: (line: GuestCartLine) => string,
+  allergyHold: string,
 ) {
   return cart.flatMap((line) => {
     const quantity = Math.max(0, Number(line.quantity) || 0);
@@ -224,7 +225,11 @@ function chatDraftLines(
     return [{
       id: line.lineId || line.menuItemId,
       name,
-      note: [line.shared && sharedLabel(line), line.notes].filter(Boolean).join(" · "),
+      note: [
+        line.shared && sharedLabel(line),
+        line.allergyFlag ? allergyHold : null,
+        line.notes,
+      ].filter(Boolean).join(" · "),
       quantity,
       imageUrl: item?.imageUrl?.trim() ? item.imageUrl : undefined,
       priceLabel,
@@ -730,7 +735,7 @@ export function GuestExperience({
             lineId: crypto.randomUUID(),
             menuItemId: item.id,
             quantity: nextQuantity,
-            ...(forTheTable ? { shared: true, allocationMode: "ALL" as const, allocationParticipantIds: [] } : {}),
+            ...(forTheTable ? { shared: true } : {}),
             modifierOptionIds,
             notes,
             allergyFlag,
@@ -744,8 +749,10 @@ export function GuestExperience({
         setCart(next);
         confirmAdded(item, forTheTable);
         if (forTheTable) {
+          noteOrderChange(t.guest.shareAskPrompt);
           setSharingDish(false);
           setOrderOpen(true);
+          setEditingSplit(line.lineId);
         }
         return true;
       }
@@ -861,28 +868,6 @@ export function GuestExperience({
       setCart(next);
       const name = cartLineLabel(line);
       noteOrderChange(nextQuantity < 1 ? t.guest.removedDish(name) : t.guest.updatedDishQuantity(name, nextQuantity));
-    } catch (error) {
-      setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
-    } finally {
-      setAddingId(null);
-    }
-  }
-
-  async function setLineAllergy(visit: GuestJoinResult, lineId: string, allergyFlag: boolean) {
-    if (!services.saveDraftCart || addingId) return;
-    const next = cart.map((line) => (line.lineId === lineId ? {
-      ...line,
-      allergyFlag,
-      guestAllergens: allergyFlag ? orderedGuestAllergens(line.guestAllergens ?? []) : [],
-      allergyText: allergyFlag ? line.allergyText : "",
-    } : line));
-    setAddingId(lineId);
-    setOrderError(null);
-    try {
-      await services.saveDraftCart(visit.session.id, next);
-      setCart(next);
-      const current = cart.find((line) => line.lineId === lineId);
-      if (current) noteOrderChange(t.guest.updatedDish(cartLineLabel(current)));
     } catch (error) {
       setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
     } finally {
@@ -1076,6 +1061,7 @@ export function GuestExperience({
   const quantityChecked = checkedCart === cartIdentity;
   const submitBlocked = Boolean(submitting || chatBusy || addingId || savingTiming || timingRequired || editingSplit
     || (!canDraftShared && cart.some(line => line.shared))
+    || cart.some((line) => line.shared && line.allocationMode !== "ALL" && line.allocationMode !== "SUBSET")
     || (largeItems.length && !quantityChecked) || (hasDrinks && services.loadBill && (!bill || billUnavailable)));
 
   function matchingTiming(text: string) {
@@ -1171,6 +1157,11 @@ export function GuestExperience({
   </>;
   const order = orderOverride ?? menu?.order ?? null;
   const visitId = flow.step === "ready" || flow.step === "menu" ? flow.visit.session.id : null;
+
+  useEffect(() => {
+    setHiddenAllergens([]);
+    setAllergenPickerOpen(false);
+  }, [sessionId]);
 
   useEffect(() => {
     if (!visitId || !services.loadOrder) return;
@@ -1530,6 +1521,7 @@ export function GuestExperience({
               <div className="guest-allergen-picker" role="dialog" aria-label={t.guest.allergenPickerTitle}>
                 <p>{t.guest.allergenPickerTitle}</p>
                 <p className="guest-note">{t.guest.allergenPickerNote}</p>
+                <p className="guest-note">{t.guest.hideAllergensUnsafe}</p>
                 {allergenOptions.length === 0 ? <p>{t.guest.allergenPickerEmpty}</p> : (
                   <ul>
                     {allergenOptions.map((allergen) => (
@@ -1706,8 +1698,8 @@ export function GuestExperience({
                               aria-pressed={line.allergyFlag === true}
                               disabled={addingId === line.lineId}
                               onClick={() => {
-                                if (flow.step !== "ready") return;
-                                void setLineAllergy(flow.visit, line.lineId, line.allergyFlag !== true);
+                                if (flow.step !== "ready" || !lineItem) return;
+                                openDish(lineItem, line.lineId);
                               }}
                             >
                               {t.guest.allergyFlag}
@@ -1728,8 +1720,10 @@ export function GuestExperience({
                           </div>}
                           {line.shared && editingSplit === line.lineId && <GuestTableAllocationEditor
                             item={{ orderId: line.lineId, name: unsentLineName(line, menu.items, order, locale),
-                              allocationMode: line.allocationMode ?? "ALL", participantIds: line.allocationParticipantIds ?? [], locked: false }}
-                            participants={participants ?? []} t={t} busy={submitting} onClose={() => setEditingSplit(null)}
+                              allocationMode: line.allocationMode, participantIds: line.allocationParticipantIds ?? [], locked: false,
+                              totalMinor: Math.round((lineItem ? lineUnitPrice(lineItem, line) ?? 0 : 0) * 100) * Math.max(1, line.quantity) }}
+                            participants={participants ?? []} t={t} busy={submitting} currency={menu.currency} locale={locale}
+                            onClose={() => setEditingSplit(null)}
                             onSave={(mode, ids) => void saveAllocation(line.lineId, mode, ids, true)} />}
                         </li>
                       );
@@ -1745,7 +1739,7 @@ export function GuestExperience({
                   ) : null}
                 </fieldset>
               ) : null}
-              {bill && billedOrders.length > 0 ? (
+              {bill && (billedOrders.length > 0 || (bill.rejectedItems ?? []).length > 0) ? (
                 <>
                   {cart.length ? <h3>{t.guest.tableBill}</h3> : null}
                   {figures ? (
@@ -1774,6 +1768,15 @@ export function GuestExperience({
                   {checkoutNotice && bill.cashRequests?.length ? <p className="guest-note" role="status">{checkoutNotice}</p> : null}
                   {!demoCheckout && !cashCheckout && sharedPayableMinor > 0 ? <p role="status">{labels.noMethods}</p> : null}
                   <ul>
+                    {(bill.rejectedItems ?? []).map((item) => (
+                      <li key={`rejected-${item.menuItemId}-${item.name}`} className="guest-pay-line">
+                        <span>
+                          {shownDishName(item.name, menu.items, locale, item.menuItemId)}
+                          <span className="guest-status-badge">{t.guest.billNotCharged}</span>
+                          {item.rejectedReason ? <em className="guest-line-note">{t.guest.tableView.approvalRejectedReason(item.rejectedReason)}</em> : null}
+                        </span>
+                      </li>
+                    ))}
                     {rows.map(({ ticket, line, available, key, selection, guestId, lock, unitMinor }) => {
                       const chosen = key ? Math.min(splitQty[key] ?? 0, available) : 0;
                       const diner = selection.shareParticipantId ? guestName(guestId) : ticket.guestName;
@@ -1828,7 +1831,7 @@ export function GuestExperience({
                         <span>{shownDishName(item.name, menu.items, locale, item.menuItemId)}</span>
                         {locked ? <span>{t.guest.tableView.allocationLocked}</span>
                           : editingSplit === item.orderId ? <GuestTableAllocationEditor item={item} participants={participants ?? []}
-                            busy={submitting} t={t} onClose={() => setEditingSplit(null)}
+                            busy={submitting} t={t} currency={bill.currency} locale={locale} onClose={() => setEditingSplit(null)}
                             onSave={(mode, ids) => void saveAllocation(item.orderId, mode, ids)} />
                           : <button type="button" disabled={payBlocked} onClick={() => setEditingSplit(item.orderId)}>{t.guest.tableView.editAllocation}</button>}
                       </li>;
@@ -2043,6 +2046,10 @@ export function GuestExperience({
             const alternative = item.approvalRejected ? groundedSafeAlternative({
               menuItemId: item.menuItemId,
               name: item.name,
+              allergyFlag: item.allergyFlag === true,
+              guestAllergens: item.guestAllergens ?? [],
+              hasUnverifiedAllergy: item.hasUnverifiedAllergy === true
+                || (item.allergyFlag === true && !(item.guestAllergens ?? []).length),
             }, menu?.items ?? []) : null;
             return {
               ...item,
@@ -2101,7 +2108,7 @@ export function GuestExperience({
           notice={chatNotice}
           onDraft={setDraft}
           onSend={() => void sendQuestion(visit)}
-          orderLines={chatDraftLines(cart, menu, order, locale, sharedLabel)}
+          orderLines={chatDraftLines(cart, menu, order, locale, sharedLabel, t.guest.allergyFlagNotice)}
           onReview={() => {
             setChatOpen(false);
             setMode("text");

@@ -1253,7 +1253,7 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
   const publicToken = (await tableRef.get()).data().publicToken;
   for (const name of ["Ben", "Eli"]) await performGuestJoin(db, anonymous(id(name)), { publicToken, displayName: name });
   const { orderId } = await submitGuestOrder(db, guest, {
-    sessionId, shared: true, idempotencyKey: key("share"), lines: [{ lineId: "bread", menuItemId: table.itemId, quantity: 1 }],
+    sessionId, shared: true, allocationMode: "ALL", idempotencyKey: key("share"), lines: [{ lineId: "bread", menuItemId: table.itemId, quantity: 1 }],
   });
   const taskId = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0].id;
   await advancePreparationTask(db, managerUid, { taskId, status: "SERVED" });
@@ -1303,6 +1303,57 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
   await tableRef.update({ seatingStatus: "FREE" });
   assert.deepEqual(await doneCash(), []);
   await assert.rejects(undo(corrected.paymentId), { code: "failed-precondition" });
+});
+
+emulatorTest("after two guests pay different shares, remaining unpaid shares match the locked allocation", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 40 });
+  const publicToken = (await db.collection("tables").doc(table.tableId).get()).data().publicToken;
+  const ben = anonymous(id("ben"));
+  const eli = anonymous(id("eli"));
+  await performGuestJoin(db, ben, { publicToken, displayName: "Ben" });
+  await performGuestJoin(db, eli, { publicToken, displayName: "Eli" });
+  const { orderId } = await submitGuestOrder(db, table.guest, {
+    sessionId: table.sessionId, shared: true, allocationMode: "ALL", idempotencyKey: key("share-pay"),
+    lines: [{ lineId: "bread", menuItemId: table.itemId, quantity: 1 }],
+  });
+  const taskId = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs[0].id;
+  await advancePreparationTask(db, table.managerUid, { taskId, status: "SERVED" });
+  const bill = (guest) => getGuestTableBill(db, guest, { sessionId: table.sessionId });
+  const shares = (await bill(table.guest)).orders[0].lines[0].shares;
+  assert.deepEqual(shares.map((share) => share.amountMinor).sort((a, b) => b - a), [1334, 1333, 1333]);
+  const pay = async (guest, participantId, amount) => {
+    const intent = await createGuestPaymentRequest(db, guest, {
+      sessionId: table.sessionId, idempotencyKey: key("share"), billAmountMinor: amount, tipAmountMinor: 0,
+      selections: [{ orderId, lineId: "bread", shareParticipantId: participantId, quantity: 1 }],
+    });
+    const reservedView = (await db.collection("tableSessions").doc(table.sessionId).collection("guestView").doc("current").get()).data();
+    assert.equal(reservedView?.sharedItems?.[0]?.locked, true);
+    const runner = id("runner");
+    await db.collection("stationDevices").doc(runner).set({
+      restaurantId: table.restaurantId, branchId: table.branchId, active: true, mode: "RUNNERS",
+    });
+    await recordStaffPayment(db, runner, {
+      sessionId: table.sessionId, method: "CASH", intentId: intent.intentId, idempotencyKey: key("collect"),
+      billAmountMinor: amount, tipAmountMinor: 0,
+    });
+  };
+  const first = shares[0];
+  const second = shares[1];
+  await pay(table.guest, first.participantId, first.amountMinor);
+  await pay(ben, second.participantId, second.amountMinor);
+  const after = await bill(table.guest);
+  const remaining = after.orders[0].lines[0].shares.filter((share) => share.status !== "PAID");
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].amountMinor, shares[2].amountMinor);
+  assert.equal(after.outstandingMinor, remaining[0].amountMinor);
+  assert.equal(after.paidMinor, first.amountMinor + second.amountMinor);
+  await assert.rejects(
+    () => setSharedDishAllocation(db, table.guest, {
+      sessionId: table.sessionId, orderId, mode: "SUBSET", participantIds: [table.guest.uid],
+    }),
+    { code: "failed-precondition" },
+  );
 });
 
 emulatorTest("only a manager or owner can void, edit or comp a sent line with a required reason", async () => {

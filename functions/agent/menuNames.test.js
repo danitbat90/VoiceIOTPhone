@@ -70,6 +70,36 @@ test("an English question lists in English even when the session language is Heb
   assert.equal(languageFromGuestText("היי"), "he");
 });
 
+test("Spanish, French and Arabic listings do not fall back to the English intro", () => {
+  const evidence = [{
+    evidenceId: "menu:hummus",
+    trust: "CANONICAL",
+    label: "חומוס",
+    facts: {
+      name: "חומוס",
+      localizedNames: { en: "Hummus", es: "Hummus", fr: "Houmous", ar: "حمص" },
+      prices: [32],
+      currency: "ILS",
+      dietaryTags: ["vegetarian"],
+      categoryName: "Starters",
+      ingredients: [],
+    },
+  }];
+  const cases = [
+    ["es", "Estos son los platos que encontré en el menú verificado"],
+    ["fr", "Voici les plats trouvés dans le menu vérifié"],
+    ["ar", "هذه الأطباق التي وجدتها في القائمة المؤكدة"],
+  ];
+  for (const [language, intro] of cases) {
+    const reply = canonicalMenuListingReply({
+      session: { currentGuestLanguage: language, language },
+      restaurant: { defaultLanguage: "he", currency: "ILS" },
+    }, evidence, "vegetarian");
+    assert.match(reply, new RegExp(intro.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(reply.includes("Here are the matching items from the verified menu"), false);
+  }
+});
+
 test("order read-back can show the guest name while the stored line stays Hebrew", () => {
   const reply = formatOrderDraftListing("en", {
     currency: "ILS",

@@ -113,6 +113,17 @@ export function exactNamedTargetMatches(target, catalog) {
   });
 }
 
+/**
+ * Canonicalize a spoken add name. Exact identity wins; otherwise a unique
+ * token match is allowed so "טרטר" can select "טרטר דג ים" when that dish
+ * is the only catalog hit. Ambiguous fragments stay unresolved.
+ */
+export function canonicalNamedTargetMatches(target, catalog) {
+  const exact = exactNamedTargetMatches(target, catalog);
+  if (exact.length) return exact;
+  return namedTargetMatches(target, catalog);
+}
+
 const DEICTIC_OR_ADD_ONLY_TARGETS = new Set([
   "זה", "אותו", "אותה", "אחד כזה", "אחת כזאת", "כזה", "כזאת", "להזמנה", "להוסיף",
   "it", "this", "that", "one", "this one", "that one", "to my order", "to the order", "add", "order",
