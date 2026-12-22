@@ -134,6 +134,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     shiftHours: storedShiftHours(data.shiftHours),
     dayCutoff: storedDayCutoff(data.dayCutoff),
     stationTimers: readStationTimers(data.stationTimers),
+    serviceRoutes: Object.fromEntries(Object.entries(data.serviceRoutes ?? {}).filter(([, value]) => typeof value === "string" && ["RUNNERS", "BAR", "KITCHEN", "HOSTESS"].includes(value))),
     serviceButtons: readServiceButtons(data.serviceButtons),
     restaurantInfo: storedRestaurantInfo(data.restaurantInfo),
   };

@@ -2474,13 +2474,14 @@ describe("guest experience", () => {
     expect(host?.querySelector<HTMLButtonElement>(".guest-dish-submit")?.disabled).toBe(false);
   });
 
-  it("persists a shared dish, restores it for review and submits only after confirmation", async () => {
+  it("shares even a legacy restricted dish, restores it and submits only after confirmation", async () => {
     let saved: GuestCartLine[] = [];
     let sends = 0;
     const available: GuestMenuResult = {
       ...menu,
       items: [{
         ...menu.items[0],
+        ...{ shareable: false, isShareable: false },
         available: true,
         modifierGroups: [{
           id: "doneness",

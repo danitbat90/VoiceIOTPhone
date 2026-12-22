@@ -46,6 +46,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
   const [doneServices, setDoneServices] = useState<DoneServiceRequest[]>([]);
   const [doneCash, setDoneCash] = useState<DoneCash[]>([]);
   const [reload, setReload] = useState(0);
+  const [cleared, setCleared] = useState<Array<{ tableId: string; clearingSessionId: string; undoId: string; label: string }>>([]);
   const [clearing, setClearing] = useState<RunnerClearingTable[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -68,7 +69,6 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
             .then((result) => result.data)
             .catch(() => null),
           getSeatingBoard(getFirebaseFunctions(), { restaurantId, branchId })
-            .then((result) => result.tables)
             .catch(() => null),
         ]);
         if (cancelled || version !== revision.current) return;
@@ -80,7 +80,8 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
           setDoneServices(floor.doneServiceRequests ?? []);
         }
         if (seating) {
-          setClearing(seating
+          if (seating.cleared) setCleared(seating.cleared);
+          setClearing(seating.tables
             .filter((table) => table.seatingStatus === "NEEDS_CLEARING")
             .map((table) => {
               const clearingSessionId = "clearingSessionId" in table && typeof table.clearingSessionId === "string"
@@ -186,7 +187,9 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
         case "clearing": {
           if (!job.clearingSessionId || job.outstandingMinor !== 0) throw new Error(failed);
           const input = { tableId: job.tableId, clearingSessionId: job.clearingSessionId };
-          await clearTable(getFirebaseFunctions(), input);
+          const result = await clearTable(getFirebaseFunctions(), input);
+          const undoId = result?.undoId;
+          if (undoId) setCleared((rows) => [{ ...input, undoId, label: job.tableLabel }, ...rows.filter((r) => r.tableId !== job.tableId)]);
           setClearing((current) => current.filter((table) => table.id !== job.tableId));
           break;
         }
@@ -312,7 +315,23 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
       </div>
       <div className="station-done">
         <span>{t("Done", "בוצע", "تم", "Готово")}</span>
-        {live && done.length === 0 && doneRequests.length === 0 && visibleDoneCash.length === 0 ? <span>{t("None", "אין", "لا شيء", "Нет")}</span> : null}
+        {cleared.map(({ label, ...input }) => (
+          <button type="button" className="text-button" key={input.undoId} disabled={!live || busyId !== null}
+            onClick={async () => {
+              setBusyId(input.undoId);
+              setError(null);
+              try {
+                await clearTable(getFirebaseFunctions(), input);
+                setCleared((rows) => rows.filter((r) => r.undoId !== input.undoId));
+              } catch (cause) {
+                setError(cause instanceof Error ? cause.message : failed);
+              } finally {
+                refreshFloor();
+                setBusyId(null);
+              }
+            }}>{label} · {t("Clearing", "פינוי", "تنظيف", "Уборка")} · {undo}</button>
+        ))}
+        {live && cleared.length === 0 && done.length === 0 && doneRequests.length === 0 && visibleDoneCash.length === 0 ? <span>{t("None", "אין", "لا شيء", "Нет")}</span> : null}
         {visibleDoneCash.map((payment) => (
           <button key={payment.paymentId} type="button" className="text-button" disabled={!live || busyId !== null} onClick={() => void recallCash(payment)}>
             {payment.tableLabel} · {t("Cash", "מזומן", "نقدًا", "Наличные")} <bdi>₪{(payment.billAmountMinor / 100).toFixed(2)}</bdi>

@@ -471,6 +471,7 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
     const session = openSessionBody(table, tableId, restaurantId, branchId, restaurantSnap.data(), now, guestLimit);
     tx.set(sessionRef, session);
     tx.update(tableRef, {
+      lastClearing: null,
       activeTableSessionId: sessionRef.id,
       seatingStatus: "SEATED",
       updatedAt: now,

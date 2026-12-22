@@ -12,7 +12,8 @@ import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { demoCheckoutEnabled } from "./payments/providers.js";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { receivePayplus } from "./payments/webhook.js";
+import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { loadAgentTurnContext } from "./agent/context.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
 import { applyAgentTurnResult } from "./agent/result.js";
@@ -90,7 +91,10 @@ import {
   cancelItemPaymentAccount as releaseItemPaymentAccount,
   closeItemPaymentAccount as finishItemPaymentAccount,
   closeTableSession as finishTableSession,
+  hostedCheckout,
+  reconcilePayplus,
   completeGuestCheckout as settleGuestCheckout,
+  getStationServiceQueue,
   completeGuestServiceRequest,
   recallGuestServiceRequest,
   createGuestPaymentRequest as askGuestPayment,
@@ -1280,6 +1284,14 @@ export const approveTableOrderLine = onCall({ region: "europe-west1", enforceApp
 });
 
 /** Floor staff: mark a pending guest service request completed. */
+export const stationServiceQueue = onCall({ region: "europe-west1", enforceAppCheck }, async request => {
+  try {
+    return await getStationServiceQueue(db, request.auth?.uid, request.data ?? {});
+  } catch (error) {
+    mapTableSessionError(error);
+  }
+});
+
 export const completeTableServiceRequest = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
@@ -1851,6 +1863,33 @@ export const recordStaffPayment = onCall(
     } catch (error) {
       mapTableSessionError(error);
     }
+  },
+);
+
+const payplusSecrets = [defineSecret("PAYPLUS_API_KEY"), defineSecret("PAYPLUS_SECRET_KEY")];
+export const payplusWebhook = onRequest(
+  { region: "europe-west1", invoker: "public", maxInstances: 5, secrets: [payplusSecrets[1]] },
+  async (req, res) => {
+    try {
+      const status = await receivePayplus(db, req);
+      res.status(status).end();
+    } catch {
+      logger.warn("PayPlus callback deferred for reconciliation");
+      res.status(503).end();
+    }
+  },
+);
+
+export const reconcilePayplusSandbox = onSchedule(
+  { region: "europe-west1", schedule: "every 5 minutes", maxInstances: 1, secrets: payplusSecrets },
+  async () => reconcilePayplus(db),
+);
+
+export const payplusCheckout = onCall(
+  { region: "europe-west1", enforceAppCheck, secrets: payplusSecrets },
+  async request => {
+    try { return await hostedCheckout(db, request.auth, request.data ?? {}); }
+    catch (error) { mapTableSessionError(error); }
   },
 );
 

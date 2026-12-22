@@ -22,7 +22,7 @@ import {
   projectGuestBranchMenu,
   sendGuestServiceRequest,
 } from "./guestExperience.js";
-import { advancePreparationTask, approveGuestOrderLine, closeTableSession, completeGuestServiceRequest, getBranchFloor } from "./phoneFloor.js";
+import { advancePreparationTask, approveGuestOrderLine, closeTableSession, completeGuestServiceRequest, getStationServiceQueue, getBranchFloor } from "./phoneFloor.js";
 import { mergeGuestCartLine, quoteCartLine, readGuestLiveCart } from "./guestLiveCart.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
@@ -799,6 +799,29 @@ async function threadDoc(db, sessionId, uid) {
 
 test("an unknown service kind is rejected before it is stored", async () => {
   await assert.rejects(sendGuestServiceRequest({}, {}, { kind: "WIFI" }), { code: "invalid-argument" });
+});
+
+emulatorTest("service routing defaults to runners and pins each request to the assigned station", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const bar = id("bar"), runner = id("runner");
+  for (const [uid, mode] of [[bar, "BAR"], [runner, "RUNNERS"]]) {
+    await db.collection("stationDevices").doc(uid).set({ active: true, mode, restaurantId: place.restaurantId, branchId: place.branchId });
+  }
+  await sendGuestServiceRequest(db, guest, { sessionId: session.id, kind: "NAPKINS" });
+  const restaurant = db.collection("restaurants").doc(place.restaurantId);
+  await restaurant.update({ serviceRoutes: { WATER: "BAR" } });
+  await sendGuestServiceRequest(db, guest, { sessionId: session.id, kind: "WATER" });
+  await restaurant.update({ serviceRoutes: {} });
+  assert.deepEqual((await getBranchFloor(db, runner, place)).serviceRequests.map(r => r.kind), ["NAPKINS"]);
+  const [request] = await getStationServiceQueue(db, bar, place);
+  assert.equal(request.kind, "WATER");
+  await assert.rejects(completeGuestServiceRequest(db, runner, request), { code: "permission-denied" });
+  await completeGuestServiceRequest(db, bar, request);
+  assert.equal((await getStationServiceQueue(db, bar, place))[0].status, "COMPLETED");
 });
 
 emulatorTest("a joined guest sends a deduplicated service request that floor staff can complete", async () => {

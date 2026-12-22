@@ -44,8 +44,8 @@ This backlog is the current execution queue for the `main` baseline `dec9935c795
 
 | Order | Requirement | Work | Acceptance |
 |---:|---|---|---|
-| 4 | R65 | Add owner-managed `isAlcohol` and `shareable` fields to canonical dish editing and ensure all consumers use canonical values. | Owner can save/edit; guest and operational flows consume the same values; no inference-only mismatch; historical orders remain stable. |
-| 5 | R67 | Add owner request-routing configuration. | Configure permitted routes while preserving mandatory guest-service-to-Runners, Hostess operations and Manager escalation; reject orphaned/unsafe routes. |
+| 4 | R65 | Owner controls alcohol. All dishes support shared allocation regardless of legacy flags (product decision 2026-12-22). | Owner can save/edit; guest and operational flows consume the same values; no inference-only mismatch; historical orders remain stable. |
+| 5 | R67 | Add owner request-routing configuration. | Owner selects destination by service type. Default RUNNERS. Preserve manager escalation and keep existing work at its original station. |
 | 6 | R10 | Complete general quick replies and message lifecycle distinctions. | Unsent, waiting, rejected and sent are visually and behaviorally distinct; draft survives failure/retry; shortcuts and quick replies match spec. |
 | 7 | R35 | Complete declined-remake and non-food complaint retention journey. | Complaint remains visible/escalated when remake is declined/unavailable; runner assistance and manager escalation are not lost or duplicated. |
 | 8 | R80 | Audit and remove active-scope remnants of excluded workflows. | No active excluded UI, prompts, settings or actions; preserve historical records and backward-compatible reads. |

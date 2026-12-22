@@ -89,6 +89,7 @@ function mapItem(id: string, data: Record<string, unknown>): MenuItem {
     pairingItemIds: strings(data.pairingItemIds),
     spiceLevel: (data.spiceLevel as MenuItem["spiceLevel"]) ?? "NONE",
     portionDescription: String(data.portionDescription ?? ""),
+    isAlcohol: data.isAlcohol === true || data.alcoholic === true || data.alcohol === true,
     servesPeople: Number(data.servesPeople ?? 1),
     preparationTimeMin: Number(data.preparationTimeMin ?? 0),
     preparationTimeMax: Number(data.preparationTimeMax ?? 0),
@@ -293,6 +294,12 @@ export async function setMenuCategoryActive(db: Firestore, categoryId: string, a
 
 export function normalizeMenuItemImageUrl(value: unknown): string {
   return normalizeRasterImageUrl(value);
+}
+
+export async function setMenuItemAlcohol(db: Firestore, id: string, isAlcohol: boolean) {
+  await updateDoc(doc(db, "menuItems", id), {
+    isAlcohol, updatedAt: serverTimestamp(),
+  });
 }
 
 export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">): Promise<string> {

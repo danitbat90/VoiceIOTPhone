@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { receivePayplus } from "./payments/webhook.js";
+import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
@@ -13,6 +14,8 @@ import {
   getBranchFloor,
   closeItemPaymentAccount,
   closeTableSession,
+  hostedCheckout,
+  reconcilePayplus,
   completeGuestCheckout,
   completeGuestServiceRequest,
   recallGuestServiceRequest,
@@ -413,6 +416,86 @@ emulatorTest("a platform admin can view every station and run kitchen and floor 
   assert.equal((await db.collection("preparationTasks").doc(task.id).get()).data().status, "SERVED");
   const closed = await closeTableSession(db, adminUid, { sessionId: table.sessionId, mode: "EXCEPTIONAL", reason: "admin close" });
   assert.equal(closed.status, "CLOSED");
+});
+
+for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "backfills scheduled receipt" : "settles without browser"), async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted"),
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }] };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId,
+    PAYPLUS_SECRET_KEY: key("fixture"), GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  const reference = key("tx"), request = key("request");
+  let accountId;
+  const api = { generate: async id => { accountId = id; return { uid: request, url: "sandbox" }; },
+    verify: async () => ({ providerId: "payplus", providerReference: reference }) };
+  try {
+    await hostedCheckout(db, table.guest, input, api);
+    const receipt = db.collection("payplusReceipts").doc(reference);
+    function notify(patch = {}, secret = values.PAYPLUS_SECRET_KEY, transaction_type = "Charge") {
+      const body = { transaction_type, transaction: { uid: reference, more_info: accountId, status_code: "000",
+        payment_request_uid: request, approval_number: "002341", currency: "ILS", amount: 100, ...patch } };
+      const rawBody = Buffer.from(JSON.stringify(body));
+      const hash = createHmac("sha256", secret).update(rawBody).digest("base64");
+      return receivePayplus(db, { method: "POST", body, rawBody, headers: { "user-agent": "PayPlus", hash } });
+    }
+    assert.equal(await notify({}, "wrong"), 401);
+    assert.equal(await notify({ amount: 101 }), 409);
+    assert.equal(await notify({ payment_request_uid: key("other") }), 409);
+    assert.equal(await notify({ status_code: "001" }), 204);
+    assert.equal(await notify({}, undefined, "Refund"), 204);
+    assert.equal((await receipt.get()).exists, false);
+    if (late) {
+      await reconcilePayplus(db, api);
+      assert.equal((await receipt.get()).data().approvalNumber, undefined);
+    }
+    assert.deepEqual(await Promise.all([notify(), notify()]), [200, 200]);
+    await notify({ approval_number: "999999" });
+    const record = (await receipt.get()).data();
+    assert.equal(record.approvalNumber, "002341");
+    const payments = await db.collection("payments").where("providerReference", "==", reference).get();
+    assert.equal(payments.size, 1);
+    assert.equal(record.paymentId, payments.docs[0].id);
+    assert.equal(payments.docs[0].data().approvalNumber, undefined);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
+emulatorTest("PayPlus sandbox reserves once, verifies and records one simulated receipt", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted"),
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }] };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  let generated = 0, approved = false;
+  const reference = key("verified");
+  const api = { generate: async () => { generated++; return { uid: "test", url: "sandbox" }; },
+    verify: async () => approved ? { providerId: "payplus", providerReference: reference } : null };
+  try {
+    const checkout = () => hostedCheckout(db, table.guest, input, api);
+    assert.equal((await checkout()).url, "sandbox");
+    assert.equal((await checkout()).pending, true);
+    approved = true;
+    await reconcilePayplus(db, api);
+    assert.equal((await db.collection("payplusReceipts").doc(reference).get()).exists, true);
+    assert.equal((await checkout()).paid, true);
+    assert.equal((await checkout()).paid, true);
+    assert.equal(generated, 1);
+    const payments = await db.collection("payments").where("providerReference", "==", reference).get();
+    assert.equal(payments.size, 1);
+    assert.equal(payments.docs[0].data().simulated, true);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
 });
 
 emulatorTest("demo checkout settles the selected amount and never stores a card number", async () => {

@@ -191,7 +191,9 @@ export async function sendGuestServiceRequest(db, auth, data) {
       tx.set(pointer, { restaurantId: scope.restaurant.id, branchId: scope.branch.id, tableSessionId: scope.sessionId,
         authUid: scope.authUid, kind, requestId: request.id });
     }
+    const target = scope.restaurant.serviceRoutes?.[kind];
     tx.set(request, {
+      targetStation: ["KITCHEN", "BAR", "HOSTESS"].includes(target) ? target : "RUNNERS",
       restaurantId: scope.restaurant.id,
       branchId: scope.branch.id,
       tableId: scope.table.id,

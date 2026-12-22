@@ -75,8 +75,6 @@ export interface GuestMenuItem {
   modifierGroups?: GuestMenuModifierGroup[];
   dietaryTags?: string[];
   isDrink?: boolean;
-  shareable?: boolean;
-  isShareable?: boolean;
   allergens?: string[];
   mayContain?: string[];
   allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
@@ -263,7 +261,7 @@ export interface GuestTableBill {
   paidMinor: number;
   outstandingMinor: number;
   sharedPayableMinor?: number;
-  checkout?: { providerId: string; mode: "demo_card" | "none" };
+  checkout?: { providerId: string; mode: "demo_card" | "hosted" | "none" };
   cashEnabled?: boolean;
   serviceButtons?: Partial<Record<"WATER" | "NAPKINS" | "CUTLERY" | "HIGH_CHAIR" | "TAKEAWAY" | "STAFF", boolean>>;
   orders: Array<{
@@ -291,6 +289,7 @@ export interface GuestTableBill {
   tasks?: Array<{ taskId: string; orderId: string; name: string; quantity: number; status: string; stationName: string }>;
   accounts?: Array<{
     accountId: string;
+    hosted?: boolean;
     status: string;
     participantAuthUid: string;
     billAmountMinor: number;
@@ -517,6 +516,7 @@ export interface GuestServices {
     selections?: PaySelection[],
   ) => Promise<void>;
   cancelCashRequest?: (intentId: string) => Promise<void>;
+  payplusCheckout?: (input: {sessionId: string; accountId?: string; selections?: PaySelection[]; billAmountMinor: number; idempotencyKey: string}) => Promise<{ url?: string; paid?: boolean; pending?: boolean }>;
   completeCheckout?: (
     sessionId: string,
     payment: {

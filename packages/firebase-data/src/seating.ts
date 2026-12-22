@@ -54,6 +54,7 @@ export interface WaitlistEntryView {
 }
 
 export interface SeatingBoardSnapshot {
+  cleared?: Array<{ tableId: string; label: string; clearingSessionId: string; undoId: string }>;
   restaurantId: string;
   branchId: string;
   canManageWaitlist: boolean;
@@ -130,6 +131,8 @@ export function normalizeSeatingBoard(data: unknown, fallback: { restaurantId: s
     restaurantId: typeof row.restaurantId === "string" ? row.restaurantId : fallback.restaurantId,
     branchId: typeof row.branchId === "string" ? row.branchId : fallback.branchId,
     canManageWaitlist: row.canManageWaitlist === true,
+    ...(Array.isArray(row.cleared) ? { cleared: row.cleared.filter((item) =>
+      item && [item.tableId, item.label, item.clearingSessionId, item.undoId].every((v) => typeof v === "string" && v.length > 0)) } : {}),
     tables: tables.map((entry) => normalizeTable(entry)).filter((entry): entry is SeatingTableView => entry !== null),
     waitlist: waitlist.map((entry) => normalizeWait(entry)).filter((entry): entry is WaitlistEntryView => entry !== null),
   };
@@ -247,8 +250,8 @@ export async function updateTableGuestLimit(
 
 export async function clearTable(
   functionsClient: Functions,
-  input: { tableId: string; clearingSessionId: string },
-): Promise<{ seatingStatus: string }> {
+  input: { tableId: string; clearingSessionId: string; undoId?: string },
+): Promise<{ seatingStatus: string; undoId?: string }> {
   return call(functionsClient, "clearTable", input);
 }
 

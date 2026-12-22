@@ -316,6 +316,10 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const callable = httpsCallable(getFirebaseFunctions(), "cancelGuestPaymentRequest");
       await callable({ intentId });
     },
+    payplusCheckout: async input => {
+      const callable = httpsCallable<typeof input, {url?: string; paid?: boolean; pending?: boolean}>(getFirebaseFunctions(), "payplusCheckout");
+      return (await callable(input)).data;
+    },
     completeCheckout: async (sessionId, payment, idempotencyKey) => {
       const callable = httpsCallable(getFirebaseFunctions(), "completeGuestCheckout");
       await callable({ sessionId, idempotencyKey, ...payment });

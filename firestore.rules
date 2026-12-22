@@ -208,6 +208,9 @@ service cloud.firestore {
         && (!data.keys().hasAny(['shiftHours']) || validShiftHours(data.shiftHours))
         && (!data.keys().hasAny(['dayCutoff']) || validClock(data.dayCutoff))
         && (!data.keys().hasAny(['stationTimers']) || validStationTimers(data.stationTimers))
+        && (!data.keys().hasAny(['serviceRoutes']) || (data.serviceRoutes is map
+          && data.serviceRoutes.keys().hasOnly(['WATER', 'NAPKINS', 'CUTLERY', 'HIGH_CHAIR', 'TAKEAWAY', 'STAFF', 'BILL', 'MISSING_ITEM', 'RETURN_DISH', 'COLD', 'WRONG', 'OTHER'])
+          && data.serviceRoutes.values().hasOnly(['RUNNERS','BAR','KITCHEN','HOSTESS'])))
         && (!data.keys().hasAny(['serviceButtons']) || validServiceButtons(data.serviceButtons))
         && (!data.keys().hasAny(['restaurantInfo']) || validRestaurantInfo(data.restaurantInfo))
         && (!data.keys().hasAny(['timezone']) || (data.timezone is string && data.timezone.size() > 0 && data.timezone.size() < 80 && data.timezone.matches('^[A-Za-z0-9_/+-]{1,64}$')))
@@ -333,7 +336,7 @@ service cloud.firestore {
                 'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
                 'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
                 'approvalReminderMinutes', 'shiftHours', 'dayCutoff',
-                'stationTimers', 'serviceButtons', 'restaurantInfo', 'updatedAt'])));
+                'stationTimers', 'serviceRoutes', 'serviceButtons', 'restaurantInfo', 'updatedAt'])));
       allow delete: if isAdmin();
     }
 
@@ -439,6 +442,7 @@ service cloud.firestore {
         && validPublicRasterImage(request.resource.data.get('imageUrl', ''))
         && request.resource.data.price >= 0
         && request.resource.data.get('servesPeople', 1) >= 1
+        && request.resource.data.get('isAlcohol', false) is bool
         && request.resource.data.get('ingredientDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.preparationTimeMin >= 0
@@ -459,6 +463,7 @@ service cloud.firestore {
         && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.get('price', 0) >= 0
         && request.resource.data.get('servesPeople', 1) >= 1
+        && request.resource.data.get('isAlcohol', false) is bool
         && request.resource.data.get('preparationTimeMin', 0) >= 0
         && request.resource.data.get('preparationTimeMax', request.resource.data.get('preparationTimeMin', 0))
           >= request.resource.data.get('preparationTimeMin', 0)

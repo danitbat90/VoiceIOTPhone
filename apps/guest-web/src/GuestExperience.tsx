@@ -331,6 +331,7 @@ export function GuestExperience({
   });
   const selections = splitSelection.map(row => row.selection);
   const splitTotalMinor = splitSelection.reduce((sum, line) => sum + line.amountMinor, 0);
+  const hosted = bill?.checkout?.providerId === "payplus" && bill.checkout.mode === "hosted" && Boolean(services.payplusCheckout);
   const demoCheckout = bill?.checkout?.providerId === "demo" && bill.checkout.mode === "demo_card" && Boolean(services.completeCheckout);
   const cashCheckout = Boolean(services.requestPayment && bill && bill.cashEnabled !== false);
   const sharedPayableMinor = Math.max(0, bill?.sharedPayableMinor ?? bill?.outstandingMinor ?? 0);
@@ -430,6 +431,29 @@ export function GuestExperience({
       setOrderError(labels.stale);
     }
   }, [orderOpen, staleTarget, submitting, labels.stale]);
+
+  async function payplus(target: PaymentTarget) {
+    if (!hosted || !services.payplusCheckout || payBlocked || paying.current || !bill || (!target.accountId && !currentTarget(bill, target))) return;
+    paying.current = true;
+    setSubmitting(true);
+    setOrderError(null);
+    try {
+      const result = await services.payplusCheckout({ sessionId, billAmountMinor: target.amountMinor,
+        ...(target.accountId ? { accountId: target.accountId } : {}),
+        ...(target.selections ? { selections: target.selections } : {}),
+        idempotencyKey: checkoutAttempt.get(["payplus", sessionId, target]) });
+      if (result.url && new URL(result.url).origin === "https://paymentsdev.payplus.co.il") {
+        window.location.assign(result.url);
+      } else if (!result.paid) setOrderError(labels.unconfirmed);
+      if (result.paid) checkoutAttempt.reset();
+      setPayMethod(null);
+    } catch { setOrderError(labels.unconfirmed); }
+    finally {
+      await refreshBill();
+      paying.current = false;
+      setSubmitting(false);
+    }
+  }
 
   async function requestCash(target: PaymentTarget) {
     if (!services.requestPayment || !cashCheckout || payBlocked || paying.current || !bill || !currentTarget(bill, target)) return;
@@ -670,7 +694,7 @@ export function GuestExperience({
     const stock = dishStockState(item);
     const forTheTable = draft.forTheTable && !editingLineId;
     if (addingId || (stock !== "available" && stock !== "limited")) return false;
-    if (forTheTable && (!canDraftShared || item.shareable === false || item.isShareable === false)) {
+    if (forTheTable && !canDraftShared) {
       setDishError(t.guest.orderFailed);
       return false;
     }
@@ -1218,8 +1242,7 @@ export function GuestExperience({
     vegOnly: viewingService ? false : vegOnly,
     hiddenAllergens,
   };
-  const listedDishes = menu ? visibleMenuItems(menu, browseFilters).filter(item =>
-    !sharingDish || (item.shareable !== false && item.isShareable !== false)) : [];
+  const listedDishes = menu ? visibleMenuItems(menu, browseFilters) : [];
   const activeTopId = menu ? topLevelIdFor(menu.categories, resolvedCategoryId) : null;
   const childChoices = menu && activeTopId
     ? childCategories(menu.categories, activeTopId).filter((category) => categoryDishCount(menu.items, menu.categories, category.id) > 0)
@@ -1607,6 +1630,9 @@ export function GuestExperience({
               <h2 id="guest-payment-heading" tabIndex={-1}>{t.guest.payHeading(priceMinor(payMethod.amountMinor), payScopeLabel)}</h2>
               {payMethod.covered.length ? <ul>{payMethod.covered.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
               {amountLeft && <p role="status">{amountLeft}</p>}
+              {hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus(payMethod)}>
+                {locale === "he" ? "תשלום באשראי בסביבת בדיקה" : "Test card payment"} · PayPlus
+              </button>}
               {demoCheckout ? (
                 <button type="button" disabled={payBlocked} onClick={() => {
                   setCheckoutNotice(null);
@@ -1619,7 +1645,7 @@ export function GuestExperience({
                   {t.guest.callRunnerCash(priceMinor(payMethod.amountMinor))}
                 </button>
               ) : null}
-              {!demoCheckout && !cashCheckout ? <p role="status">{labels.noMethods}</p> : null}
+              {!demoCheckout && !hosted && !cashCheckout ? <p role="status">{labels.noMethods}</p> : null}
             </section>
           ) : <>
             <div className="guest-order-head">
@@ -1762,7 +1788,7 @@ export function GuestExperience({
                   {heldBill && <p className="guest-allergy-notice" role="status">{labels.held}</p>}
                   {myTotal > 0 && <p><strong>{t.guest.payScopeMine}: <bdi>{priceMinor(myTotal)}</bdi></strong></p>}
                   {checkoutNotice && bill.cashRequests?.length ? <p className="guest-note" role="status">{checkoutNotice}</p> : null}
-                  {!demoCheckout && !cashCheckout && sharedPayableMinor > 0 ? <p role="status">{labels.noMethods}</p> : null}
+                  {!demoCheckout && !hosted && !cashCheckout && sharedPayableMinor > 0 ? <p role="status">{labels.noMethods}</p> : null}
                   <ul>
                     {(bill.rejectedItems ?? []).map((item) => (
                       <li key={`rejected-${item.menuItemId}-${item.name}`} className="guest-pay-line">
@@ -1892,7 +1918,10 @@ export function GuestExperience({
                             setCardPay({ amountMinor: account.billAmountMinor, accountId: account.accountId });
                           }}>{t.guest.demoPay}</button>
                         ) : null}
-                        {services.cancelReservation ? (
+                        {account.hosted && hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus({accountId: account.accountId, amountMinor: account.billAmountMinor})}>
+                          {locale === "he" ? "בדיקת סטטוס תשלום" : "Check payment status"} · PayPlus
+                        </button>}
+                        {!account.hosted && services.cancelReservation ? (
                           <button type="button" disabled={submitting} onClick={() => void (async () => {
                             setSubmitting(true);
                             try {
@@ -1932,14 +1961,14 @@ export function GuestExperience({
                         ) : null}
                       </li>
                     ))}
-                    {cashCheckout && !demoCheckout && showRemainder && !splitSelection.length ? (
+                    {cashCheckout && !demoCheckout && !hosted && showRemainder && !splitSelection.length ? (
                       <li>
                         <button type="button" data-pay-action="remainder" disabled={payBlocked} onClick={reviewRemainder}>
                           {t.guest.callRunnerCash(priceMinor(sharedPayableMinor))}
                         </button>
                       </li>
                     ) : null}
-                    {myTotal > 0 && myTotal <= sharedPayableMinor && (demoCheckout || cashCheckout) ? (
+                    {myTotal > 0 && myTotal <= sharedPayableMinor && (demoCheckout || hosted || cashCheckout) ? (
                       <li>
                         <button type="button" data-pay-action="mine" disabled={payBlocked} onClick={reviewMyPayment}>{t.guest.payMyShare}</button>
                       </li>
@@ -1952,7 +1981,7 @@ export function GuestExperience({
                         }}>{t.guest.payForOthers}</button>
                       </li>
                     ) : null}
-                    {flow.step === "ready" && demoCheckout && showRemainder ? (
+                    {flow.step === "ready" && (demoCheckout || hosted) && showRemainder ? (
                       <li>
                         <button type="button" data-pay-action="remainder" disabled={payBlocked} onClick={reviewRemainder}>
                           {t.guest.payRemainingBalance(priceMinor(sharedPayableMinor))}
@@ -1989,7 +2018,7 @@ export function GuestExperience({
             initial={editingLine ? selectionFromCart(item, editingLine) : blankDraft(sharingDish)}
             editing={Boolean(editingLine)}
             busy={addingId === (editingLine?.lineId ?? item.id)}
-            canShare={canDraftShared && !editingLine && item.shareable !== false && item.isShareable !== false}
+            canShare={canDraftShared && !editingLine}
             error={dishError}
             onClose={() => {
               setDishSheet(null);

@@ -1,3 +1,4 @@
+import { payplusEnabled, payplusClient } from "./payments/payplus.js";
 import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
@@ -650,6 +651,32 @@ async function doneCashRequests(db, restaurantId, branchId, sessions) {
   }).sort((a, b) => b.completedAtMs - a.completedAtMs);
 }
 
+const serviceModes = ["RUNNERS", "KITCHEN", "BAR", "HOSTESS"];
+function serviceTarget(request) {
+  return serviceModes.includes(request?.targetStation) ? request.targetStation : "RUNNERS";
+}
+
+export async function getStationServiceQueue(db, uid, data) {
+  const { restaurantId, branchId } = data;
+  const device = await profileOf(db, uid, serviceModes);
+  if (device.role !== "STATION_DEVICE" || !deviceMatches(device, device.mode, restaurantId, branchId)) {
+    fail("permission-denied", "Station access required.");
+  }
+  const sessions = await db.collection("tableSessions").where("restaurantId", "==", restaurantId)
+    .where("branchId", "==", branchId).where("status", "==", "OPEN").get();
+  const groups = await Promise.all(sessions.docs.map(async session => {
+    const requests = await session.ref.collection("serviceRequests").where("targetStation", "==", device.mode).get();
+    return requests.docs.flatMap(doc => {
+      const row = doc.data();
+      if (row.restaurantId !== restaurantId || row.branchId !== branchId || row.tableSessionId !== session.id
+        || !["PENDING", "COMPLETED"].includes(row.status)) return [];
+      return [{ sessionId: session.id, requestId: doc.id, requestVersion: row.requestVersion ?? 0,
+        table: session.data().tableLabel ?? "", kind: row.kind, note: row.note ?? "", status: row.status, time: row.requestedAtMs ?? 0 }];
+    });
+  }));
+  return groups.flat().sort((a,b) => a.time - b.time);
+}
+
 export async function getBranchFloor(db, uid, data) {
   const restaurantId = String(data?.restaurantId ?? "").trim();
   const branchId = String(data?.branchId ?? "").trim();
@@ -671,6 +698,7 @@ export async function getBranchFloor(db, uid, data) {
     const visit = { ...session.data(), id: session.id };
     const openIntents = intents.docs.filter((intent) => intent.data().status === "OPEN" && sameVisit(intent.data(), visit));
     const pendingRequests = requests.docs.filter((request) => request.data().status === "PENDING"
+      && (profile.role !== "STATION_DEVICE" || serviceTarget(request.data()) === "RUNNERS")
       && (!request.data().restaurantId || request.data().restaurantId === restaurantId)
       && (!request.data().branchId || request.data().branchId === branchId)
       && (!request.data().tableSessionId || request.data().tableSessionId === session.id));
@@ -709,7 +737,8 @@ export async function getBranchFloor(db, uid, data) {
           ? { noteTranslations: request.data().noteTranslations } : {}),
         requestedAtMs: Number(request.data().requestedAtMs ?? 0),
       })),
-      doneServiceRequests: requests.docs.filter((request) => request.data().status === "COMPLETED").map((request) => ({
+      doneServiceRequests: requests.docs.filter((request) => request.data().status === "COMPLETED"
+        && (profile.role !== "STATION_DEVICE" || serviceTarget(request.data()) === "RUNNERS")).map((request) => ({
         id: request.id,
         requestVersion: request.data().requestVersion ?? 0,
         sessionId: session.id,
@@ -761,14 +790,14 @@ export async function completeGuestServiceRequest(db, uid, data) {
   if (!sessionId || !requestId || [sessionId, requestId].some((id) => /[/]/.test(id) || id === "." || id === "..")) {
     fail("invalid-argument", "A session and request are required.");
   }
-  const profile = await profileOf(db, uid, ["RUNNERS"]);
+  const profile = await profileOf(db, uid, serviceModes);
   const session = db.collection("tableSessions").doc(sessionId);
   const request = session.collection("serviceRequests").doc(requestId);
   let authUid = "";
   const completed = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
-    if (!row || (!deviceMatches(profile, "RUNNERS", row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
+    if (!row || (!deviceMatches(profile, serviceTarget(requestSnap.data()), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
     authUid = String(requestSnap.data().authUid ?? "");
     const { status, requestVersion = 0 } = requestSnap.data();
@@ -790,14 +819,14 @@ export async function recallGuestServiceRequest(db, uid, data) {
   if (!sessionId || !requestId || [sessionId, requestId].some((id) => /[/]/.test(id) || id === "." || id === "..")) {
     fail("invalid-argument", "A session and request are required.");
   }
-  const profile = await profileOf(db, uid, ["RUNNERS"]);
+  const profile = await profileOf(db, uid, serviceModes);
   const session = db.collection("tableSessions").doc(sessionId);
   const request = session.collection("serviceRequests").doc(requestId);
   let authUid = "";
   const recalled = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
-    if (!row || row.status !== "OPEN" || (!deviceMatches(profile, "RUNNERS", row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) {
+    if (!row || row.status !== "OPEN" || (!deviceMatches(profile, serviceTarget(requestSnap.data()), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) {
       fail("permission-denied", "Caller cannot operate this table.");
     }
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
@@ -961,14 +990,14 @@ function idempotent(idemSnap, authUid, field) {
   return prior;
 }
 
-export async function createItemPaymentAccount(db, auth, data) {
+export async function createItemPaymentAccount(db, auth, data, hosted = false) {
   if (!auth?.uid || auth.token?.firebase?.sign_in_provider && auth.token.firebase.sign_in_provider !== "anonymous") {
     fail("permission-denied", "Guest ordering requires anonymous authentication.");
   }
   const sessionId = String(data?.sessionId ?? "").trim();
   const key = String(data?.idempotencyKey ?? "").trim();
   const selections = asArray(data?.selections);
-  if (!sessionId || !KEY.test(key) || !selections.length) fail("invalid-argument", "A session, key, and selection are required.");
+  if (!sessionId || !KEY.test(key) || (!hosted && !selections.length)) fail("invalid-argument", "A session, key, and selection are required.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
   return db.runTransaction(async (tx) => {
@@ -985,11 +1014,15 @@ export async function createItemPaymentAccount(db, auth, data) {
     const restaurant = (await tx.get(db.collection("restaurants").doc(visit.session.restaurantId))).data();
     const cash = restaurant && restaurant.cashPaymentsEnabled !== false;
     const demo = resolvePaymentProvider(restaurant?.paymentProviderId).checkout === "demo_card";
-    if (data?.method != null && !["CASH", "DEMO_CARD"].includes(data.method)) {
+    if (hosted) {
+      if (!restaurant || !payplusEnabled(visit.session.restaurantId) || (visit.session.currency || "ILS") !== "ILS")
+        fail("failed-precondition", "PayPlus unavailable.");
+      if (!selections.length) selections.push(...openRemainderSelections(visit));
+    } else if (data?.method != null && !["CASH", "DEMO_CARD"].includes(data.method)) {
       fail("invalid-argument", "Unsupported payment method.");
     }
-    if (data.method !== "DEMO_CARD") assertCashOnly(data);
-    if ((!cash && !demo) || (data?.method === "CASH" && !cash) || (data?.method === "DEMO_CARD" && !demo)) {
+    if (!hosted && data.method !== "DEMO_CARD") assertCashOnly(data);
+    if ((!hosted && !cash && !demo) || (data?.method === "CASH" && !cash) || (data?.method === "DEMO_CARD" && !demo)) {
       fail("failed-precondition", "No matching payment method is enabled.");
     }
     const priced = claimSelection(visit, selections, "quantityReserved");
@@ -998,6 +1031,7 @@ export async function createItemPaymentAccount(db, auth, data) {
     const sharedPayableMinor = Number(visit.session.sharedPayableMinor ?? 0);
     const billAmountMinor = Math.min(fullSelectionPriceMinor, sharedPayableMinor);
     if (billAmountMinor <= 0) fail("failed-precondition", "Nothing remains on the shared bill.");
+    if (hosted && (data.billAmountMinor !== billAmountMinor || !chosen.length)) fail("failed-precondition", "Review the amount again.");
     const accountRef = db.collection("itemPaymentAccounts").doc();
     tx.set(accountRef, {
       restaurantId: visit.session.restaurantId,
@@ -1006,7 +1040,7 @@ export async function createItemPaymentAccount(db, auth, data) {
       tableId: visit.session.tableId,
       participantAuthUid: auth.uid,
       status: "RESERVED",
-      ...(data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
+      ...(hosted ? { providerId: "payplus" } : data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
       fullSelectionPriceMinor,
       billAmountMinor,
       lines: chosen,
@@ -1219,7 +1253,7 @@ function writePayment(tx, db, {
     tipAmountMinor,
     totalCollectedMinor: billAmountMinor + tipAmountMinor,
     status: "RECORDED",
-    simulated: method === "DEMO_CARD" || recordingSource === "DEMO_PROVIDER",
+    simulated: method === "DEMO_CARD" || recordingSource === "DEMO_PROVIDER" || recordingSource === "PAYPLUS_SANDBOX",
     createdAt: FieldValue.serverTimestamp(),
   });
   return paymentRef;
@@ -1552,17 +1586,68 @@ function demoBillAmount(visit, auth, data, accountId, selections) {
   return billAmountMinor;
 }
 
-export async function completeGuestCheckout(db, auth, data) {
+export async function hostedCheckout(db, auth, data, api = payplusClient()) {
+  guestOnly(auth);
+  assertNoCardSecrets(data);
+  const { sessionId, billAmountMinor, selections, idempotencyKey } = data;
+  const accountId = data.accountId || (await createItemPaymentAccount(db, auth,
+    { sessionId, billAmountMinor, selections, idempotencyKey }, true)).accountId;
+  if (!/^[a-zA-Z0-9_-]{1,100}$/.test(accountId)) fail("invalid-argument", "Invalid account.");
+  const ref = db.collection("itemPaymentAccounts").doc(accountId);
+  const account = (await ref.get()).data();
+  if (!account || account.providerId !== "payplus" || !payplusEnabled(account.restaurantId)
+    || account.participantAuthUid !== auth.uid || account.tableSessionId !== sessionId || account.billAmountMinor !== billAmountMinor)
+    fail("permission-denied", "Invalid payment account.");
+  if (account.status === "PAID") return { paid: true };
+  if (account.status !== "RESERVED") fail("failed-precondition", "Account is not reserved.");
+  const page = db.collection("payplusPages").doc(accountId);
+  const claim = await db.runTransaction(async tx => {
+    const existing = await tx.get(page);
+    if (existing.exists) return existing.data();
+    tx.create(page, { state: "CREATING", createdAt: FieldValue.serverTimestamp() });
+    return null;
+  });
+  if (!claim) {
+    const link = await api.generate(accountId, billAmountMinor);
+    await page.update({ uid: link.uid, state: "OPEN" });
+    return { url: link.url };
+  }
+  if (claim.state === "PAID") return { paid: true };
+  if (claim.state !== "OPEN") fail("unavailable", "Payment link is pending reconciliation.");
+  const verified = await api.verify(accountId, claim.uid, billAmountMinor);
+  if (!verified) return { pending: true };
+  await completeGuestCheckout(db, auth, { sessionId, accountId, billAmountMinor, idempotencyKey: "payplus_" + accountId }, verified);
+  return { paid: true };
+}
+
+// Only the server looks up account ownership and requests provider evidence.
+export async function reconcilePayplus(db, api) {
+  if (!payplusEnabled(process.env.PAYPLUS_RESTAURANT_ID)) return;
+  const pages = await db.collection("payplusPages").where("state", "==", "OPEN").get();
+  for (const page of pages.docs) {
+    const account = (await db.collection("itemPaymentAccounts").doc(page.id).get()).data();
+    if (!account || !payplusEnabled(account.restaurantId) || account.status !== "RESERVED") continue;
+    try {
+      await hostedCheckout(db, { uid: account.participantAuthUid }, {
+        accountId: page.id, sessionId: account.tableSessionId, billAmountMinor: account.billAmountMinor,
+      }, api);
+    } catch {
+      await page.ref.update({ lastCheckFailedAt: FieldValue.serverTimestamp() });
+    }
+  }
+}
+
+export async function completeGuestCheckout(db, auth, data, verified = null) {
   guestOnly(auth);
   if (data?.method != null && data.method !== "DEMO_CARD") fail("invalid-argument", "Only Demo Card is supported here.");
   assertNoCardSecrets(data);
   if (money(data?.tipAmountMinor ?? 0, "tipAmountMinor") !== 0) fail("invalid-argument", "Tips are not supported in GAIA.");
-  assertDemoCheckoutAllowed();
+  if (!verified) assertDemoCheckoutAllowed();
   const sessionId = String(data?.sessionId ?? "").trim();
   const key = String(data?.idempotencyKey ?? "").trim();
   const accountId = String(data?.accountId ?? "").trim();
   const selections = asArray(data?.selections);
-  const attempt = parseDemoAttempt(data);
+  const attempt = verified ? {} : parseDemoAttempt(data);
   if (!sessionId || !KEY.test(key)) fail("invalid-argument", "A session, key, and card ending are required.");
   if (accountId && selections.length) fail("invalid-argument", "Pay either selected items or a saved bill.");
   const sessionRef = db.collection("tableSessions").doc(sessionId);
@@ -1575,7 +1660,22 @@ export async function completeGuestCheckout(db, auth, data) {
     ]);
     const prior = idempotent(idemSnap, auth.uid, attempt.declined ? "demoDeclined" : "paymentId");
     if (prior?.demoDeclined) return { failed: true };
-    if (prior?.paymentId) return { paymentId: prior.paymentId, billAmountMinor: prior.billAmountMinor, outstandingMinor: prior.outstandingMinor ?? null, alreadyRecorded: true };
+    if (prior?.paymentId) {
+      if (verified) {
+        const payment = await tx.get(db.collection("payments").doc(prior.paymentId));
+        const row = payment.data();
+        if (row?.providerId !== "payplus" || row.providerReference !== verified.providerReference
+          || row.itemPaymentAccountId !== accountId || row.billAmountMinor !== data.billAmountMinor
+          || row.tableSessionId !== sessionId || row.participantAuthUid !== auth.uid)
+          fail("failed-precondition", "Conflicting payment reference.");
+        const receipt = await tx.get(db.collection("payplusReceipts").doc(verified.providerReference));
+        if (receipt.data()?.accountId !== accountId || receipt.data()?.paymentId !== prior.paymentId)
+          fail("failed-precondition", "Conflicting PayPlus receipt.");
+        if (verified.approvalNumber && !receipt.data().approvalNumber)
+          tx.update(receipt.ref, { approvalNumber: verified.approvalNumber });
+      }
+      return { paymentId: prior.paymentId, billAmountMinor: prior.billAmountMinor, outstandingMinor: prior.outstandingMinor ?? null, alreadyRecorded: true };
+    }
     if (!participantSnap.exists) fail("permission-denied", "This guest is not at this table.");
     const visit = await loadVisit(tx, db, sessionId);
     const failureRows = await loadSessionPaymentFailures(tx, db, sessionId);
@@ -1583,7 +1683,15 @@ export async function completeGuestCheckout(db, auth, data) {
     visit.session.id = sessionId;
     const restaurantSnap = await tx.get(db.collection("restaurants").doc(visit.session.restaurantId));
     const provider = resolvePaymentProvider(restaurantSnap.exists ? restaurantSnap.data().paymentProviderId : undefined);
-    if (provider.checkout !== "demo_card" || String(data?.providerId ?? "") !== "demo") {
+    if (verified) {
+      const page = db.collection("payplusPages").doc(accountId);
+      const receipt = db.collection("payplusReceipts").doc(verified.providerReference);
+      const [state, used] = await Promise.all([tx.get(page), tx.get(receipt)]);
+      if (!payplusEnabled(visit.session.restaurantId) || state.data()?.state !== "OPEN" || used.exists
+        || (verified.requestUid && state.data()?.uid !== verified.requestUid)
+        || !visit.accounts.some(a => a.id === accountId && a.providerId === "payplus"))
+        fail("failed-precondition", "Payment already handled or unavailable.");
+    } else if (provider.checkout !== "demo_card" || String(data?.providerId ?? "") !== "demo") {
       fail("failed-precondition", "This restaurant is not using the demo card checkout.");
     }
     if (attempt.declined) {
@@ -1624,6 +1732,7 @@ export async function completeGuestCheckout(db, auth, data) {
     if (accountId) {
       const account = visit.accounts.find((entry) => entry.id === accountId);
       if (!account || account.status !== "RESERVED") fail("failed-precondition", "The item account is not waiting for payment.");
+      if (!verified && account.providerId === "payplus") fail("failed-precondition", "PayPlus verification required.");
       if (account.participantAuthUid !== auth.uid) fail("permission-denied", "This guest did not create the account.");
       const linkedIntentRef = await openLinkedIntentRef(tx, db, account);
       billAmountMinor = Number(account.billAmountMinor ?? 0);
@@ -1672,7 +1781,7 @@ export async function completeGuestCheckout(db, auth, data) {
       coverage = settleRemainder(tx, visit, billAmountMinor);
       paidMinor += billAmountMinor;
     }
-    const charge = approveDemoCharge({ last4: attempt.last4 || "4242", amountMinor: billAmountMinor });
+    const charge = verified ?? approveDemoCharge({ last4: attempt.last4 || "4242", amountMinor: billAmountMinor });
     const projection = projectSession(
       nonCancelled(visit.orders),
       visit.branch.serviceCharge,
@@ -1686,18 +1795,26 @@ export async function completeGuestCheckout(db, auth, data) {
       session: visit.session,
       billAmountMinor,
       tipAmountMinor: 0,
-      method: "DEMO_CARD",
+      method: verified ? "PAYPLUS_CARD" : "DEMO_CARD",
       staffUid: null,
       participantAuthUid: auth.uid,
       initiatedBy: "GUEST",
       allocation: paidAccountId ? "ITEM_ACCOUNT" : "SHARED",
       accountId: paidAccountId,
-      recordingSource: "DEMO_PROVIDER",
+      recordingSource: verified ? "PAYPLUS_SANDBOX" : "DEMO_PROVIDER",
       providerId: charge.providerId,
       providerReference: charge.providerReference,
       cardLast4: attempt.last4,
       coverage,
     });
+    if (verified) {
+      tx.update(db.collection("payplusPages").doc(accountId), { state: "PAID" });
+      tx.create(db.collection("payplusReceipts").doc(charge.providerReference), {
+        accountId, paymentId: paymentRef.id, restaurantId: visit.session.restaurantId, branchId: visit.session.branchId,
+        tableSessionId: sessionId, billAmountMinor, createdAt: FieldValue.serverTimestamp(),
+        ...(charge.approvalNumber ? { approvalNumber: charge.approvalNumber } : {}),
+      });
+    }
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     finishSettledVisit(tx, db, visit, projection, auth.uid, "GUEST", paidAccountId);
     resolvePaymentFailures(tx, failureRows, { participantAuthUid: auth.uid, all: projection.outstandingMinor === 0 });
@@ -1707,7 +1824,7 @@ export async function completeGuestCheckout(db, auth, data) {
       actorId: auth.uid,
       role: "GUEST",
       action: "PAYMENT_RECORDED",
-      detail: { paymentId: paymentRef.id, billAmountMinor, method: "DEMO_CARD", providerId: "demo" },
+      detail: { paymentId: paymentRef.id, billAmountMinor, method: verified ? "PAYPLUS_CARD" : "DEMO_CARD", providerId: charge.providerId },
     });
     tx.set(idemRef, {
       authUid: auth.uid,
@@ -1733,6 +1850,7 @@ export async function cancelItemPaymentAccount(db, actor, data) {
     const accountSnap = await tx.get(accountRef);
     if (!accountSnap.exists) fail("not-found", "Item account was not found.");
     const account = accountSnap.data();
+    if (account.providerId === "payplus") fail("failed-precondition", "Verify provider status before releasing the payment.");
     if (account.status !== "RESERVED") fail("failed-precondition", "Only an unpaid account can be cancelled.");
     let role = "GUEST";
     let actorId = actor.auth?.uid ?? "";

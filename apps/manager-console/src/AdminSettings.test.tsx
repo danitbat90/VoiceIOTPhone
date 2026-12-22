@@ -28,6 +28,9 @@ describe("active restaurant settings", () => {
         root.render(<AdminSettings restaurant={restaurant} locale={locale} dir={locale === "he" ? "rtl" : "ltr"} />);
       });
       expect(host.querySelector('[name="memory"], [name="autoOpen"]')).toBeNull();
+      const water = host.querySelector<HTMLSelectElement>('[name="route-WATER"]')!;
+      expect(water.value).toBe("RUNNERS");
+      water.value = "BAR";
       expect(Boolean(host.querySelector('[name="gaiaPayments"]'))).toBe(capabilities.demoCheckout);
       await act(async () => {
         host.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -36,6 +39,7 @@ describe("active restaurant settings", () => {
       expect(host.querySelector('[name="storeTranscripts"]')).not.toBeNull();
       expect(host.querySelector('[name="retention"]')).not.toBeNull();
       expect(patch).toMatchObject({ name: "Port", cashPaymentsEnabled: true, storeTranscripts: true, transcriptRetentionDays: 30 });
+      expect(patch?.serviceRoutes).toMatchObject({ WATER: "BAR", NAPKINS: "RUNNERS" });
       expect(patch).not.toHaveProperty("guestMemoryEnabled");
       expect(patch).not.toHaveProperty("autoOpenOnScan");
       if (capabilities.demoCheckout) expect(patch?.paymentProviderId).toBe("demo");

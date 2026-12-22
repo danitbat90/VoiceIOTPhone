@@ -158,6 +158,29 @@ export async function performClearTable(db, staffUid, data) {
     if (!canSeat(profile, table) && !deviceMatches(profile, "RUNNERS", table.restaurantId, table.branchId)) {
       fail("permission-denied", "Caller cannot clear this table.");
     }
+    if (data.undoId !== undefined) {
+      const undoId = normalizeDocId(data.undoId, "undoId");
+      const last = table.lastClearing;
+      if (!last || last.id !== undoId || last.sessionId !== sessionId || table.activeTableSessionId
+        || !deviceMatches(profile, "RUNNERS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) {
+        fail("failed-precondition", "Clearing is no longer reversible.");
+      }
+      if (last.undone && table.seatingStatus === "NEEDS_CLEARING" && table.clearingSessionId === sessionId) {
+        return { tableId, seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId };
+      }
+      const closed = await tx.get(db.collection("tableSessions").doc(sessionId));
+      const visit = closed.data();
+      if (table.seatingStatus !== "FREE" || last.undone || table.clearingSessionId
+        || visit?.status !== "CLOSED" || visit.tableId !== tableId || visit.outstandingMinor !== 0
+        || !sameBranch(visit, table.restaurantId, table.branchId)) {
+        fail("failed-precondition", "The table or visit has changed.");
+      }
+      tx.update(tableRef, { seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId,
+        clearingOutstandingMinor: 0, lastClearing: { ...last, undone: true }, updatedAt: Timestamp.now() });
+      audit(tx, db, { restaurantId: table.restaurantId, branchId: table.branchId, tableId, sessionId,
+        action: "TABLE_CLEARING_UNDONE", actorId: staffUid, actorRole: profile.role ?? "STATION_DEVICE", undoId });
+      return { tableId, seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId };
+    }
     if (table.seatingStatus !== "NEEDS_CLEARING" || table.clearingSessionId !== sessionId || table.activeTableSessionId) {
       fail("failed-precondition", "This visit is no longer awaiting clearing.");
     }
@@ -188,7 +211,9 @@ export async function performClearTable(db, staffUid, data) {
       || records.paymentIntents.some((doc) => doc.data().status === "OPEN")) {
       fail("failed-precondition", "Resolve all orders, payment locks and balances before clearing.");
     }
+    const undoId = db.collection("auditLogs").doc().id;
     tx.update(tableRef, {
+      lastClearing: { id: undoId, sessionId },
       seatingStatus: "FREE",
       clearingSessionId: null,
       clearingOutstandingMinor: 0,
@@ -199,13 +224,13 @@ export async function performClearTable(db, staffUid, data) {
       branchId: table.branchId,
       tableId,
       tableLabel: typeof table.label === "string" ? table.label : "",
-      action: "TABLE_CLEARED",
+      action: "TABLE_CLEARED", undoId,
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
       actorName: profile.displayName ?? profile.mode ?? null,
       sessionId,
     });
-    return { tableId, seatingStatus: "FREE", clearingSessionId: sessionId };
+    return { tableId, seatingStatus: "FREE", clearingSessionId: sessionId, undoId };
   });
 }
 
@@ -429,7 +454,7 @@ export async function performMoveTable(db, staffUid, data) {
       fail("failed-precondition", "A live record does not match the source table.");
     }
     tx.update(source.ref, { activeTableSessionId: null, seatingStatus: "FREE", updatedAt: now });
-    tx.update(destination.ref, { activeTableSessionId: sessionId, seatingStatus: "SEATED", updatedAt: now });
+    tx.update(destination.ref, { lastClearing: null, activeTableSessionId: sessionId, seatingStatus: "SEATED", updatedAt: now });
     tx.update(visit.ref, { ...moved, updatedAt: now });
     for (const member of members.docs) tx.update(member.ref, { tableId: toTableId });
     for (const doc of live) tx.update(doc.ref, moved);
@@ -477,7 +502,13 @@ export async function performGetSeatingBoard(db, staffUid, data) {
         clearingSessionId: doc.data().clearingSessionId ?? null,
         clearingSinceMs: await clearingSince(db, doc.id, doc.data(), restaurantId, branchId),
         clearingOutstandingMinor: Number(doc.data().clearingOutstandingMinor ?? 0) })));
-    return { restaurantId, branchId, canManageWaitlist: false, waitlist: [], tables };
+    const cleared = clearing.docs.flatMap((doc) => {
+      const table = doc.data();
+      const last = table.lastClearing;
+      if (table.seatingStatus !== "FREE" || table.activeTableSessionId || !last?.id || last.undone) return [];
+      return [{ tableId: doc.id, label: table.label, clearingSessionId: last.sessionId, undoId: last.id }];
+    });
+    return { restaurantId, branchId, canManageWaitlist: false, waitlist: [], tables, cleared };
   }
   if (!deviceMatches(profile, "HOSTESS", restaurantId, branchId) && !staffMaySeat(profile, scopeTable)) fail("permission-denied", "Caller cannot view this seating board.");
   await assertBranch(db, restaurantId, branchId);

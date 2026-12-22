@@ -51,6 +51,7 @@ export interface RestaurantProfile {
   shiftHours: ShiftHours | null;
   dayCutoff: string | null;
   stationTimers: StationTimers;
+  serviceRoutes?: Record<string, string>;
   serviceButtons: ServiceButtonSettings;
   restaurantInfo: RestaurantInfoSettings;
 }
@@ -115,6 +116,7 @@ export interface MenuItem {
   pairingItemIds: string[];
   spiceLevel: SpiceLevel;
   portionDescription: string;
+  isAlcohol?: boolean;
   servesPeople: number;
   preparationTimeMin: number;
   preparationTimeMax: number;

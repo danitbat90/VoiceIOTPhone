@@ -28,7 +28,7 @@
 2. **R57** — bounded clearing correction and Manager-only audited recovery after new session. Next source gap; not started.
 3. **R74** — full cross-role recovery/live consistency matrix.
 4. **R65** — owner-managed alcohol/shareable flags.
-5. **R67** — request-routing administration, preserving mandatory routes.
+5. **R67** — service routes default to Runners and can be changed by owner per request type (2026-12-22).
 6. **R10** — chat quick replies and message lifecycle states.
 7. **R35** — declined-remake/non-food complaint retention journey.
 8. **R80** — active-scope cleanup, historical compatibility preserved.

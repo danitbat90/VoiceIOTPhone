@@ -1,3 +1,4 @@
+import { routeLabels } from "./serviceLabels";
 import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, normalizeTranscriptRetentionDays, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState, type FormEvent } from "react";
@@ -121,6 +122,8 @@ function copyFor(locale: string) {
   return COPY.en;
 }
 
+const targets = { RUNNERS: ["ראנרים","Runners","الخدمة"], BAR: ["בר","Bar","البار"], KITCHEN: ["מטבח","Kitchen","المطبخ"], HOSTESS: ["מארחת","Hostess","الاستقبال"] };
+
 export function AdminSettings({ restaurant, locale, dir }: { restaurant: RestaurantProfile; locale: string; dir: "rtl" | "ltr" }) {
   const copy = copyFor(locale);
   const timers = restaurant.stationTimers ?? DEFAULT_STATION_TIMERS;
@@ -178,6 +181,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
           runnersOrange: Number(data.get("runnersOrange")),
           runnersRed: Number(data.get("runnersRed")),
         },
+        serviceRoutes: Object.fromEntries(Object.keys(routeLabels).map(kind => [kind, String(data.get("route-" + kind) || "RUNNERS")])),
         serviceButtons: {
           WATER: data.get("WATER") === "on",
           NAPKINS: data.get("NAPKINS") === "on",
@@ -273,6 +277,17 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
             <label key={kind} className="checkbox-field">
               <input name={kind} type="checkbox" defaultChecked={restaurant.serviceButtons[kind]} />
               {kind}
+            </label>
+          ))}
+        </fieldset>
+        <fieldset className="report-count">
+          <legend>{locale === "he" ? "ניתוב בקשות שירות" : locale === "ar" ? "توجيه طلبات الخدمة" : "Service request routing"}</legend>
+          {Object.entries(routeLabels).map(([kind, labels]) => (
+            <label className="field" key={kind}>
+              <span>{labels[locale === "he" ? 0 : locale === "ar" ? 2 : 1]}</span>
+              <select name={"route-" + kind} defaultValue={restaurant.serviceRoutes?.[kind] ?? "RUNNERS"}>
+                {Object.entries(targets).map(([mode, names]) => <option key={mode} value={mode}>{names[locale === "he" ? 0 : locale === "ar" ? 2 : 1]}</option>)}
+              </select>
             </label>
           ))}
         </fieldset>

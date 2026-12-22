@@ -329,8 +329,16 @@ emulatorTest("runner clearing checks the exact visit, live orders, payment locks
   const board = await performGetSeatingBoard(db, runner, row);
   assert.equal(board.tables[0].clearingSessionId, first.clearingSessionId);
   assert.equal(board.tables[0].publicToken, undefined);
-  await performClearTable(db, runner, first);
+  const cleared = await performClearTable(db, runner, first);
+  const undo = { ...first, undoId: cleared.undoId };
+  assert.ok(undo.undoId);
+  assert.equal((await performGetSeatingBoard(db, runner, row)).cleared[0].undoId, undo.undoId);
+  assert.equal((await performClearTable(db, runner, undo)).seatingStatus, "NEEDS_CLEARING");
+  assert.equal((await performClearTable(db, runner, undo)).seatingStatus, "NEEDS_CLEARING");
+  const again = await performClearTable(db, runner, first);
+  await assertRejects(performClearTable(db, runner, undo), "failed-precondition");
   const next = await close();
+  await assertRejects(performClearTable(db, runner, { ...first, undoId: again.undoId }), "failed-precondition");
   await assertRejects(performClearTable(db, runner, first), "failed-precondition");
   for (const [name, status] of [["orders", "SUBMITTED"], ["orders", "SERVED"], ["preparationTasks", "HELD"],
     ["paymentIntents", "OPEN"], ["itemPaymentAccounts", "RESERVED"]]) {

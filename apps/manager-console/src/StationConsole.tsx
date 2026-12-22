@@ -1,3 +1,4 @@
+import { ServiceQueue } from "./ServiceQueue";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDocFromServer, onSnapshot } from "firebase/firestore";
@@ -345,6 +346,7 @@ export function StationConsole() {
           </button>
         </p> : null}
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
+        {!blocked && device.mode !== "RUNNERS" && <ServiceQueue {...scope} locale={boardLocale} />}
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
           <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} />
         ) : device.mode === "RUNNERS" ? (

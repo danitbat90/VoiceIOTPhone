@@ -12,6 +12,7 @@ import {
   reorderMenuCategories,
   siblingCategoryOrder,
   updateMenuCategoryHebrewName,
+  setMenuItemAlcohol,
   updateMenuItemHebrewSource,
   setMenuItemBranchSetting,
   setMenuItemBranchStock,
@@ -1536,6 +1537,15 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
 
                   {expanded ? (
                     <div className="menu-item-main">
+                      <form className="menu-verification-row" key={JSON.stringify([item.id, item.isAlcohol])} onSubmit={(event) => {
+                        event.preventDefault();
+                        const data = new FormData(event.currentTarget);
+                        void run(() => setMenuItemAlcohol(getDb(), item.id, data.has("isAlcohol")),
+                          he ? "הגדרות ההזמנה נשמרו" : "Ordering settings saved");
+                      }}>
+                        <label><input type="checkbox" name="isAlcohol" defaultChecked={item.isAlcohol} />{he ? "מכיל אלכוהול" : "Contains alcohol"}</label>
+                        <button type="submit" disabled={busy}>{he ? "שמירת הגדרות הזמנה" : "Save ordering settings"}</button>
+                      </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
@@ -1907,6 +1917,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, loc
           pairingItemIds: [],
           spiceLevel: String(data.get("spice")) as MenuItem["spiceLevel"],
           portionDescription: String(data.get("portion")),
+          isAlcohol: data.has("isAlcohol"),
           servesPeople: Number(data.get("serves")),
           preparationTimeMin: Number(data.get("prepMin")),
           preparationTimeMax: Number(data.get("prepMax")),
@@ -1945,6 +1956,7 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, loc
         <Field label={he ? "מתאים להמלצה" : "Recommendation tags"}><input name="recommendations" placeholder="kids, sharing, popular" /></Field>
         <Field label={he ? "חריפות" : "Spice"}><select name="spice"><option value="NONE">None</option><option value="MILD">Mild</option><option value="MEDIUM">Medium</option><option value="HOT">Hot</option><option value="VERY_HOT">Very hot</option></select></Field>
         <Field label={he ? "תיאור מנה/גודל" : "Portion"}><input name="portion" /></Field>
+        <label><input type="checkbox" name="isAlcohol" />{he ? "מכיל אלכוהול" : "Contains alcohol"}</label>
         <Field label={he ? "מספר סועדים" : "Serves"}><input name="serves" type="number" min="1" defaultValue="1" /></Field>
         <Field label={he ? "זמן הכנה מינימלי" : "Prep min"}><input name="prepMin" type="number" min="0" defaultValue="10" /></Field>
         <Field label={he ? "זמן הכנה מקסימלי" : "Prep max"}><input name="prepMax" type="number" min="0" defaultValue="15" /></Field>

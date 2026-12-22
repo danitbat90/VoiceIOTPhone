@@ -740,6 +740,15 @@ describe("voice transcript privacy rules", () => {
       updatedAt: serverTimestamp(),
     }));
     await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      serviceRoutes: { WATER: "UNKNOWN" },
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      serviceRoutes: { WATER: "BAR" },
+    }));
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      serviceRoutes: { WATER: "BAR", CUTLERY: "RUNNERS" },
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
       dayCutoff: "25:99",
       updatedAt: serverTimestamp(),
     }));

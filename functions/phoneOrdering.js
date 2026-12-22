@@ -5,6 +5,7 @@ import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branch
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
+import { payplusEnabled } from "./payments/payplus.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { linkDrink } from "./courseLinks.js";
@@ -311,7 +312,7 @@ export async function getGuestTableBill(db, auth, data) {
     .map((task) => ({ orderId: task.orderId, course: courseOf(task.course) }));
   const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
   bill.voiceEnabled = restaurant.voiceEnabled !== false;
-  bill.checkout = { providerId: provider.id, mode: provider.checkout };
+  bill.checkout = payplusEnabled(session.restaurantId) ? { providerId: "payplus", mode: "hosted" } : { providerId: provider.id, mode: provider.checkout };
   bill.cashEnabled = restaurantSnap.exists && restaurant.cashPaymentsEnabled !== false;
   bill.sharedDraftsEnabled = true;
   bill.serviceButtons = {
@@ -404,6 +405,7 @@ export async function getGuestTableBill(db, auth, data) {
   }));
   bill.accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((account) => ({
     accountId: account.id,
+    ...(account.providerId === "payplus" ? { hosted: true } : {}),
     status: String(account.status ?? ""),
     participantAuthUid: String(account.participantAuthUid ?? ""),
     billAmountMinor: Number(account.billAmountMinor ?? 0),
@@ -557,10 +559,6 @@ async function submitOrder(db, participantId, data, staff = null) {
         fail("failed-precondition", "Menu item is missing or belongs to another restaurant.");
       }
       const item = { id: snap.id, ...snap.data() };
-      if (lines.some((line) => line.menuItemId === snap.id && line.shared === true)
-        && (item.shareable === false || item.isShareable === false)) {
-        fail("failed-precondition", "This dish cannot be shared.");
-      }
       assertBranchStock(item, branchSettings.get(snap.id));
       if (item.branchId && item.branchId !== session.branchId) {
         fail("failed-precondition", `${item.name || "Menu item"} is unavailable.`);
