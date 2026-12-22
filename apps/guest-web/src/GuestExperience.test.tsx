@@ -1581,9 +1581,10 @@ describe("guest experience", () => {
       coverage: [{ orderId: "shared", lineId: "bread", quantity: 1, name: "Bread", guestId: "a", amountMinor: 601 }] }];
     const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
     await refresh();
-    expect(host?.textContent).toContain("A payment on your bill was recorded.");
+    expect(host?.textContent).toContain("Ben paid");
+    expect(host?.textContent).toContain("covering Ada");
     await refresh();
-    expect([...host?.querySelectorAll('[role="status"]') ?? []].filter((node) => node.textContent?.includes("A payment on your bill was recorded."))).toHaveLength(1);
+    expect([...host?.querySelectorAll('[role="status"]') ?? []].filter((node) => node.textContent?.includes("Ben paid"))).toHaveLength(1);
     await click("View receipt");
     expect(host?.textContent).toContain("Cash collected");
     expect(host?.textContent).toContain("Paid by: Ben");
@@ -1593,7 +1594,7 @@ describe("guest experience", () => {
     bill.payments = [];
     await refresh();
     expect(host?.querySelector(".guest-receipt")).toBeNull();
-    expect(host?.textContent).not.toContain("A payment on your bill was recorded.");
+    expect(host?.textContent).not.toContain("Ben paid");
     await click("Chat");
     expect((host?.textContent?.match(/Thank you for visiting\. See you again!/g) ?? [])).toHaveLength(2);
   });
@@ -1680,6 +1681,13 @@ describe("guest experience", () => {
     expect(cash?.hasAttribute("disabled")).toBe(true);
     await act(async () => { cash?.click(); });
     expect(requested).toBe(false);
+    opened = false;
+    const retry = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Try again");
+    await act(async () => { retry?.click(); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(host?.textContent).not.toContain("The bill could not be refreshed. Payment stays off until it loads.");
+    const cashAfter = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Call runner for Cash"));
+    expect(cashAfter?.hasAttribute("disabled")).toBe(false);
   });
 
   it("pays only the marked dishes through the demo card screen", async () => {
@@ -2632,5 +2640,132 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
     await click("Review");
     expect(host?.textContent).toContain("For the table");
+  });
+
+  it("shows the same expandable diner cards and notifies every table participant", async () => {
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 3200, grossTotalMinor: 3200, outstandingMinor: 3200, serviceChargeMinor: 0, paidMinor: 0,
+      participants: [{ id: "a", displayName: "Ada" }, { id: "b", displayName: "Ben" }, { id: "c", displayName: "Cara" }],
+      orders: [
+        { orderId: "ada", status: "SUBMITTED", subtotalMinor: 1800, guestId: "a", guestName: "Ada",
+          lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" }] },
+        { orderId: "ben", status: "SUBMITTED", subtotalMinor: 1400, guestId: "b", guestName: "Ben",
+          lines: [{ lineId: "pepsi", name: "Pepsi", quantity: 1, availableQuantity: 1, unitPriceMinor: 1400, extrasMinor: 0, modifiers: [], lock: "waiting_for_runner" }] },
+      ],
+    };
+    const servicesFor = (viewerId: string): GuestServices => ({
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => viewerId, loadBill: async () => structuredClone(bill),
+      loadTableView: async () => ({
+        sessionId, tableLabel: "12", currency: "ILS", sharedItems: [],
+        course: { course: "main", phase: "open", startersFired: false, mainsReady: false },
+        participants: bill.participants!.map((person) => ({ id: person.id, displayName: person.displayName, dishes: [], status: "SENT" })),
+      }),
+    });
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, displayName: "Cara", menu }} services={servicesFor("c")} viewportWidth={390} />);
+    await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"))?.click(); });
+    const cards = [...(host?.querySelectorAll(".guest-bill-card") ?? [])];
+    expect(cards).toHaveLength(3);
+    expect(host?.textContent).toContain("Amounts include 18% VAT.");
+    const ada = cards.find((card) => card.textContent?.includes("Ada"));
+    expect(ada?.querySelector("summary")?.textContent).toContain("Ada");
+    expect(ada?.querySelector("summary")?.textContent).toContain("Open");
+    expect(ada?.querySelector("details")?.open).toBe(false);
+    await act(async () => { ada?.querySelector("summary")?.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(ada?.querySelector("details")?.open).toBe(true);
+    expect(ada?.textContent).toContain("1 × Hummus");
+    expect(host?.textContent).toContain("Waiting for runner");
+
+    bill.paidMinor = 1800;
+    bill.outstandingMinor = 1400;
+    bill.orders[0].lines[0] = { ...bill.orders[0].lines[0], availableQuantity: 0, lock: "paid" };
+    bill.payments = [{
+      paymentId: "pay-ada", method: "DEMO_CARD", amountMinor: 1800, payerId: "b", payerName: "Ben",
+      coverage: [{ orderId: "ada", lineId: "hummus", name: "Hummus", quantity: 1, guestId: "a", guestName: "Ada", amountMinor: 1800 }],
+    }];
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain("Ben paid");
+    expect(host?.textContent).toContain("covering Ada");
+    expect(host?.textContent).toContain("Paid by");
+    expect(host?.textContent).toContain("Demo Card");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect([...host?.querySelectorAll('[role="status"]') ?? []].filter((node) => node.textContent?.includes("Ben paid"))).toHaveLength(1);
+
+    act(() => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, displayName: "Ada", menu }} services={servicesFor("a")} viewportWidth={390} />);
+    await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"))?.click(); });
+    expect(host?.querySelectorAll(".guest-bill-card")).toHaveLength(3);
+    expect(host?.textContent).toContain("Ada");
+    expect(host?.textContent).toContain("Ben");
+    expect(host?.textContent).toContain("Cara");
+    expect(host?.textContent).toContain("Paid by");
+  });
+
+  it("does not notify a participant from another table", async () => {
+    const otherBill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 900, grossTotalMinor: 900, outstandingMinor: 900, serviceChargeMinor: 0, paidMinor: 0,
+      participants: [{ id: "z", displayName: "Zoe" }],
+      orders: [{ orderId: "two", status: "SUBMITTED", subtotalMinor: 900, guestId: "z", guestName: "Zoe",
+        lines: [{ lineId: "tea", name: "Tea", quantity: 1, availableQuantity: 1, unitPriceMinor: 900, extrasMinor: 0, modifiers: [], lock: "open" }] }],
+    };
+    const services: GuestServices = {
+      ensureAnonymous: async () => undefined, join: async () => ({ ...visit, session: { ...visit.session, id: "session-other", tableLabel: "7" } }),
+      loadMenu: async () => menu, ask: async () => { throw Error(); }, viewerId: () => "z",
+      loadBill: async (id) => {
+        expect(id).toBe("session-other");
+        return structuredClone(otherBill);
+      },
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, displayName: "Zoe", session: { ...visit.session, id: "session-other", tableLabel: "7" }, menu }} services={services} viewportWidth={390} />);
+    await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"))?.click(); });
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain("Zoe");
+    expect(host?.textContent).toContain("Tea");
+    expect(host?.textContent).not.toContain("Ben paid");
+    expect(host?.textContent).not.toContain("covering Ada");
+    expect(host?.textContent).not.toContain("Hummus");
+  });
+
+  it("does not keep another table or previous session bill on screen", async () => {
+    const first: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 1800, grossTotalMinor: 1800, outstandingMinor: 1800, serviceChargeMinor: 0, paidMinor: 0,
+      participants: [{ id: "a", displayName: "Ada" }],
+      orders: [{ orderId: "one", status: "SUBMITTED", subtotalMinor: 1800, guestId: "a", guestName: "Ada",
+        lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "open" }] }],
+      payments: [{ paymentId: "old-pay", method: "CASH", amountMinor: 1800, payerId: "a", payerName: "Ada",
+        coverage: [{ orderId: "one", lineId: "hummus", name: "Hummus", quantity: 1, guestId: "a", guestName: "Ada", amountMinor: 1800 }] }],
+    };
+    const second: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 900, grossTotalMinor: 900, outstandingMinor: 900, serviceChargeMinor: 0, paidMinor: 0,
+      participants: [{ id: "z", displayName: "Zoe" }],
+      orders: [{ orderId: "two", status: "SUBMITTED", subtotalMinor: 900, guestId: "z", guestName: "Zoe",
+        lines: [{ lineId: "tea", name: "Tea", quantity: 1, availableQuantity: 1, unitPriceMinor: 900, extrasMinor: 0, modifiers: [], lock: "open" }] }],
+    };
+    let current = first;
+    let session = "session-a";
+    const services: GuestServices = {
+      ensureAnonymous: async () => undefined,
+      join: async () => ({ ...visit, session: { ...visit.session, id: session } }),
+      loadMenu: async () => menu, ask: async () => { throw Error(); }, viewerId: () => "a",
+      loadBill: async (id) => {
+        expect(id).toBe(session);
+        return structuredClone(current);
+      },
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, session: { ...visit.session, id: "session-a" }, menu }} services={services} viewportWidth={390} />);
+    await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"))?.click(); });
+    expect(host?.textContent).toContain("Ada");
+    expect(host?.textContent).toContain("Hummus");
+    current = second;
+    session = "session-b";
+    act(() => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, session: { ...visit.session, id: "session-b" }, menu }} services={services} viewportWidth={390} />);
+    await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"))?.click(); });
+    expect(host?.textContent).toContain("Zoe");
+    expect(host?.textContent).toContain("Tea");
+    expect(host?.textContent).not.toContain("Hummus");
+    expect(host?.textContent).not.toContain("Ada paid");
   });
 });

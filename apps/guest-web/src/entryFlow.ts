@@ -240,6 +240,7 @@ export interface PaySelection {
 }
 
 export interface GuestTableBill {
+  participants?: Array<{ id: string; displayName: string }>;
   sharedDraftsEnabled?: boolean;
   heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
   rejectedItems?: { name: string; menuItemId?: string; notCharged?: boolean; rejectedReason?: string | null }[];
@@ -251,7 +252,7 @@ export interface GuestTableBill {
     amountMinor: number;
     payerId: string | null;
     payerName: string | null;
-    coverage: Array<{ orderId: string; lineId: string; name: string; quantity: number; guestId: string | null; amountMinor: number }>;
+    coverage: Array<{ orderId: string; lineId: string; name: string; quantity: number; guestId: string | null; guestName?: string | null; amountMinor: number }>;
   }>;
   canStartMains?: boolean;
   activeFoodCourses?: Array<"starter" | "main">;

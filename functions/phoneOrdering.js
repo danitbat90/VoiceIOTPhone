@@ -348,13 +348,22 @@ export async function getGuestTableBill(db, auth, data) {
     return {
       paymentId: doc.id, method: payment.method, amountMinor: payment.billAmountMinor,
       payerId: payment.participantAuthUid ?? null, payerName: guestNames.get(payment.participantAuthUid) ?? null,
-      coverage: asArray(account?.lines ?? payment.coverage).map((row) => ({
-        orderId: row.orderId, lineId: row.lineId, quantity: row.quantity, name: row.nameSnapshot,
-        guestId: row.shareParticipantId ?? ordersById.get(row.orderId)?.participantAuthUid ?? null,
-        amountMinor: row.unitPriceMinor * row.quantity,
-      })),
+      coverage: asArray(account?.lines ?? payment.coverage).map((row) => {
+        const order = ordersById.get(row.orderId);
+        const guestId = row.shareParticipantId
+          || (order?.shared === true ? null : (order?.beneficiaryParticipantId || order?.participantAuthUid || null));
+        return {
+          orderId: row.orderId, lineId: row.lineId, quantity: row.quantity, name: row.nameSnapshot,
+          guestId, guestName: guestId ? (guestNames.get(guestId) ?? null) : null,
+          amountMinor: Number(row.amountMinor ?? (Number(row.unitPriceMinor ?? 0) * Number(row.quantity ?? 0))),
+        };
+      }),
     };
   });
+  bill.participants = participantsSnap.docs.map((doc) => ({
+    id: doc.id,
+    displayName: String(doc.data().displayName ?? "").trim(),
+  }));
   for (const ticket of bill.orders) {
     Object.assign(ticket, guestBillIdentity(ordersById.get(ticket.orderId), guestNames));
   }
@@ -402,6 +411,10 @@ export async function getGuestTableBill(db, auth, data) {
     lines: asArray(account.lines).map((line) => ({
       name: String(line.nameSnapshot ?? ""),
       quantity: Number(line.quantity ?? 0),
+      orderId: String(line.orderId ?? ""),
+      lineId: String(line.lineId ?? ""),
+      ...(line.shareParticipantId ? { shareParticipantId: String(line.shareParticipantId) } : {}),
+      ...(Number.isSafeInteger(Number(line.amountMinor)) ? { amountMinor: Number(line.amountMinor) } : {}),
     })),
   }));
   return bill;

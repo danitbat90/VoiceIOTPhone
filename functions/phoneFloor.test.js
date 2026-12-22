@@ -156,6 +156,54 @@ async function send(db, place, quantity = 1) {
   return submitGuestOrder(db, place.guest, { sessionId: place.sessionId, idempotencyKey: key("submit") });
 }
 
+emulatorTest("two guests see the same bill and a covering payment names the payer and covered diner", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 18 });
+  await db.collection("restaurants").doc(table.restaurantId).set({ paymentProviderId: "demo" }, { merge: true });
+  const token = (await db.collection("tables").doc(table.tableId).get()).data().publicToken;
+  const ben = anonymous(id("guest"));
+  await performGuestJoin(db, ben, { publicToken: token, displayName: "Ben" });
+  await db.collection("tableSessions").doc(table.sessionId).collection("participants").doc(table.guest.uid).set({ displayName: "Ada" }, { merge: true });
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const adaBill = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+  const benBill = await getGuestTableBill(db, ben, { sessionId: table.sessionId });
+  assert.equal(adaBill.outstandingMinor, benBill.outstandingMinor);
+  assert.equal(adaBill.grossTotalMinor, benBill.grossTotalMinor);
+  assert.deepEqual(adaBill.participants.map((person) => person.displayName).sort(), ["Ada", "Ben"]);
+  assert.deepEqual(benBill.participants.map((person) => person.displayName).sort(), ["Ada", "Ben"]);
+  const payload = {
+    sessionId: table.sessionId,
+    providerId: "demo",
+    last4: "4242",
+    billAmountMinor: adaBill.outstandingMinor,
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }],
+    idempotencyKey: key("cover"),
+  };
+  const paid = await completeGuestCheckout(db, ben, payload);
+  const replay = await completeGuestCheckout(db, ben, payload);
+  assert.equal(paid.outstandingMinor, 0);
+  assert.equal(replay.alreadyRecorded, true);
+  assert.equal(replay.paymentId, paid.paymentId);
+  assert.equal((await db.collection("payments").where("tableSessionId", "==", table.sessionId).get()).size, 1);
+  const afterAda = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+  const afterBen = await getGuestTableBill(db, ben, { sessionId: table.sessionId });
+  assert.equal(afterAda.payments.length, 1);
+  assert.deepEqual(afterAda.payments, afterBen.payments);
+  assert.equal(afterAda.payments[0].payerName, "Ben");
+  assert.equal(afterAda.payments[0].method, "DEMO_CARD");
+  assert.equal(afterAda.payments[0].coverage[0].guestId, table.guest.uid);
+  assert.equal(afterAda.payments[0].coverage[0].guestName, "Ada");
+  const foreign = await place(db);
+  await assert.rejects(
+    () => getGuestTableBill(db, foreign.guest, { sessionId: table.sessionId }),
+    (error) => error instanceof TableSessionError && error.code === "permission-denied",
+  );
+  const foreignBill = await getGuestTableBill(db, foreign.guest, { sessionId: foreign.sessionId });
+  assert.equal((foreignBill.payments ?? []).length, 0);
+  assert.equal(JSON.stringify(foreignBill).includes(paid.paymentId), false);
+});
+
 emulatorTest("shared payment, item cap, no new tips, and closure stay on one visit", async () => {
   const db = getFirestore();
   const table = await place(db);

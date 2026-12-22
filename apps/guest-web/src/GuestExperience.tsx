@@ -19,6 +19,8 @@ import {
   type GuestServices,
 } from "./entryFlow";
 import { billFigures, billRows, hasHeld } from "./guestBillSummary";
+import { paymentCoveredNames, sharedBillRows } from "./guestBillCards";
+import { GuestDinerBill } from "./GuestDinerBill";
 import { currentTarget, remainderKey, useGuestBill, type PaymentTarget } from "./useGuestBill";
 import { guestFlowLabels } from "./guestFlowLabels";
 import { noticeText } from "./guestNotice";
@@ -159,8 +161,6 @@ function guestOrderCount(cart: GuestCartLine[], order: GuestOrder | null, bill: 
   return draft + live;
 }
 
-type BillLine = GuestTableBill["orders"][number]["lines"][number];
-
 function useRetryKey() {
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   return {
@@ -171,14 +171,6 @@ function useRetryKey() {
     },
     reset() { attempt.current = null; },
   };
-}
-
-function billLockLabel(lock: BillLine["lock"], labels: { open: string; reserved: string; waiting: string; paid: string }): string | null {
-  if (lock === "paid") return labels.paid;
-  if (lock === "reserved") return labels.reserved;
-  if (lock === "waiting_for_runner") return labels.waiting;
-  if (lock === "open") return labels.open;
-  return null;
 }
 
 function matchingOrderLine(order: GuestOrder | null, line: GuestCartLine) {
@@ -352,8 +344,7 @@ export function GuestExperience({
     const visible = bill.payments ?? [];
     const ids = previous?.scope === paymentScope ? previous.ids : new Set<string>();
     if (previous?.scope === paymentScope) {
-      const latest = visible.find((payment) => !ids.has(payment.paymentId)
-        && (payment.payerId === viewerId || payment.coverage.some((line) => line.guestId === viewerId)));
+      const latest = visible.find((payment) => !ids.has(payment.paymentId));
       if (latest) setPaymentUpdate({ scope: paymentScope, id: latest.paymentId });
       for (const payment of visible) {
         const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
@@ -1239,6 +1230,7 @@ export function GuestExperience({
   const showRemainder = Boolean(bill && !heldBill && sharedPayableMinor > 0);
   function guestName(id?: string | null) {
     return participants?.find(person => person.id === id)?.displayName
+      || bill?.participants?.find(person => person.id === id)?.displayName
       || (id && id === viewerId && joinedVisit.displayName)
       || (id && bill?.orders.find(ticket => ticket.guestId === id && !ticket.shared)?.guestName)
       || t.guest.tableView.guestFallback;
@@ -1317,9 +1309,13 @@ export function GuestExperience({
         </div>
       )}
 
-      {paymentUpdate?.scope === paymentScope && bill?.payments?.some((payment) => payment.paymentId === paymentUpdate.id) && !billUnavailable ? (
-        <p className="guest-note" role="status" key={paymentUpdate.id}>{labels.paymentUpdated}</p>
-      ) : null}
+      {paymentUpdate?.scope === paymentScope && bill?.payments?.some((payment) => payment.paymentId === paymentUpdate.id) && !billUnavailable ? (() => {
+        const payment = bill.payments.find((entry) => entry.paymentId === paymentUpdate.id);
+        const payer = payment?.payerName || guestName(payment?.payerId);
+        const covered = payment ? paymentCoveredNames(payment, guestName).join(", ") : "";
+        const amount = payment ? priceMinor(payment.amountMinor) : "";
+        return <p className="guest-note" role="status" key={paymentUpdate.id}>{covered ? labels.paymentNotice(payer, covered, amount) : labels.paymentUpdated}</p>;
+      })() : null}
       {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}
 
       {flow.step === "menu-error" ? (
@@ -1777,52 +1773,30 @@ export function GuestExperience({
                         </span>
                       </li>
                     ))}
-                    {rows.map(({ ticket, line, available, key, selection, guestId, lock, unitMinor }) => {
-                      const chosen = key ? Math.min(splitQty[key] ?? 0, available) : 0;
-                      const diner = selection.shareParticipantId ? guestName(guestId) : ticket.guestName;
-                      const name = shownDishName(line.name, menu.items, locale);
-                      const status = billLockLabel(lock, { open: t.guest.billOpen, reserved: t.guest.billReserved, waiting: t.guest.billWaiting, paid: t.guest.billPaid });
-                      return (
-                        <li key={key} className="guest-pay-line">
-                          {billPayMode !== null && available > 0 ? (
-                            <input
-                              type="checkbox"
-                              checked={chosen > 0}
-                              aria-label={selection.shareParticipantId ? `${diner} · ${name} · ${priceMinor(unitMinor)}` : name}
-                              onChange={(event) => {
-                                setSplitQty((current) => ({
-                                  ...current,
-                                  [key]: event.target.checked ? 1 : 0,
-                                }));
-                              }}
-                            />
-                          ) : null}
-                          <span>
-                            {diner || ticket.shared ? <strong><bdi>{diner}</bdi>{ticket.shared ? ` · ${t.guest.forTheTable}` : ""}</strong> : null}
-                            {ticket.orderedByName ? <em className="guest-line-note">{t.guest.tableView.orderedBy(ticket.orderedByName)}</em> : null}
-                            {selection.shareParticipantId ? "" : `${line.quantity} × `}{name}{line.modifiers.length ? ` (${line.modifiers.join(", ")})` : ""}
-                            {line.drinkTiming && <em className="guest-line-note">{timingLabels.find(([value]) => value === line.drinkTiming)?.[1]}</em>}
-                            {lock === "held" && <span className="guest-status-badge">{t.guest.tableView.dishHeld}</span>}
-                            {status && <span className="guest-status-badge" data-status={lock}>{status}</span>}
-                            {available > 1 && chosen > 0 && !line.shares?.length ? (
-                              <input
-                                className="guest-pay-qty"
-                                type="number"
-                                min={1}
-                                max={available}
-                                value={chosen}
-                                aria-label={t.guest.quantity}
-                                onChange={(event) => {
-                                  const next = Math.min(available, Math.max(1, Number(event.target.value) || 1));
-                                  setSplitQty((current) => ({ ...current, [key]: next }));
-                                }}
-                              />
-                            ) : null}
-                          </span>
-                          {unitMinor > 0 ? <bdi>{priceMinor(unitMinor * (line.shares?.length ? 1 : chosen || line.quantity))}</bdi> : null}
-                        </li>
-                      );
-                    })}
+                    <li className="guest-bill-cards-wrap">
+                      <GuestDinerBill
+                        bill={bill}
+                        diners={participants ?? bill.participants ?? []}
+                        locale={locale}
+                        menuItems={menu.items}
+                        t={t}
+                        labels={labels}
+                        payOthers={billPayMode !== null}
+                        splitQty={splitQty}
+                        onToggle={(key, checked) => setSplitQty((current) => ({ ...current, [key]: checked ? 1 : 0 }))}
+                        onQuantity={(key, quantity) => setSplitQty((current) => ({ ...current, [key]: quantity }))}
+                      />
+                    </li>
+                    {sharedBillRows(bill).map(({ ticket, line, key, unitMinor }) => (
+                      <li key={`shared-${key}`} className="guest-pay-line">
+                        <span>
+                          <strong>{t.guest.forTheTable}</strong>
+                          {` ${line.quantity} × `}{shownDishName(line.name, menu.items, locale)}
+                          {ticket.orderedByName ? <em className="guest-line-note">{t.guest.tableView.orderedBy(ticket.orderedByName)}</em> : null}
+                        </span>
+                        {unitMinor > 0 ? <bdi>{priceMinor(unitMinor * line.quantity)}</bdi> : null}
+                      </li>
+                    ))}
                     {services.setSharedAllocation && tableState.view?.sharedItems.map(item => {
                       const ticket = bill.orders.find(entry => entry.orderId === item.orderId);
                       if (!ticket) return null;

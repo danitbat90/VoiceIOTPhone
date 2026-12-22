@@ -1,57 +1,68 @@
 # GAIA V1.2 master backlog
 
-Each package inherits the user stories, dependencies, success/failure criteria and evidence of its [matrix](V1_2_REQUIREMENTS_MATRIX.md) IDs. The matrix freezes individual baseline status. Full-stack developer owns implementation, QA owns independent tests, designer owns rendered acceptance, PM owns business acceptance. Baseline: PARTIALLY_IMPLEMENTED unless indicated, QA and visual pending unless specified. Risk is the described gap until accepted. Estimates include testing; 200 remaining points, milestone at 100 independently accepted points. Each package counts once; cross-cutting checks never double count work.
+This backlog is the current execution queue for the `main` baseline `dec9935c79588be19e8e1925a3666174f119a6aa` (2026-12-21). Committed HEAD still matches that source. The working tree now contains the uncommitted R38 implementation. Untracked `docs/product/GAIA_V1_2_Cursor_Execution_Plan.md` was already present. The detailed requirement definitions and source-based statuses are in [V1_2_REQUIREMENTS_MATRIX.md](V1_2_REQUIREMENTS_MATRIX.md).
 
-| ID | Priority | Points | Requirements | Scope and acceptance risk | Evidence / initial exceptions |
-|---|---|---:|---|---|---|
-| A | P0 | 10 | R01–04,26,69 | Owner setup, tenant isolation, roles, invitation lifecycle, last owner, named audit, QR authority and first alcohol | QA FAILED owner list and waiter approval; rules, phoneFloor |
-| B | P0 | 10 | R05–09,12 | Staff opening, read-only scan, identity, locale and retention | QA two phones passed, browser default FAILED; guestExperience |
-| C | P0 | 10 | R17,25,28,53–54 | Per-line allergy attribution to guest and approver; reject held items with reason | stationTickets aggregates distinct disclosures |
-| D | P0 | 15 | R19–24,27,30,32–33 | Independent submission, duplicate guard, staff cart isolation, quantity check and per-order timing across channels | QA FAILED mains held; phoneOrdering, StaffOrderEntry |
-| E | P0 | 15 | R31,38–40 | Reviewable shared drafts, exact shares, payer attribution, locks and held-item exclusion | guestBillSummary excludes shared, phoneFloor selects held |
-| F | P0 | 10 | R41,44–46,80 | Gated Demo Card, fail/retry, receipts and removal of obsolete actions | AdminSettings auto-open, FloorPanel terminal/tips; QA saw method step only |
-| G | P0 | 15 | R42–43,47,57 | Atomic cash, compensating undo, settlement, visit-bound clear and reopen | RunnersBoard lacks cash correction; manual closure |
-| H | P0 | 10 | R48,51–52,55–56 | Station identity, heartbeat, age, atomic Ready/Done and targeted recall | paired four modes; sequential calls and merged Ready history |
-| I | P0 | 15 | R15,18,65–66 | Catalog editor, automatic localization, transactional stock and live availability | binary inventory, no save-time cache |
-| J | P0 | 10 | R35–37 | Escalate complaints, prioritize remakes and audit pricing | remake flow MISSING |
-| K | P0 | 15 | R58–60,63–64 | Seat/move, preserve tickets, edit/void/comp and close unpaid seat | seating move MISSING; phoneFloor whole-table exception |
-| L | P0 | 10 | R75–78 | Cutoff-aware bounded reports, real-only metrics, reconciliation history and exception export | endOfDayMath empty adjustments |
-| M | P0 | 10 | R13,74 | Grounding, idempotent retries, stale-state recovery, subscription cleanup | generated keys, suppressed projection failures |
-| N | P1 | 10 | R10–11,14,16,34 | Chat shortcuts, voice, FAQ, dialog focus and repeat service | QA saw generic shortcut; guest chat, service-kind reuse |
-| O | P1 | 10 | R29,49–50,61–62,67 | Station language/kiosk, routing, reminders and phone alerts | foreground notifications only |
-| P | P1 | 10 | R68,70–73 | Owner floor/settings, themes, contrast, keyboard, responsive states across all surfaces | bronze contrast, partial exports; designer pending |
-| Q | P1 | 15 | R01–78,80 | Build, lint and 46-scenario independent automation, visual and accessibility regression; QA owns automation | FAILED baseline TypeScript Element.click, six lint errors, four warnings; two browser passes, two failures |
+## Operating rules
 
-R79 is excluded; active cleanup remains in F. Work package evidence updates below supersede baseline. No credit for compilation alone.
+- Continue through the complete V1.2 scope; there is no 50% milestone pause.
+- Committed HEAD inventory: 66 `IMPLEMENTED_UNVERIFIED`, 13 `PARTIALLY_IMPLEMENTED`, 0 `VERIFIED`, R79 `OUT_OF_SCOPE`.
+- Working-tree inventory after R38: 67 `IMPLEMENTED_UNVERIFIED`, 12 `PARTIALLY_IMPLEMENTED`, 0 `VERIFIED`, R79 `OUT_OF_SCOPE`. R38 is recommended `IMPLEMENTED_UNVERIFIED`, not `VERIFIED`.
+- Implement only source gaps. Do not rebuild existing behavior merely because its acceptance is pending.
+- A requirement is not accepted on compilation alone. Require independent QA, visual acceptance for rendered surfaces, and PM acceptance.
+- Record exact commit/tree, commands, pass/fail/skip counts and limitations. Do not combine results from different trees.
+- No deploy, commit, push, production data change or real payment without explicit user approval.
 
-## Wave evidence — 2026-12-19, uncommitted
+## Approved product decisions
 
-No package is independently accepted. PM re-review after 49–55 kept 0/100. Points below stay remaining until QA, visual, and PM acceptance.
+### R38 — Shared Bill
 
-| ID | Implementation evidence | Still open |
-|---|---|---|
-| E | Shared draft fields persist; bill exposes `sharedDraftsEnabled`; write-off reduces gross | Independent QA and visual of split/allocation |
-| F | Demo Card remains gated; no card fields | Live-pilot exclusion already required |
-| G | Clearing requires `clearingSessionId` | Cash undo and reopen acceptance |
-| I | Four-state stock, save-time translation cache, guest category/dish caches | Owner translation retry and live catalog acceptance |
-| J | Complaint, remake, remake pricing, unified approvals | Independent remake journey |
-| K | `MOVE_TABLE`, void/comp/close unpaid seat | Independent seating and correction QA |
-| N | Chat shortcuts visible without waiting for bill; voice default on | Live speech, mute, fallback |
-| P | Join theme, 12-viewport visual recapture, localized menus, 320 Add reachability | Designer accepted guest suite; manager dark theme and desktop column remain P2 |
-| C | Guest rejection reason on Table and Chat; rejected-only order stays visible | Independent QA retest of 58; Table still shows Choosing; Chat capture timing |
-| D | Per-drink guest timing chips; typed chip labels no longer overwrite every drink | Spoken timing; Chat 390×844 clip; independent QA retest of 56–57 |
-| G | Cash undo callable exists; scenario 49 passed | Runner Done-strip tap and visual |
-| J | Remake pricing ONCE/TWICE/NONE; scenarios 51–53 passed | Rendered manager/station remake UI |
-| K | Move table; scenarios 54–55 passed | Hostess visual; void/comp/close unpaid seat journeys |
-| A | Staff invitations and owner/manager audit history screens exist | Independent QA, visual, and PM acceptance |
-| Q | Independent 52/52 on `c073f41`; coordinator 49–55 7/7; isolated security 52/52 after staff-list rules | Full suite not independently re-run after timing/rejection changes |
+- Every participant sees the same live table Bill.
+- Display one expandable card per diner.
+- Expanded details show itemized VAT-inclusive lines, amount, payment status and payment method.
+- Make payer attribution and coverage explicit: who paid and for whom.
+- Every participant at the table receives a payment update, including diners who neither paid nor were covered. The update identifies payer and coverage.
+- If refresh fails, payment remains disabled until authoritative resync succeeds; never show stale payable amounts or another table's Bill.
 
-50% milestone is not reached.
+### R57 — Table clearing correction
 
-## Resume checkpoint 2026-12-19
+- Runner may undo a mistaken clearing only while no new party/session has been opened for that table.
+- Once a new party/session exists, reject Runner undo of the prior clearing.
+- In that case, only Manager may perform a controlled, audited recovery.
+- Recovery must never copy prior guests, orders, balances or debt into the new visit; unpaid debt must not be silently cleared.
 
-The user removed the intermediate milestone. Continue to full scope without pausing. R09, R12, R22 and R69 improved; see updated requirement rows and execution state. No package is formally accepted. Targeted current-tree evidence only; prior suite results must not be added to current results.
+## Prioritized implementation sequence
 
-## Five-P0 checkpoint 2026-12-21
+### Wave A — P0 source gaps
 
-Uncommitted local main implemented R12, R13, R17, R28 and R31. Independent QA and the required local suites passed. Those five rows are IMPLEMENTED_UNVERIFIED, not VERIFIED. Remaining P0 partial work is R38, R42, R57 and R74. No package is formally accepted.
+| Order | Requirement | Work | Dependencies / guardrails | Acceptance |
+|---:|---|---|---|---|
+| 1 | R38 | Complete shared Bill presentation and table-wide payment notification | Implemented on the current working tree. Reused session-scoped bill, line locks, payment records and cash path. R42 was not rebuilt. Remaining work is independent QA and product acceptance, not a source rewrite. | Two joined phones show identical live totals; expandable per-diner itemized VAT-inclusive details; method/status and payer/coverage; all participants notified; failed refresh blocks payment; tenant/session isolation. Status recommendation: IMPLEMENTED_UNVERIFIED. |
+| 2 | R57 | Add safe table-clearing correction | Depends on existing visit-bound clearing and cash/pickup/service undo. Enforce bounded rule above transactionally. | Runner can undo only before new session; after new session, Runner is blocked and Manager recovery is audited; no old data leaks into new visit; no unpaid balance is erased. |
+| 3 | R74 | Complete recovery/live consistency matrix | Depends on R38 and R57. Cover guest, stations, runners, hostess, manager and owner/admin. | Loading/empty/failed/offline/pending/completed states are explicit; retry/reconnect returns authoritative state; valid inputs preserved; no duplicate order/payment/service/station/history events; closed/disabled/revoked exits safe. |
+
+### Wave B — remaining P1 source gaps
+
+| Order | Requirement | Work | Acceptance |
+|---:|---|---|---|
+| 4 | R65 | Add owner-managed `isAlcohol` and `shareable` fields to canonical dish editing and ensure all consumers use canonical values. | Owner can save/edit; guest and operational flows consume the same values; no inference-only mismatch; historical orders remain stable. |
+| 5 | R67 | Add owner request-routing configuration. | Configure permitted routes while preserving mandatory guest-service-to-Runners, Hostess operations and Manager escalation; reject orphaned/unsafe routes. |
+| 6 | R10 | Complete general quick replies and message lifecycle distinctions. | Unsent, waiting, rejected and sent are visually and behaviorally distinct; draft survives failure/retry; shortcuts and quick replies match spec. |
+| 7 | R35 | Complete declined-remake and non-food complaint retention journey. | Complaint remains visible/escalated when remake is declined/unavailable; runner assistance and manager escalation are not lost or duplicated. |
+| 8 | R80 | Audit and remove active-scope remnants of excluded workflows. | No active excluded UI, prompts, settings or actions; preserve historical records and backward-compatible reads. |
+| 9 | R50 | Complete station language and note translation behavior. | HE/EN/AR station labels; canonical Hebrew dish names; original-note fallback; correct RTL/LTR urgency layout; no reset of active jobs. |
+| 10 | R61 | Complete manager live-console counts, Bill detail and responsive rendered flows. | Counts match actionable incidents; unified queue and table detail accurate; browser and phone accepted. |
+| 11 | R62 | Complete manager Web Push end-to-end acceptance. | Authorized real device delivery, correct deep link/context, deduplication and stale-subscription safety; in-app fallback retained. |
+| 12 | R72 | Complete responsive acceptance across all intended devices and surfaces. | Guest mobile, station tablet portrait/landscape, manager phone/browser, owner phone/laptop; no clipped controls or lost state. |
+| 13 | R73 | Complete accessibility acceptance across all roles/surfaces. | Keyboard/focus, names/labels, screen reader, contrast, touch targets, status announcements and allergy warnings. |
+
+### Wave C — independent acceptance of implemented behavior
+
+Run independent QA against the exact current tree for all implemented-unverified rows, including R38. After this R38 change the working tree has 67 such rows. Prioritize R12, R13, R17, R28, R31, R38 and R42, then the remaining rows in risk/dependency order. This is acceptance work, not permission to rewrite working features. Include two-phone journeys, station concurrency, payment/cash/report consistency, tenant isolation and historical-data compatibility.
+
+## Explicit exclusions
+
+R79 remains out of scope. Do not implement Invite Friend / Order for a Friend, Tabit, tips, guest memory/profiles, tax invoices, real card/payment providers, Apple Pay, Google Pay, Bit, SMS/WhatsApp fallback, custom color editor or printer backup. Demo Card remains simulation only. Do not add Raspberry Pi, `/device/`, Rabbit, Kafka or Redis architecture.
+
+## Completion evidence
+
+For every requirement/package, record: exact commit; files changed; tests and exact commands; pass/fail/skip counts; independent QA result; visual/accessibility result where applicable; known limitations; PM acceptance. Only then may the matrix status move to `VERIFIED`.

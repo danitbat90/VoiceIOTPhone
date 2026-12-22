@@ -1531,7 +1531,7 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       receiptTitle: l("شكرًا", "Gracias", "Merci"), receiptMethod: (n) => `${demoPay} ···· ${n}`,
       receiptOthers: l("لا يزال هناك رصيد مستحق.", "Queda saldo pendiente.", "Il reste un solde à payer."), receiptTablePaid: l("سُدّد حساب الطاولة. سيقوم الطاقم بتنظيفها.", "La cuenta de la mesa está pagada. El personal la recogerá.", "L’addition de la table est réglée. Le personnel viendra la débarrasser."),
       receiptOpenBill: l("العودة للحساب", "Volver a la cuenta", "Retour à l’addition"), billOpen: l("مفتوح", "Pendiente", "À payer"), billReserved: l("محجوز", "Reservado", "Réservé"),
-      billWaiting: l("بانتظار الطاقم", "Esperando al personal", "Personnel attendu"), billPaid: l("مدفوع", "Pagado", "Payé"),
+      billWaiting: l("بانتظار الرنر", "Esperando al runner", "En attente du runner"), billPaid: l("مدفوع", "Pagado", "Payé"),
       cashWaiting: l("سيأتي الطاقم لتحصيل النقد.", "El personal recogerá el efectivo.", "Le personnel viendra encaisser."), cancelCash: l("إلغاء طلب الدفع نقدًا", "Cancelar cobro", "Annuler l’encaissement"),
       billUnavailable: l("تعذر تحديث الحساب. يبقى الدفع متوقفًا حتى تحميله.", "No se pudo actualizar la cuenta. El pago queda desactivado hasta que se cargue.", "Impossible d’actualiser l’addition. Le paiement reste désactivé jusqu’à son chargement."),
       serviceRequests: l("طلبات الخدمة", "Solicitudes", "Services"), serviceHelp: l("كيف نساعدك؟", "¿Cómo podemos ayudar?", "Besoin d’aide ?"),
