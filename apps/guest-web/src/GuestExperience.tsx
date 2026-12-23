@@ -952,8 +952,28 @@ export function GuestExperience({
     }
   }
 
-  async function sendQuestion(visit: GuestJoinResult) {
-    const text = draft.trim();
+  async function declineComplaintRemake() {
+    if (!chatComplaint || !services.requestComplaint || servicePending.current) return;
+    const complaint = chatComplaint;
+    servicePending.current = true;
+    setChatBusy(true);
+    setChatNotice(null);
+    try {
+      await services.requestComplaint(sessionId, { ...complaint, remakeRequested: false, remakeDeclined: true },
+        serviceAttempt.get([sessionId, complaint.requestId, "decline"]));
+      serviceAttempt.reset();
+      setChatComplaint(null);
+      noteOrderChange(labels.complaintApology);
+    } catch (error) {
+      setChatNotice(classifyGuestError(error, "assistant"));
+    } finally {
+      servicePending.current = false;
+      setChatBusy(false);
+    }
+  }
+
+  async function sendQuestion(visit: GuestJoinResult, quickReply?: string) {
+    const text = (quickReply ?? draft).trim();
     if (!text || chatBusy || savingTiming || submitting || chatPending.current) return;
     const service = chatServiceIntent(text);
     if (service) {
@@ -2044,7 +2064,8 @@ export function GuestExperience({
         <GuestChatScreen
           displayName={visit.displayName}
           held={held}
-          sent={submittedInChat}
+          sent={submittedInChat || Boolean(!billUnavailable && bill?.orders.some(order => order.status !== "DRAFT" && order.status !== "CANCELLED"
+            && (order.guestId === viewerId || order.shared)))}
           heldItems={(bill?.heldItems ?? []).map((item) => {
             const alternative = item.approvalRejected ? groundedSafeAlternative({
               menuItemId: item.menuItemId,
@@ -2076,9 +2097,9 @@ export function GuestExperience({
             </fieldset> : <p>{labels.remakeDishEmpty}</p>}
             <button type="button" className="guest-secondary" disabled={!remakeChoice || chatBusy || billUnavailable}
               onClick={() => void chooseComplaintRemake()}>{labels.remakeRequested}</button>
-            <button type="button" className="guest-secondary" disabled={chatBusy} onClick={() => setChatComplaint(null)}>{labels.complaintDecline}</button>
+            <button type="button" className="guest-secondary" disabled={chatBusy} onClick={() => void declineComplaintRemake()}>{labels.complaintDecline}</button>
           </section> : null}
-          drinkTimingControls={chatOrderChecks}
+          drinkTimingControls={drinkTimingShortcut || perDrinkTimingControls || quantityCheck ? chatOrderChecks : undefined}
           onConfirm={services.submitOrder && cart.length ? () => void submitCart(visit.session.id, drinkTimingForCart) : undefined}
           confirming={submitBlocked}
           onHold={services.startVoice && bill?.voiceEnabled !== false ? () => {
@@ -2111,6 +2132,7 @@ export function GuestExperience({
           notice={chatNotice}
           onDraft={setDraft}
           onSend={() => void sendQuestion(visit)}
+          onQuickReply={reply => void sendQuestion(visit, reply)}
           orderLines={chatDraftLines(cart, menu, order, locale, sharedLabel, t.guest.allergyFlagNotice)}
           onReview={() => {
             setChatOpen(false);

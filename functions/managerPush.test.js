@@ -49,3 +49,31 @@ test("later reminder intervals replace the old key and do not replay it", () => 
   assert.deepEqual(one, duplicate);
   assert.notEqual(one[0].key, next[0].key);
 });
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { randomUUID } from "node:crypto";
+
+test("scoped push dispatch sends once and stops after manager revocation", { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
+  if (!getApps().length) initializeApp({ projectId: "demo-gaia" });
+  const db = getFirestore();
+  const suffix = randomUUID();
+  const scope = { restaurantId: "r-" + suffix, branchId: "b-" + suffix };
+  const uid = "u-" + suffix;
+  const subscription = db.collection("managerPushSubscriptions").doc("s-" + suffix);
+  const time = Date.now();
+  await db.collection("restaurants").doc(scope.restaurantId).set({ active:true });
+  await db.collection("branches").doc(scope.branchId).set({ restaurantId:scope.restaurantId, active:true });
+  await db.collection("users").doc(uid).set({ ...scope, active:true, role:"SHIFT_MANAGER" });
+  await subscription.set({ ...scope, uid, token:"fake-token", language:"en", leaseId:"a".repeat(64), expiresAt:Timestamp.fromMillis(time+600000) });
+  await db.collection("stationDevices").doc("d-"+suffix).set({ ...scope, mode:"BAR", active:true, lastSeenAt:Timestamp.fromMillis(time-120000) });
+  const messages = [];
+  const send = async message => { messages.push(message); };
+  const options = { enabled:true, nowMs:time, scope };
+  await Promise.all([dispatchManagerPush(db, send, options), dispatchManagerPush(db, send, options)]);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].data.kind, "offline");
+  await db.collection("users").doc(uid).update({ active:false });
+  await dispatchManagerPush(db, send, options);
+  assert.equal(messages.length, 1);
+  assert.equal((await subscription.get()).exists, false);
+});

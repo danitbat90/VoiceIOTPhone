@@ -236,7 +236,30 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("Your remake request has been sent.");
     await typeAndSend("I have a complaint");
     expect(complaints[2]).toEqual({ kind: "OTHER", note: "I have a complaint", remakeRequested: false });
+    await typeAndSend("My dish is cold");
+    await click("No, thanks");
+    expect(complaints.at(-1)).toEqual({ kind: "COLD", note: "My dish is cold", requestId: "complaint-1", remakeRequested: false, remakeDeclined: true });
+    expect(host?.textContent).not.toContain("Would you like this dish prepared again?");
     expect(answerCalls).toBe(0);
+  });
+
+  it("shows a localized quick reply to an assistant question and sends it as a chat turn", async () => {
+    const turns: string[] = [];
+    const assistant = { role: "ASSISTANT" as const, text: "Would you like a recommendation?",
+      menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false };
+    const initialMenu = { ...menu, messages: [assistant] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: initialMenu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => initialMenu,
+      ask: async (_, text) => {
+        turns.push(text);
+        return { reply: "Here is the menu.", groundingStatus: "GROUNDED", menuInformationUnavailable: false,
+          orderingUnavailable: false, assistantUnavailable: false, sessionClosed: false };
+      },
+    }} />);
+    await click("Yes");
+    expect(turns).toEqual(["Yes"]);
+    expect(host?.textContent).toContain("Here is the menu.");
+    expect([...host!.querySelectorAll("button")].some(button => button.textContent === "Yes")).toBe(false);
   });
 
   it("requires explicit mixed drink timing and aggregated quantity review; retries only the same order", async () => {
@@ -1687,6 +1710,14 @@ describe("guest experience", () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host?.textContent).not.toContain("The bill could not be refreshed. Payment stays off until it loads.");
     const cashAfter = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Call runner for Cash"));
+    expect(cashAfter?.hasAttribute("disabled")).toBe(false);
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    expect(cashAfter?.hasAttribute("disabled")).toBe(true);
+    opened = true;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(cashAfter?.hasAttribute("disabled")).toBe(true);
+    opened = false;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(cashAfter?.hasAttribute("disabled")).toBe(false);
   });
 

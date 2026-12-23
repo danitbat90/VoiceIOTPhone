@@ -27,6 +27,7 @@ import {
   closeUnpaidSeat,
   priceRemake,
   requestGuestComplaint,
+  acknowledgeGuestComplaint,
   getTableFloor,
 } from "./phoneFloor.js";
 import { setSharedDishAllocation } from "./guestTableView.js";
@@ -1594,12 +1595,25 @@ emulatorTest("chat complaints notify staff once and upgrade the same request to 
   assert.equal((await session.collection("participants").doc(table.guest.uid).get()).data().serviceRequests[0].complaint, true);
   const floor = await getTableFloor(db, table.managerUid, { sessionId: table.sessionId });
   assert.equal(floor.complaints[0].requestId, first.requestId);
+  const complaintRef = session.collection("serviceRequests").doc(first.requestId);
+  await completeGuestServiceRequest(db, table.managerUid, { sessionId: table.sessionId, requestId: first.requestId });
+  assert.equal((await complaintRef.get()).data().managerStatus, "PENDING");
+  await requestGuestComplaint(db, table.guest, { ...initial, requestId: first.requestId, remakeDeclined: true, idempotencyKey: key("decline") });
+  assert.equal((await complaintRef.get()).data().remakeDeclined, true);
+  await assert.rejects(acknowledgeGuestComplaint(db, table.guest.uid, { sessionId: table.sessionId, requestId: first.requestId }), { code: "permission-denied" });
+  await acknowledgeGuestComplaint(db, table.managerUid, { sessionId: table.sessionId, requestId: first.requestId });
+  assert.equal((await complaintRef.get()).data().managerStatus, "ACKNOWLEDGED");
   const upgrade = { ...initial, idempotencyKey: key("remake-upgrade"), requestId: first.requestId,
     remakeRequested: true, orderId: submitted.orderId, lineId };
   const [remake, repeated] = await Promise.all([requestGuestComplaint(db, table.guest, upgrade), requestGuestComplaint(db, table.guest, upgrade)]);
   assert.equal(remake.requestId, first.requestId);
   assert.equal(remake.remakeId, repeated.remakeId);
   assert.equal((await session.collection("serviceRequests").get()).size, 1);
+  const nonFood = await requestGuestComplaint(db, table.guest, { sessionId: table.sessionId, kind: "OTHER", note: "Dirty table", remakeRequested: false, idempotencyKey: key("non-food") });
+  const issue = session.collection("serviceRequests").doc(nonFood.requestId);
+  await completeGuestServiceRequest(db, table.managerUid, { sessionId: table.sessionId, requestId: nonFood.requestId });
+  assert.equal((await issue.get()).data().managerStatus, "PENDING");
+  assert.equal((await issue.get()).data().status, "COMPLETED");
   const other = anonymous(id("other"));
   const token = (await db.collection("tables").doc(table.tableId).get()).data().publicToken;
   await performGuestJoin(db, other, { publicToken: token, displayName: "Other guest" });

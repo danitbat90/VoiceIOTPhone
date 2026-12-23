@@ -92,7 +92,7 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, complaintReview, confirming, orderError }: {
+export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, onQuickReply, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, complaintReview, confirming, orderError }: {
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -102,6 +102,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   onReview: () => void;
   onDraft: (value: string) => void;
   onSend: () => void;
+  onQuickReply?: (reply: string) => void;
   held: boolean;
   sent: boolean;
   onHold?: () => void;
@@ -147,6 +148,11 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
     if (log) log.scrollTop = log.scrollHeight;
   }, [messages, busy, notice]);
 
+  const lastMessage = messages.at(-1);
+  const quickReplies = { he: ["כן", "לא"], en: ["Yes", "No"], ru: ["Да", "Нет"], ar: ["نعم", "لا"], es: ["Sí", "No"], fr: ["Oui", "Non"] }[locale];
+  const showQuickReplies = onQuickReply && !busy && !draft.trim() && !complaintReview && !cashReview && !drinkTimingControls
+    && lastMessage?.role === "ASSISTANT" && /[?؟]\s*$/.test(lastMessage.text) && !lastMessage.assistantUnavailable
+    && /(?:would you|do you|can i|shall i|is that|would that|האם|תרצה|תרצי|רוצה|хотите|желаете|هل|¿(?:quiere|quieres|te gustaría|desea)|(?:voulez-vous|souhaitez-vous))/iu.test(lastMessage.text);
   const showDock = Boolean(
     orderLines.length > 0 || heldItems.length || orderError || sent,
   );
@@ -175,6 +181,9 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
               </div>
             </article>
           ))}
+          {showQuickReplies && <div className="guest-chat-actions">
+            {quickReplies.map(reply => <button key={reply} type="button" onClick={() => onQuickReply(reply)}>{reply}</button>)}
+          </div>}
           {cashReview}
           {complaintReview}
           {busy ? <p className="guest-status" role="status">{t.guest.thinking}</p> : null}
@@ -190,7 +199,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
       {showDock ? (
         <div className="guest-chat-dock">
           {orderLines.length > 0 ? (
-            <section className="guest-chat-order" aria-label={unsentOrder}>
+            <section className="guest-chat-order" data-status="unsent" aria-label={unsentOrder}>
               <div className="guest-chat-order-head">
                 <strong>{unsentOrder}</strong>
                 <button type="button" onClick={onReview}>
@@ -216,9 +225,9 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             </section>
           ) : null}
 
-          {heldItems.filter((item) => !(item.approvalPending && item.approvalReminderDue)).map((item, index) => <p key={index} className="guest-chat-held" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
+          {heldItems.filter((item) => !(item.approvalPending && item.approvalReminderDue)).map((item, index) => <p key={index} className="guest-chat-held" data-status={item.approvalRejected ? "rejected" : item.approvedAndSent ? "sent" : "waiting"} role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
           {orderError ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
-          {sent && !orderLines.length && !heldItems.length ? <p className="guest-status" role="status">{orderSent}</p> : null}
+          {sent && !orderLines.length && !heldItems.length ? <p className="guest-status" data-status="sent" role="status">{orderSent}</p> : null}
         </div>
       ) : null}
 

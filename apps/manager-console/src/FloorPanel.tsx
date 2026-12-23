@@ -19,13 +19,13 @@ interface TableRow {
 
 interface FloorDetail {
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
-  orders: Array<{ orderId: string; status: string; guestName?: string | null; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; notes?: string; comped?: boolean }> }>;
+  orders: Array<{ orderId: string; status: string; guestName?: string | null; shared?: boolean; subtotalMinor?: number; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; quantityPaid?: number; quantityReserved?: number; unitPriceMinor?: number; notes?: string; comped?: boolean }> }>;
   tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; hasAllergyDisclosure?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
   participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean }>;
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
   accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
-  payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number }>;
+  payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number; participantAuthUid?: string | null; coverage?: Array<{participantId: string | null; name: string; quantity: number}> }>;
   requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
 
@@ -54,6 +54,7 @@ function statusLabel(status: string, he: boolean): string {
     RESERVED: ["ממתינה לתשלום", "Awaiting payment"],
     PAID: ["שולמה", "Paid"],
     CASH: ["מזומן", "Cash"],
+    PAYPLUS_CARD: ["אשראי PayPlus", "PayPlus card"],
     DEMO_CARD: ["כרטיס דמו", "Demo card"],
   };
   return labels[status]?.[he ? 0 : 1] ?? status;
@@ -104,32 +105,58 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
   const [editing, setEditing] = useState<{ orderId: string; lineId: string; quantity: string; notes: string } | null>(null);
   const [voidQty, setVoidQty] = useState<Record<string, string>>({});
 
+  const [stale, setStale] = useState(true);
+  const sequence = useRef(0);
+  const lock = useRef(false);
   const refresh = useCallback(async (sessionId: string | null) => {
+    const version = ++sequence.current;
+    if (!navigator.onLine) { setStale(true); return; }
     const floor = httpsCallable<{ restaurantId: string; branchId: string }, { tables: TableRow[]; serviceRequests?: typeof serviceRequests }>(getFirebaseFunctions(), "getBranchFloor");
     const result = await floor({ restaurantId, branchId });
+    if (version !== sequence.current || !navigator.onLine) return;
     setTables(result.data.tables);
     setServiceRequests(result.data.serviceRequests ?? []);
-    if (!sessionId) return;
+    if (!sessionId) { setStale(false); return; }
     const table = httpsCallable<{ sessionId: string }, FloorDetail>(getFirebaseFunctions(), "getTableFloor");
-    setDetail((await table({ sessionId })).data);
+    const next = (await table({ sessionId })).data;
+    if (version !== sequence.current || !navigator.onLine) return;
+    setDetail(next);
+    setStale(false);
+    setError(null);
   }, [restaurantId, branchId]);
 
   useEffect(() => {
-    const load = () => void refresh(null).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+    const load = () => { if (!lock.current) void refresh(selected).catch((cause: unknown) => {
+      setStale(true); setError(cause instanceof Error ? cause.message : "Floor unavailable");
+    }); };
+    const offline = () => { sequence.current++; setStale(true); };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", load);
     load();
     const timer = window.setInterval(load, 5000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", load);
+    };
+  }, [refresh, selected]);
 
   const initialOpened = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (initialOpened.current === initialSessionId || !initialSessionId || !tables.some(row => row.sessionId === initialSessionId)) return;
     initialOpened.current = initialSessionId;
-    setSelected(initialSessionId);
-    void refresh(initialSessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
-  }, [initialSessionId, tables, refresh]);
+    if (selected !== initialSessionId) { setSelected(initialSessionId); setStale(true); }
+  }, [initialSessionId, tables, selected]);
+
+  useEffect(() => {
+    if (detail?.session.sessionId === initialSessionId && selected === initialSessionId) {
+      document.getElementById("manager-table-detail")?.scrollIntoView?.({ block: "start" });
+    }
+  }, [detail?.session.sessionId, initialSessionId, selected]);
 
   async function run(action: () => Promise<unknown>) {
+    if (stale || lock.current || !navigator.onLine) return;
+    lock.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -138,6 +165,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Action failed");
     } finally {
+      lock.current = false;
       setBusy(false);
     }
   }
@@ -169,7 +197,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           <h2>{he ? "רצפה" : "Floor"}</h2>
           <p>{he ? "שולחנות פתוחים. לחצי על שולחן כדי לראות את החשבון, ההזמנה והמטבח." : "Open tables. Choose a table to see the bill, order, and kitchen."}</p>
         </div>
-        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh(selected).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : (he ? "הרצפה לא זמינה" : "Floor unavailable")))}>
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh(selected).catch((cause: unknown) => { setStale(true); setError(cause instanceof Error ? cause.message : (he ? "הרצפה לא זמינה" : "Floor unavailable")); })}>
           {he ? "רענון" : "Refresh"}
         </button>
       </header>
@@ -182,10 +210,12 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
             className={selected === table.sessionId ? "floor-table is-selected" : "floor-table"}
             aria-pressed={selected === table.sessionId}
             onClick={() => {
+              if (selected === table.sessionId) return;
               setSelected(table.sessionId);
+              setStale(true);
               setDetail(null);
               setError(null);
-              void refresh(table.sessionId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Floor unavailable"));
+
             }}
           >
             <span className="floor-table-id">{he ? "שולחן" : ru ? "Стол" : "Table"} {table.tableLabel}</span>
@@ -208,13 +238,16 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
         ))}
       </div>
       {detail && selected && detail.session.sessionId === selected ? (
-        <article className="floor-detail">
+        <article className="floor-detail" id="manager-table-detail">
+          {stale && <p role="alert">{he ? "החשבון אינו מעודכן. הפעולות מושבתות עד לסנכרון." : "Bill is out of date. Actions resume after sync."}</p>}
+          <fieldset disabled={stale || busy} style={{display:"contents"}}>
           <header className="floor-detail-head">
             <h3>{he ? "שולחן" : "Table"} {detail.session.tableLabel}</h3>
             <p>
               <span>{he ? "נשאר לתשלום" : "Left to pay"}</span>
               <strong>{money(detail.session.outstandingMinor, currency, he)}</strong>
             </p>
+            <p>{he ? "סה״כ" : "Total"} {money(detail.session.grossTotalMinor, currency, he)} · {he ? "שולם" : "Paid"} {money(detail.session.paidMinor, currency, he)} · {he ? "שמור לתשלום" : "Reserved"} {money(detail.session.reservedMinor, currency, he)}</p>
           </header>
 
           {detail.session.status === "OPEN" && detail.session.sessionId === selected && ["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(role) ? (
@@ -228,7 +261,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                 {detail.orders.map((order) => (
                   <li key={order.orderId}>
                     <span className={`floor-status ${statusTone(order.status)}`}>{statusLabel(order.status, he)}</span>
-                    <span>{order.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
+                    <span>{order.shared ? (he ? "לשולחן" : "For the table") : order.guestName || (he ? "סועד" : "Guest")} · {money(order.subtotalMinor ?? 0, currency, he)}</span>
+                    <ul>{order.lines.map(line => <li key={line.lineId}>{line.quantity} × {line.name} · {money(line.unitPriceMinor ?? 0, currency, he)} · {he ? "שולם" : "Paid"} {line.quantityPaid ?? 0} / {line.quantity} {line.quantityCancelled ? ` · ${he ? "בוטל" : "Cancelled"} ${line.quantityCancelled}` : ""}</li>)}</ul>
                     {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.filter((line) => (line.quantityCancelled ?? 0) < line.quantity).map((line) => (
                       <span key={line.lineId} className="floor-inline-actions">
                         <label>{he ? "כמות לביטול" : ru ? "Количество к отмене" : "Void quantity"}
@@ -344,9 +378,10 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               ))}
               {detail.payments.map((payment) => (
                 <li key={payment.paymentId}>
-                  <span className="floor-status is-done">{payment.method === "CASH" || payment.method === "DEMO_CARD"
+                  <span className="floor-status is-done">{payment.method === "CASH" || payment.method === "DEMO_CARD" || payment.method === "PAYPLUS_CARD"
                     ? statusLabel(payment.method, he) : he ? "תשלום קודם" : ru ? "Прошлый платёж" : "Previous payment"}</span>
-                  <span>{he ? "חשבון" : "Bill"} {money(payment.billAmountMinor, currency, he)}</span>
+                  <span>{he ? "חשבון" : "Bill"} {money(payment.billAmountMinor, currency, he)} · {detail.participants?.find(p => p.participantId === payment.participantAuthUid)?.displayName ?? ""}</span>
+                  {payment.coverage?.length ? <ul>{payment.coverage.map((row, index) => <li key={index}>{detail.participants?.find(p => p.participantId === row.participantId)?.displayName ?? (he ? "לשולחן" : "Table")} · {row.quantity} × {row.name}</li>)}</ul> : null}
                 </li>
               ))}
               {detail.requests.map((request) => (
@@ -441,6 +476,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               </form>
             ) : null}
           </section>
+        </fieldset>
         </article>
       ) : null}
     </section>

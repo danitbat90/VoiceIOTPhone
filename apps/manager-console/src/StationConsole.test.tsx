@@ -11,6 +11,7 @@ const h = vi.hoisted(() => {
     authChanged: null as ((value: typeof anonymous | null) => void) | null,
     deviceChanged: null as ((snapshot: { data: () => unknown; metadata?: { fromCache: boolean } }) => void) | null,
     redeemed: vi.fn(),
+    refresh: vi.fn(),
     locale: "en",
   };
 });
@@ -37,7 +38,7 @@ vi.mock("firebase/firestore", () => ({
     h.deviceChanged({ data: () => undefined });
     return () => { h.deviceChanged = null; };
   },
-  getDocFromServer: async () => ({
+  getDocFromServer: async () => h.refresh() ?? ({
     data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }),
   }),
 }));
@@ -87,7 +88,11 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Station bar r1 b1");
+    let resolve!: (snapshot: unknown) => void;
+    h.refresh.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
+    await act(async () => { resolve({ data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }) }); });
     expect(host.textContent).toContain("Open a new station link from your manager");
     expect(host.textContent).not.toContain("Station bar r1 b1");
   } finally {

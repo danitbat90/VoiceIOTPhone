@@ -32,6 +32,7 @@ export interface SeatingTableView {
   posX: number | null;
   posY: number | null;
   seatingStatus: SeatingVisualStatus;
+  previousClearing?: { eventId: string; sessionId: string; at: string | null };
   clearingSessionId?: string | null;
   clearingSinceMs?: number | null;
   seats?: number | null;
@@ -143,6 +144,7 @@ function normalizeTable(value: unknown): SeatingTableView | null {
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string" || !row.id) return null;
   const status = STATUSES.has(row.seatingStatus as SeatingVisualStatus) ? row.seatingStatus as SeatingVisualStatus : "FREE";
+  const previous = row.previousClearing as Record<string, unknown> | undefined;
   const tokenState = row.publicTokenState === "ACTIVE" || row.publicTokenState === "DISABLED" || row.publicTokenState === "REVOKED"
     ? row.publicTokenState
     : null;
@@ -154,6 +156,8 @@ function normalizeTable(value: unknown): SeatingTableView | null {
     posX: percent(row.posX),
     posY: percent(row.posY),
     seatingStatus: status,
+    ...(typeof previous?.eventId === "string" && typeof previous.sessionId === "string"
+      ? { previousClearing: { eventId: previous.eventId, sessionId: previous.sessionId, at: typeof previous.at === "string" ? previous.at : null } } : {}),
     clearingSessionId: status === "NEEDS_CLEARING" && typeof row.clearingSessionId === "string"
       ? row.clearingSessionId.trim() || null : null,
     clearingSinceMs: status === "NEEDS_CLEARING" && typeof row.clearingSinceMs === "number" && Number.isFinite(row.clearingSinceMs)
@@ -250,7 +254,7 @@ export async function updateTableGuestLimit(
 
 export async function clearTable(
   functionsClient: Functions,
-  input: { tableId: string; clearingSessionId: string; undoId?: string },
+  input: { tableId: string; clearingSessionId: string; undoId?: string; correction?: { eventId: string; currentSessionId: string; reason: string } },
 ): Promise<{ seatingStatus: string; undoId?: string }> {
   return call(functionsClient, "clearTable", input);
 }

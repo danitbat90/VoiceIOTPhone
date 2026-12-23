@@ -178,13 +178,14 @@ async function loadPushEvents(db, scope, nowMs) {
 }
 
 /** A scheduled local-state scan. The caller must opt in operationally; tests inject a fake send. */
-export async function dispatchManagerPush(db, send, { enabled = managerPushEnabled(), nowMs = Date.now() } = {}) {
+export async function dispatchManagerPush(db, send, { enabled = managerPushEnabled(), nowMs = Date.now(), scope: targetScope } = {}) {
   if (!enabled) return { sent: 0, failed: 0 };
   const results = { sent: 0, failed: 0 };
   const perBranch = new Map();
   let cursor;
   do {
     let query = db.collection(COLLECTION).orderBy("expiresAt").limit(100);
+    if (targetScope) query = query.where("restaurantId", "==", targetScope.restaurantId).where("branchId", "==", targetScope.branchId);
     if (cursor) query = query.startAfter(cursor);
     const page = await query.get();
     if (page.empty) break;
@@ -204,6 +205,12 @@ export async function dispatchManagerPush(db, send, { enabled = managerPushEnabl
         if (!claimed || claimed.row.restaurantId !== scope.restaurantId || claimed.row.branchId !== scope.branchId) continue;
         for (const event of claimed.selected) {
           try {
+            const current = (await doc.ref.get()).data();
+            const profile = (await db.collection("users").doc(claimed.row.uid).get()).data();
+            if (!currentLease(current, nowMs) || current.leaseId !== claimed.row.leaseId
+              || current.uid !== claimed.row.uid || !mayReceiveManagerPush(profile, scope)) break;
+            const latest = await loadPushEvents(db, scope, nowMs);
+            if (!latest.some(candidate => candidate.key === event.key)) continue;
             await send({ token: claimed.row.token, data: managerPushData(doc.id, claimed.row.language, event, claimed.row.leaseId),
               webpush: { headers: { TTL: "90", Urgency: "high" } } });
             await finalize(db, doc.ref, claimed.row.uid, claimed.row.token, claimed.row.leaseId, event.key, true, nowMs);
@@ -213,7 +220,7 @@ export async function dispatchManagerPush(db, send, { enabled = managerPushEnabl
             if (error?.code === "messaging/registration-token-not-registered" || error?.code === "messaging/invalid-registration-token") {
               await db.runTransaction(async tx => {
                 const current = (await tx.get(doc.ref)).data();
-                if (current?.token === claimed.row.token && current.uid === claimed.row.uid) tx.delete(doc.ref);
+                if (current?.token === claimed.row.token && current.uid === claimed.row.uid && current.leaseId === claimed.row.leaseId) tx.delete(doc.ref);
               });
               break;
             }

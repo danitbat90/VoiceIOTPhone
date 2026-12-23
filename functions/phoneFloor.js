@@ -25,6 +25,7 @@ export {
   closeUnpaidSeat,
   priceRemake,
   requestGuestComplaint,
+  acknowledgeGuestComplaint,
   requestRemake,
 } from "./floorCorrections.js";
 
@@ -715,7 +716,7 @@ export async function getBranchFloor(db, uid, data) {
     const accounts = new Map((accountSnap?.docs ?? []).map((doc) => [doc.id, { ...doc.data(), id: doc.id }]));
     const orders = (ordersSnap?.docs ?? []).map((doc) => ({ ...doc.data(), id: doc.id }));
     const cashOpen = openIntents.length > 0;
-    const complaintOpen = requests.docs.some((request) => request.data().complaint === true && request.data().status === "PENDING");
+    const complaintOpen = requests.docs.some((request) => request.data().complaint === true && (request.data().managerStatus === "PENDING" || (!request.data().managerStatus && request.data().status === "PENDING")));
     const paymentFailures = failures.filter((row) => sameVisit(row, session.data())).map(paymentFailureView).filter(Boolean);
     const alerts = floorAlerts(tasks.docs.map((doc) => doc.data()), cashOpen, complaintOpen, paymentFailures.length > 0);
     if (tasks.docs.some((doc) => doc.data().status === "READY" && doc.data().readyAt?.toMillis() <= overdueBefore)
@@ -942,6 +943,12 @@ export async function getTableFloor(db, uid, data) {
       paymentId: payment.id,
       method: payment.method,
       recordingSource: payment.recordingSource,
+      participantAuthUid: payment.participantAuthUid ?? null,
+      coverage: asArray(payment.coverage).map(item => {
+        const order = ordersSnap.docs.find(doc => doc.id === item.orderId)?.data();
+        const participantId = item.shareParticipantId ?? (order?.shared ? null : order?.beneficiaryParticipantId ?? order?.participantAuthUid ?? null);
+        return { participantId, name: item.nameSnapshot ?? "", quantity: Number(item.quantity ?? 0) };
+      }),
       billAmountMinor: Number(payment.billAmountMinor ?? 0),
       tipAmountMinor: Number(payment.tipAmountMinor ?? 0),
       totalCollectedMinor: Number(payment.totalCollectedMinor ?? 0),
@@ -975,6 +982,8 @@ export async function getTableFloor(db, uid, data) {
       kind: request.kind,
       note: String(request.note ?? ""),
       status: request.status,
+      managerStatus: request.managerStatus ?? null,
+      remakeDeclined: request.remakeDeclined === true,
       remakeRequested: request.remakeRequested === true,
       orderId: request.orderId ?? null,
       lineId: request.lineId ?? null,

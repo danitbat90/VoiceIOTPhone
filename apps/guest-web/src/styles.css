@@ -2837,3 +2837,12 @@ body:has(.guest-dish-backdrop[open]) { overflow: hidden; }
   .guest-chat-order-timing { min-height: 7.5rem; }
 }
 
+
+.guest-chat-held[data-status="rejected"] {
+  border-color: var(--color-status-error, #b42318);
+  background: color-mix(in srgb, var(--color-status-error, #b42318) 12%, var(--color-surface));
+}
+.guest-chat-held[data-status="sent"] {
+  border-color: var(--color-status-success, #16803c);
+  background: color-mix(in srgb, var(--color-status-success, #16803c) 12%, var(--color-surface));
+}

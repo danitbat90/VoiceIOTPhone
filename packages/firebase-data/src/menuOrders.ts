@@ -176,20 +176,31 @@ export function subscribeMenuData(
   }) => void,
   onError?: (error: Error) => void,
   branchId?: string,
+  onLive?: (live: boolean) => void,
 ): Unsubscribe {
   let menus: Menu[] = [];
   let categories: MenuCategory[] = [];
   let items: MenuItem[] = [];
   let modifiers: ModifierGroup[] = [];
   let branchSettings: MenuItemBranchSetting[] = [];
-  const emit = () => onChange({ menus, categories, items, modifiers, branchSettings });
+  const current = new Set<string>();
+  const mark = (key: string, meta: { fromCache: boolean; hasPendingWrites: boolean }) => {
+    if (meta.fromCache || meta.hasPendingWrites) current.delete(key);
+    else current.add(key);
+    onLive?.(current.size === 5);
+  };
+  const emit = () => {
+    if (!onLive || current.size === 5) onChange({ menus, categories, items, modifiers, branchSettings });
+  };
   const watch = <T>(
     name: string,
     map: (id: string, data: Record<string, unknown>) => T,
     set: (rows: T[]) => void,
   ) => onSnapshot(
     query(collection(db, name), where("restaurantId", "==", restaurantId)),
+    { includeMetadataChanges: Boolean(onLive) },
     (snap) => {
+      mark(name, snap.metadata);
       set(snap.docs.map((row) => map(row.id, row.data())));
       emit();
     },
@@ -209,7 +220,9 @@ export function subscribeMenuData(
     watch("modifierGroups", mapModifier, (rows) => { modifiers = rows; }),
     onSnapshot(
       branchSettingsSource,
+      { includeMetadataChanges: Boolean(onLive) },
       (snap) => {
+        mark("branchSettings", snap.metadata);
         branchSettings = snap.docs.map((row) => mapBranchSetting(row.id, row.data()));
         emit();
       },

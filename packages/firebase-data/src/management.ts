@@ -292,6 +292,7 @@ export function subscribeBranchResources(
   branchId: string,
   onChange: (data: { branch: BranchProfile | null; tables: TableProfile[] }) => void,
   onError?: (error: Error) => void,
+  onLive?: (live: boolean) => void,
 ): Unsubscribe {
   let branch: BranchProfile | null = null;
   let tables: TableProfile[] = [];
@@ -299,7 +300,9 @@ export function subscribeBranchResources(
   const unsubs = [
     onSnapshot(
       doc(db, "branches", branchId),
+      { includeMetadataChanges: Boolean(onLive) },
       (snap) => {
+        onLive?.(!snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
         const next = snap.exists() ? mapBranch(snap.id, snap.data()) : null;
         branch = next?.restaurantId === restaurantId ? next : null;
         emit();
@@ -754,17 +757,28 @@ export function subscribeMenuStock(
   onChange: (data: MenuStockMaps) => void,
   onError?: (error: Error) => void,
   branchId?: string,
+  onLive?: (live: boolean) => void,
 ): Unsubscribe {
   let items: MenuStockMaps["items"] = {};
   let branchSettings: MenuStockMaps["branchSettings"] = {};
-  const emit = () => onChange({ items, branchSettings });
+  const current = new Set<string>();
+  const mark = (key: string, meta: { fromCache: boolean; hasPendingWrites: boolean }) => {
+    if (meta.fromCache || meta.hasPendingWrites) current.delete(key);
+    else current.add(key);
+    onLive?.(current.size === 2);
+  };
+  const emit = () => {
+    if (!onLive || current.size === 2) onChange({ items, branchSettings });
+  };
   const settingsQuery = branchId
     ? query(collection(db, "menuItemBranchSettings"), where("restaurantId", "==", restaurantId), where("branchId", "==", branchId))
     : query(collection(db, "menuItemBranchSettings"), where("restaurantId", "==", restaurantId));
   const unsubs = [
     onSnapshot(
       query(collection(db, "menuItems"), where("restaurantId", "==", restaurantId)),
+      { includeMetadataChanges: Boolean(onLive) },
       (snap) => {
+        mark("items", snap.metadata);
         items = Object.fromEntries(snap.docs.map((row) => [row.id, {
           stockStatus: row.data().stockStatus,
           stockLeft: row.data().stockLeft,
@@ -776,7 +790,9 @@ export function subscribeMenuStock(
     ),
     onSnapshot(
       settingsQuery,
+      { includeMetadataChanges: Boolean(onLive) },
       (snap) => {
+        mark("branchSettings", snap.metadata);
         branchSettings = Object.fromEntries(snap.docs.map((row) => [row.id, {
           stockStatus: row.data().stockStatus,
           stockLeft: row.data().stockLeft,

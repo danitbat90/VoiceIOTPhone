@@ -81,6 +81,7 @@ export function ApprovalsBoard({
   locale,
   role = "SHIFT_MANAGER",
   onCount,
+  focusedSession,
 }: {
   restaurantId: string;
   branchId: string;
@@ -88,6 +89,7 @@ export function ApprovalsBoard({
   locale?: string;
   role?: string;
   onCount?: (count: number) => void;
+  focusedSession?: string;
 }) {
   const language = locale ?? (he ? "he" : "en");
   const [allergyNotes, setAllergyNotes] = useState<Record<string, string>>({});
@@ -204,6 +206,8 @@ export function ApprovalsBoard({
               kind: String(data.kind ?? ""),
               note: String(data.note ?? ""),
               remakeRequested: data.remakeRequested === true,
+              remakeDeclined: data.remakeDeclined === true,
+              managerStatus: data.managerStatus ?? null,
               status: String(data.status ?? ""),
               complaint: data.complaint === true,
             };
@@ -230,7 +234,7 @@ export function ApprovalsBoard({
         const details = await Promise.all(floor.data.tables.map(async (table) => {
           const detail = await httpsCallable<{ sessionId: string }, {
             remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
-            complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
+            complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean; remakeDeclined?: boolean; managerStatus?: string | null }>;
           }>(getFirebaseFunctions(), "getTableFloor")({ sessionId: table.sessionId });
           return { table, detail: detail.data };
         }));
@@ -253,6 +257,8 @@ export function ApprovalsBoard({
           kind: complaint.kind,
           note: complaint.note,
           remakeRequested: complaint.remakeRequested === true,
+          remakeDeclined: complaint.remakeDeclined === true,
+          managerStatus: complaint.managerStatus ?? null,
           status: complaint.status,
           complaint: true,
         }))));
@@ -337,7 +343,7 @@ export function ApprovalsBoard({
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-list">
         {waiting === 0 ? <div className="empty"><strong>{he ? "אין ממתינים" : "Nothing is waiting"}</strong></div> : null}
-        {queue.map((item) => (
+        {[...queue].sort((a,b) => Number(b.sessionId === focusedSession) - Number(a.sessionId === focusedSession)).map((item) => (
           <article key={item.taskId} className={item.kinds.includes("allergy") ? "station-job is-red" : item.ageSeconds >= 180 ? "station-job is-orange" : "station-job"}>
             <span className="station-job-main">
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
@@ -364,7 +370,7 @@ export function ApprovalsBoard({
             </div>
           </article>
         ))}
-        {remakes.map((item) => (
+        {[...remakes].sort((a,b) => Number(b.sessionId === focusedSession) - Number(a.sessionId === focusedSession)).map((item) => (
           <article key={item.remakeId} className="station-job is-remake">
             <span className="station-job-main">
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
@@ -394,12 +400,22 @@ export function ApprovalsBoard({
             ) : null}
           </article>
         ))}
-        {complaints.map((item) => (
+        {[...complaints].sort((a,b) => Number(b.sessionId === focusedSession) - Number(a.sessionId === focusedSession)).map((item) => (
           <article key={item.requestId} className="station-job">
             <span className="station-job-main">
               <strong>{item.tableLabel}</strong>
               <span>{labelOf(COMPLAINT_KIND[item.kind] ?? { he: item.kind, en: item.kind, ru: item.kind }, language)} · {item.note}</span>
-              <span>{language === "he" ? "תלונה" : language === "ru" ? "Жалоба" : "Complaint"}</span>
+              <span>{language === "he" ? "תלונה" : language === "ru" ? "Жалоба" : language === "ar" ? "شكوى" : "Complaint"}</span>
+              <span>{item.remakeDeclined ? (he ? "הסועד ויתר על הכנה חוזרת" : "Guest declined a remake") : item.remakeRequested ? (he ? "התבקשה הכנה חוזרת" : "Remake requested") : null}</span>
+              {staffCanCorrectSentItems(role) && <button type="button" disabled={busyId !== null} onClick={async () => {
+                setBusyId(item.requestId);
+                setError(null);
+                try {
+                  await httpsCallable(getFirebaseFunctions(), "acknowledgeComplaint")({ sessionId: item.sessionId, requestId: item.requestId });
+                  setComplaintRows(rows => rows.filter(row => row.requestId !== item.requestId || row.sessionId !== item.sessionId));
+                } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not acknowledge complaint"); }
+                finally { setBusyId(null); }
+              }}>{he ? "אישור קבלת התלונה" : "Acknowledge complaint"}</button>}
             </span>
           </article>
         ))}

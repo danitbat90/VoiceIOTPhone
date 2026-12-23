@@ -407,6 +407,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         kind: input.kind,
         note: input.note,
         remakeRequested: input.remakeRequested,
+        ...(input.remakeDeclined ? { remakeDeclined: true } : {}),
         ...(input.orderId ? { orderId: input.orderId } : {}),
         ...(input.lineId ? { lineId: input.lineId } : {}),
         ...(input.requestId ? { requestId: input.requestId } : {}),

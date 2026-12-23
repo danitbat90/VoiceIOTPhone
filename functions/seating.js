@@ -158,6 +158,30 @@ export async function performClearTable(db, staffUid, data) {
     if (!canSeat(profile, table) && !deviceMatches(profile, "RUNNERS", table.restaurantId, table.branchId)) {
       fail("permission-denied", "Caller cannot clear this table.");
     }
+    if (data.correction !== undefined) {
+      if (profile.role !== "SHIFT_MANAGER" || !sameBranch(profile, table.restaurantId, table.branchId))
+        fail("permission-denied", "Only this branch's shift manager can correct a previous clearing.");
+      const currentId = normalizeDocId(data.correction?.currentSessionId, "currentSessionId");
+      const eventId = normalizeDocId(data.correction?.eventId, "eventId");
+      const reason = typeof data.correction?.reason === "string" ? data.correction.reason.trim() : "";
+      if (!reason || reason.length > 300) fail("invalid-argument", "A reason is required.");
+      const prior = table.previousClearing;
+      if (!prior || prior.id !== eventId || prior.sessionId !== sessionId || prior.undone
+        || currentId === sessionId || table.activeTableSessionId !== currentId)
+        fail("failed-precondition", "The visit has changed.");
+      const [old, current] = await Promise.all([sessionId, currentId].map(id => tx.get(db.collection("tableSessions").doc(id))));
+      if (old.data()?.status !== "CLOSED" || current.data()?.status !== "OPEN"
+        || [old, current].some(doc => doc.data().tableId !== tableId || !sameBranch(doc.data(), table.restaurantId, table.branchId)))
+        fail("failed-precondition", "Visits do not match this table.");
+      const result = { tableId, seatingStatus: table.seatingStatus, clearingSessionId: sessionId };
+      if (prior.corrected) return result;
+      // A correction after turnover is historical only. Never reopen or transfer a bill.
+      tx.update(old.ref, { clearingCorrection: { eventId, actorId: staffUid, at: Timestamp.now() } });
+      tx.update(tableRef, { "previousClearing.corrected": true });
+      audit(tx, db, { restaurantId: table.restaurantId, branchId: table.branchId, tableId, sessionId,
+        action: "TABLE_CLEARING_CORRECTED", actorId: staffUid, actorRole: profile.role, eventId, currentId, reason });
+      return result;
+    }
     if (data.undoId !== undefined) {
       const undoId = normalizeDocId(data.undoId, "undoId");
       const last = table.lastClearing;
@@ -213,7 +237,8 @@ export async function performClearTable(db, staffUid, data) {
     }
     const undoId = db.collection("auditLogs").doc().id;
     tx.update(tableRef, {
-      lastClearing: { id: undoId, sessionId },
+      lastClearing: { id: undoId, sessionId, at: Timestamp.now() },
+      previousClearing: null,
       seatingStatus: "FREE",
       clearingSessionId: null,
       clearingOutstandingMinor: 0,
@@ -454,7 +479,7 @@ export async function performMoveTable(db, staffUid, data) {
       fail("failed-precondition", "A live record does not match the source table.");
     }
     tx.update(source.ref, { activeTableSessionId: null, seatingStatus: "FREE", updatedAt: now });
-    tx.update(destination.ref, { lastClearing: null, activeTableSessionId: sessionId, seatingStatus: "SEATED", updatedAt: now });
+    tx.update(destination.ref, { previousClearing: to.lastClearing?.undone ? null : to.lastClearing ?? null, lastClearing: null, activeTableSessionId: sessionId, seatingStatus: "SEATED", updatedAt: now });
     tx.update(visit.ref, { ...moved, updatedAt: now });
     for (const member of members.docs) tx.update(member.ref, { tableId: toTableId });
     for (const doc of live) tx.update(doc.ref, moved);
@@ -565,6 +590,11 @@ export async function performGetSeatingBoard(db, staffUid, data) {
       area: areaOf(table),
       posX: percent(table.posX),
       posY: percent(table.posY),
+      ...(profile.role === "SHIFT_MANAGER" && session && table.activeTableSessionId === session.id
+        && table.previousClearing?.id && !table.previousClearing.corrected ? {
+        previousClearing: { eventId: table.previousClearing.id, sessionId: table.previousClearing.sessionId,
+          at: timestampIso(table.previousClearing.at) },
+      } : {}),
       seatingStatus: visualStatus(table, session, attentionTables.has(doc.id) || floorAttention),
       clearingSessionId: !session && table.seatingStatus === "NEEDS_CLEARING" ? table.clearingSessionId ?? null : null,
       clearingSinceMs: !session && table.seatingStatus === "NEEDS_CLEARING"

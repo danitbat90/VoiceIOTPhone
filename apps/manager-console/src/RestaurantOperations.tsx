@@ -34,7 +34,7 @@ import {
 } from "@voice-iot-waiter/firebase-data";
 import { LOCALES, type Locale } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { ImageUploadFields, imageValueFromForm } from "./ImageUploadFields";
 
@@ -181,34 +181,63 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   const [createPanel, setCreatePanel] = useState<null | "menu" | "category" | "dish" | "modifier">(null);
   const [translationRetry, setTranslationRetry] = useState<null | { kind: "category" | "dish" | "option"; id: string }>(null);
 
-  useEffect(() => subscribeMenuData(
-    getDb(),
-    restaurant.id,
-    (data) => {
+  const [online, setOnline] = useState(navigator.onLine);
+  const [retry, setRetry] = useState(0);
+  const [catalogLive, setCatalogLive] = useState(false);
+  const [stockLive, setStockLive] = useState(false);
+  const [feedError, setFeedError] = useState(false);
+  const [hasData, setHasData] = useState(false);
+  const saving = useRef(false);
+  const locked = !online || (mode === "menu" && (feedError || !catalogLive || !stockLive));
+  useEffect(() => {
+    const disconnect = () => { setOnline(false); setCatalogLive(false); setStockLive(false); };
+    const connect = () => { setOnline(true); setRetry(value => value + 1); };
+    window.addEventListener("offline", disconnect);
+    window.addEventListener("online", connect);
+    return () => {
+      window.removeEventListener("offline", disconnect);
+      window.removeEventListener("online", connect);
+    };
+  }, []);
+  useEffect(() => {
+    setMenus([]); setCategories([]); setItems([]); setModifiers([]); setBranchSettings([]);
+    setMenuStock({ items: {}, branchSettings: {} });
+    setHasData(false); setMessage(null); setError(null);
+  }, [restaurant.id]);
+  useEffect(() => {
+    if (!online || mode !== "menu") return;
+    let active = true;
+    setFeedError(false);
+    setCatalogLive(false);
+    setStockLive(false);
+    const failed = () => { if (active) setFeedError(true); };
+    const menu = subscribeMenuData(getDb(), restaurant.id, data => {
+      if (!active) return;
       setMenus(data.menus);
       setCategories(data.categories);
       setItems(data.items);
       setModifiers(data.modifiers);
       setBranchSettings(data.branchSettings);
-    },
-    (err) => setError(err.message),
-  ), [restaurant.id]);
-
-  useEffect(() => subscribeMenuStock(
-    getDb(),
-    restaurant.id,
-    setMenuStock,
-    (err) => setError(err.message),
-  ), [restaurant.id]);
+    }, failed, undefined, live => {
+      if (active) { setCatalogLive(live); if (live) setHasData(true); }
+    });
+    const stock = subscribeMenuStock(getDb(), restaurant.id, data => {
+      if (active) setMenuStock(data);
+    }, failed, undefined, live => { if (active) setStockLive(live); });
+    return () => { active = false; menu(); stock(); };
+  }, [restaurant.id, mode, online, retry]);
 
   const stationBranchId = branches[0]?.id ?? "";
   useEffect(() => {
-    if (!stationBranchId) return;
+    setStations([]);
+    if (!stationBranchId || !online) return;
+    let active = true;
     const callable = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Array<{ id: string; name: string; status: "ACTIVE" | "PAUSED" }> }>(getFirebaseFunctions(), "listPreparationStations");
     void callable({ restaurantId: restaurant.id, branchId: stationBranchId })
-      .then((result) => setStations(result.data.stations))
-      .catch(() => setStations([]));
-  }, [restaurant.id, stationBranchId, message]);
+      .then((result) => { if (active) setStations(result.data.stations); })
+      .catch(() => { if (active) setStations([]); });
+    return () => { active = false; };
+  }, [restaurant.id, stationBranchId, message, online, retry]);
 
   useEffect(() => {
     setDishQuery("");
@@ -358,6 +387,8 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   }
 
   async function run(action: () => Promise<unknown>, success: string): Promise<boolean> {
+    if (locked || !navigator.onLine || saving.current) return false;
+    saving.current = true;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -369,6 +400,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       setError(reason instanceof Error ? reason.message : "Unable to save");
       return false;
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -1149,12 +1181,22 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   }
 
   if (mode === "profile") {
-    return <ProfileEditor restaurant={restaurant} busy={busy} he={he} run={run} message={message} error={error} />;
+    return <>{!online && <p role="alert">{he ? "אין חיבור. השמירה מושבתת." : "Offline. Saving is disabled."}</p>}<ProfileEditor restaurant={restaurant} busy={busy || locked} he={he} run={run} message={message} error={error} /></>;
   }
 
   return (
     <section className="operations-section menu-browser">
       <Notice message={message} error={error} />
+      {locked && <div role={feedError || !online ? "alert" : "status"}>
+        {!online ? (he ? "אין חיבור. העריכה תתאפשר לאחר סנכרון." : "Offline. Editing will resume after sync.")
+          : feedError ? (he ? "טעינת התפריט נכשלה." : "Menu refresh failed.")
+          : hasData ? (he ? "ממתינים לסנכרון התפריט והמלאי" : "Waiting for menu and stock sync")
+          : (he ? "טוענים תפריט ומלאי" : "Loading menu and stock")}
+        {online && !busy && <button type="button" className="secondary-action" onClick={() => setRetry(x => x + 1)}>{he ? "ניסיון חוזר" : "Retry"}</button>}
+      </div>}
+      {busy && <p role="status">{he ? "שומרים שינויים…" : "Saving changes…"}</p>}
+      {!locked && menus.length === 0 && <p role="status">{he ? "עדיין אין תפריטים" : "No menus yet"}</p>}
+      <fieldset disabled={locked || busy} style={{display: !hasData && locked ? "none" : "contents"}}>
       {translationRetry ? (
         <button
           type="button"
@@ -1666,6 +1708,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           </div>
         </div>
       )}
+      </fieldset>
     </section>
   );
 }

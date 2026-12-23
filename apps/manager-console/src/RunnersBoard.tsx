@@ -7,7 +7,7 @@ import { StationAge, StationLine, StationMoveBadge, StationNote, StationRemakeBa
 import { advanceCard, usePreparationFeed } from "./usePreparationFeed";
 import { buildRunnerJobs, nextRecalledPickups, recentDoneServices, recentRunnerPickups, type DoneServiceRequest, type PickupJob, type RunnerCashRequest, type RunnerClearingTable, type RunnerJob, type RunnerServiceRequest } from "./runnerJobs";
 
-interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void; announceConnection?: boolean }
+interface Props { restaurantId: string; branchId: string; he: boolean; locale?: string; deviceTimers?: StationTimers; onChime?: () => void; announceConnection?: boolean; focusedSession?: string }
 interface DoneCash { sessionId: string; paymentId: string; tableLabel: string; billAmountMinor: number; completedAtMs: number }
 interface Floor {
   serviceRequests?: RunnerServiceRequest[];
@@ -20,7 +20,7 @@ export function RunnersBoard(props: Props) {
   return <RunnerQueue key={`${props.restaurantId}/${props.branchId}`} {...props} />;
 }
 
-function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime, announceConnection = true }: Props) {
+function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime, announceConnection = true, focusedSession }: Props) {
   const language = locale ?? (he ? "he" : "en");
   const t = stationText(language);
   const title = t("Runners", "רצים", "طاقم الخدمة", "Раннеры");
@@ -258,7 +258,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-list">
-        {live && jobs.length === 0 ? <div className="empty" role="status"><strong>{t("No jobs", "אין משימות", "لا مهام", "Нет задач")}</strong></div> : jobs.map((job) => (
+        {live && jobs.length === 0 ? <div className="empty" role="status"><strong>{t("No jobs", "אין משימות", "لا مهام", "Нет задач")}</strong></div> : [...jobs].sort((a,b) => Number(("sessionId" in b ? b.sessionId : b.clearingSessionId) === focusedSession) - Number(("sessionId" in a ? a.sessionId : a.clearingSessionId) === focusedSession)).map((job) => (
           <button
             key={job.id}
             type="button"

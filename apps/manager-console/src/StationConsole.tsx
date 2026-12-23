@@ -111,6 +111,9 @@ export function StationConsole() {
     let stopDevice: (() => void) | undefined;
     let deviceUid = "";
     let recoverTimer = 0;
+    let deviceVersion = 0;
+    let identityVersion = 0;
+    const invalidate = () => { deviceVersion++; window.clearTimeout(recoverTimer); };
     const applyDeviceSnapshot = (snapshot: { metadata: { fromCache: boolean }; data: () => Device | undefined }) => {
       setAssignmentStale(snapshot.metadata.fromCache);
       if (snapshot.metadata.fromCache) {
@@ -136,9 +139,12 @@ export function StationConsole() {
         if (attempt < 10) recoverTimer = window.setTimeout(() => refreshDeviceFromServer(attempt + 1), 400);
         return;
       }
+      const version = ++deviceVersion;
       void getDocFromServer(doc(getDb(), "stationDevices", deviceUid)).then((snapshot) => {
+        if (version !== deviceVersion || !navigator.onLine) return;
         applyDeviceSnapshot({ metadata: { fromCache: false }, data: () => snapshot.data() as Device | undefined });
       }).catch(() => {
+        if (version !== deviceVersion) return;
         if (attempt < 10) recoverTimer = window.setTimeout(() => refreshDeviceFromServer(attempt + 1), 400);
         else {
           connectionLost.current = true;
@@ -147,18 +153,33 @@ export function StationConsole() {
       });
     };
     const stopAuth = onAuthStateChanged(getFirebaseAuth(), (user) => {
+      const identity = ++identityVersion;
+      invalidate();
       stopDevice?.();
       deviceUid = "";
       setDevice(undefined);
       if (!user?.isAnonymous) { setDevice(null); return; }
       deviceUid = user.uid;
       stopDevice = onSnapshot(doc(getDb(), "stationDevices", user.uid), { includeMetadataChanges: true }, (snapshot) => {
+        if (identity !== identityVersion) return;
+        if (!snapshot.metadata.fromCache) invalidate();
         applyDeviceSnapshot({ metadata: snapshot.metadata, data: () => snapshot.data() as Device | undefined });
-      }, (cause) => { setDevice(null); setError(cause.message); });
+      }, (cause) => {
+        if (identity !== identityVersion) return;
+        invalidate();
+        deviceUid = "";
+        setDevice(null);
+        setError(cause.message);
+      });
     });
-    const recoverConnection = () => { refreshDeviceFromServer(); };
+    const blockDisconnected = () => { invalidate(); setAssignmentStale(true); };
+    const recoverConnection = () => { invalidate(); refreshDeviceFromServer(); };
+    window.addEventListener("offline", blockDisconnected);
     window.addEventListener("online", recoverConnection);
     return () => {
+      identityVersion++;
+      invalidate();
+      window.removeEventListener("offline", blockDisconnected);
       stopDevice?.();
       stopAuth();
       window.clearTimeout(recoverTimer);

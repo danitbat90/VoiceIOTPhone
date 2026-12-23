@@ -1,7 +1,7 @@
 import { routeLabels } from "./serviceLabels";
 import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, normalizeTranscriptRetentionDays, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { ImageUploadFields, imageValueFromForm } from "./ImageUploadFields";
 
@@ -130,6 +130,18 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
+  const [offline, setOffline] = useState(!navigator.onLine);
+  useEffect(() => {
+    const lost = () => setOffline(true);
+    const restored = () => setOffline(false);
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", restored);
+    return () => {
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("online", restored);
+    };
+  }, []);
   const [demoCheckout, setDemoCheckout] = useState(false);
 
   useEffect(() => {
@@ -145,6 +157,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (offline || !navigator.onLine || writing.current) return;
     const data = new FormData(event.currentTarget);
     const clock = (name: string) => String(data.get(name) ?? "");
     const hours = {
@@ -155,6 +168,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
     };
     const shiftHours = Object.values(hours).every((value) => value === "") ? null : hours;
     const language = String(data.get("language") ?? "he");
+    writing.current = true;
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -202,6 +216,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : copy.failed);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -209,6 +224,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
   return (
     <section className="station-board" dir={dir} aria-label={copy.title}>
       <header className="station-head"><h2>{copy.title}</h2></header>
+      {offline && <p role="alert">{locale === "he" ? "אין חיבור. השמירה מושבתת." : "Offline. Saving is disabled."}</p>}
       {message ? <p className="login-notice" role="status">{message}</p> : null}
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <form className="profile-form" onSubmit={(event) => void save(event)}>
@@ -291,7 +307,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
             </label>
           ))}
         </fieldset>
-        <button className="primary-action" type="submit" disabled={busy}>{busy ? copy.saving : copy.save}</button>
+        <button className="primary-action" type="submit" disabled={busy || offline}>{busy ? copy.saving : copy.save}</button>
       </form>
     </section>
   );

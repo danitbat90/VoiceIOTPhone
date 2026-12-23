@@ -306,6 +306,7 @@ export interface GuestComplaintInput {
   kind: GuestComplaintKind;
   note: string;
   remakeRequested: boolean;
+  remakeDeclined?: boolean;
   requestId?: string;
   orderId?: string;
   lineId?: string;

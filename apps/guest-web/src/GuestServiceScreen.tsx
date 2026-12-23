@@ -13,7 +13,7 @@ export function submittedBillDishes(bill: GuestTableBill | null | undefined, vie
   return bill.orders.flatMap((ticket) => {
     if (ticket.status === "CANCELLED" || ticket.status === "DRAFT" || (viewerId && !ticket.shared && ticket.guestId && ticket.guestId !== viewerId)) return [];
     return ticket.lines.flatMap((line) => {
-      if (!line.lineId) return [];
+      if (!line.lineId || line.quantity <= 0 || line.lock === "held") return [];
       return [{ orderId: ticket.orderId, lineId: line.lineId, name: line.name, quantity: line.quantity }];
     });
   });

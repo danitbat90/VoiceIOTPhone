@@ -75,13 +75,16 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
     for (const [key, task] of pickups) add(session, `pickup:${session.id}:${key}`, ["late"], task.readyAt, "runners");
     // Requests are loaded from this exact session subcollection; reject any contradictory scope fields.
     for (const request of requests) {
-      if (request.status !== "PENDING" || (request.restaurantId && request.restaurantId !== scope.restaurantId)
+      if ((request.restaurantId && request.restaurantId !== scope.restaurantId)
         || (request.branchId && request.branchId !== scope.branchId)
         || (request.tableSessionId && request.tableSessionId !== session.id)) continue;
-      if (request.complaint === true && String(request.note ?? "").trim()) {
+      if (request.complaint === true && (request.managerStatus === "PENDING" || (!request.managerStatus && request.status === "PENDING")) && String(request.note ?? "").trim()) {
         add(session, `complaint:${session.id}:${request.id}`, ["complaint"], request.requestedAtMs, "approvals", true);
       }
-      if (isLate(request.requestedAtMs)) add(session, `service:${session.id}:${request.id}`, ["late"], request.requestedAtMs, "runners");
+      if (request.status === "PENDING" && isLate(request.requestedAtMs)) {
+        const destination = !request.targetStation || request.targetStation === "RUNNERS" ? "runners" : "floor";
+        add(session, `service:${session.id}:${request.id}`, ["late"], request.requestedAtMs, destination);
+      }
     }
     for (const intent of intents.filter(valid)) {
       if (intent.status === "OPEN") add(session, `cash:${intent.id}`, isLate(intent.createdAt) ? ["cash", "late"] : ["cash"], intent.createdAt, "runners");

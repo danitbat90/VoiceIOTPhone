@@ -1,5 +1,5 @@
 import { getAuditHistory, type AuditHistoryEntry } from "@voice-iot-waiter/firebase-data";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getDb } from "./firebase";
 
 function formatValue(value: unknown): string {
@@ -27,22 +27,27 @@ export function AuditHistory({
   const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
   const title = tr("היסטוריית ביקורת", "Audit history", "История аудита");
 
-  async function load() {
+  const sequence = useRef(0);
+  const load = useCallback(async () => {
+    const version = ++sequence.current;
     setLoading(true);
     setFailed(false);
     try {
       const page = await getAuditHistory(getDb(), restaurantId, branchId);
-      setRows(page.rows);
+      if (sequence.current === version) setRows(page.rows);
     } catch {
-      setFailed(true);
+      if (sequence.current === version) setFailed(true);
     } finally {
-      setLoading(false);
+      if (sequence.current === version) setLoading(false);
     }
-  }
+  }, [restaurantId, branchId]);
 
   useEffect(() => {
+    const guard = sequence;
+    setRows(null);
     void load();
-  }, [restaurantId, branchId]);
+    return () => { guard.current++; };
+  }, [load]);
 
   return (
     <section className="floor-section audit-history" aria-label={title}>
@@ -53,7 +58,9 @@ export function AuditHistory({
         <ul className="floor-lines">
           {rows.map((row) => (
             <li key={row.id}>
-              <strong>{row.action.replaceAll("_", " ")}</strong>
+              <strong>{row.action === "TABLE_CLEARING_CORRECTED"
+                ? tr("פינוי קודם סומן כשגוי", "Previous clearing marked as mistaken", "Предыдущая уборка отмечена ошибочной")
+                : row.action.replaceAll("_", " ")}</strong>
               <span>
                 <bdi>{row.actorName || row.actorId || tr("לא ידוע", "Unknown", "Неизвестно")}</bdi>
                 {" · "}

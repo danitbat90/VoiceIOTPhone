@@ -381,8 +381,9 @@ service cloud.firestore {
     match /tables/{tableId} {
       allow get: if canGetByRestaurantBranch(resource.data);
       allow list: if canListByRestaurant(resource.data);
-      // publicToken, publicTokenState, activeTableSessionId, seatingStatus, and
-      // clearingSessionId and clearingOutstandingMinor are server-owned.
+      // publicToken, publicTokenState, activeTableSessionId, seatingStatus,
+      // clearingSessionId, clearingOutstandingMinor, lastClearing and
+      // previousClearing are server-owned.
       // posX and posY are both empty or both percentages from 0 to 100.
       // Creation, number changes and deletion use transactional callables to
       // guarantee branch-wide uniqueness and preserve occupied tables.
@@ -402,8 +403,10 @@ service cloud.firestore {
         && request.resource.data.get('publicTokenState', null) == resource.data.get('publicTokenState', null)
         && request.resource.data.get('activeTableSessionId', null) == resource.data.get('activeTableSessionId', null)
         && request.resource.data.get('seatingStatus', null) == resource.data.get('seatingStatus', null)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clearingSessionId'])
-        && request.resource.data.get('clearingOutstandingMinor', null) == resource.data.get('clearingOutstandingMinor', null);
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['clearingSessionId', 'lastClearing', 'previousClearing'])
+        && request.resource.data.get('clearingOutstandingMinor', null) == resource.data.get('clearingOutstandingMinor', null)
+        && request.resource.data.get('lastClearing', null) == resource.data.get('lastClearing', null)
+        && request.resource.data.get('previousClearing', null) == resource.data.get('previousClearing', null);
       allow delete: if false;
     }
 

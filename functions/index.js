@@ -110,6 +110,7 @@ import {
   closeUnpaidSeat as writeUnpaidSeatClose,
   priceRemake as writeRemakePrice,
   requestGuestComplaint as writeGuestComplaint,
+  acknowledgeGuestComplaint,
   requestRemake as writeRemakeRequest,
 } from "./phoneFloor.js";
 import { readBranchIncidents } from "./branchIncidents.js";
@@ -1166,6 +1167,23 @@ export const disableManagerPush = onCall({ region: "europe-west1", enforceAppChe
   catch (error) { mapTableSessionError(error); }
 });
 
+// Firestore changes trigger immediate delivery; the scheduler handles timers, retries and outages.
+function managerIncidentTrigger(document) {
+  return onDocumentWritten({ document, region: "europe-west1" }, async event => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    const scope = after ?? before;
+    if (!scope?.restaurantId || !scope?.branchId) return;
+    await dispatchManagerPush(db, payload => getMessaging().send(payload), {
+      scope: { restaurantId: scope.restaurantId, branchId: scope.branchId },
+    });
+  });
+}
+export const pushOnPreparationChange = managerIncidentTrigger("preparationTasks/{id}");
+export const pushOnServiceChange = managerIncidentTrigger("tableSessions/{sessionId}/serviceRequests/{id}");
+export const pushOnPaymentFailure = managerIncidentTrigger("paymentFailureIncidents/{id}");
+export const pushOnPaymentRequest = managerIncidentTrigger("paymentIntents/{id}");
+
 export const deliverManagerPush = onSchedule(
   { schedule: "* * * * *", region: "europe-west1", timeoutSeconds: 180, maxInstances: 1 },
   async () => {
@@ -1948,6 +1966,11 @@ export const adjustSubmittedOrderLine = onCall(
     }
   },
 );
+
+export const acknowledgeComplaint = onCall({ region: "europe-west1", enforceAppCheck }, async request => {
+  try { return await acknowledgeGuestComplaint(db, request.auth?.uid, request.data ?? {}); }
+  catch (error) { mapTableSessionError(error); }
+});
 
 export const requestGuestComplaint = onCall(
   { region: "europe-west1", enforceAppCheck },

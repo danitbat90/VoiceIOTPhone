@@ -25,7 +25,7 @@
 ## Implementation order
 
 1. **R38** — expandable per-diner Bill and table-wide payment notifications. Source implemented on this working tree; status recommendation `IMPLEMENTED_UNVERIFIED`. Independent QA and PM acceptance remain.
-2. **R57** — bounded clearing correction and Manager-only audited recovery after new session. Next source gap; not started.
+2. **R57** — bounded clearing correction and Manager-only audited recovery after new session. Implemented for the immediately preceding clearing. See R57_R74_CHECKPOINT.md for scope and outstanding acceptance.
 3. **R74** — full cross-role recovery/live consistency matrix.
 4. **R65** — owner-managed alcohol/shareable flags.
 5. **R67** — service routes default to Runners and can be changed by owner per request type (2026-12-22).

@@ -38,7 +38,7 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
   const version = useRef(0);
   const pending = useRef(false);
   const refreshBill = useCallback(async () => {
-    if (!services.loadBill) return null;
+    if (!services.loadBill || !navigator.onLine) return null;
     const sequence = ++version.current;
     pending.current = true;
     try {
@@ -58,9 +58,25 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
 
   useEffect(() => {
     const generation = version;
-    void refreshBill();
-    return () => { generation.current++; pending.current = false; };
-  }, [refreshBill]);
+    if (!services.loadBill) return;
+    const offline = () => {
+      generation.current++;
+      pending.current = false;
+      setSnapshot(previous => ({
+        sessionId, bill: previous?.sessionId === sessionId ? previous.bill : null, unavailable: true,
+      }));
+    };
+    const reconnect = () => { offline(); void refreshBill(); };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", reconnect);
+    if (navigator.onLine) void refreshBill(); else offline();
+    return () => {
+      generation.current++;
+      pending.current = false;
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", reconnect);
+    };
+  }, [refreshBill, services.loadBill, sessionId]);
 
   useEffect(() => {
     if (!services.loadBill || !polling) return;
@@ -69,11 +85,9 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
     };
     const timer = window.setInterval(refresh, 5000);
     document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("online", refresh);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("online", refresh);
     };
   }, [services, polling, refreshBill]);
   return { bill: scope?.bill ?? null, billUnavailable: scope?.unavailable ?? false, refreshBill };

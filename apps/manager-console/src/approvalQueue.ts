@@ -87,6 +87,8 @@ export interface ComplaintIssue {
   kind: string;
   note: string;
   remakeRequested: boolean;
+  remakeDeclined?: boolean;
+  managerStatus?: string | null;
 }
 
 export function pendingRemakePricing(rows: Array<RemakeIssue & { status?: string }>): RemakeIssue[] {
@@ -94,7 +96,7 @@ export function pendingRemakePricing(rows: Array<RemakeIssue & { status?: string
 }
 
 export function pendingComplaints(rows: Array<ComplaintIssue & { status?: string; complaint?: boolean }>): ComplaintIssue[] {
-  return rows.filter((row) => row.requestId && row.note && row.status !== "COMPLETED" && row.status !== "CANCELLED" && row.complaint !== false);
+  return rows.filter((row) => row.requestId && row.note && (row.managerStatus === "PENDING" || (!row.managerStatus && row.status !== "COMPLETED" && row.status !== "CANCELLED")) && row.complaint !== false);
 }
 
 export function staffCanCorrectSentItems(role: string): boolean {

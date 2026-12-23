@@ -217,6 +217,37 @@ describe("SeatingBoard", () => {
     expect(host.textContent).not.toContain("The table is open for guests.");
   });
 
+  it("submits the previous clearing and current visit together only for the shift manager", async () => {
+    const snapshot = board();
+    Object.assign(snapshot.tables[0], { seatingStatus: "SEATED",
+      previousClearing: { eventId: "previous-clear", sessionId: "old", at: null },
+      session: { sessionId: "active", guestLimit: 2, seatedGuestCount: 2, participantCount: 0, participants: [],
+        openedAt: null, currency: "ILS", grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0,
+        openOrderCount: 0, activeTaskCount: 0 } });
+    const clearTable = vi.fn(async () => ({}));
+    await render(profile("SHIFT_MANAGER"), snapshot, { clearTable });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".seating-table")?.click(); });
+    const reason = host.querySelector<HTMLInputElement>('input[name="reason"]')!;
+    reason.value = "Wrong table";
+    await act(async () => { reason.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(clearTable).toHaveBeenCalledWith({ tableId: "table-4", clearingSessionId: "old",
+      correction: { eventId: "previous-clear", currentSessionId: "active", reason: "Wrong table" } });
+  });
+
+  it("discards a late refresh after disconnect and waits for a fresh board", async () => {
+    let resolve!: (value: SeatingBoardSnapshot) => void;
+    const pending = new Promise<SeatingBoardSnapshot>(done => { resolve = done; });
+    const load = vi.fn().mockResolvedValueOnce(board()).mockReturnValueOnce(pending).mockResolvedValue(board());
+    await render(profile("SHIFT_MANAGER"), board(), { load });
+    await act(async () => { [...host.querySelectorAll("button")].find(node => node.textContent === "Refresh")?.click(); });
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    await act(async () => { resolve(board({ tables: [] })); });
+    expect(host.textContent).toContain("out of date");
+    expect(host.querySelector(".seating-table")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host.textContent).not.toContain("out of date");
+  });
+
   it("offers only eligible destinations and confirms the exact active visit", async () => {
     const snapshot = board();
     const free = snapshot.tables[0];

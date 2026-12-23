@@ -92,13 +92,15 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
   const [limitedCounts, setLimitedCounts] = useState<Record<string, string>>({});
   const [approvalCount, setApprovalCount] = useState(0);
   const [incidents, setIncidents] = useState<BranchIncident[]>([]);
-  const [incidentStale, setIncidentStale] = useState(false);
+  const [incidentStale, setIncidentStale] = useState(true);
   const shiftConsole = profile.role === "SHIFT_MANAGER";
   const copy = shiftCopy(locale);
   const floorAlerts = [...new Set(incidents.flatMap((incident) => incident.kinds))];
   const reminders = incidents.filter((incident) => incident.reminderDue);
   const tableAlerts: Record<string, string[]> = {};
+  const incidentCounts: Record<string, number> = {};
   for (const incident of incidents) {
+    incidentCounts[incident.tableId] = (incidentCounts[incident.tableId] ?? 0) + 1;
     const kinds = tableAlerts[incident.tableId] ?? [];
     tableAlerts[incident.tableId] = [...new Set([...kinds, ...incident.kinds])];
   }
@@ -124,58 +126,71 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
       }).catch(() => { if (active) setIncidentStale(true); })
         .finally(() => { loading = false; });
     };
+    const disconnect = () => setIncidentStale(true);
+    window.addEventListener("offline", disconnect);
+    window.addEventListener("online", load);
     load();
     const timer = window.setInterval(load, 5000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("offline", disconnect);
+      window.removeEventListener("online", load);
+    };
   }, [restaurantId, branchId]);
 
-  useEffect(
-    () => {
+  const [feedVersion, setFeedVersion] = useState(0);
+  const [branchLive, setBranchLive] = useState(false);
+  const [menuLive, setMenuLive] = useState(false);
+  const [stockLive, setStockLive] = useState(false);
+  const [feedFailed, setFeedFailed] = useState(false);
+  const operationsLocked = feedFailed || !branchLive || !menuLive || !stockLive;
+  useEffect(() => {
+    let active = true;
+    const block = () => {
+      setBranchLive(false);
+      setMenuLive(false);
+      setStockLive(false);
       setConnection("reconnecting");
-      return subscribeBranchResources(
-        getDb(),
-        restaurantId,
-        branchId,
-        (data) => {
-          setBranch(data.branch);
-          setTables(data.tables);
-          setConnection("connected");
-        },
-        (error) => {
-          setConnection("reconnecting");
-          setFlash(error.message);
-        },
-      );
-    },
-    [restaurantId, branchId],
-  );
-
-  useEffect(
-    () => subscribeMenuData(
-      getDb(),
-      restaurantId,
-      (data) => {
-        setMenus(data.menus);
-        setMenuCategories(data.categories);
-        setMenuItems(data.items);
-        setBranchSettings(data.branchSettings);
-      },
-      (error) => setFlash(error.message),
-      branchId,
-    ),
-    [restaurantId, branchId],
-  );
-
-  useEffect(
-    () => subscribeMenuStock(
-      getDb(),
-      restaurantId,
-      setMenuStock,
-      (error) => setFlash(error.message),
-      branchId,
-    ),
-    [restaurantId, branchId],
-  );
+    };
+    const reconnect = () => { block(); setFeedVersion(n => n + 1); };
+    const lost = () => { active = false; block(); };
+    const fail = (error: Error) => {
+      if (!active) return;
+      block();
+      setFeedFailed(true);
+      setFlash(error.message);
+    };
+    block();
+    setFeedFailed(false);
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", reconnect);
+    const branchFeed = subscribeBranchResources(getDb(), restaurantId, branchId, data => {
+      if (!active) return;
+      setBranch(data.branch);
+      setTables(data.tables);
+    }, fail, live => {
+      if (!active) return;
+      setBranchLive(live);
+      setConnection(live ? "connected" : "reconnecting");
+    });
+    const menuFeed = subscribeMenuData(getDb(), restaurantId, data => {
+      if (!active) return;
+      setMenus(data.menus);
+      setMenuCategories(data.categories);
+      setMenuItems(data.items);
+      setBranchSettings(data.branchSettings);
+    }, fail, branchId, live => { if (active) setMenuLive(live); });
+    const stockFeed = subscribeMenuStock(getDb(), restaurantId, data => {
+      if (active) setMenuStock(data);
+    }, fail, branchId, live => { if (active) setStockLive(live); });
+    return () => {
+      active = false;
+      window.removeEventListener("offline", lost);
+      window.removeEventListener("online", reconnect);
+      branchFeed(); menuFeed(); stockFeed();
+    };
+  }, [restaurantId, branchId, feedVersion]);
 
   function openTab(next: Tab) {
     if (next === tab) return;
@@ -243,12 +258,12 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
       <nav className={shiftConsole ? "tabs tabs-shift" : "tabs"} aria-label={t.manager.queueViewsAria}>
         {shiftConsole ? (
           <>
-            <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>{copy.tables}</button>
+            <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>{copy.tables}{incidents.filter(i => i.destination === "floor").length ? ` (${incidents.filter(i => i.destination === "floor").length})` : ""}</button>
             <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>{copy.menu}</button>
             <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
               {copy.approvals}{approvalCount > 0 ? ` (${approvalCount})` : ""}
             </button>
-            <button type="button" className={tab === "stations" || tab === "kitchen" || tab === "bar" || tab === "runners" ? "tab is-active" : "tab"} onClick={() => openTab("stations")}>{copy.stations}</button>
+            <button type="button" className={tab === "stations" || tab === "kitchen" || tab === "bar" || tab === "runners" ? "tab is-active" : "tab"} onClick={() => openTab("stations")}>{copy.stations}{incidents.filter(i => i.destination === "runners").length ? ` (${incidents.filter(i => i.destination === "runners").length})` : ""}</button>
             <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>{copy.report}</button>
           </>
         ) : (
@@ -310,19 +325,24 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
               labels={labels}
               tokenTables={tables}
               tableAlerts={tableAlerts}
+              incidentCounts={incidentCounts}
+              onOpenBill={sessionId => {
+                setFocusedSession(undefined);
+                window.setTimeout(() => setFocusedSession(sessionId), 0);
+              }}
               alertLabel={(kind) => queueAlertLabel(kind, locale)}
             />
           ) : null}
           <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={focusedSession} />
         </>
       ) : tab === "approvals" ? (
-        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} />
+        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} focusedSession={focusedSession} />
       ) : tab === "kitchen" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="kitchen" />
       ) : tab === "bar" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="bar" />
       ) : tab === "runners" ? (
-        <RunnersBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} />
+        <RunnersBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} focusedSession={focusedSession} />
       ) : tab === "entry" ? (
         <SeatingBoard
           restaurantId={restaurantId}
@@ -354,6 +374,11 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
         </>
       ) : tab === "operations" ? (
         <div className="manager-operations">
+          {operationsLocked && <div role="status">
+            {he ? "ממתינים לעדכון הסניף והמלאי. השמירה מושבתת." : "Waiting for current branch and stock data. Saving is disabled."}
+            <button type="button" onClick={() => setFeedVersion(n => n + 1)}>{he ? "ניסיון חוזר" : "Retry"}</button>
+          </div>}
+          <fieldset style={{display: "contents"}} disabled={operationsLocked}>
           {!branch ? (
             <div className="empty"><strong>{he ? "טוען סניף" : "Loading branch"}</strong></div>
           ) : (
@@ -363,6 +388,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                 className="operations-form"
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (operationsLocked || !navigator.onLine) return;
                   const data = new FormData(event.currentTarget);
                   void updateBranchOperations(getDb(), branch.id, {
                     orderingEnabled: data.get("orderingEnabled") === "on",
@@ -413,6 +439,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                   );
                   const ru = locale === "ru";
                   const saveStock = (stockStatus: MenuStockStatus, stockLeft: number | null) => {
+                    if (operationsLocked || !navigator.onLine) return;
                     void setMenuItemBranchStock(getDb(), {
                       restaurantId,
                       branchId,
@@ -477,6 +504,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
               </div>
             </>
           )}
+          </fieldset>
         </div>
       ) : null}
     </div>

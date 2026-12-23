@@ -352,6 +352,8 @@ export async function requestGuestComplaint(db, auth, data) {
   const note = String(data?.note ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
   if (!note) fail("invalid-argument", "A note is required.");
   const remakeRequested = data?.remakeRequested === true;
+  const remakeDeclined = data?.remakeDeclined === true;
+  if (remakeDeclined && (remakeRequested || !data.requestId)) fail("invalid-argument", "Declining requires an existing complaint.");
   const guest = auth?.token?.firebase?.sign_in_provider === "anonymous";
   const profile = guest ? null : await staffProfile(db, auth?.uid);
   if (guest && (!auth?.uid || auth.uid.includes("/"))) fail("unauthenticated", "Guest authentication is required.");
@@ -379,7 +381,7 @@ export async function requestGuestComplaint(db, auth, data) {
     const order = orderId ? visit.orders.find((entry) => entry.id === orderId) : null;
     const line = order && lineId ? componentOf(order, lineId) : null;
     if (remakeRequested && (!order || !line)) fail("invalid-argument", "A remake needs the original dish.");
-    if (remakeRequested && (order.status === "DRAFT" || order.status === "CANCELLED" || remainingUnits(line) === 0)) {
+    if (remakeRequested && (order.status === "DRAFT" || order.status === "CANCELLED" || remainingUnits(line) === 0 || lineHeld(visit.tasks, order.id, line.lineId))) {
       fail("failed-precondition", "This dish is not eligible for a remake.");
     }
     if (guest && remakeRequested && !order.shared && (order.beneficiaryParticipantId || order.participantAuthUid) !== guestId) {
@@ -387,12 +389,12 @@ export async function requestGuestComplaint(db, auth, data) {
     }
     if (order && !sameVisit(order, visit.session)) fail("permission-denied", "That order is not on this table.");
     const event = guestEvent(db, { sessionId, authUid: actorId, restaurant: { id: restaurantId }, branch: { id: branchId } },
-      "complaint", data.idempotencyKey, [kind, note, remakeRequested, data.requestId ?? null, orderId, lineId, guestId]);
+      "complaint", data.idempotencyKey, [kind, note, remakeRequested, data.requestId ?? null, orderId, lineId, guestId, ...(remakeDeclined ? ["declined"] : [])]);
     const receipt = await event?.read(tx);
     if (receipt) return { ...receipt.result, guestId };
     let existing = data.requestId ? visit.requests.find((entry) => entry.id === requireId(data.requestId, "requestId")) : null;
     if (data.requestId && (!existing || existing.authUid !== guestId || existing.complaint !== true
-      || existing.kind !== kind || existing.note !== note || existing.status !== "PENDING")) {
+      || existing.kind !== kind || existing.note !== note || !["PENDING", "COMPLETED"].includes(existing.status))) {
       fail("failed-precondition", "This complaint is no longer available.");
     }
     if (!data.requestId && !event) {
@@ -406,11 +408,15 @@ export async function requestGuestComplaint(db, auth, data) {
     const requestRef = existing?.ref ?? visit.sessionRef.collection("serviceRequests").doc();
     if (!existing) tx.set(requestRef, {
       restaurantId, branchId, tableId: visit.session.tableId, tableSessionId: sessionId,
-      authUid: guestId, kind, note, status: "PENDING", complaint: true, remakeRequested,
+      authUid: guestId, kind, note, status: "PENDING", complaint: true, managerStatus: "PENDING", remakeRequested,
       orderId: order?.id ?? null, lineId: line?.lineId ?? null, requestedAtMs: Date.now(),
       createdAt: FieldValue.serverTimestamp(),
     });
-    else if (remakeRequested && !existing.remakeRequested) tx.update(requestRef, { remakeRequested: true, orderId, lineId });
+    else if (remakeRequested && !existing.remakeRequested) {
+      tx.update(requestRef, { remakeRequested: true, orderId, lineId, remakeDeclined: false });
+    } else if (remakeDeclined && !existing.remakeRequested) {
+      tx.update(requestRef, { remakeDeclined: true });
+    }
     let remake = null;
     if (remakeRequested) {
       remake = await createRemake(tx, db, visit, {
@@ -430,6 +436,26 @@ export async function requestGuestComplaint(db, auth, data) {
   await touchGuestTableView(db, sessionId);
   const { guestId: _guestId, ...publicResult } = result;
   return publicResult;
+}
+
+export async function acknowledgeGuestComplaint(db, uid, data) {
+  const sessionId = requireId(data?.sessionId, "sessionId");
+  const requestId = requireId(data?.requestId, "requestId");
+  const profile = await staffProfile(db, uid);
+  return db.runTransaction(async tx => {
+    const session = db.collection("tableSessions").doc(sessionId);
+    const request = session.collection("serviceRequests").doc(requestId);
+    const [visit, issue] = await Promise.all([tx.get(session), tx.get(request)]);
+    const scope = visit.data(), row = issue.data();
+    if (!scope || !canCorrect(profile, scope.restaurantId, scope.branchId)) fail("permission-denied", "Manager access required.");
+    if (!row?.complaint || row.restaurantId !== scope.restaurantId || row.branchId !== scope.branchId || row.tableSessionId !== sessionId)
+      fail("failed-precondition", "Complaint unavailable.");
+    if (row.managerStatus === "ACKNOWLEDGED") return { ok: true };
+    tx.update(request, { managerStatus: "ACKNOWLEDGED", managerAcknowledgedAt: FieldValue.serverTimestamp(), managerAcknowledgedBy: uid });
+    audit(tx, db, { restaurantId: scope.restaurantId, branchId: scope.branchId, actorId: uid, role: profile.role,
+      action: "COMPLAINT_ACKNOWLEDGED", detail: { sessionId, requestId } });
+    return { ok: true };
+  });
 }
 
 export async function requestRemake(db, uid, data) {

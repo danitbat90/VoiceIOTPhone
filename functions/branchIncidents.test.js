@@ -96,3 +96,15 @@ test("reminder ordinals are stable until the next configured interval", () => {
   row.tasks[0].approvalPending = false;
   assert.equal(collect(row).incidents.length, 0);
 });
+
+test("overdue requests routed away from runners lead managers to the table", () => {
+  const { incidents } = collect({ requests: [{ id:"bar", status:"PENDING", targetStation:"BAR", requestedAtMs:nowMs-300000 }] });
+  assert.equal(incidents[0].destination, "floor");
+});
+
+test("manager still sees complaint after runner completion or declined remake and can acknowledge it", () => {
+  const issue = { id: "other", complaint: true, kind: "OTHER", note: "Dirty table",
+    status: "COMPLETED", managerStatus: "PENDING", remakeDeclined: true, requestedAtMs: nowMs - 300000 };
+  assert.equal(collect({ requests: [issue] }).approvalCount, 1);
+  assert.equal(collect({ requests: [{ ...issue, managerStatus: "ACKNOWLEDGED" }] }).approvalCount, 0);
+});

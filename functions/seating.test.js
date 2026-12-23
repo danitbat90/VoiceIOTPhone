@@ -311,6 +311,42 @@ emulatorTest("clearing does not settle an unpaid balance", async () => {
   assert.equal((await db.collection("tables").doc(row.tableId).get()).data().publicToken, row.publicToken);
 });
 
+emulatorTest("manager correction after turnover is scoped, historical and idempotent", async () => {
+  const db = emulatorDb(), row = place();
+  await seed(db, row);
+  const { tableId, restaurantId, branchId } = row;
+  const manager = id("manager"), runner = id("runner"), other = id("other");
+  await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId, branchId });
+  await staff(db, other, { role: "SHIFT_MANAGER", restaurantId, branchId: id("otherBranch") });
+  await station(db, runner, row, "RUNNERS");
+  const first = await performOpenTableSession(db, manager, { tableId, guestLimit: 2 });
+  await closeTableSession(db, manager, { sessionId: first.sessionId, mode: "NORMAL" });
+  const input = { tableId, clearingSessionId: first.sessionId };
+  const cleared = await performClearTable(db, runner, input);
+  const current = await performOpenTableSession(db, manager, { tableId, guestLimit: 4 });
+  const active = db.collection("tableSessions").doc(current.sessionId);
+  const before = (await active.get()).data();
+  const board = await performGetSeatingBoard(db, manager, row);
+  assert.equal(board.tables[0].previousClearing.eventId, cleared.undoId);
+  const correction = { currentSessionId: current.sessionId, eventId: cleared.undoId, reason: "Wrong table" };
+  const correct = (uid, patch = {}) => performClearTable(db, uid, { ...input, correction: { ...correction, ...patch } });
+  await assertRejects(correct(runner), "permission-denied");
+  await assertRejects(correct(other), "permission-denied");
+  await assertRejects(correct(manager, { reason: " " }), "invalid-argument");
+  await assertRejects(correct(manager, { currentSessionId: first.sessionId }), "failed-precondition");
+  await assertRejects(performClearTable(db, runner, { ...input, undoId: cleared.undoId }), "failed-precondition");
+  await Promise.all([correct(manager), correct(manager)]);
+  assert.deepEqual((await active.get()).data(), before);
+  const previous = (await db.collection("tableSessions").doc(first.sessionId).get()).data();
+  assert.equal(previous.status, "CLOSED");
+  assert.equal(previous.clearingCorrection.actorId, manager);
+  assert.equal((await performGetSeatingBoard(db, manager, row)).tables[0].previousClearing, undefined);
+  const events = (await db.collection("auditLogs").where("sessionId", "==", first.sessionId).get()).docs
+    .map(doc => doc.data()).filter(event => event.action === "TABLE_CLEARING_CORRECTED");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].reason, correction.reason);
+});
+
 emulatorTest("runner clearing checks the exact visit, live orders, payment locks and stale retries", async () => {
   const db = emulatorDb();
   const row = place();

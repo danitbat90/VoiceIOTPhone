@@ -104,7 +104,7 @@ export interface SeatingServices {
   openTable: (input: { tableId: string; guestLimit: number }) => Promise<{ sessionId: string; sessionCreated: boolean; guestLimit?: number | null }>;
   updateLimit: (input: { tableId: string; guestLimit: number }) => Promise<unknown>;
   closeSession: (input: { sessionId: string }) => Promise<unknown>;
-  clearTable: (input: { tableId: string; clearingSessionId: string }) => Promise<unknown>;
+  clearTable: (input: Parameters<typeof clearTable>[1]) => Promise<unknown>;
   moveTable: (input: MoveTableInput) => Promise<unknown>;
   addWaitlist: (input: { restaurantId: string; branchId: string; guestName: string; partySize: number; phone?: string; notes?: string }) => Promise<unknown>;
   removeWaitlist: (input: { entryId: string }) => Promise<unknown>;
@@ -189,6 +189,8 @@ export function SeatingBoard({
   labels,
   tokenTables,
   tableAlerts = {},
+  incidentCounts = {},
+  onOpenBill,
   alertLabel = (kind) => kind,
   services,
   onSetActive,
@@ -203,6 +205,8 @@ export function SeatingBoard({
   labels: PlatformLabels;
   tokenTables: TableProfile[];
   tableAlerts?: Record<string, string[]>;
+  incidentCounts?: Record<string, number>;
+  onOpenBill?: (sessionId: string) => void;
   alertLabel?: (kind: string) => string;
   services?: Partial<SeatingServices>;
   onSetActive?: (tableId: string, active: boolean) => void;
@@ -240,14 +244,10 @@ export function SeatingBoard({
   const dialogRef = useRef<HTMLElement>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
 
-  async function refresh() {
-    const next = await api.load({ restaurantId, branchId });
-    hasBoard.current = true;
-    setBoard(next);
-    setLoaded(true);
-    setRefreshStale(false);
-    setError(null);
-  }
+  const generation = useRef(0);
+  const actionLock = useRef(false);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+  const refresh = () => refreshRef.current();
 
   useEffect(() => {
     if (!board || areaChosen.current) return;
@@ -257,30 +257,52 @@ export function SeatingBoard({
 
   useEffect(() => {
     let stop = false;
+    let pending = false;
     hasBoard.current = false;
     setLoaded(false);
-    setRefreshStale(false);
+    setRefreshStale(true);
+    setSelectedId(null);
     setBoard(null);
-    const load = () => (servicesRef.current?.load ?? defaultServices().load)({ restaurantId, branchId });
-    const apply = (next: SeatingBoardSnapshot) => {
-      if (stop) return;
-      hasBoard.current = true;
-      setBoard(next);
+    setError(null);
+    const offline = () => {
+      generation.current++;
+      pending = false;
       setLoaded(true);
-      setRefreshStale(false);
+      setRefreshStale(true);
     };
-    const failLoad = (caught: unknown) => {
+    const load = async () => {
       if (stop) return;
-      setLoaded(true);
-      if (hasBoard.current) setRefreshStale(true);
-      else setError(messageFor(caught, boardLabels(locale), profile.role));
+      if (!navigator.onLine) { offline(); return; }
+      const version = ++generation.current;
+      pending = true;
+      try {
+        const next = await (servicesRef.current?.load ?? defaultServices().load)({ restaurantId, branchId });
+        if (stop || version !== generation.current) return;
+        if (next.restaurantId !== restaurantId || next.branchId !== branchId) throw new Error("Scope changed");
+        if (!hasBoard.current) setError(null);
+        hasBoard.current = true;
+        setBoard(next);
+        setRefreshStale(false);
+      } catch (caught) {
+        if (stop || version !== generation.current) return;
+        setRefreshStale(true);
+        if (!hasBoard.current) setError(messageFor(caught, boardLabels(locale), profile.role));
+      } finally {
+        if (!stop && version === generation.current) { pending = false; setLoaded(true); }
+      }
     };
-    void load().then(apply).catch(failLoad);
+    refreshRef.current = load;
+    const reconnect = () => { setRefreshStale(true); void load(); };
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", reconnect);
+    void load();
     const timer = window.setInterval(() => {
-      void load().then(apply).catch(failLoad);
+      if (!pending && !actionLock.current) void load();
     }, 12000);
     return () => {
       stop = true;
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", reconnect);
       window.clearInterval(timer);
     };
   }, [restaurantId, branchId, locale, profile.role]);
@@ -338,6 +360,8 @@ export function SeatingBoard({
   }, [selected, tokenTables, restaurantId, branchId]);
 
   async function run(action: () => Promise<string | void>, onError?: (caught: unknown) => string) {
+    if (actionLock.current || refreshStale || !navigator.onLine) return;
+    actionLock.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -352,6 +376,7 @@ export function SeatingBoard({
     } catch (caught) {
       setError(onError ? onError(caught) : messageFor(caught, copy, profile.role));
     } finally {
+      actionLock.current = false;
       setBusy(false);
     }
   }
@@ -469,7 +494,7 @@ export function SeatingBoard({
   }
 
   async function saveLayoutChanges() {
-    if (!dirty || busy) return;
+    if (!dirty || busy || refreshStale || !navigator.onLine) return;
     const changes = pendingLayout;
     setBusy(true);
     setError(null);
@@ -552,9 +577,10 @@ export function SeatingBoard({
 
   const customAreas = Array.from(new Set(tables.map(areaTabOf).filter((key) => key.startsWith("CUSTOM:")))).sort();
   const areas: AreaTab[] = ["INSIDE", "PATIO", ...customAreas, ...(editing || tables.some((table) => areaOf(table) === "UNASSIGNED") ? ["UNASSIGNED" as const] : [])];
+  const areaMissing = area.startsWith("CUSTOM:") && !areas.includes(area);
   useEffect(() => {
-    if (area.startsWith("CUSTOM:") && !areas.includes(area)) setArea("INSIDE");
-  }, [area, customAreas.join("|")]);
+    if (areaMissing) setArea("INSIDE");
+  }, [areaMissing]);
   const layoutTable = editing ? tables.find((table) => table.id === layoutSelection) ?? null : null;
   const placed = visible.filter((table) => {
     const pos = placementOf(table);
@@ -587,7 +613,7 @@ export function SeatingBoard({
         {(table.session?.outstandingMinor ?? 0) > 0 || table.clearingOutstandingMinor > 0
           ? <small>{unpaidBill[locale]}</small> : null}
         {!editing && tableAlerts[table.id]?.length ? (
-          <span className="seating-incident-badge" aria-label={tableAlerts[table.id].map(alertLabel).join(", ")} title={tableAlerts[table.id].map(alertLabel).join(", ")}>{tableAlerts[table.id].length} !</span>
+          <span className="seating-incident-badge" aria-label={tableAlerts[table.id].map(alertLabel).join(", ")} title={tableAlerts[table.id].map(alertLabel).join(", ")}>{incidentCounts[table.id] ?? tableAlerts[table.id].length} !</span>
         ) : null}
       </button>
     );
@@ -644,8 +670,8 @@ export function SeatingBoard({
                 onClick={() => { areaChosen.current = true; setArea(key); }}
               >
                 {areaLabel(key)}
-                {tables.filter((table) => areaOf(table) === key && tableAlerts[table.id]?.length).length > 0
-                  ? <span className="area-incident-badge"> ({tables.filter((table) => areaOf(table) === key && tableAlerts[table.id]?.length).length})</span> : null}
+                {tables.filter(table => areaOf(table) === key).reduce((sum, table) => sum + (incidentCounts[table.id] ?? (tableAlerts[table.id]?.length ? 1 : 0)), 0) > 0
+                  ? <span className="area-incident-badge"> ({tables.filter(table => areaOf(table) === key).reduce((sum, table) => sum + (incidentCounts[table.id] ?? (tableAlerts[table.id]?.length ? 1 : 0)), 0)})</span> : null}
               </button>
             ))}
           </div>
@@ -796,6 +822,34 @@ export function SeatingBoard({
                 ? <div><dt>{unpaidBill[locale]}</dt><dd>{copy.clearUnpaid}</dd></div> : null}
               <div><dt>{copy.orders}</dt><dd>{selected.session?.openOrderCount ?? 0}</dd></div>
             </dl>
+            {selected.session && onOpenBill && <button type="button" className="primary-action" onClick={() => {
+              onOpenBill(selected.session!.sessionId);
+              setSelectedId(null);
+            }}>{locale === "he" ? "חשבון והזמנות" : locale === "ar" ? "الفاتورة والطلبات" : "Bill and orders"}</button>}
+            {profile.role === "SHIFT_MANAGER" && selected.session && selected.previousClearing && (
+              <details key={selected.previousClearing.eventId}>
+                <summary>{locale === "he" ? "תיקון פינוי קודם" : locale === "ar" ? "تصحيح التنظيف السابق" : "Correct previous clearing"}</summary>
+                <p>{locale === "he" ? "הפינוי יסומן כשגוי. החשבונות וההושבה הנוכחית יישארו ללא שינוי." : locale === "ar" ? "سيُسجّل الخطأ دون تغيير الحسابات أو الجلسة الحالية." : "Mark the previous clearing as mistaken. Both bills and the current seating remain unchanged."}</p>
+                <bdi>{selected.previousClearing.sessionId}</bdi>
+                {selected.previousClearing.at && <p>{new Date(selected.previousClearing.at).toLocaleString(locale)}</p>}
+                <form onSubmit={event => {
+                  event.preventDefault();
+                  const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+                  if (!reason || !canSeat || busy || !selected.previousClearing || !selected.session) return;
+                  const input = { tableId: selected.id, clearingSessionId: selected.previousClearing.sessionId,
+                    correction: { currentSessionId: selected.session.sessionId, eventId: selected.previousClearing.eventId, reason } };
+                  void run(async () => {
+                    await api.clearTable(input);
+                    return locale === "he" ? "התיקון נרשם ביומן הפעולות" : locale === "ar" ? "تم تسجيل التصحيح" : "Correction recorded in the audit log";
+                  });
+                }}>
+                  <label className="field">{locale === "he" ? "סיבת התיקון" : locale === "ar" ? "سبب التصحيح" : "Reason for correction"}
+                    <input name="reason" required maxLength={300} disabled={!canSeat || busy} />
+                  </label>
+                  <button type="submit" disabled={!canSeat || busy} className="secondary-action">{locale === "he" ? "סימון הפינוי כשגוי" : locale === "ar" ? "تسجيل الخطأ" : "Mark clearing as mistaken"}</button>
+                </form>
+              </details>
+            )}
             {selected.session && selected.session.participants.length > 0 ? (
               <ul className="seating-names">
                 {selected.session.participants.map((person, index) => (
