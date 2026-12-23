@@ -35,8 +35,8 @@ The current product specification is:
 
 Also inspect relevant project documentation, existing screens, shared components, theme tokens, localization, tests, and security rules. Useful living documents include:
 
-- `docs/GAIA_SCREEN_PROGRESS.md`
-- `docs/PRODUCT.md`
+- `docs/product/V1_2_REQUIREMENTS_MATRIX.md`
+- `docs/design/SCREEN_INVENTORY.md`
 - `CLAUDE.md`
 - `README.md`
 - `.cursor/skills/ai-waiter/SKILL.md`

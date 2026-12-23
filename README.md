@@ -113,12 +113,13 @@ Deploying 2nd-generation Cloud Functions requires the Firebase **Blaze** plan.
 
 1. Confirm the Firebase project (`.firebaserc` / `FIREBASE_PROJECT_ID`).
 2. Enable Email/Password and Anonymous Auth providers.
-3. Bind secrets, then deploy rules/indexes, functions, and hosting via the `npm run deploy:*` scripts (see `functions/README.md` and `docs/FIREBASE_PLATFORM_IMPLEMENTATION.md`).
+3. Bind secrets, then deploy rules/indexes, functions, and hosting via the `npm run deploy:*` scripts (see `functions/README.md`).
 
 ## Further reading
 
-- `docs/PRODUCT.md` — product purpose for non-technical readers (Hebrew + English)
-- `docs/FIREBASE_PLATFORM_IMPLEMENTATION.md` — control platform handoff
+- `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` — product specification
+- `docs/product/V1_2_REQUIREMENTS_MATRIX.md` — requirement traceability
+- `docs/design/SCREEN_INVENTORY.md` — current guest and staff screens
 - `docs/PHASE2_CONVERSATION_FOUNDATION.md` — conversation model
 - `docs/PHASE2_AI_WAITER_HYBRID_RAG.md` — grounded AI / anti-hallucination
 - `docs/PHASE2_GEMINI_FREE_TIER.md` — Gemini flash-lite pilot

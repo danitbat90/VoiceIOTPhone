@@ -66,7 +66,7 @@ Use this PDF, including its screen mockups, as the primary product requirements 
 
 Older documents may contain outdated decisions, including previous Simple Spec revisions. Do not follow conflicting legacy documentation over the authoritative V1.2 PDF.
 
-Also inspect relevant living documents such as `docs/GAIA_SCREEN_PROGRESS.md`, `docs/PRODUCT.md`, `CLAUDE.md`, `README.md`, and `.cursor/skills/ai-waiter/SKILL.md`. Re-read the current specification and project rules whenever you are assigned a task.
+Also inspect relevant living documents such as `docs/product/V1_2_REQUIREMENTS_MATRIX.md`, `docs/design/SCREEN_INVENTORY.md`, `CLAUDE.md`, `README.md`, and `.cursor/skills/ai-waiter/SKILL.md`. Re-read the current specification and project rules whenever you are assigned a task.
 
 Respect explicitly approved product decisions and out-of-scope items.
 

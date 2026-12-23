@@ -32,8 +32,8 @@ This is the authoritative product specification unless the user explicitly provi
 
 Also inspect relevant project documentation, architecture decisions, existing code, tests, and security rules. Useful living documents include:
 
-- `docs/GAIA_SCREEN_PROGRESS.md`
-- `docs/PRODUCT.md`
+- `docs/product/V1_2_REQUIREMENTS_MATRIX.md`
+- `docs/design/SCREEN_INVENTORY.md`
 - `CLAUDE.md`
 - `README.md`
 - `.cursor/skills/ai-waiter/SKILL.md`

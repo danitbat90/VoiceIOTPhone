@@ -36,8 +36,8 @@ The current product specification is:
 
 Also inspect approved product decisions, user stories, acceptance criteria, existing tests, security rules, and living project documents such as:
 
-- `docs/GAIA_SCREEN_PROGRESS.md`
-- `docs/PRODUCT.md`
+- `docs/product/V1_2_REQUIREMENTS_MATRIX.md`
+- `docs/design/SCREEN_INVENTORY.md`
 - `CLAUDE.md`
 - `README.md`
 - `CODE_REVIEW_AND_TEST_PLAN.md`
