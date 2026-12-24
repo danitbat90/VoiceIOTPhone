@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { payplusClient, payplusEnabled } from "./payplus.js";
+import { payplusClient, payplusEnabled, payplusEnvironment } from "./payplus.js";
 const env = { PAYPLUS_RESTAURANT_ID: "r", PAYPLUS_PAGE_UID: "page", PAYPLUS_API_KEY: "fixture", PAYPLUS_SECRET_KEY: "fixture",
   GAIA_ENVIRONMENT: "test", PAYPLUS_MODE: "sandbox", PAYPLUS_WEBHOOK_URL: "https://example.org/payplusWebhook" };
 const uid = "request-123456";
@@ -19,6 +19,8 @@ test("PayPlus link uses server agorot, ILS and only the hosted sandbox", async (
     assert.equal(body.amount, 12.34);
     assert.equal(body.currency_code, "ILS");
     assert.equal(body.more_info, "account");
+    assert.equal(body.create_token, false);
+    assert.equal(body.expiry_datetime, "30");
     return Response.json(response);
   });
   assert.deepEqual(await api.generate("account", 1234), { uid, url });
@@ -33,4 +35,29 @@ test("settlement requires matching server evidence", async () => {
   assert.equal((await verify({})).approvalNumber, undefined);
   for (const patch of [{ amount: 11 }, { currency: "USD" }, { payment_request_uid: "other" }, { more_info: "other" },
     { status_code: "001" }, { charge_method: 4 }, { uid: null }]) assert.equal(await verify(patch), null);
+});
+
+test("live PayPlus requires explicit production activation and rejects emulator and demo projects", () => {
+  const live = { ...env, PAYPLUS_MODE: "production", GAIA_ENVIRONMENT: "production", PAYPLUS_ALLOW_LIVE: "true" };
+  assert.equal(payplusEnvironment(live), "production");
+  assert.equal(payplusEnvironment({ ...live, FUNCTIONS_EMULATOR: "true" }), null);
+  assert.equal(payplusEnvironment({ ...live, GCLOUD_PROJECT: "demo-gaia" }), null);
+  assert.equal(payplusEnvironment({ ...live, PAYPLUS_ALLOW_LIVE: "false" }), null);
+});
+
+test("ambiguous creation can be looked up by server account reference, and return links are scoped", async () => {
+  const accountId = "account-id";
+  const tx = { uid: "transaction-12345", status_code: "000", payment_request_uid: uid, more_info: accountId, currency: "ILS", amount: 12.34, charge_method: 1 };
+  const api = payplusClient({ ...env, PAYPLUS_RETURN_ORIGIN: "https://gaia.example" }, async (endpoint, init) => {
+    const input = JSON.parse(init.body);
+    if (endpoint.endsWith("generateLink")) {
+      assert.equal(input.refURL_success, "https://gaia.example/g/test-table-token");
+      assert.equal(input.refURL_cancel, input.refURL_success);
+      return Response.json({ results: { status: "success", code: 0 }, data: { page_request_uid: uid, payment_page_link: url } });
+    }
+    assert.deepEqual(input, { more_info: accountId });
+    return Response.json({ transaction: tx });
+  });
+  await api.generate(accountId, 1234, "/g/test-table-token");
+  assert.equal((await api.verify(accountId, null, 1234)).requestUid, uid);
 });

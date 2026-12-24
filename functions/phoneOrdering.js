@@ -405,7 +405,7 @@ export async function getGuestTableBill(db, auth, data) {
   }));
   bill.accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter(sameVisit).map((account) => ({
     accountId: account.id,
-    ...(account.providerId === "payplus" ? { hosted: true } : {}),
+    ...(account.providerId === "payplus" ? { hosted: true, cancelPending: account.payplusCancelRequested === true } : {}),
     status: String(account.status ?? ""),
     participantAuthUid: String(account.participantAuthUid ?? ""),
     billAmountMinor: Number(account.billAmountMinor ?? 0),

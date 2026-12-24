@@ -325,7 +325,14 @@ export function SeatingBoard({
     const pos = placementOf(table);
     return pos.posX !== null && pos.posY !== null;
   });
-  const showMap = editing ? area !== "UNASSIGNED" : anyPlaced;
+  const [narrowFloorView, setNarrowFloorView] = useState(() => window.innerWidth <= 600);
+  useEffect(() => {
+    const update = () => setNarrowFloorView(window.innerWidth <= 600);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  // Preserve positioned layout editing, but give staff usable touch targets on phones.
+  const showMap = editing ? area !== "UNASSIGNED" : anyPlaced && !narrowFloorView;
   const selected = tables.find((table) => table.id === selectedId) ?? null;
   const canSeat = !refreshStale && maySeatParty(profile, { restaurantId, branchId });
   const partySize = Math.max(selected?.session?.guestLimit ?? 0, selected?.session?.seatedGuestCount ?? 0,
@@ -704,9 +711,11 @@ export function SeatingBoard({
           {!editing && !anyPlaced && visible.length > 0 ? <p className="muted-copy">{copy.layoutMissing}</p> : null}
           {visible.length === 0 ? <div className="empty"><strong>{copy.emptyArea}</strong></div> : showMap ? (
             <>
-              <div className={editing ? "seating-map is-editing" : "seating-map"}>
-                <div className="seating-map-bounds" ref={mapRef}>
-                  {placed.map((table) => renderTable(table, true))}
+              <div className="seating-map-scroll">
+                <div className={editing ? "seating-map is-editing" : "seating-map"}>
+                  <div className="seating-map-bounds" ref={mapRef}>
+                    {placed.map((table) => renderTable(table, true))}
+                  </div>
                 </div>
               </div>
               {unplaced.length > 0 ? (

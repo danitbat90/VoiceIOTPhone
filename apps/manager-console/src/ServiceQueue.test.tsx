@@ -22,7 +22,9 @@ it("shows routed work and uses current server versions for completion and undo",
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<ServiceQueue restaurantId="restaurant" branchId="branch" locale="he" />); });
-    expect(host.textContent).toContain("17 · מים בלי קרח");
+    expect(host.textContent).toContain("17 · מים");
+    expect(host.textContent).toContain("בלי קרח");
+    expect(host.textContent).toContain("הערה במקור");
     for (const [i, name] of ["completeTableServiceRequest", "recallTableServiceRequest"].entries()) {
       await act(async () => { host.querySelector("button")?.click(); });
       expect(invoke).toHaveBeenCalledWith(name, { sessionId: "visit", requestId: "water", requestVersion: i });

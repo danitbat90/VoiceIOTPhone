@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { getFirebaseFunctions } from "./firebase";
+import { StationNote } from "./StationLine";
 import { routeLabels } from "./serviceLabels";
 
-type RequestRow = { sessionId: string; requestId: string; requestVersion: number; table: string; kind: keyof typeof routeLabels; note: string; status: "PENDING" | "COMPLETED" };
+type RequestRow = { sessionId: string; requestId: string; requestVersion: number; table: string; kind: keyof typeof routeLabels; note: string; noteTranslations?: Record<string, string>; status: "PENDING" | "COMPLETED" };
 type Scope = { restaurantId: string; branchId: string };
 export function ServiceQueue({ restaurantId, branchId, locale }: Scope & { locale: string }) {
   const [rows, setRows] = useState<RequestRow[]>([]);
@@ -45,7 +46,7 @@ export function ServiceQueue({ restaurantId, branchId, locale }: Scope & { local
     {(stale || failed) && <span role="alert">{["בדקו את החיבור ונסו שוב","Check connection and retry","تحقق من الاتصال وحاول مجددا"][lang]}</span>}
     {(["PENDING", "COMPLETED"] as const).map(status => rows.filter(r => r.status === status).map(row =>
       <button type="button" key={row.requestId} className={status === "PENDING" ? "primary-action" : "text-button"} disabled={busy || stale} onClick={() => void update(row)}>
-        {row.table} · {routeLabels[row.kind]?.[lang] ?? row.kind} {row.note} · {status === "PENDING" ? ["סימון כבוצע","Complete","إنجاز"][lang] : ["ביטול ביצוע","Undo","تراجع"][lang]}
+        {row.table} · {routeLabels[row.kind]?.[lang] ?? row.kind} <StationNote locale={locale} notes={row.note} translations={row.noteTranslations} /> · {status === "PENDING" ? ["סימון כבוצע","Complete","إنجاز"][lang] : ["ביטול ביצוע","Undo","تراجع"][lang]}
       </button>))}
   </section>;
 }

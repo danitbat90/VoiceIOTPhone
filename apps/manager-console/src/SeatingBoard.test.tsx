@@ -569,6 +569,30 @@ describe("SeatingBoard", () => {
     expect(host.textContent).toContain("Paying");
   });
 
+  it("switches the operational floor to a touch-friendly grid on narrow screens", async () => {
+    const initialWidth = window.innerWidth;
+    const snapshot = board();
+    snapshot.tables = [
+      { ...snapshot.tables[0], id: "placed", label: "8", area: "INSIDE", posX: 10, posY: 20 },
+      { ...snapshot.tables[0], id: "missing", label: "9", area: "INSIDE", posX: null, posY: null },
+    ];
+    try {
+      window.innerWidth = 375;
+      await render(profile("SHIFT_MANAGER"), snapshot);
+      expect(host.querySelector(".seating-map")).toBeNull();
+      expect(host.querySelectorAll(".seating-grid .seating-table")).toHaveLength(2);
+      await act(async () => {
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(host.querySelector(".seating-map-bounds")).not.toBeNull();
+      expect(tableButton(host, "8")?.style.left).toBe("10%");
+      expect(tableButton(host, "9")).toBeTruthy();
+    } finally {
+      window.innerWidth = initialWidth;
+    }
+  });
+
   it("keeps placed tables on the map and lists tables that have no saved position", async () => {
     const snapshot = board();
     snapshot.tables = [

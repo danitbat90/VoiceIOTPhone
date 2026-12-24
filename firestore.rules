@@ -196,6 +196,7 @@ service cloud.firestore {
         && data.get('transcriptRetentionDays', 30) <= 365
         && data.get('operatingMode', 'PILOT') in ['SIMULATION', 'PILOT', 'PRODUCTION']
         && data.get('paymentProviderId', 'demo') in ['none', 'demo']
+        && data.get('stationDisplayLanguage', 'he') in ['he', 'en', 'ar']
         && data.get('defaultLanguage', 'he') is string
         && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he')) is string
         && data.get('supportedLanguages', ['he']) is list
@@ -332,7 +333,7 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['name', 'timezone', 'contactEmail', 'phone', 'active', 'conceptDescription',
                 'cuisineTypes', 'serviceStyle', 'priceLevel', 'targetAudience', 'atmosphereTags',
-                'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'voiceStartLanguage',
+                'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'stationDisplayLanguage', 'voiceStartLanguage',
                 'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
                 'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
                 'approvalReminderMinutes', 'shiftHours', 'dayCutoff',

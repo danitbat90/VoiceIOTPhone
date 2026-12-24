@@ -24,7 +24,7 @@ interface FloorDetail {
   participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean }>;
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
-  accounts: Array<{ accountId: string; status: string; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
+  accounts: Array<{ accountId: string; status: string; providerId?: string | null; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number; participantAuthUid?: string | null; coverage?: Array<{participantId: string | null; name: string; quantity: number}> }>;
   requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
@@ -371,7 +371,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                   <span className={`floor-status ${statusTone(account.status)}`}>{statusLabel(account.status, he)}</span>
                   <span>{money(account.billAmountMinor, currency, he)} · {account.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
                   <span className="floor-inline-actions">
-                    {account.status === "RESERVED" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "ביטול" : "Cancel"}</button> : null}
+                    {account.status === "RESERVED" && account.providerId === "payplus" && <span role="status">{he ? "ממתין לאימות PayPlus" : "Awaiting PayPlus verification"}</span>}
+                    {account.status === "RESERVED" && account.providerId !== "payplus" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "ביטול" : "Cancel"}</button> : null}
                     {account.status === "PAID" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "סגירת חשבון מנות" : "Close item account"}</button> : null}
                   </span>
                 </li>

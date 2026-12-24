@@ -824,6 +824,46 @@ emulatorTest("service routing defaults to runners and pins each request to the a
   assert.equal((await getStationServiceQueue(db, bar, place))[0].status, "COMPLETED");
 });
 
+emulatorTest("branch overrides isolate custom station work, preserve assignments and fall back when paused", async () => {
+  const { configureBranchServiceRoutes } = await import("./serviceRouting.js");
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  const guest = anonymous(id("guest"));
+  const owner = id("owner"), manager = id("manager");
+  await db.collection("users").doc(owner).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [place.restaurantId] });
+  await db.collection("users").doc(manager).set({ active: true, role: "SHIFT_MANAGER", restaurantId: place.restaurantId, branchId: place.branchId });
+  const scope = { restaurantId: place.restaurantId, branchId: place.branchId };
+  const custom = id("station"), other = id("station"), foreign = id("station");
+  await db.collection("preparationStations").doc(custom).set({ ...scope, name: "Salad", status: "ACTIVE" });
+  await db.collection("preparationStations").doc(other).set({ ...scope, name: "Grill", status: "ACTIVE" });
+  await db.collection("preparationStations").doc(foreign).set({ ...scope, branchId: id("foreign"), name: "Outside", status: "ACTIVE" });
+  await assert.rejects(configureBranchServiceRoutes(db, manager, { ...scope, routes: { WATER: custom } }), { code: "permission-denied" });
+  await assert.rejects(configureBranchServiceRoutes(db, owner, { ...scope, routes: { WATER: foreign } }), { code: "invalid-argument" });
+  await configureBranchServiceRoutes(db, owner, { ...scope, routes: { WATER: custom, NAPKINS: custom } });
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const cook = id("device"), wrong = id("device"), runner = id("runner");
+  await db.collection("stationDevices").doc(cook).set({ ...scope, active: true, mode: "KITCHEN", stationId: custom });
+  await db.collection("stationDevices").doc(wrong).set({ ...scope, active: true, mode: "KITCHEN", stationId: other });
+  await db.collection("stationDevices").doc(runner).set({ ...scope, active: true, mode: "RUNNERS" });
+  const result = await sendGuestServiceRequest(db, guest, { sessionId: session.id, kind: "WATER", note: "Water please" });
+  const request = db.collection("tableSessions").doc(session.id).collection("serviceRequests").doc(result.requestId);
+  await request.update({ noteTranslationSource: "different", noteTranslations: { he: "מים" } });
+  const [assigned] = await getStationServiceQueue(db, cook, scope);
+  assert.equal(assigned.kind, "WATER");
+  assert.equal(assigned.noteTranslations, undefined);
+  await request.update({ noteTranslationSource: "Water please" });
+  assert.deepEqual((await getStationServiceQueue(db, cook, scope))[0].noteTranslations, { he: "מים" });
+  assert.deepEqual(await getStationServiceQueue(db, wrong, scope), []);
+  await assert.rejects(completeGuestServiceRequest(db, wrong, assigned), { code: "permission-denied" });
+  await assert.rejects(completeGuestServiceRequest(db, runner, assigned), { code: "permission-denied" });
+  await db.collection("preparationStations").doc(custom).update({ status: "PAUSED" });
+  await sendGuestServiceRequest(db, guest, { sessionId: session.id, kind: "NAPKINS" });
+  assert.deepEqual((await getBranchFloor(db, runner, scope)).serviceRequests.map(row => row.kind), ["NAPKINS"]);
+  await completeGuestServiceRequest(db, cook, assigned);
+  assert.equal((await getStationServiceQueue(db, cook, scope))[0].status, "COMPLETED");
+});
+
 emulatorTest("a joined guest sends a deduplicated service request that floor staff can complete", async () => {
   const db = emulatorDb();
   const place = {

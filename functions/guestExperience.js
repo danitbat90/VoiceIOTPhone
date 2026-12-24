@@ -164,6 +164,8 @@ export async function mirrorGuestServiceRequests(db, sessionId, authUid) {
   });
 }
 
+import { resolveServiceRoute } from "./serviceRouting.js";
+
 export async function sendGuestServiceRequest(db, auth, data) {
   const kind = data?.kind;
   const note = serviceNote(data?.note);
@@ -182,6 +184,7 @@ export async function sendGuestServiceRequest(db, auth, data) {
     const [current, prior] = await Promise.all([tx.get(session), event?.read(tx)]);
     if (current.data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     if (prior) return prior.requestId;
+    const route = await resolveServiceRoute(tx, db, scope, kind);
     if (!event) {
       // Old clients have no event key. Serialize concurrent taps for the same kind.
       const pointer = session.collection("guestServiceHeads").doc(`${scope.authUid}_${kind}`);
@@ -191,9 +194,8 @@ export async function sendGuestServiceRequest(db, auth, data) {
       tx.set(pointer, { restaurantId: scope.restaurant.id, branchId: scope.branch.id, tableSessionId: scope.sessionId,
         authUid: scope.authUid, kind, requestId: request.id });
     }
-    const target = scope.restaurant.serviceRoutes?.[kind];
     tx.set(request, {
-      targetStation: ["KITCHEN", "BAR", "HOSTESS"].includes(target) ? target : "RUNNERS",
+      ...route,
       restaurantId: scope.restaurant.id,
       branchId: scope.branch.id,
       tableId: scope.table.id,

@@ -432,7 +432,7 @@ export function GuestExperience({
     }
   }, [orderOpen, staleTarget, submitting, labels.stale]);
 
-  async function payplus(target: PaymentTarget) {
+  async function payplus(target: PaymentTarget, resumeLink = false, cancelLink = false) {
     if (!hosted || !services.payplusCheckout || payBlocked || paying.current || !bill || (!target.accountId && !currentTarget(bill, target))) return;
     paying.current = true;
     setSubmitting(true);
@@ -441,10 +441,10 @@ export function GuestExperience({
       const result = await services.payplusCheckout({ sessionId, billAmountMinor: target.amountMinor,
         ...(target.accountId ? { accountId: target.accountId } : {}),
         ...(target.selections ? { selections: target.selections } : {}),
-        idempotencyKey: checkoutAttempt.get(["payplus", sessionId, target]) });
-      if (result.url && new URL(result.url).origin === "https://paymentsdev.payplus.co.il") {
+        idempotencyKey: checkoutAttempt.get(["payplus", sessionId, target]), returnPath: window.location.pathname, resumeLink, cancelLink });
+      if (result.url && ["https://paymentsdev.payplus.co.il", "https://payments.payplus.co.il"].includes(new URL(result.url).origin)) {
         window.location.assign(result.url);
-      } else if (!result.paid) setOrderError(labels.unconfirmed);
+      } else if (!result.paid && !result.cancelPending) setOrderError(labels.unconfirmed);
       if (result.paid) checkoutAttempt.reset();
       setPayMethod(null);
     } catch { setOrderError(labels.unconfirmed); }
@@ -1941,6 +1941,13 @@ export function GuestExperience({
                         {account.hosted && hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus({accountId: account.accountId, amountMinor: account.billAmountMinor})}>
                           {locale === "he" ? "בדיקת סטטוס תשלום" : "Check payment status"} · PayPlus
                         </button>}
+                        {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, true)}>
+                          {locale === "he" ? "המשך תשלום" : locale === "ar" ? "متابعة الدفع" : locale === "ru" ? "Продолжить оплату" : locale === "es" ? "Continuar el pago" : locale === "fr" ? "Continuer le paiement" : "Continue payment"}
+                        </button>}
+                        {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, false, true)}>
+                          {locale === "he" ? "בקשת ביטול תשלום" : locale === "ar" ? "طلب إلغاء الدفع" : locale === "ru" ? "Запросить отмену оплаты" : locale === "es" ? "Solicitar cancelación" : locale === "fr" ? "Demander l’annulation" : "Request payment cancellation"}
+                        </button>}
+                        {account.cancelPending && <span role="status">{locale === "he" ? "ממתינים לאימות ביטול אצל ספק הסליקה" : locale === "ar" ? "بانتظار تأكيد الإلغاء" : locale === "ru" ? "Ожидаем подтверждения отмены" : locale === "es" ? "Esperando confirmar la cancelación" : locale === "fr" ? "Annulation en attente de confirmation" : "Waiting for payment provider to confirm cancellation"}</span>}
                         {!account.hosted && services.cancelReservation ? (
                           <button type="button" disabled={submitting} onClick={() => void (async () => {
                             setSubmitting(true);

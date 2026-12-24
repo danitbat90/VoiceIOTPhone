@@ -1,5 +1,5 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
-import { useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
 import { localizeGuestTableNames, shownDishName } from "./guestMenuBrowse";
 import { groundedSafeAlternative, recordedRejectionReason } from "./guestRejection";
@@ -310,8 +310,23 @@ export function GuestTableAllocationEditor({
   const [selected, setSelected] = useState<string[]>(item.allocationMode === "SUBSET" ? item.participantIds : []);
   const shareIds = mode === "ALL" ? participants.map((participant) => participant.id) : mode === "SUBSET" ? selected : [];
   const shares = previewShares(item.totalMinor ?? 0, shareIds);
+  const editor = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const opener = document.activeElement;
+    editor.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
   return (
-    <div className="guest-allocation" role="dialog" aria-label={t.guest.tableView.allocationTitle}>
+    <div ref={editor} className="guest-allocation" role="region" tabIndex={-1}
+      aria-label={t.guest.tableView.allocationTitle} onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}>
       <p>{item.name}</p>
       <p className="guest-note">{t.guest.shareAskPrompt}</p>
       {item.locked ? <p className="guest-hold-badge">{t.guest.tableView.allocationLocked}</p> : (
@@ -367,7 +382,7 @@ export function GuestTableAllocationEditor({
           </button>
         </>
       )}
-      <button type="button" onClick={onClose}>{t.guest.tableView.closeAllocation}</button>
+      <button type="button" disabled={busy} onClick={onClose}>{t.guest.tableView.closeAllocation}</button>
     </div>
   );
 }

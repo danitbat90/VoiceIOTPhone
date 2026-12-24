@@ -31,7 +31,7 @@ export function nextPaymentFailure(existing, entry) {
     accountId: entry.accountId || null,
     billAmountMinor: Number(entry.billAmountMinor ?? 0),
     outstandingMinor: Number(entry.outstandingMinor ?? 0),
-    reason: "SIMULATED_FAILURE",
+    reason: entry.reason === "PAYPLUS_DECLINED" ? "PAYPLUS_DECLINED" : entry.reason === "PAYPLUS_RECONCILIATION" ? "PAYPLUS_RECONCILIATION" : "SIMULATED_FAILURE",
     status: "OPEN",
     failureCount,
   };

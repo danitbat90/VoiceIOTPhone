@@ -735,6 +735,7 @@ describe("voice transcript privacy rules", () => {
       timezone: "Asia/Jerusalem",
       shiftHours: { morningStart: "06:00", morningEnd: "16:00", dinnerStart: "16:00", dinnerEnd: "23:00" },
       stationTimers: { kitchenOrange: 10, kitchenRed: 15, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+      stationDisplayLanguage: "ar",
       cashPaymentsEnabled: false,
       dayCutoff: "04:00",
       updatedAt: serverTimestamp(),
@@ -748,6 +749,8 @@ describe("voice transcript privacy rules", () => {
     await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
       serviceRoutes: { WATER: "BAR", CUTLERY: "RUNNERS" },
     }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), { stationDisplayLanguage: "ru" }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), { stationDisplayLanguage: "en" }));
     await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
       dayCutoff: "25:99",
       updatedAt: serverTimestamp(),

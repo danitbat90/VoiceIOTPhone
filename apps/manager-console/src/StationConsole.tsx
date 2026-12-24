@@ -36,9 +36,13 @@ function stationLocaleValue(value: string): StationLocale {
   return isStationLocale(value) ? value : "he";
 }
 
-function readStoredStationLocale(): StationLocale | null {
+function stationLocaleKey(device: Device) {
+  return [STATION_LOCALE_KEY, device.restaurantId, device.branchId, device.mode, device.stationId ?? ""].join(":");
+}
+
+function readStoredStationLocale(device: Device): StationLocale | null {
   try {
-    const stored = localStorage.getItem(STATION_LOCALE_KEY);
+    const stored = localStorage.getItem(stationLocaleKey(device));
     if (stored && isStationLocale(stored)) return stored;
   } catch {
     // Ignore private-mode storage failures.
@@ -46,20 +50,17 @@ function readStoredStationLocale(): StationLocale | null {
   return null;
 }
 
-function readStationLocale(fallback: string): StationLocale {
-  return readStoredStationLocale() ?? stationLocaleValue(fallback);
-}
-
 export function StationConsole() {
   const { locale, dir } = useI18n();
-  const [stationLocale, setStationLocale] = useState(() => readStationLocale(locale));
-  useEffect(() => {
-    if (readStoredStationLocale()) return;
-    setStationLocale(stationLocaleValue(locale));
-  }, [locale]);
+  const [stationLocale, setStationLocale] = useState<StationLocale>("he");
   const t = stationText(locale);
   const [secret, setSecret] = useState(() => new URLSearchParams(location.hash.slice(1)).get("station") ?? "");
   const [device, setDevice] = useState<Device | null | undefined>(undefined);
+  const assignmentKey = device ? stationLocaleKey(device) : "";
+  useEffect(() => {
+    if (!device) return;
+    setStationLocale(readStoredStationLocale(device) ?? "he");
+  }, [assignmentKey]);
   const [theme, setTheme] = useState<string | null>(null);
   const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
   const [error, setError] = useState("");
@@ -204,13 +205,14 @@ export function StationConsole() {
       if (syncing) return;
       syncing = true;
       const version = generation;
-      void httpsCallable<Record<string, never>, { themeId: string | null; stationTimers: StationTimers | null }>(
+      void httpsCallable<Record<string, never>, { themeId: string | null; stationTimers: StationTimers | null; stationDisplayLanguage?: string }>(
       getFirebaseFunctions(), "getStationAppearance", { timeout: 10000 },
     )({}).then(({ data }) => {
       if (!alive || generation !== version) return;
       setLastSync(Date.now());
       setTheme(data.themeId);
       setTimers(data.stationTimers ?? DEFAULT_STATION_TIMERS);
+      setStationLocale(readStoredStationLocale(device) ?? stationLocaleValue(data.stationDisplayLanguage ?? "he"));
       if (connectionLost.current) {
         connectionLost.current = false;
         setOffline(false);
@@ -305,7 +307,7 @@ export function StationConsole() {
   const changeStationLocale = (next: string) => {
     const locale = stationLocaleValue(next);
     setStationLocale(locale);
-    try { localStorage.setItem(STATION_LOCALE_KEY, locale); } catch { /* Ignore private-mode storage failures. */ }
+    try { if (device) localStorage.setItem(stationLocaleKey(device), locale); } catch { /* Ignore private-mode storage failures. */ }
   };
   if (!device) return (
     <div className="login-screen" dir={dir}>

@@ -116,6 +116,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     primaryColor: String(data.primaryColor ?? "#0b7a74"),
     themeId: normalizeRestaurantThemeId(data.themeId),
     defaultLanguage: normalizeGuestLanguageCode(data.defaultLanguage, "he"),
+    stationDisplayLanguage: data.stationDisplayLanguage === "en" || data.stationDisplayLanguage === "ar" ? data.stationDisplayLanguage : "he",
     voiceStartLanguage: normalizeGuestLanguageCode(
       data.voiceStartLanguage ?? data.defaultLanguage,
       normalizeGuestLanguageCode(data.defaultLanguage, "he"),
@@ -411,6 +412,9 @@ export async function updateRestaurantProfile(
 
   const normalizedPatch: Partial<Omit<RestaurantProfile, "id">> = { ...patch };
   if (patch.logoUrl !== undefined) normalizedPatch.logoUrl = normalizeRasterImageUrl(patch.logoUrl);
+  if (patch.stationDisplayLanguage !== undefined && !["he", "en", "ar"].includes(patch.stationDisplayLanguage)) {
+    throw new Error("Unsupported station language.");
+  }
   if (patch.defaultLanguage !== undefined) {
     normalizedPatch.defaultLanguage = normalizeGuestLanguageCode(patch.defaultLanguage, "he");
   }

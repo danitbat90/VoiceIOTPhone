@@ -1,5 +1,5 @@
 import type { Locale, Messages } from "@voice-iot-waiter/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GuestComplaintKind, GuestServiceKind, GuestServiceRequestRow, GuestServices, GuestTableBill } from "./entryFlow";
 import { guestFlowLabels } from "./guestFlowLabels";
 
@@ -104,7 +104,24 @@ export function GuestServiceScreen({
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
-  function openReport(kind: GuestComplaintKind) {
+  const sheetRef = useRef<HTMLDialogElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const sheetOpen = sheet !== null;
+  useLayoutEffect(() => {
+    if (!sheetOpen) return;
+    const dialog = sheetRef.current!;
+    const opener = openerRef.current;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    dialog.querySelector<HTMLElement>("h3")?.focus();
+    return () => {
+      dialog.close?.();
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [sheetOpen]);
+  function openReport(kind: GuestComplaintKind, opener: HTMLElement) {
+    openerRef.current = opener;
+    setError(false);
     setNote("");
     setRemakeRequested(false);
     setSelectedDish("");
@@ -197,7 +214,7 @@ export function GuestServiceScreen({
         <section className="guest-service-report" aria-label={t.guest.serviceReport}>
           <h3>{t.guest.serviceReport}</h3>
           {REPORTS.map((kind) => (
-            <button key={kind} type="button" onClick={() => openReport(kind)}>
+            <button key={kind} type="button" disabled={busyKind !== null} onClick={(event) => openReport(kind, event.currentTarget)}>
               <span>{labelFor(kind, t)}</span>
               <span aria-hidden="true">‹</span>
             </button>
@@ -225,14 +242,32 @@ export function GuestServiceScreen({
             </ul>
           )}
         </section>
-        {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+        {error && !sheet ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
       </div>
       {sheet ? (
-        <div className="guest-service-sheet" role="dialog" aria-label={labelFor(sheet, t)}>
+        <dialog ref={sheetRef} className="guest-service-sheet" aria-modal="true" aria-labelledby="guest-service-sheet-title"
+          onCancel={(event) => { event.preventDefault(); if (!busyKind) closeSheet(); }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              if (!busyKind) closeSheet();
+            }
+            if (event.key !== "Tab") return;
+            const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled), input:not(:disabled)");
+            const first = controls[0];
+            const last = controls[controls.length - 1];
+            if (event.shiftKey && (event.target === first || event.target === event.currentTarget.querySelector("h3"))) {
+              event.preventDefault();
+              last?.focus();
+            } else if (!event.shiftKey && event.target === last) {
+              event.preventDefault();
+              first?.focus();
+            }
+          }}>
           <form onSubmit={(event) => { event.preventDefault(); void send(sheet, note); }}>
             <header>
-              <h3>{labelFor(sheet, t)}</h3>
-              <button type="button" onClick={closeSheet} aria-label={t.guest.serviceBack}>×</button>
+              <h3 id="guest-service-sheet-title" tabIndex={-1}>{labelFor(sheet, t)}</h3>
+              <button type="button" disabled={busyKind !== null} onClick={closeSheet} aria-label={t.guest.serviceBack}>×</button>
             </header>
             <label htmlFor="guest-service-note">{t.guest.serviceNoteLabel}</label>
             <textarea id="guest-service-note" rows={2} value={note} placeholder={t.guest.serviceOtherNote} onChange={(event) => setNote(event.target.value)} />
@@ -263,9 +298,10 @@ export function GuestServiceScreen({
                 ))}
               </fieldset>
             ) : null}
+            {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
             <button type="submit" disabled={busyKind !== null || !note.trim() || !remakeReady}>{t.guest.serviceSubmit}</button>
           </form>
-        </div>
+        </dialog>
       ) : null}
     </section>
   );

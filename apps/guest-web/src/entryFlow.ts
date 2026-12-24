@@ -290,6 +290,7 @@ export interface GuestTableBill {
   accounts?: Array<{
     accountId: string;
     hosted?: boolean;
+    cancelPending?: boolean;
     status: string;
     participantAuthUid: string;
     billAmountMinor: number;
@@ -517,7 +518,7 @@ export interface GuestServices {
     selections?: PaySelection[],
   ) => Promise<void>;
   cancelCashRequest?: (intentId: string) => Promise<void>;
-  payplusCheckout?: (input: {sessionId: string; accountId?: string; selections?: PaySelection[]; billAmountMinor: number; idempotencyKey: string}) => Promise<{ url?: string; paid?: boolean; pending?: boolean }>;
+  payplusCheckout?: (input: {sessionId: string; accountId?: string; selections?: PaySelection[]; billAmountMinor: number; idempotencyKey: string; returnPath?: string; resumeLink?: boolean; cancelLink?: boolean}) => Promise<{ url?: string; paid?: boolean; pending?: boolean; cancelPending?: boolean }>;
   completeCheckout?: (
     sessionId: string,
     payment: {

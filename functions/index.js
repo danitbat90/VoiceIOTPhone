@@ -1594,6 +1594,12 @@ export const setPreparationStationStatus = onCall(
   },
 );
 
+import { configureBranchServiceRoutes } from "./serviceRouting.js";
+export const branchServiceRoutes = onCall({ region: "europe-west1", enforceAppCheck }, async request => {
+  try { return await configureBranchServiceRoutes(db, request.auth?.uid, request.data ?? {}); }
+  catch (error) { mapTableSessionError(error); }
+});
+
 export const listPreparationStations = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {

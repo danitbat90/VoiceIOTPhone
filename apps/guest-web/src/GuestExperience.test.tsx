@@ -1,9 +1,10 @@
 import { I18nProvider, MESSAGES, preferredGuestLocale, ThemeProvider } from "@voice-iot-waiter/i18n";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatMenuPrice, type GuestCartLine, type GuestComplaintInput, type GuestJoinResult, type GuestMenuResult, type GuestServices, type GuestTableBill, type GuestVoiceHandlers, type PaySelection } from "./entryFlow";
 import { GuestExperience } from "./GuestExperience";
+import { GuestTableAllocationEditor } from "./GuestTableView";
 
 const sessionId = "session-hidden-from-guests";
 
@@ -157,6 +158,31 @@ describe("guest experience", () => {
       outstandingMinor: 0, paidMinor: 0, orders: [] });
   });
 
+  it("focuses inline allocation controls and returns to the opener on Escape", async () => {
+    function AllocationHarness() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button id="split-opener" onClick={() => setOpen(true)}>Edit split</button>
+        {open && <GuestTableAllocationEditor item={{
+          orderId: "shared-line", name: "Hummus", participantIds: [], locked: false, totalMinor: 3200,
+        }} participants={[]} t={MESSAGES.en} busy={false} onSave={() => {}} onClose={() => setOpen(false)} />}
+      </>;
+    }
+    await renderGuest(<AllocationHarness />);
+    const opener = host!.querySelector<HTMLButtonElement>("#split-opener")!;
+    await act(async () => {
+      opener.focus();
+      opener.click();
+    });
+    const editor = host!.querySelector<HTMLElement>(".guest-allocation")!;
+    expect(document.activeElement).toBe(editor);
+    await act(async () => {
+      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host!.querySelector(".guest-allocation")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
   it("sends missing and return reports as complaints and keeps water on service requests", async () => {
     const requested: string[] = [];
     const complaints: GuestComplaintInput[] = [];
@@ -175,6 +201,15 @@ describe("guest experience", () => {
     await click("Water");
     expect(requested).toEqual(["WATER"]);
     const missing = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Missing item"));
+    await act(async () => { missing?.click(); });
+    const reportDialog = host?.querySelector<HTMLDialogElement>(".guest-service-sheet");
+    expect(reportDialog?.hasAttribute("open")).toBe(true);
+    expect(document.activeElement?.id).toBe("guest-service-sheet-title");
+    await act(async () => {
+      reportDialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(host?.querySelector(".guest-service-sheet")).toBeNull();
+    expect(document.activeElement).toBe(missing);
     await act(async () => { missing?.click(); });
     const note = host?.querySelector<HTMLTextAreaElement>("#guest-service-note");
     await act(async () => {
@@ -2556,6 +2591,7 @@ describe("guest experience", () => {
     }));
     expect(saved[0]?.allocationMode).toBeUndefined();
     expect(host?.querySelector(".guest-allocation")?.textContent).toContain("Who shares this dish?");
+    expect(host?.querySelector(".guest-allocation")?.getAttribute("role")).toBe("region");
     await act(async () => { host?.querySelectorAll<HTMLInputElement>(".guest-allocation input[type=radio]")[0]?.click(); });
     await act(async () => { [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Save split")?.click(); });
     expect(saved[0]).toEqual(expect.objectContaining({ shared: true, allocationMode: "ALL" }));

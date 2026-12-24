@@ -34,6 +34,7 @@ export interface RestaurantProfile {
   /** Restaurant-wide palette. Missing values resolve to the original bronze theme. */
   themeId: string;
   defaultLanguage: string;
+  stationDisplayLanguage?: "he" | "en" | "ar";
   /** Language GAIA Live Voice greets in before any guest language switch. */
   voiceStartLanguage: string;
   supportedLanguages: string[];

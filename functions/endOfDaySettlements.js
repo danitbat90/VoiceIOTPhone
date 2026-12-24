@@ -1,7 +1,8 @@
 // Preserve historical recorded receipts. Only cash can be collected today.
 export function realReceipt(row) {
   return row.status === "RECORDED" && !row.reversedAt && !row.reversedAtMs
-    && ["CASH", "EXTERNAL_CARD_TERMINAL"].includes(row.method)
+    && (["CASH", "EXTERNAL_CARD_TERMINAL"].includes(row.method)
+      || (row.method === "PAYPLUS_CARD" && row.providerId === "payplus" && row.recordingSource === "PAYPLUS_LIVE" && Boolean(row.providerReference)))
     && Number.isSafeInteger(row.billAmountMinor) && row.billAmountMinor > 0
     && !synthetic(row);
 }

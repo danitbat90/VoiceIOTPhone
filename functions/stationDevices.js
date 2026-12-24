@@ -168,6 +168,7 @@ export async function getStationAppearance(db, auth) {
     if (!device) fail("permission-denied", "This station device is not active.");
     const restaurant = (await tx.get(db.collection("restaurants").doc(device.restaurantId))).data() ?? {};
     tx.update(ref, { lastSeenAt: FieldValue.serverTimestamp() });
-    return { themeId: restaurant.themeId ?? null, stationTimers: restaurant.stationTimers ?? null };
+    return { themeId: restaurant.themeId ?? null, stationTimers: restaurant.stationTimers ?? null,
+      stationDisplayLanguage: ["he", "en", "ar"].includes(restaurant.stationDisplayLanguage) ? restaurant.stationDisplayLanguage : "he" };
   });
 }

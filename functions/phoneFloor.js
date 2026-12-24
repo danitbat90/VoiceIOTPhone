@@ -1,4 +1,4 @@
-import { payplusEnabled, payplusClient } from "./payments/payplus.js";
+import { payplusEnabled, payplusClient, payplusEnvironment, payplusLinkOrigin } from "./payments/payplus.js";
 import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
@@ -654,7 +654,15 @@ async function doneCashRequests(db, restaurantId, branchId, sessions) {
 
 const serviceModes = ["RUNNERS", "KITCHEN", "BAR", "HOSTESS"];
 function serviceTarget(request) {
+  if (request?.targetStation === "PREPARATION" && request.targetStationId) return "PREPARATION";
   return serviceModes.includes(request?.targetStation) ? request.targetStation : "RUNNERS";
+}
+
+function deviceMatchesRequest(device, request, restaurantId, branchId) {
+  const target = serviceTarget(request);
+  if (target === "PREPARATION") return ["KITCHEN", "BAR"].includes(device?.mode)
+    && deviceMatches(device, device.mode, restaurantId, branchId) && device.stationId === request.targetStationId;
+  return deviceMatches(device, target, restaurantId, branchId);
 }
 
 export async function getStationServiceQueue(db, uid, data) {
@@ -666,13 +674,16 @@ export async function getStationServiceQueue(db, uid, data) {
   const sessions = await db.collection("tableSessions").where("restaurantId", "==", restaurantId)
     .where("branchId", "==", branchId).where("status", "==", "OPEN").get();
   const groups = await Promise.all(sessions.docs.map(async session => {
-    const requests = await session.ref.collection("serviceRequests").where("targetStation", "==", device.mode).get();
-    return requests.docs.flatMap(doc => {
+    const requests = session.ref.collection("serviceRequests");
+    const standard = await requests.where("targetStation", "==", device.mode).get();
+    const custom = ["KITCHEN", "BAR"].includes(device.mode) && device.stationId
+      ? await requests.where("targetStationId", "==", device.stationId).get() : null;
+    return [...standard.docs, ...(custom?.docs ?? [])].flatMap(doc => {
       const row = doc.data();
       if (row.restaurantId !== restaurantId || row.branchId !== branchId || row.tableSessionId !== session.id
-        || !["PENDING", "COMPLETED"].includes(row.status)) return [];
+        || !deviceMatchesRequest(device, row, restaurantId, branchId) || !["PENDING", "COMPLETED"].includes(row.status)) return [];
       return [{ sessionId: session.id, requestId: doc.id, requestVersion: row.requestVersion ?? 0,
-        table: session.data().tableLabel ?? "", kind: row.kind, note: row.note ?? "", status: row.status, time: row.requestedAtMs ?? 0 }];
+        table: session.data().tableLabel ?? "", kind: row.kind, note: row.note ?? "", ...(row.noteTranslationSource === String(row.note ?? "").trim() && row.noteTranslations ? { noteTranslations: row.noteTranslations } : {}), status: row.status, time: row.requestedAtMs ?? 0 }];
     });
   }));
   return groups.flat().sort((a,b) => a.time - b.time);
@@ -798,7 +809,7 @@ export async function completeGuestServiceRequest(db, uid, data) {
   const completed = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
-    if (!row || (!deviceMatches(profile, serviceTarget(requestSnap.data()), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
+    if (!row || (!deviceMatchesRequest(profile, requestSnap.data(), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
     authUid = String(requestSnap.data().authUid ?? "");
     const { status, requestVersion = 0 } = requestSnap.data();
@@ -827,7 +838,7 @@ export async function recallGuestServiceRequest(db, uid, data) {
   const recalled = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
-    if (!row || row.status !== "OPEN" || (!deviceMatches(profile, serviceTarget(requestSnap.data()), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) {
+    if (!row || row.status !== "OPEN" || (!deviceMatchesRequest(profile, requestSnap.data(), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) {
       fail("permission-denied", "Caller cannot operate this table.");
     }
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
@@ -937,6 +948,8 @@ export async function getTableFloor(db, uid, data) {
       participantAuthUid: account.participantAuthUid,
       billAmountMinor: Number(account.billAmountMinor ?? 0),
       fullSelectionPriceMinor: Number(account.fullSelectionPriceMinor ?? 0),
+      providerId: account.providerId ?? null,
+      payplusCancelRequested: account.payplusCancelRequested === true,
       lines: asArray(account.lines).map((line) => ({ name: line.nameSnapshot, quantity: Number(line.quantity ?? 0) })),
     })),
     payments: paymentsSnap.docs.map(row).filter((payment) => sameVisit(payment, session) && payment.status === "RECORDED").map((payment) => ({
@@ -1049,7 +1062,7 @@ export async function createItemPaymentAccount(db, auth, data, hosted = false) {
       tableId: visit.session.tableId,
       participantAuthUid: auth.uid,
       status: "RESERVED",
-      ...(hosted ? { providerId: "payplus" } : data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
+      ...(hosted ? { providerId: "payplus", payplusMode: payplusEnvironment() } : data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
       fullSelectionPriceMinor,
       billAmountMinor,
       lines: chosen,
@@ -1595,10 +1608,42 @@ function demoBillAmount(visit, auth, data, accountId, selections) {
   return billAmountMinor;
 }
 
+async function flagHostedRecovery(db, accountId, account) {
+  const accountRef = db.collection("itemPaymentAccounts").doc(accountId);
+  const sessionRef = db.collection("tableSessions").doc(account.tableSessionId);
+  const failureRef = incidentRef(db, account.tableSessionId, account.participantAuthUid);
+  await db.runTransaction(async tx => {
+    const [reservation, session, failure] = await Promise.all([
+      tx.get(accountRef), tx.get(sessionRef), tx.get(failureRef),
+    ]);
+    if (reservation.data()?.status !== "RESERVED" || session.data()?.status !== "OPEN"
+      || (failure.data()?.status === "OPEN" && failure.data()?.accountId === accountId)) return;
+    writeOpenPaymentFailure(tx, db, failure.data(), {
+      restaurantId: account.restaurantId, branchId: account.branchId,
+      tableSessionId: account.tableSessionId, tableLabel: session.data().tableLabel,
+      participantAuthUid: account.participantAuthUid, accountId,
+      billAmountMinor: account.billAmountMinor, outstandingMinor: session.data().outstandingMinor,
+      reason: "PAYPLUS_RECONCILIATION",
+    });
+  });
+}
+
+async function disableHostedLink(page, api) {
+  const current = (await page.get()).data();
+  if (current?.state !== "OPEN" || current.disableAcknowledgedAt) return;
+  try {
+    await api.disable(current.uid);
+    await page.update({ disableAcknowledgedAt: FieldValue.serverTimestamp() });
+  } catch {
+    // A failed or ambiguous provider reply must leave the reservation locked.
+  }
+}
+
 export async function hostedCheckout(db, auth, data, api = payplusClient()) {
   guestOnly(auth);
   assertNoCardSecrets(data);
   const { sessionId, billAmountMinor, selections, idempotencyKey } = data;
+  if (data.cancelLink === true && !data.accountId) fail("invalid-argument", "A reserved payment is required.");
   const accountId = data.accountId || (await createItemPaymentAccount(db, auth,
     { sessionId, billAmountMinor, selections, idempotencyKey }, true)).accountId;
   if (!/^[a-zA-Z0-9_-]{1,100}$/.test(accountId)) fail("invalid-argument", "Invalid account.");
@@ -1607,9 +1652,19 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
   if (!account || account.providerId !== "payplus" || !payplusEnabled(account.restaurantId)
     || account.participantAuthUid !== auth.uid || account.tableSessionId !== sessionId || account.billAmountMinor !== billAmountMinor)
     fail("permission-denied", "Invalid payment account.");
+  if ((account.payplusMode ?? "sandbox") !== payplusEnvironment()) fail("failed-precondition", "Payment environment changed. Contact your manager.");
   if (account.status === "PAID") return { paid: true };
   if (account.status !== "RESERVED") fail("failed-precondition", "Account is not reserved.");
   const page = db.collection("payplusPages").doc(accountId);
+  if (data.cancelLink === true) {
+    await db.runTransaction(async tx => {
+      const current = (await tx.get(ref)).data();
+      if (current?.status === "RESERVED") tx.update(ref, { payplusCancelRequested: true, updatedAt: FieldValue.serverTimestamp() });
+    });
+    await disableHostedLink(page, api);
+    await flagHostedRecovery(db, accountId, account);
+    return { pending: true, cancelPending: true };
+  }
   const claim = await db.runTransaction(async tx => {
     const existing = await tx.get(page);
     if (existing.exists) return existing.data();
@@ -1617,14 +1672,49 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
     return null;
   });
   if (!claim) {
-    const link = await api.generate(accountId, billAmountMinor);
-    await page.update({ uid: link.uid, state: "OPEN" });
+    if (account.payplusCancelRequested) return { pending: true, cancelPending: true };
+    let link;
+    try {
+      link = await api.generate(accountId, billAmountMinor, data.returnPath);
+    } catch (error) {
+      await flagHostedRecovery(db, accountId, account);
+      throw error;
+    }
+    await db.runTransaction(async tx => {
+      const current = await tx.get(page);
+      if (current.data()?.state === "CREATING") tx.update(page, { uid: link.uid, state: "OPEN" });
+      else if (current.data()?.uid !== link.uid) fail("failed-precondition", "PayPlus link changed.");
+    });
+    const current = (await ref.get()).data();
+    if (current?.payplusCancelRequested) {
+      await disableHostedLink(page, api);
+      return { pending: true, cancelPending: true };
+    }
+    if (current?.status === "PAID") return { paid: true };
     return { url: link.url };
   }
   if (claim.state === "PAID") return { paid: true };
-  if (claim.state !== "OPEN") fail("unavailable", "Payment link is pending reconciliation.");
-  const verified = await api.verify(accountId, claim.uid, billAmountMinor);
-  if (!verified) return { pending: true };
+  if (!["OPEN", "CREATING"].includes(claim.state)) fail("unavailable", "Payment link is pending reconciliation.");
+  const verified = await api.verify(accountId, claim.state === "OPEN" ? claim.uid : null, billAmountMinor);
+  if (claim.state === "CREATING") {
+    // An ambiguous creation may only be recovered from authenticated provider evidence.
+    if (!verified?.requestUid) return { pending: true };
+    await db.runTransaction(async tx => {
+      const current = (await tx.get(page)).data();
+      if (current?.state === "CREATING") tx.update(page, { uid: verified.requestUid, state: "OPEN" });
+      else if (current?.uid !== verified.requestUid) fail("failed-precondition", "PayPlus request changed.");
+    });
+  }
+  if (!verified) {
+    const current = (await ref.get()).data();
+    if (current?.payplusCancelRequested) {
+      await disableHostedLink(page, api);
+      return { pending: true, cancelPending: true };
+    }
+    return data.resumeLink === true
+      ? { pending: true, url: payplusLinkOrigin(account.payplusMode ?? "sandbox") + "/" + claim.uid }
+      : { pending: true };
+  }
   await completeGuestCheckout(db, auth, { sessionId, accountId, billAmountMinor, idempotencyKey: "payplus_" + accountId }, verified);
   return { paid: true };
 }
@@ -1632,16 +1722,20 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
 // Only the server looks up account ownership and requests provider evidence.
 export async function reconcilePayplus(db, api) {
   if (!payplusEnabled(process.env.PAYPLUS_RESTAURANT_ID)) return;
-  const pages = await db.collection("payplusPages").where("state", "==", "OPEN").get();
+  const pages = await db.collection("payplusPages").where("state", "in", ["OPEN", "CREATING"]).get();
   for (const page of pages.docs) {
     const account = (await db.collection("itemPaymentAccounts").doc(page.id).get()).data();
     if (!account || !payplusEnabled(account.restaurantId) || account.status !== "RESERVED") continue;
     try {
-      await hostedCheckout(db, { uid: account.participantAuthUid }, {
+      const result = await hostedCheckout(db, { uid: account.participantAuthUid }, {
         accountId: page.id, sessionId: account.tableSessionId, billAmountMinor: account.billAmountMinor,
       }, api);
+      if (result.pending && Date.now() - (page.data().createdAt?.toMillis?.() ?? 0) >= 30 * 60_000)
+        await flagHostedRecovery(db, page.id, account);
     } catch {
       await page.ref.update({ lastCheckFailedAt: FieldValue.serverTimestamp() });
+      if (Date.now() - (page.data().createdAt?.toMillis?.() ?? 0) >= 30 * 60_000)
+        await flagHostedRecovery(db, page.id, account);
     }
   }
 }
@@ -1696,6 +1790,9 @@ export async function completeGuestCheckout(db, auth, data, verified = null) {
       const page = db.collection("payplusPages").doc(accountId);
       const receipt = db.collection("payplusReceipts").doc(verified.providerReference);
       const [state, used] = await Promise.all([tx.get(page), tx.get(receipt)]);
+      const hostedAccount = visit.accounts.find(a => a.id === accountId && a.providerId === "payplus");
+      if (!hostedAccount || (hostedAccount.payplusMode ?? "sandbox") !== payplusEnvironment()
+        || (verified.mode && verified.mode !== payplusEnvironment())) fail("failed-precondition", "Payment environment mismatch.");
       if (!payplusEnabled(visit.session.restaurantId) || state.data()?.state !== "OPEN" || used.exists
         || (verified.requestUid && state.data()?.uid !== verified.requestUid)
         || !visit.accounts.some(a => a.id === accountId && a.providerId === "payplus"))
@@ -1810,7 +1907,7 @@ export async function completeGuestCheckout(db, auth, data, verified = null) {
       initiatedBy: "GUEST",
       allocation: paidAccountId ? "ITEM_ACCOUNT" : "SHARED",
       accountId: paidAccountId,
-      recordingSource: verified ? "PAYPLUS_SANDBOX" : "DEMO_PROVIDER",
+      recordingSource: verified ? (payplusEnvironment() === "production" ? "PAYPLUS_LIVE" : "PAYPLUS_SANDBOX") : "DEMO_PROVIDER",
       providerId: charge.providerId,
       providerReference: charge.providerReference,
       cardLast4: attempt.last4,

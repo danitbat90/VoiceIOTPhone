@@ -448,6 +448,11 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
     assert.equal(await notify({ amount: 101 }), 409);
     assert.equal(await notify({ payment_request_uid: key("other") }), 409);
     assert.equal(await notify({ status_code: "001" }), 204);
+    assert.equal(await notify({ status_code: "001" }), 204);
+    const failures = await db.collection("paymentFailureIncidents").where("tableSessionId", "==", table.sessionId).get();
+    assert.equal(failures.size, 1);
+    assert.equal(failures.docs[0].data().reason, "PAYPLUS_DECLINED");
+    assert.equal(failures.docs[0].data().failureCount, 1);
     assert.equal(await notify({}, undefined, "Refund"), 204);
     assert.equal((await receipt.get()).exists, false);
     if (late) {
@@ -462,6 +467,38 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
     assert.equal(payments.size, 1);
     assert.equal(record.paymentId, payments.docs[0].id);
     assert.equal(payments.docs[0].data().approvalNumber, undefined);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
+emulatorTest("PayPlus cancellation disables the existing link and preserves the reservation until provider evidence", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted-cancel"),
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }] };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  let accountId, disabled = 0, approved = false;
+  const request = key("request"), reference = key("transaction");
+  const api = { generate: async id => { accountId = id; return { uid: request, url: "sandbox" }; },
+    disable: async uid => { assert.equal(uid, request); disabled++; },
+    verify: async () => approved ? { providerId: "payplus", providerReference: reference, requestUid: request } : null };
+  try {
+    await hostedCheckout(db, table.guest, input, api);
+    const account = db.collection("itemPaymentAccounts").doc(accountId);
+    const details = { sessionId: table.sessionId, accountId, billAmountMinor: 10000 };
+    assert.equal((await hostedCheckout(db, table.guest, { ...details, cancelLink: true }, api)).cancelPending, true);
+    assert.equal(disabled, 1);
+    assert.equal((await account.get()).data().status, "RESERVED");
+    assert.equal((await hostedCheckout(db, table.guest, { ...details, resumeLink: true }, api)).url, undefined);
+    assert.equal(disabled, 1);
+    approved = true;
+    assert.equal((await hostedCheckout(db, table.guest, details, api)).paid, true);
+    assert.equal((await account.get()).data().status, "PAID");
   } finally {
     for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
   }

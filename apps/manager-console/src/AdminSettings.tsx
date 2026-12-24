@@ -1,5 +1,6 @@
+import { BranchServiceRouting } from "./BranchServiceRouting";
 import { routeLabels } from "./serviceLabels";
-import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, normalizeTranscriptRetentionDays, type RestaurantProfile } from "@voice-iot-waiter/firebase-data";
+import { updateRestaurantProfile, DEFAULT_STATION_TIMERS, normalizeTranscriptRetentionDays, type RestaurantProfile, type BranchProfile } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
@@ -124,7 +125,7 @@ function copyFor(locale: string) {
 
 const targets = { RUNNERS: ["ראנרים","Runners","الخدمة"], BAR: ["בר","Bar","البار"], KITCHEN: ["מטבח","Kitchen","المطبخ"], HOSTESS: ["מארחת","Hostess","الاستقبال"] };
 
-export function AdminSettings({ restaurant, locale, dir }: { restaurant: RestaurantProfile; locale: string; dir: "rtl" | "ltr" }) {
+export function AdminSettings({ restaurant, locale, dir, branches = [] }: { restaurant: RestaurantProfile; locale: string; dir: "rtl" | "ltr"; branches?: BranchProfile[] }) {
   const copy = copyFor(locale);
   const timers = restaurant.stationTimers ?? DEFAULT_STATION_TIMERS;
   const [message, setMessage] = useState<string | null>(null);
@@ -182,6 +183,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
         storeTranscripts: data.get("storeTranscripts") === "on",
         transcriptRetentionDays: normalizeTranscriptRetentionDays(Number(data.get("retention"))),
         defaultLanguage: language,
+        stationDisplayLanguage: data.get("stationDisplayLanguage") === "en" ? "en" : data.get("stationDisplayLanguage") === "ar" ? "ar" : "he",
         supportedLanguages: Array.from(new Set([language, ...restaurant.supportedLanguages])),
         ...(String(data.get("timezone") ?? "").trim() ? { timezone: String(data.get("timezone") ?? "").trim() } : {}),
         approvalReminderMinutes: Number(data.get("reminder")),
@@ -247,6 +249,12 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
             <option value="ru">Русский</option>
           </select>
         </label>
+        <label className="field">
+          <span>{locale === "he" ? "שפת ברירת המחדל של התחנות" : locale === "ar" ? "لغة المحطات الافتراضية" : "Default station language"}</span>
+          <select name="stationDisplayLanguage" defaultValue={restaurant.stationDisplayLanguage ?? "he"}>
+            <option value="he">עברית</option><option value="en">English</option><option value="ar">العربية</option>
+          </select>
+        </label>
         <fieldset className="report-count">
           <legend>{copy.timers}</legend>
           <label className="field"><span>{copy.kitchen}</span>
@@ -309,6 +317,7 @@ export function AdminSettings({ restaurant, locale, dir }: { restaurant: Restaur
         </fieldset>
         <button className="primary-action" type="submit" disabled={busy || offline}>{busy ? copy.saving : copy.save}</button>
       </form>
+      <BranchServiceRouting restaurantId={restaurant.id} branches={branches} locale={locale} offline={offline} />
     </section>
   );
 }

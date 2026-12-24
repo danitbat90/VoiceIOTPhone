@@ -395,7 +395,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
             )}
 
             {section === "settings" && selected && profile.role !== "SHIFT_MANAGER" && (
-              <AdminSettings restaurant={selected} locale={locale} dir={dir} />
+              <AdminSettings restaurant={selected} branches={branches} locale={locale} dir={dir} />
             )}
 
             {section === "theme" && selected && canEditRestaurantTheme(profile.role) && (

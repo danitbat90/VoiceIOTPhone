@@ -76,14 +76,14 @@ it("redeems the invitation for this tablet, removes the token from its URL and l
     expect(host.textContent).toContain("Station bar r1 b1");
     const board = Array.from(host.querySelectorAll("p")).find((node) => node.textContent?.startsWith("Station bar r1 b1"));
     await act(async () => { window.dispatchEvent(new Event("offline")); });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Station offline");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("התחנה מנותקת");
     expect(board?.parentElement?.inert).toBe(true);
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(board?.isConnected).toBe(false);
     expect(host.textContent).toContain("Station bar r1 b1");
     await act(async () => { h.deviceChanged?.({ metadata: { fromCache: true }, data: () => ({ active: true, mode: "KITCHEN" }) }); });
-    expect(host.textContent).toContain("Station offline");
+    expect(host.textContent).toContain("התחנה מנותקת");
     expect(host.textContent).not.toContain("Station kitchen");
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -113,8 +113,8 @@ it("recovers a revoked tablet from a new station hash and retries a lost connect
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: true, mode: "BAR", restaurantId: "r1", branchId: "b1" }) }); });
     expect(host.textContent).toContain("Station bar r1 b1");
     await act(async () => { window.dispatchEvent(new Event("offline")); });
-    expect(host.textContent).toContain("Retry connection");
-    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry connection");
+    expect(host.textContent).toContain("נסו להתחבר שוב");
+    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "נסו להתחבר שוב");
     await act(async () => { retry?.click(); });
     await act(async () => { h.deviceChanged?.({ data: () => ({ active: false }) }); });
     expect(host.textContent).toContain("Open a new station link from your manager");
@@ -129,7 +129,7 @@ it("recovers a revoked tablet from a new station hash and retries a lost connect
   }
 });
 
-it("keeps the pairing language on the kitchen and bar board", async () => {
+it("uses the independent Hebrew station default after pairing", async () => {
   localStorage.removeItem("gaia-station-locale");
   h.locale = "he";
   history.replaceState(null, "", "#station=test-token");
@@ -143,7 +143,7 @@ it("keeps the pairing language on the kitchen and bar board", async () => {
     await act(async () => { root.render(<StationConsole />); });
     expect(host.textContent).toContain("Connect this tablet");
     await act(async () => { host.querySelector("button")?.click(); });
-    expect(host.textContent).toContain("Station bar r1 b1 en");
+    expect(host.textContent).toContain("Station bar r1 b1 he");
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -171,11 +171,11 @@ it("switches a runner station independently to Arabic and retains its scope", as
   try {
     await act(async () => root.render(<StationConsole />));
     await act(async () => h.deviceChanged?.({ data: () => ({ active: true, mode: "RUNNERS", restaurantId: "r1", branchId: "b1" }) }));
-    expect(host.textContent).toContain("Runner station en");
+    expect(host.textContent).toContain("Runner station he");
     await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "العربية")?.click());
     expect(host.textContent).toContain("Runner station ar");
     expect(host.querySelector(".station-kiosk")?.getAttribute("dir")).toBe("rtl");
-    expect(localStorage.getItem("gaia-station-locale")).toBe("ar");
+    expect(localStorage.getItem("gaia-station-locale:r1:b1:RUNNERS:")).toBe("ar");
   } finally {
     act(() => root.unmount());
     h.auth.currentUser = null;
