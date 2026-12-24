@@ -8,7 +8,7 @@ vi.mock("./firebase", () => ({
 }));
 vi.mock("./StaffOrderEntry", () => ({ StaffOrderEntry: () => null }));
 
-const floorApi = vi.hoisted(() => ({ failFloor: false }));
+const floorApi = vi.hoisted(() => ({ failFloor: false, failAction: false }));
 
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async () => {
@@ -33,6 +33,7 @@ vi.mock("firebase/functions", () => ({
         },
       };
     }
+    if (floorApi.failAction) return Promise.reject("offline");
     if (name === "getTableFloor") {
       return { data: {
         session: { status: "OPEN", sessionId: "session-1", tableLabel: "6", currency: "ILS", outstandingMinor: 23200 },
@@ -59,6 +60,7 @@ describe("floor alerts", () => {
 
   beforeEach(() => {
     floorApi.failFloor = false;
+    floorApi.failAction = false;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -150,6 +152,17 @@ describe("floor alerts", () => {
     });
     expect(host.textContent).toContain("الصالة غير متاحة");
     expect(host.textContent).not.toContain("Floor unavailable");
+  });
+
+  it("shows an Arabic action-failed fallback instead of English", async () => {
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="ar" />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
+    floorApi.failAction = true;
+    const approve = [...host.querySelectorAll("button")].find((button) => button.textContent === "موافقة");
+    await act(async () => { approve?.click(); await Promise.resolve(); });
+    expect(host.textContent).not.toContain("Action failed");
   });
 
   it("blocks floor approve until a free-text allergy disclosure is loaded", async () => {

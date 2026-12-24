@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsBoard } from "./ApprovalsBoard";
 
 const calls: Array<{ name: string; data?: unknown }> = [];
-const boardApi = vi.hoisted(() => ({ failStations: false }));
+const boardApi = vi.hoisted(() => ({ failStations: false, failApprove: false }));
 
 vi.mock("./firebase", () => ({
   getDb: () => ({}),
@@ -18,6 +18,7 @@ vi.mock("firebase/functions", () => ({
       if (boardApi.failStations) return Promise.reject("offline");
       return Promise.resolve({ data: { stations: [{ id: "station-1", name: "Kitchen" }] } });
     }
+    if (name === "approveTableOrderLine" && boardApi.failApprove) return Promise.reject("offline");
     return Promise.resolve({ data: {} });
   },
 }));
@@ -108,6 +109,7 @@ describe("Approvals board", () => {
   beforeEach(() => {
     calls.length = 0;
     boardApi.failStations = false;
+    boardApi.failApprove = false;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -171,6 +173,18 @@ describe("Approvals board", () => {
     });
     expect(host.querySelector("[role=alert], [role=status]")?.textContent ?? host.textContent).not.toContain("Approvals unavailable");
     expect(host.textContent).not.toContain("Approvals unavailable");
+    expect(host.textContent).not.toContain("Update failed");
+  });
+
+  it("shows an Arabic update-failed fallback instead of English", async () => {
+    boardApi.failApprove = true;
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} locale="ar" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const approve = [...host.querySelectorAll("button")].find((button) => button.textContent === "موافقة");
+    await act(async () => { approve?.click(); await Promise.resolve(); });
     expect(host.textContent).not.toContain("Update failed");
   });
 

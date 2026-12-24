@@ -60,6 +60,20 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+function dashboardCopy(locale: Locale, hebrew: string, english: string, russian: string, arabic: string): string {
+  if (locale === "he") return hebrew;
+  if (locale === "ru") return russian;
+  if (locale === "ar") return arabic;
+  return english;
+}
+
+function kitchenStatusLabel(status: KitchenStatus, locale: Locale): string {
+  if (status === "BUSY") return dashboardCopy(locale, "עמוס", "Busy", "Занято", "مشغول");
+  if (status === "PAUSED") return dashboardCopy(locale, "מושהה", "Paused", "Приостановлено", "متوقف");
+  if (status === "CLOSED") return dashboardCopy(locale, "סגור", "Closed", "Закрыто", "مغلق");
+  return dashboardCopy(locale, "פתוח", "Open", "Открыто", "مفتوح");
+}
+
 export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const { locale, dir, t } = useI18n();
   const labels = platformLabels(locale);
@@ -423,10 +437,10 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                     <div className="branch-operations-heading">
                       <div>
                         <span className={`status-chip ${branch.active && branch.orderingEnabled && branch.kitchenStatus !== "CLOSED" ? "online" : "offline"}`}>
-                          {branch.active ? branch.kitchenStatus : labels.disabled}
+                          {branch.active ? kitchenStatusLabel(branch.kitchenStatus, locale) : labels.disabled}
                         </span>
                         <h3>{branch.name}</h3>
-                        <p>{branch.address || branch.timezone} · {branch.estimatedWaitMinutes} min wait</p>
+                        <p>{branch.address || branch.timezone} · {dashboardCopy(locale, `${branch.estimatedWaitMinutes} דק׳ המתנה`, `${branch.estimatedWaitMinutes} min wait`, `${branch.estimatedWaitMinutes} мин ожидания`, `${branch.estimatedWaitMinutes} د انتظار`)}</p>
                       </div>
                       <div className="device-actions">
                         <button type="button" onClick={() => requestNavigation(() => onOpenBranch({ restaurantId: branch.restaurantId, branchId: branch.id }))}>{labels.openQueue}</button>
@@ -455,7 +469,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       busy={busy}
                       onSave={(patch) => submit(
                         () => updateBranchOperations(getDb(), branch.id, patch),
-                        locale === "he" ? "הגדרות הסניף נשמרו." : "Branch operations saved.",
+                        dashboardCopy(locale, "הגדרות הסניף נשמרו.", "Branch operations saved.", "Настройки филиала сохранены.", "تم حفظ إعدادات الفرع."),
                       )}
                     />
                   </article>
@@ -488,7 +502,9 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       onDeleteTable={(tableId) => deleteTable(getFirebaseFunctions(), tableId)}
                       onSetActive={(tableId, active) => void submit(
                         () => setTableActive(getDb(), tableId, active),
-                        locale === "he" ? (active ? "השולחן הופעל." : "השולחן הושבת.") : (active ? "Table enabled." : "Table disabled."),
+                        active
+                          ? dashboardCopy(locale, "השולחן הופעל.", "Table enabled.", "Стол включён.", "تم تفعيل الطاولة.")
+                          : dashboardCopy(locale, "השולחן הושבת.", "Table disabled.", "Стол отключён.", "تم إيقاف الطاولة."),
                       )}
                     />
                   </>
@@ -546,11 +562,11 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
 
             {section === "audit" && selectedId && (
               <section className="resource-section">
-                <div className="resource-section-head"><h2>{locale === "he" ? "ביקורת" : "Audit"}</h2></div>
+                <div className="resource-section-head"><h2>{dashboardCopy(locale, "ביקורת", "Audit", "Аудит", "التدقيق")}</h2></div>
                 <label className="field">
                   <span>{labels.branch}</span>
                   <select value={auditBranchId} onChange={(event) => setAuditBranchId(event.currentTarget.value)}>
-                    <option value="">{locale === "he" ? "כל הסניפים" : "All branches"}</option>
+                    <option value="">{dashboardCopy(locale, "כל הסניפים", "All branches", "Все филиалы", "كل الفروع")}</option>
                     {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                   </select>
                 </label>
@@ -642,9 +658,9 @@ function BranchOperationsForm({ branch, locale, busy, onSave }: {
           return (
             <div className="weekly-hours-row" key={key}>
               <strong>{locale === "he" ? heLabel : locale === "ru" ? ru : locale === "ar" ? ar : en}</strong>
-              <input aria-label={`${key} open`} name={`${key}Open`} type="time" defaultValue={first?.open ?? ""} />
+              <input aria-label={`${locale === "he" ? heLabel : locale === "ru" ? ru : locale === "ar" ? ar : en} ${copy("פתיחה", "open", "открытие", "فتح")}`} name={`${key}Open`} type="time" defaultValue={first?.open ?? ""} />
               <span>–</span>
-              <input aria-label={`${key} close`} name={`${key}Close`} type="time" defaultValue={first?.close ?? ""} />
+              <input aria-label={`${locale === "he" ? heLabel : locale === "ru" ? ru : locale === "ar" ? ar : en} ${copy("סגירה", "close", "закрытие", "إغلاق")}`} name={`${key}Close`} type="time" defaultValue={first?.close ?? ""} />
             </div>
           );
         })}
@@ -708,9 +724,9 @@ function BranchQrPrint({ tables, locale }: { tables: TableProfile[]; locale: Loc
   const [failed, setFailed] = useState(false);
   const labels = platformLabels(locale);
   const active = tables.filter((table) => table.active && table.publicTokenState === "ACTIVE" && table.publicToken);
-  const title = locale === "he" ? "הדפסת כל הקודים הפעילים" : locale === "ru" ? "Печать всех активных QR-кодов" : "Print all active QR codes";
-  const pdfTitle = locale === "he" ? "הורדת כל הקודים כ־PDF" : locale === "ru" ? "Скачать все коды в PDF" : "Download all QR codes as PDF";
-  const svgTitle = locale === "he" ? "הורדת כל הקודים כ־SVG" : locale === "ru" ? "Скачать все коды в SVG" : "Download all QR codes as SVG";
+  const title = dashboardCopy(locale, "הדפסת כל הקודים הפעילים", "Print all active QR codes", "Печать всех активных QR-кодов", "طباعة كل رموز QR النشطة");
+  const pdfTitle = dashboardCopy(locale, "הורדת כל הקודים כ־PDF", "Download all QR codes as PDF", "Скачать все коды в PDF", "تنزيل كل الرموز كملف PDF");
+  const svgTitle = dashboardCopy(locale, "הורדת כל הקודים כ־SVG", "Download all QR codes as SVG", "Скачать все коды в SVG", "تنزيل كل الرموز كملف SVG");
   useEffect(() => {
     if (!sheet) return;
     try {

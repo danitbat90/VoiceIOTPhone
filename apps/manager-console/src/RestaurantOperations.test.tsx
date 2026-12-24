@@ -206,6 +206,32 @@ describe("menu catalog owner controls", () => {
     expect(host.textContent).not.toContain("Search dishes");
     expect(host.textContent).not.toContain("New menu");
     expect(host.textContent).not.toContain("Update stock");
+    expect(host.textContent).not.toContain("Create demo menu");
+    expect(host.textContent).not.toContain("إنشاء قائمة تجريبية");
+  });
+
+  it("keeps demo-menu recovery only when the restaurant has no menus", async () => {
+    mocks.subscribeMenuData.mockImplementationOnce((_db, _restaurantId, onChange, _error, _branch, live) => {
+      live(true);
+      onChange({
+        menus: [],
+        categories: [],
+        items: [],
+        modifiers: [],
+        branchSettings: [],
+      });
+      return () => undefined;
+    });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RestaurantOperations mode="menu" restaurant={restaurant} branches={[{ id: "branch-a", name: "Main" } as never]} locale="en" />,
+      );
+    });
+    expect(host.textContent).toContain("Create demo menu");
+    expect(host.textContent).toContain("No menus yet");
   });
 
   it("shows Arabic owner navigation and platform chrome", () => {

@@ -112,8 +112,8 @@ export function ApprovalsBoard({
     const callable = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations");
     void callable({ restaurantId, branchId }).then((result) => {
       setStations(result.data.stations);
-    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : (he ? "אישורים לא זמינים" : "Approvals unavailable")));
-  }, [restaurantId, branchId, he]);
+    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : approvalsCopy(language, "אישורים לא זמינים", "Approvals unavailable", "Подтверждения недоступны", "الموافقات غير متاحة")));
+  }, [restaurantId, branchId, language]);
 
   useEffect(() => {
     const stops = stations.map((station) => onSnapshot(query(
@@ -263,7 +263,7 @@ export function ApprovalsBoard({
           complaint: true,
         }))));
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : (he ? "אישורים לא זמינים" : "Approvals unavailable"));
+        if (!cancelled) setError(cause instanceof Error ? cause.message : approvalsCopy(language, "אישורים לא זמינים", "Approvals unavailable", "Подтверждения недоступны", "الموافقات غير متاحة"));
       }
     }
     void loadFloor();
@@ -272,7 +272,7 @@ export function ApprovalsBoard({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [pollFloor, restaurantId, branchId, he]);
+  }, [pollFloor, restaurantId, branchId, language]);
 
   const queue = useMemo(
     () => pendingApprovals(Object.values(tasksByStation).flat(), nowSeconds).filter((item) => staffCanDecideApproval(role, {

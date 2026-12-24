@@ -69,7 +69,7 @@ vi.mock("./ConversationsPanel", () => ({ ConversationsPanel: () => null }));
 vi.mock("./KnowledgePanel", () => ({ KnowledgePanel: () => null }));
 vi.mock("./AdminSettings", () => ({ AdminSettings: () => null }));
 vi.mock("./ThemeSettings", () => ({ ThemeSettings: () => null }));
-vi.mock("./AuditHistory", () => ({ AuditHistory: () => <div>Audit history</div> }));
+vi.mock("./AuditHistory", () => ({ AuditHistory: () => <div>سجل التدقيق</div> }));
 vi.mock("./SeatingBoard", () => ({ SeatingBoard: () => <div>Seating</div> }));
 vi.mock("./useRestaurantTheme", () => ({ useRestaurantThemeId: () => undefined }));
 vi.mock("@voice-iot-waiter/firebase-data", async () => {
@@ -88,6 +88,7 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
       onChange({ themeId: "gaia-bronze" });
       return () => undefined;
     },
+    setBranchActive: async () => undefined,
   };
 });
 
@@ -137,13 +138,20 @@ describe("ControlDashboard Arabic chrome", () => {
     expect(host.querySelector('[aria-label="sun close"]')).toBeNull();
 
     await act(async () => { nav("التدقيق")?.click(); await Promise.resolve(); });
-    expect(host.querySelector("h2")?.textContent).toBe("التدقيق");
+    expect(host.querySelector(".resource-section-head h2")?.textContent).toBe("التدقيق");
     expect(host.textContent).not.toContain("All branches");
+    expect(host.textContent).toContain("كل الفروع");
     expect(host.textContent).not.toMatch(/\bAudit\b/);
 
     await act(async () => { nav("الطاولات")?.click(); await Promise.resolve(); });
     expect(host.textContent).not.toContain("Print all active QR codes");
     expect(host.textContent).not.toContain("Download all QR codes as PDF");
     expect(host.textContent).not.toContain("Download all QR codes as SVG");
+
+    await act(async () => { nav("الفروع")?.click(); await Promise.resolve(); });
+    const disable = [...host.querySelectorAll("button")].find((button) => button.textContent === "إيقاف");
+    await act(async () => { disable?.click(); await Promise.resolve(); });
+    expect(host.textContent).not.toContain("Branch disabled.");
+    expect(host.textContent).not.toContain("Branch enabled.");
   });
 });

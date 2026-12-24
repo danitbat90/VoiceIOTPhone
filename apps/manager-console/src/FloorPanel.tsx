@@ -29,6 +29,13 @@ interface FloorDetail {
   requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
 
+function floorUnavailable(locale: string, he: boolean): string {
+  if (locale === "ar") return "الصالة غير متاحة";
+  if (locale === "ru") return "Зал недоступен";
+  if (he || locale === "he") return "הרצפה לא זמינה";
+  return "Floor unavailable";
+}
+
 function money(minor: number, currency: string, locale: string): string {
   const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
   const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : locale === "ru" ? "ru-RU" : "en-US";
@@ -153,7 +160,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 
   useEffect(() => {
     const load = () => { if (!lock.current) void refresh(selected).catch((cause: unknown) => {
-      setStale(true); setError(cause instanceof Error ? cause.message : "Floor unavailable");
+      setStale(true); setError(cause instanceof Error ? cause.message : floorUnavailable(locale, he));
     }); };
     const offline = () => { sequence.current++; setStale(true); };
     window.addEventListener("offline", offline);
@@ -165,7 +172,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", load);
     };
-  }, [refresh, selected]);
+  }, [refresh, selected, locale, he]);
 
   const initialOpened = useRef<string | undefined>(undefined);
   useEffect(() => {

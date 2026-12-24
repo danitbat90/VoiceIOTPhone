@@ -2009,7 +2009,10 @@ describe("guest experience", () => {
     await act(async () => { window.dispatchEvent(new Event("online")); });
     await click("View receipt");
     const receipt = host?.querySelector(".guest-receipt")?.textContent ?? "";
-    expect(receipt).not.toContain("Sandbox PayPlus payment");
+    expect(receipt).toContain("Sandbox PayPlus payment");
+    expect(receipt).toContain("This is not a live charge");
+    expect(receipt).not.toContain("PayPlus card payment recorded");
+    expect(receipt).not.toContain("4242");
   });
 
   it("hides the demo card form unless checkout mode is demo_card", async () => {

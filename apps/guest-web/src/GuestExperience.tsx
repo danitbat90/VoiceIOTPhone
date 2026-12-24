@@ -1672,7 +1672,7 @@ export function GuestExperience({
               <p>{labels.summaryOnly}</p>
               {receipt.method === "DEMO_CARD" || (receipt.last4 && receipt.method !== "PAYPLUS_CARD") ? <p role="status">{t.guest.demoPaid}</p> : null}
               {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource === "PAYPLUS_LIVE" ? <p role="status">{labels.payplusPaid}</p> : null}
-              {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource === "PAYPLUS_SANDBOX" ? <p role="status">{labels.payplusSandboxPaid}</p> : null}
+              {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource !== "PAYPLUS_LIVE" ? <p role="status">{labels.payplusSandboxPaid}</p> : null}
               {receipt.covered.length > 0 ? <ul>{receipt.covered.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
               {!submitting && amountLeft && bill ? <><strong>{amountLeft}</strong>
                 <p>{bill.outstandingMinor > 0 ? t.guest.receiptOthers : t.guest.receiptTablePaid}</p></> : null}

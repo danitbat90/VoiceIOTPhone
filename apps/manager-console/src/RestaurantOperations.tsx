@@ -1278,28 +1278,30 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
         <button type="button" className={`secondary-action${createPanel === "modifier" ? " is-active" : ""}`} disabled={!itemsInSelectedMenu.length} onClick={() => toggleCreatePanel("modifier")}>
           {menuOpCopy(locale, "תוספות", "Modifiers", "Модификаторы", "الإضافات")}
         </button>
-        <button
-          type="button"
-          className="secondary-action"
-          disabled={busy || !branches.length}
-          onClick={() => void run(
-            async () => {
-              const menuId = await seedHebrewDemoMenu();
-              setSelectedMenuId(menuId);
-              setSelectedCategoryId("all");
-              setExpandedItemId(null);
-            },
-            menuOpCopy(
-              locale,
-              `תפריט דמו בעברית נוצר ל-${restaurant.name}.`,
-              `Hebrew demo menu created for ${restaurant.name}.`,
-              `Демо-меню на иврите создано для ${restaurant.name}.`,
-              `تم إنشاء قائمة تجريبية بالعبرية لـ ${restaurant.name}.`,
-            ),
-          )}
-        >
-          {menuOpCopy(locale, "יצירת תפריט דמו", "Create demo menu", "Создать демо-меню", "إنشاء قائمة تجريبية")}
-        </button>
+        {!menus.length ? (
+          <button
+            type="button"
+            className="secondary-action"
+            disabled={busy || !branches.length}
+            onClick={() => void run(
+              async () => {
+                const menuId = await seedHebrewDemoMenu();
+                setSelectedMenuId(menuId);
+                setSelectedCategoryId("all");
+                setExpandedItemId(null);
+              },
+              menuOpCopy(
+                locale,
+                `תפריט דמו בעברית נוצר ל-${restaurant.name}.`,
+                `Hebrew demo menu created for ${restaurant.name}.`,
+                `Демо-меню на иврите создано для ${restaurant.name}.`,
+                `تم إنشاء قائمة تجريبية بالعبرية لـ ${restaurant.name}.`,
+              ),
+            )}
+          >
+            {menuOpCopy(locale, "יצירת תפריט דמו", "Create demo menu", "Создать демо-меню", "إنشاء قائمة تجريبية")}
+          </button>
+        ) : null}
       </div>
 
       {createPanel === "menu" ? (
