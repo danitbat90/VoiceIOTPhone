@@ -7,7 +7,7 @@ import { buildRunnerJobs } from "./runnerJobs";
 
 it("keeps distinct diner disclosures, approvers, notes and option parents through pickup", () => {
   const base = { tableSessionId: "s", orderId: "one", course: "main", quantity: 1, status: "PENDING", allergyFlag: true };
-  const dana = { ...base, guestDisplayName: "Dana", allergyText: "cumin", approvedByName: "Lee", notes: "בלי מלח", noteTranslations: { en: "No salt" } };
+  const dana = { ...base, guestDisplayName: "Dana", allergyText: "cumin", approvedByName: "Lee", notes: "בלי מלח", noteTranslationSource: "בלי מלח", noteTranslations: { en: "No salt" } };
   const tasks = [
     readTask("first", { ...dana, orderComponentId: "dish", nameSnapshot: "חומוס" }, "Kitchen"),
     readTask("second", { ...base, guestDisplayName: "Alex", guestAllergens: ["egg"], approvedByName: "Sam", notes: "חם", nameSnapshot: "מרק" }, "Kitchen"),
@@ -37,8 +37,25 @@ it("ignores translations from a superseded note and reads the original timing sn
   const task = readTask("task", { notes: "new", noteTranslationSource: "old", noteTranslations: { en: "stale" },
     serviceTiming: "NOW", originalTiming: "WITH_MAINS", serviceOrderId: "round-two" }, "Bar");
   expect(task.noteTranslations).toBeUndefined();
+  expect(readTask("legacy", { notes: "new", noteTranslations: { ar: "قديم" } }, "Bar").noteTranslations).toBeUndefined();
   expect(task.originalTiming).toBe("WITH_MAINS");
   expect(task.serviceOrderId).toBe("round-two");
+});
+
+it("keeps the Hebrew dish name and displays Arabic notes with the original or a fallback", () => {
+  const task = readTask("dish", {
+    tableSessionId: "s", orderId: "one", course: "main", quantity: 1, status: "PENDING",
+    nameSnapshot: "מרק", notes: "בלי מלח", noteTranslationSource: "בלי מלח",
+    noteTranslations: { ar: "بدون ملح" },
+  }, "Kitchen");
+  const item = buildStationTickets([task], "kitchen", 500)[0].items[0];
+  const translated = renderToStaticMarkup(<StationLine item={item} locale="ar" />);
+  expect(translated).toContain("מרק");
+  expect(translated).toContain("بدون ملح");
+  expect(translated).toContain("בלי מלח");
+  const fallback = renderToStaticMarkup(<StationLine item={{ ...item, noteTranslations: undefined }} locale="ar" />);
+  expect(fallback).toContain("الملاحظة الأصلية");
+  expect(fallback).toContain("בלי מלח");
 });
 
 it("attributes each allergy line, formats readable timers and names the source table", () => {

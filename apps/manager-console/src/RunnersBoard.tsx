@@ -36,6 +36,8 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     BILL: t("Bill", "חשבון", "الحساب", "Счёт"),
     MISSING_ITEM: t("Missing item", "פריט חסר", "صنف ناقص", "Не хватает блюда"),
     RETURN_DISH: t("Return the dish", "להחזיר את המנה", "إرجاع الطبق", "Возврат блюда"),
+    COLD: t("Cold dish", "מנה קרה", "طبق بارد", "Холодное блюдо"),
+    WRONG: t("Wrong dish", "מנה שגויה", "طبق خاطئ", "Неверное блюдо"),
     OTHER: t("Other", "אחר", "أخرى", "Другое"),
   };
   const { tasks, timers, nowSeconds, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);

@@ -2859,3 +2859,25 @@ body:has(.guest-dish-backdrop[open]) { overflow: hidden; }
   border-color: var(--color-status-success, #16803c);
   background: color-mix(in srgb, var(--color-status-success, #16803c) 12%, var(--color-surface));
 }
+
+
+.guest-allergen-picker,
+.guest-allocation {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 1rem;
+}
+.guest-allergen-picker {
+  max-block-size: min(70dvh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.guest-allergen-picker button { min-block-size: 44px; }
+.guest-allergen-picker:focus,
+.guest-allocation:focus,
+.guest-allergen-picker :focus-visible,
+.guest-allocation :focus-visible {
+  outline: 3px solid var(--color-text-primary);
+  outline-offset: 2px;
+}

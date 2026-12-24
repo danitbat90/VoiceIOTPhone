@@ -311,6 +311,24 @@ export function GuestExperience({
   const [vegOnly, setVegOnly] = useState(false);
   const [hiddenAllergens, setHiddenAllergens] = useState<string[]>([]);
   const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
+  const allergenButton = useRef<HTMLButtonElement>(null);
+  const allergenPanel = useRef<HTMLDivElement>(null);
+  const previousSplit = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (allergenPickerOpen && allergenPanel.current) {
+      allergenPanel.current.focus();
+      return () => { allergenButton.current?.focus(); };
+    }
+  }, [allergenPickerOpen]);
+  useLayoutEffect(() => {
+    if (previousSplit.current && !editingSplit) {
+      const buttons = document.querySelectorAll<HTMLButtonElement>("[data-split-opener]");
+      const opener = Array.from(buttons).find(button => button.dataset.splitOpener === previousSplit.current);
+      if (opener && !opener.disabled) opener.focus();
+      else document.getElementById("guest-order")?.focus();
+    }
+    previousSplit.current = editingSplit;
+  }, [editingSplit]);
   const [tableOpen, setTableOpen] = useState(false);
   const [serviceOpen, setServiceOpen] = useState(false);
   const [serviceFromChat, setServiceFromChat] = useState(false);
@@ -1549,7 +1567,7 @@ export function GuestExperience({
                 <LeafMark className="is-inline" />
                 {t.guest.vegVegan}
               </button>
-              <button type="button" className="guest-chip is-alert" aria-pressed={hiddenAllergens.length > 0} onClick={() => setAllergenPickerOpen((open) => !open)}>
+              <button type="button" ref={allergenButton} className="guest-chip is-alert" aria-expanded={allergenPickerOpen} aria-controls={allergenPickerOpen ? "guest-allergen-options" : undefined} aria-pressed={hiddenAllergens.length > 0} onClick={() => setAllergenPickerOpen((open) => !open)}>
                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                   <path fill="currentColor" d="M12 3.2 2.8 20h18.4L12 3.2Zm0 6.2a1 1 0 0 1 1 1v4.2a1 1 0 0 1-2 0v-4.2a1 1 0 0 1 1-1Zm0 8.1a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Z" />
                 </svg>
@@ -1557,7 +1575,14 @@ export function GuestExperience({
               </button>
             </div>
             {allergenPickerOpen ? (
-              <div className="guest-allergen-picker" role="dialog" aria-label={t.guest.allergenPickerTitle}>
+              <div ref={allergenPanel} id="guest-allergen-options" tabIndex={-1} className="guest-allergen-picker" role="region" aria-label={t.guest.allergenPickerTitle}
+                onKeyDown={event => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setAllergenPickerOpen(false);
+                  }
+                }}>
                 <p>{t.guest.allergenPickerTitle}</p>
                 <p className="guest-note">{t.guest.allergenPickerNote}</p>
                 <p className="guest-note">{t.guest.hideAllergensUnsafe}</p>
@@ -1613,7 +1638,7 @@ export function GuestExperience({
       ) : null}
 
       {menu && orderOpen ? (
-        <section className="guest-order" id="guest-order" data-step={checkoutView}
+        <section className="guest-order" id="guest-order" tabIndex={-1} data-step={checkoutView}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || submitting) return;
             if (cardPay && payMethod) setCardPay(null);
@@ -1698,7 +1723,7 @@ export function GuestExperience({
                           </span>
                           {!editingSplit && <div className="guest-line-tools">
                             {line.shared && services.saveDraftCart && participants?.length ? (
-                              <button type="button" className="guest-chip" onClick={() => setEditingSplit(line.lineId)}>
+                              <button type="button" className="guest-chip" data-split-opener={line.lineId} onClick={() => setEditingSplit(line.lineId)}>
                                 {t.guest.tableView.editAllocation}
                               </button>
                             ) : null}
@@ -1853,7 +1878,7 @@ export function GuestExperience({
                           : editingSplit === item.orderId ? <GuestTableAllocationEditor item={item} participants={participants ?? []}
                             busy={submitting} t={t} currency={bill.currency} locale={locale} onClose={() => setEditingSplit(null)}
                             onSave={(mode, ids) => void saveAllocation(item.orderId, mode, ids)} />
-                          : <button type="button" disabled={payBlocked} onClick={() => setEditingSplit(item.orderId)}>{t.guest.tableView.editAllocation}</button>}
+                          : <button type="button" data-split-opener={item.orderId} disabled={payBlocked} onClick={() => setEditingSplit(item.orderId)}>{t.guest.tableView.editAllocation}</button>}
                       </li>;
                     })}
                     {(bill.tasks ?? []).map((task) => (

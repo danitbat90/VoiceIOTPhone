@@ -158,6 +158,21 @@ describe("guest experience", () => {
       outstandingMinor: 0, paidMinor: 0, orders: [] });
   });
 
+  it("focuses the allergen filters and restores the trigger on Escape", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw new Error("Unexpected chat"); },
+    }} />);
+    const trigger = host!.querySelector<HTMLButtonElement>(".guest-chip.is-alert")!;
+    await act(async () => { trigger.focus(); trigger.click(); });
+    const panel = host!.querySelector<HTMLElement>("#guest-allergen-options")!;
+    expect(document.activeElement).toBe(panel);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("focuses inline allocation controls and returns to the opener on Escape", async () => {
     function AllocationHarness() {
       const [open, setOpen] = useState(false);
