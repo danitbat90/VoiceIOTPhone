@@ -334,6 +334,11 @@ export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">)
 
 export async function createModifierGroup(db: Firestore, input: Omit<ModifierGroup, "id">): Promise<string> {
   if (!input.options.length) throw new Error("A modifier group needs at least one option.");
+  if (!Number.isInteger(input.minSelections) || !Number.isInteger(input.maxSelections) || input.maxSelections < 1)
+    throw new Error("Selection limits must be whole numbers and allow at least one option.");
+  if (input.options.some(option => !Number.isFinite(option.priceDelta) || option.priceDelta < 0
+    || Number(option.priceDelta.toFixed(2)) !== option.priceDelta))
+    throw new Error("Option prices must be non-negative and use at most two decimal places.");
   if (input.minSelections < 0 || input.maxSelections < input.minSelections) {
     throw new Error("Maximum selections must be greater than or equal to minimum selections.");
   }

@@ -446,7 +446,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       </div>
                     </div>
                     {profile.role === "RESTAURANT_OWNER" && selected ? (
-                      <StationPairing restaurantId={selected.id} branchId={branch.id} locale={locale} />
+                      <StationPairing allowCreate key={branch.id} restaurantId={selected.id} branchId={branch.id} locale={locale} />
                     ) : null}
                     <BranchOperationsForm
                       key={`${branch.id}-${branch.orderingEnabled}-${branch.kitchenStatus}-${branch.estimatedWaitMinutes}-${JSON.stringify(branch.weeklyHours)}`}

@@ -19,12 +19,12 @@ describe("StationPairing", () => {
     return [...host.querySelectorAll("button")].find((node) => node.textContent === name);
   }
 
-  async function render(services: Partial<StationPairingServices>) {
+  async function render(services: Partial<StationPairingServices>, allowCreate = false) {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => {
-      root.render(<StationPairing restaurantId="restaurant-a" branchId="branch-a" locale="en" services={{
+      root.render(<StationPairing allowCreate={allowCreate} restaurantId="restaurant-a" branchId="branch-a" locale="en" services={{
         origin: "https://voiceiotwaiter.web.app",
         path: "/manager/",
         listStations: async () => [{ id: "grill", name: "Grill" }],
@@ -40,6 +40,19 @@ describe("StationPairing", () => {
     await act(async () => { button("Manage station tablets")?.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   }
+
+  it("creates a branch station and selects it for pairing", async () => {
+    const createStation = vi.fn(async () => ({ id: "pastry", name: "Pastry" }));
+    await render({ createStation }, true);
+    const input = host.querySelector<HTMLInputElement>("form input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, " Pastry ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { button("Add station")?.click(); });
+    expect(createStation).toHaveBeenCalledWith({ restaurantId: "restaurant-a", branchId: "branch-a", name: "Pastry" });
+    expect(host.querySelectorAll("select")[1].value).toBe("pastry");
+  });
 
   it("builds a station URL without putting the secret on the query string", () => {
     const url = stationLinkUrl("https://voiceiotwaiter.web.app", "/manager/", SECRET);

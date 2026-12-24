@@ -14,6 +14,7 @@ export interface StationDeviceStatus {
 }
 
 export interface StationPairingServices {
+  createStation: (input: { restaurantId: string; branchId: string; name: string }) => Promise<Station>;
   listStations: (input: { restaurantId: string; branchId: string }) => Promise<Station[]>;
   listDevices: (input: { restaurantId: string; branchId: string }) => Promise<StationDeviceStatus[]>;
   createInvite: (input: { restaurantId: string; branchId: string; mode: DeviceMode; stationId: string; replace?: boolean; persistent?: boolean }) => Promise<{ secret: string }>;
@@ -47,6 +48,12 @@ function defaultServices(): StationPairingServices {
   return {
     origin: window.location.origin,
     path: `${window.location.pathname}${window.location.search}`,
+    createStation: async input => {
+      const { data } = await httpsCallable<typeof input, { stationId: string; name: string }>(
+        getFirebaseFunctions(), "upsertPreparationStation",
+      )(input);
+      return { id: data.stationId, name: data.name };
+    },
     listStations: async (input) => {
       const { data } = await httpsCallable<typeof input, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations")(input);
       return data.stations;
@@ -72,7 +79,8 @@ function defaultServices(): StationPairingServices {
   };
 }
 
-export function StationPairing({ restaurantId, branchId, locale, services }: {
+export function StationPairing({ restaurantId, branchId, locale, services, allowCreate = false }: {
+  allowCreate?: boolean;
   restaurantId: string;
   branchId: string;
   locale: string;
@@ -80,6 +88,7 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
 }) {
   const api = { ...defaultServices(), ...services };
   const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const [newStation, setNewStation] = useState("");
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<DeviceMode>("KITCHEN");
   const [stationId, setStationId] = useState("");
@@ -102,7 +111,7 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
     if (!open) return;
     let active = true;
     void api.listStations({ restaurantId, branchId }).then((rows) => {
-      if (active) setStations(rows);
+      if (active) setStations(current => [...rows, ...current.filter(station => !rows.some(row => row.id === station.id))]);
     }).catch(() => { if (active) setError(tr("לא ניתן לטעון תחנות", "Stations could not be loaded.", "Не удалось загрузить станции.")); });
     const reload = () => void api.listDevices({ restaurantId, branchId }).then((rows) => {
       if (active) setDevices(rows);
@@ -168,6 +177,32 @@ export function StationPairing({ restaurantId, branchId, locale, services }: {
       </button>
       {open ? <div className="staff-order-entry">
         {error ? <p role="alert">{error}</p> : null}
+        {allowCreate && <form className="operations-form" onSubmit={async event => {
+          event.preventDefault();
+          const name = newStation.trim();
+          if (!name || busy) return;
+          setBusy(true);
+          setError("");
+          try {
+            const station = await api.createStation({ restaurantId, branchId, name });
+            setStations(rows => [...rows.filter(row => row.id !== station.id), station]
+              .sort((a, b) => a.name.localeCompare(b.name)));
+            setNewStation("");
+            setMode("KITCHEN");
+            setStationId(station.id);
+            setLink("");
+            setShowQr(false);
+          } catch {
+            setError(tr("יצירת התחנה נכשלה. בדקו את שם התחנה ואת הסניף.", "Could not create the station. Check its name and branch.", "Не удалось создать станцию."));
+          } finally {
+            setBusy(false);
+          }
+        }}>
+          <label>{tr("שם תחנת ההכנה", "Preparation station name", "Название станции")}
+            <input value={newStation} onChange={event => setNewStation(event.target.value)} required maxLength={40} disabled={busy} />
+          </label>
+          <button type="submit" disabled={busy || !newStation.trim()}>{tr("הוספת תחנה", "Add station", "Добавить станцию")}</button>
+        </form>}
         <label>{tr("מסך", "Display", "Экран")}
           <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setLink(""); setShowQr(false); }} disabled={busy}>
             {modes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}

@@ -31,7 +31,7 @@ import {
   getTableFloor,
 } from "./phoneFloor.js";
 import { setSharedDishAllocation } from "./guestTableView.js";
-import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
+import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, upsertPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 import { demoCheckoutAllowed, parseDemoAttempt } from "./demoCheckout.js";
 import { nextPaymentFailure, paymentFailureIncidentId, paymentFailureView } from "./paymentFailureAlerts.js";
@@ -151,6 +151,20 @@ async function place(db, { price = 100, serviceCharge = { enabled: false, rateBp
   const joined = await performGuestJoin(db, guest, { publicToken: token });
   return { restaurantId, branchId, tableId, stationId, itemId, guest, waiterUid, kitchenUid, managerUid, ownerUid, sessionId: joined.session.id };
 }
+
+emulatorTest("owner creates a custom station once and can route a dish to it", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const input = { restaurantId: table.restaurantId, branchId: table.branchId, name: "Pastry" };
+  await assert.rejects(upsertPreparationStation(db, table.managerUid, input), { code: "permission-denied" });
+  const station = await upsertPreparationStation(db, table.ownerUid, input);
+  const retry = await upsertPreparationStation(db, table.ownerUid, { ...input, name: " pastry " });
+  assert.equal(retry.stationId, station.stationId);
+  await setMenuItemPreparationStation(db, table.ownerUid, { menuItemId: table.itemId, stationId: station.stationId });
+  await send(db, table);
+  const tasks = await db.collection("preparationTasks").where("tableSessionId", "==", table.sessionId).get();
+  assert.equal(tasks.docs[0].data().preparationStationId, station.stationId);
+});
 
 async function send(db, place, quantity = 1) {
   await saveGuestDraftCart(db, place.guest, {

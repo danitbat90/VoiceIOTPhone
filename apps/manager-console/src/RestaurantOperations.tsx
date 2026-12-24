@@ -1579,6 +1579,15 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
 
                   {expanded ? (
                     <div className="menu-item-main">
+                      {itemStock.hidden ? (
+                        <p role="status">{he ? "המנה בארכיון. להחזרה לתפריט בחרו מצב מלאי מתאים." : "Archived. Choose a stock status to restore this dish."}</p>
+                      ) : (
+                        <button type="button" className="secondary-action" disabled={busy} onClick={() => {
+                          if (!window.confirm(he ? "להעביר את המנה לארכיון בכל הסניפים? הזמנות קודמות יישמרו." : "Archive this dish across all branches? Previous orders will be retained.")) return;
+                          void run(() => setMenuItemStock(getDb(), item.id, { stockStatus: "HIDDEN" }),
+                            he ? "המנה הועברה לארכיון" : "Dish archived");
+                        }}>{he ? "העברה לארכיון" : "Archive dish"}</button>
+                      )}
                       <form className="menu-verification-row" key={JSON.stringify([item.id, item.isAlcohol])} onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
@@ -1641,8 +1650,9 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                           }, he ? "התחנה נשמרה" : "Station saved");
                         }}>
                           <label>{he ? "תחנת הכנה" : "Preparation station"}
-                            <select name="stationId" defaultValue={item.preparationStationId ?? stations[0]?.id}>
-                              {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+                            <select name="stationId" required key={item.preparationStationId ?? "none"} defaultValue={item.preparationStationId ?? ""}>
+                              <option value="">{he ? "בחירת תחנה" : "Choose a station"}</option>
+                              {stations.map((station) => <option key={station.id} value={station.id} disabled={station.status !== "ACTIVE"}>{station.name}</option>)}
                             </select>
                           </label>
                           <button type="submit" disabled={busy}>{he ? "שמירת תחנה" : "Save station"}</button>
@@ -2020,21 +2030,20 @@ function ModifierForm({ restaurantId, items, busy, he, run, cacheTranslations }:
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
   cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
 }) {
+  const [optionRows, setOptionRows] = useState([0]);
+  const nextRow = useRef(1);
   return (
     <form
       className="operations-form wide"
       onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        const options = csv(data.get("options")).map((raw) => {
-          const [name, delta = "0"] = raw.split(":");
-          return {
-            id: crypto.randomUUID(),
-            name: name.trim(),
-            priceDelta: Number(delta.replace("+", "")) || 0,
-            available: true,
-          };
-        });
+        const options = optionRows.map(row => ({
+          id: crypto.randomUUID(),
+          name: String(data.get("option-" + row)).trim(),
+          priceDelta: Number(data.get("price-" + row)),
+          available: true,
+        }));
         void run(() => createModifierGroup(getDb(), {
           restaurantId,
           menuItemId: String(data.get("itemId")),
@@ -2050,9 +2059,18 @@ function ModifierForm({ restaurantId, items, busy, he, run, cacheTranslations }:
       <div className="form-grid">
         <Field label={he ? "מנה" : "Dish"}><select name="itemId" required>{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
         <Field label={he ? "שם הקבוצה" : "Group name"}><input name="name" placeholder={he ? "בחירת תוספת" : "Choose a side"} required /></Field>
-        <Field label={he ? "אפשרויות ומחיר (לדוגמה: אורז:0, צ׳יפס:+5)" : "Options and price (e.g. Rice:0, Fries:+5)"}><input name="options" required /></Field>
-        <Field label="Minimum"><input name="min" type="number" min="0" defaultValue="0" /></Field>
-        <Field label="Maximum"><input name="max" type="number" min="1" defaultValue="1" /></Field>
+        {optionRows.map((row, index) => <fieldset key={row}>
+          <legend>{he ? "אפשרות" : "Option"} {index + 1}</legend>
+          <Field label={he ? "שם התוספת" : "Option name"}><input name={"option-" + row} required pattern=".*\S.*" /></Field>
+          <Field label={he ? "תוספת מחיר" : "Extra price"}><input name={"price-" + row} type="number" min="0" step="0.01" defaultValue="0" required /></Field>
+          {optionRows.length > 1 && <button type="button" onClick={() => setOptionRows(rows => rows.filter(id => id !== row))}>{he ? "הסרה" : "Remove"}</button>}
+        </fieldset>)}
+        <button type="button" onClick={() => {
+          const id = nextRow.current++;
+          setOptionRows(rows => [...rows, id]);
+        }}>{he ? "הוספת אפשרות" : "Add option"}</button>
+        <Field label={he ? "מינימום בחירות" : "Minimum"}><input name="min" type="number" min="0" defaultValue="0" /></Field>
+        <Field label={he ? "מקסימום בחירות" : "Maximum"}><input name="max" type="number" min="1" defaultValue="1" /></Field>
       </div>
       <label className="checkbox-field"><input name="required" type="checkbox" />{he ? "בחירה חובה" : "Required"}</label>
       <button className="primary-action" disabled={busy || !items.length}>{he ? "הוספת קבוצה" : "Add group"}</button>

@@ -856,6 +856,8 @@ export async function upsertPreparationStation(db, uid, data) {
   if (!restaurantId || !branchId) fail("invalid-argument", "restaurantId and branchId are required.");
   if (!STATION_NAME.test(name)) fail("invalid-argument", "Station name is required.");
   const profile = await requireStaff(db, uid, restaurantId, branchId);
+  if (!["RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(profile.role))
+    fail("permission-denied", "Only a restaurant owner can manage preparation stations.");
   const branchSnap = await db.collection("branches").doc(branchId).get();
   if (!branchSnap.exists || branchSnap.data().restaurantId !== restaurantId) {
     fail("failed-precondition", "The branch does not belong to this restaurant.");
@@ -863,6 +865,15 @@ export async function upsertPreparationStation(db, uid, data) {
   const ref = stationId ? db.collection("preparationStations").doc(stationId) : db.collection("preparationStations").doc();
   return db.runTransaction(async (tx) => {
     const existing = stationId ? await tx.get(ref) : null;
+    const stations = await tx.get(db.collection("preparationStations")
+      .where("restaurantId", "==", restaurantId).where("branchId", "==", branchId));
+    const duplicate = stations.docs.find(doc => doc.id !== stationId &&
+      String(doc.data().name ?? "").trim().toLowerCase() === name.toLowerCase());
+    if (duplicate) {
+      if (!stationId && duplicate.data().status === "ACTIVE")
+        return { stationId: duplicate.id, name: duplicate.data().name, status: "ACTIVE" };
+      fail("already-exists", "A station with this name already exists.");
+    }
     if (stationId && (!existing?.exists || existing.data().restaurantId !== restaurantId || existing.data().branchId !== branchId)) {
       fail("not-found", "Preparation station was not found in this branch.");
     }
@@ -940,6 +951,7 @@ export async function setMenuItemPreparationStation(db, uid, data) {
   if (!itemSnap.exists || !stationSnap.exists) fail("not-found", "Menu item or station was not found.");
   const item = itemSnap.data();
   const station = stationSnap.data();
+  if (station.status !== "ACTIVE") fail("failed-precondition", "Choose an active station.");
   if (item.restaurantId !== station.restaurantId) fail("failed-precondition", "The station belongs to another restaurant.");
   const profile = await requireStaff(db, uid, station.restaurantId, station.branchId);
   if (profile.role !== "PLATFORM_ADMIN" && profile.role !== "RESTAURANT_OWNER") {
