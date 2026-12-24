@@ -58,6 +58,8 @@ test("totals recorded payments, ignores other statuses, and ranks dishes", () =>
   });
   assert.equal(summary.cashMinor, 2000);
   assert.equal(summary.gaiaMinor, 500);
+  assert.equal(summary.historicalCardMinor, 500);
+  assert.equal(summary.payplusMinor, 0);
   assert.equal(summary.salesMinor, 2500);
   assert.equal(summary.unclassifiedMinor, 0);
   assert.equal(summary.vatMinor, includedVatMinor(2500));
@@ -130,6 +132,53 @@ test("QA-01: real settlements alone count guests, tables and partial quantities,
   const unknown = summarizeEndOfDay({ ...day, payments: [{ ...cash, coverage: [] }], orders, sessions });
   assert.deepEqual([unknown.cashMinor, unknown.guestCount, unknown.averagePerGuestMinor, unknown.dishes, unknown.incompleteAllocation],
     [3200, 0, null, [], true]);
+});
+
+test("split card totals into historical terminal and live PayPlus", () => {
+  const startMs = day.startMs;
+  const terminal = {
+    status: "RECORDED", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 900, createdAtMs: startMs,
+    tableSessionId: "s1", coverage: [],
+  };
+  const payplus = {
+    status: "RECORDED", method: "PAYPLUS_CARD", providerId: "payplus", recordingSource: "PAYPLUS_LIVE",
+    providerReference: "pp-1", billAmountMinor: 1100, createdAtMs: startMs, tableSessionId: "s1", coverage: [],
+  };
+  const summary = summarizeEndOfDay({
+    startMs,
+    endMs: day.endMs,
+    payments: [terminal, payplus],
+    orders: [],
+    sessions: [{ id: "s1", tableId: "t1", participantCount: 1 }],
+  });
+  assert.equal(summary.gaiaMinor, 2000);
+  assert.equal(summary.historicalCardMinor, 900);
+  assert.equal(summary.payplusMinor, 1100);
+  assert.equal(summary.salesMinor, 2000);
+});
+
+test("keeps Demo Card, simulated, and PayPlus sandbox receipts out of real revenue", () => {
+  const startMs = day.startMs;
+  const live = {
+    status: "RECORDED", method: "PAYPLUS_CARD", providerId: "payplus", recordingSource: "PAYPLUS_LIVE",
+    providerReference: "pp-live", billAmountMinor: 1100, createdAtMs: startMs, tableSessionId: "s1", coverage: [],
+  };
+  const ignored = [
+    { ...live, method: "DEMO_CARD", recordingSource: "DEMO_PROVIDER", providerId: "demo", providerReference: "demo-1", billAmountMinor: 900 },
+    { ...live, recordingSource: "PAYPLUS_SANDBOX", providerReference: "pp-sandbox", billAmountMinor: 800 },
+    { ...live, simulated: true, providerReference: "pp-sim", billAmountMinor: 700 },
+  ];
+  const summary = summarizeEndOfDay({
+    startMs,
+    endMs: day.endMs,
+    payments: [...ignored, live],
+    orders: [],
+    sessions: [{ id: "s1", tableId: "t1", participantCount: 1 }],
+  });
+  assert.equal(summary.payplusMinor, 1100);
+  assert.equal(summary.historicalCardMinor, 0);
+  assert.equal(summary.salesMinor, 1100);
+  assert.equal(summary.cashMinor, 0);
 });
 
 test("a shared dish attributes only the actual real shares, not the whole dish or the payer", () => {

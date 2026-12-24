@@ -8,9 +8,12 @@ vi.mock("./firebase", () => ({
 }));
 vi.mock("./StaffOrderEntry", () => ({ StaffOrderEntry: () => null }));
 
+const floorApi = vi.hoisted(() => ({ failFloor: false }));
+
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async () => {
     if (name === "getBranchFloor") {
+      if (floorApi.failFloor) return Promise.reject("offline");
       return {
         data: {
           serviceRequests: [],
@@ -37,7 +40,7 @@ vi.mock("firebase/functions", () => ({
           { taskId: "first", name: "Wine", quantity: 1, status: "HELD", approvalPending: true, alcoholApproval: true },
           { taskId: "allergy-missing", name: "Hummus", quantity: 1, status: "HELD", approvalPending: true, allergyFlag: true, hasAllergyDisclosure: true },
         ],
-        accounts: [{ accountId: "reserved", status: "RESERVED", billAmountMinor: 500, lines: [] }],
+        accounts: [{ accountId: "reserved", status: "RESERVED", providerId: "payplus", billAmountMinor: 500, lines: [] }],
         payments: [{ paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 }],
         requests: [],
         orders: [{ orderId: "order-1", status: "SUBMITTED", lines: [{ lineId: "line-1", name: "Sea bass", quantity: 1 }] }],
@@ -55,6 +58,7 @@ describe("floor alerts", () => {
   let root: Root;
 
   beforeEach(() => {
+    floorApi.failFloor = false;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -110,9 +114,15 @@ describe("floor alerts", () => {
     await act(async () => {
       root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="ar" />);
     });
+    expect(host.textContent).toContain("حساسية");
+    expect(host.textContent).toContain("طاولة");
+    expect(host.textContent).toContain("الصالة");
+    expect(host.textContent).not.toContain("Floor");
     await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")?.click(); });
     expect(host.textContent).toContain("موافقة");
     expect(host.textContent).toContain("رفض");
+    expect(host.textContent).toContain("إلغاء الصنف");
+    expect(host.textContent).toContain("بانتظار تأكيد PayPlus");
     expect(host.querySelector("input[aria-label='سبب الرفض']")).not.toBeNull();
   });
 
@@ -130,6 +140,16 @@ describe("floor alerts", () => {
     expect(host.textContent).toContain("cold");
     const voidButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Void item");
     expect(voidButton?.disabled).toBe(true);
+  });
+
+  it("shows an Arabic floor-unavailable fallback instead of English", async () => {
+    floorApi.failFloor = true;
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} locale="ar" />);
+      await Promise.resolve();
+    });
+    expect(host.textContent).toContain("الصالة غير متاحة");
+    expect(host.textContent).not.toContain("Floor unavailable");
   });
 
   it("blocks floor approve until a free-text allergy disclosure is loaded", async () => {

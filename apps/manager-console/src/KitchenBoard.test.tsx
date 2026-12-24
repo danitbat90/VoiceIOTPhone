@@ -46,7 +46,7 @@ it("shows kitchen guest, quantity, options, notes, remake pin and allergy identi
   api.stations.mockReturnValue([{ id: "k", name: "Kitchen" }]);
   api.snapshot.mockReturnValue(docs([
     { id: "late", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "main", nameSnapshot: "סטייק",
-      quantity: 2, notes: "no salt", createdAt: { seconds: now - 40 }, preparationStationId: "k" },
+      quantity: 2, notes: "no salt", createdAt: { seconds: now - 40 }, preparationStationId: "k", preparationStationNameSnapshot: "Grill" },
     { id: "option", status: "PENDING", tableSessionId: "s1", tableLabel: "7", course: "main", nameSnapshot: "ציפס",
       quantity: 2, orderId: "o1", orderComponentId: "steak:side", parentNameSnapshot: "סטייק",
       createdAt: { seconds: now - 40 }, preparationStationId: "k" },
@@ -64,6 +64,7 @@ it("shows kitchen guest, quantity, options, notes, remake pin and allergy identi
     expect(cards[0]?.textContent).toContain("REMAKE");
     expect(cards[0]?.textContent).toContain("cold");
     expect(host.textContent).toContain("2× סטייק");
+    expect(host.textContent).toContain("Grill");
     expect(host.textContent).toContain("ציפס");
     expect(host.textContent).toContain("Original note: no salt");
     expect(host.textContent).toContain("Dana");

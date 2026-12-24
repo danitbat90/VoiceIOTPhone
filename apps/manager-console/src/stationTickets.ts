@@ -19,6 +19,7 @@ export interface StationTicket {
   tableSessionId: string;
   tableLabel: string;
   heading: string;
+  stationName: string;
   ageSeconds: number;
   tone: TicketTone;
   allergy: boolean;
@@ -141,6 +142,7 @@ export function buildStationTickets(
       tableSessionId: items[0].tableSessionId,
       tableLabel: items[0].tableLabel ?? "",
       heading: ticketHeading(items[0], mode),
+      stationName: String(items[0].preparationStationNameSnapshot ?? "").trim(),
       ageSeconds,
       tone: toneFor(ageSeconds, mode === "bar" ? timers.barOrange : timers.kitchenOrange, mode === "bar" ? timers.barRed : timers.kitchenRed),
       allergy: lines.some((line) => line.allergy),

@@ -181,4 +181,24 @@ describe("shift manager console", () => {
     expect(host.textContent).toContain("שולחנות");
     expect(host.textContent).toContain("עמדות");
   });
+
+  it("shows Arabic shift tabs instead of English fallback", async () => {
+    localStorage.setItem("voice-iot-locale", "ar");
+    await render();
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(host.textContent).toContain("الطاولات");
+    expect(host.textContent).toContain("المحطات");
+    expect(host.textContent).not.toContain("Tables");
+  });
+
+  it("shows Arabic kitchen-status labels on the shift menu tab", async () => {
+    localStorage.setItem("voice-iot-locale", "ar");
+    await render();
+    const menu = [...host.querySelectorAll("button")].find((button) => button.textContent === "القائمة");
+    await act(async () => { menu?.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(host.textContent).toContain("حالة المطبخ");
+    expect(host.querySelector('select[name="kitchenStatus"] option[value="OPEN"]')?.textContent).toBe("مفتوح");
+    expect(host.querySelector('select[name="kitchenStatus"] option[value="OPEN"]')?.textContent).not.toBe("OPEN");
+    expect(host.textContent).not.toContain("Accept orders");
+  });
 });

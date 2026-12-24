@@ -68,7 +68,8 @@ test("branch station displays are reachable without worker accounts (R48 R58)", 
   for (const mode of ["hostess", "bar", "runners"] as const) {
     const tablet = await gaia.station(mode);
     if (mode === "hostess") await expect(tablet.locator(".seating-table")).toHaveText(/12/);
-    else await expect(tablet.getByRole("heading", { name: new RegExp(mode, "i") })).toBeVisible();
+    else if (mode === "bar") await expect(tablet.getByRole("heading", { name: "בר" })).toBeVisible();
+    else await expect(tablet.getByRole("heading", { name: "רצים" })).toBeVisible();
     await expect(tablet.getByRole("alert")).toHaveCount(0);
     await gaia.capture(tablet, mode);
   }

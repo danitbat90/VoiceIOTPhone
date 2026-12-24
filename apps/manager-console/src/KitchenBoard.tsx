@@ -126,7 +126,7 @@ export function KitchenBoard({
           const body = (
             <>
               <span className="station-job-main">
-                <strong>T{ticket.tableLabel} {stationHeading(boardLang, ticket.heading)}</strong>
+                <strong><bdi>T{ticket.tableLabel}</bdi> {stationHeading(boardLang, ticket.heading)}{ticket.stationName ? <> · <bdi>{ticket.stationName}</bdi></> : null}</strong>
                 {guests.length ? <span>{guests.map((name) => <bdi key={name}>{name}</bdi>)}</span> : null}
                 <StationMoveBadge locale={boardLang} movedFromTableLabel={ticket.movedFromTableLabel} movedFromTableId={ticket.movedFromTableId} />
                 <StationRemakeBadge locale={boardLang} remake={ticket.remake} remakeReason={ticket.remakeReason} />
@@ -156,7 +156,7 @@ export function KitchenBoard({
         <span>{copy.ready}</span>
         {live && done.length === 0 ? <span>{copy.empty}</span> : done.map((table) => (
           <button key={table.id} type="button" className="text-button" disabled={!live || !canCook || busyId !== null} onClick={() => void undoTable(table)}>
-            T{table.tableLabel} · {stationHeading(boardLang, table.heading)} · <bdi>{table.summary}</bdi>
+            <bdi>T{table.tableLabel}</bdi> · {stationHeading(boardLang, table.heading)} · <bdi>{table.summary}</bdi>
             {table.movedFromTableLabel ? <> · <StationMoveBadge locale={boardLang} movedFromTableLabel={table.movedFromTableLabel} /></> : null}
             {table.remake ? <> · <StationRemakeBadge locale={boardLang} remake /></> : null}
             {table.readyAtSeconds ? ` · ${new Date(table.readyAtSeconds * 1000).toLocaleTimeString(stationClockLocale(boardLang))}` : null}

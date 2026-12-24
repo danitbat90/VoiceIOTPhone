@@ -23,6 +23,7 @@ import { paymentCoveredNames, sharedBillRows } from "./guestBillCards";
 import { GuestDinerBill } from "./GuestDinerBill";
 import { currentTarget, remainderKey, useGuestBill, type PaymentTarget } from "./useGuestBill";
 import { guestFlowLabels } from "./guestFlowLabels";
+import { clearRetryKey, readRetryKey, writeRetryKey } from "./retryKey";
 import { noticeText } from "./guestNotice";
 import { placeLiveChatLine } from "./liveChatOrder";
 import { useGuestChatVoice } from "./useGuestChatVoice";
@@ -161,15 +162,22 @@ function guestOrderCount(cart: GuestCartLine[], order: GuestOrder | null, bill: 
   return draft + live;
 }
 
-function useRetryKey() {
+function useRetryKey(scope: string) {
   const attempt = useRef<{ signature: string; key: string } | null>(null);
   return {
     get(input: unknown) {
       const signature = JSON.stringify(input);
-      if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
-      return attempt.current.key;
+      if (attempt.current?.signature === signature) return attempt.current.key;
+      const restored = readRetryKey(scope, signature);
+      const key = restored ?? crypto.randomUUID();
+      attempt.current = { signature, key };
+      writeRetryKey(scope, signature, key);
+      return key;
     },
-    reset() { attempt.current = null; },
+    reset() {
+      attempt.current = null;
+      clearRetryKey(scope);
+    },
   };
 }
 
@@ -257,7 +265,7 @@ export function GuestExperience({
   const [submittedInChat, setSubmittedInChat] = useState(false);
   const [chatComplaint, setChatComplaint] = useState<{ kind: GuestComplaintKind; note: string; requestId: string } | null>(null);
   const [remakeChoice, setRemakeChoice] = useState("");
-  const serviceAttempt = useRetryKey();
+  const serviceAttempt = useRetryKey(`service:${sessionId}`);
   const servicePending = useRef(false);
   const handledVoiceServiceTurns = useRef(new Set<number>());
   const [chatBusy, setChatBusy] = useState(false);
@@ -269,13 +277,13 @@ export function GuestExperience({
   const [submitting, setSubmitting] = useState(false);
   const [checkedCart, setCheckedCart] = useState<string | null>(null);
   const [savingTiming, setSavingTiming] = useState(false);
-  const orderAttempt = useRetryKey();
-  const chatAttempt = useRetryKey();
+  const orderAttempt = useRetryKey(`order:${sessionId}`);
+  const chatAttempt = useRetryKey(`chat:${sessionId}`);
   const chatPending = useRef(false);
   const [editingSplit, setEditingSplit] = useState<string | null>(null);
-  const checkoutAttempt = useRetryKey();
-  const cashAttempt = useRetryKey();
-  const reservationAttempt = useRetryKey();
+  const checkoutAttempt = useRetryKey(`checkout:${sessionId}`);
+  const cashAttempt = useRetryKey(`cash:${sessionId}`);
+  const reservationAttempt = useRetryKey(`reservation:${sessionId}`);
   const sending = useRef(false);
   const paying = useRef(false);
   const cartRevision = useRef(0);
@@ -297,10 +305,13 @@ export function GuestExperience({
     amountMinor: number;
     currency: string;
     last4: string;
+    method: string;
+    recordingSource?: string | null;
     paymentId?: string;
     payer?: string;
     covered: string[];
   }>(null);
+  const payplusSandbox = bill?.checkout?.environment !== "production";
   const [receiptOpen, setReceiptOpen] = useState(false);
   const cashGoodbyes = useRef(new Set<string>());
   const [addingId, setAddingId] = useState<string | null>(null);
@@ -517,7 +528,7 @@ export function GuestExperience({
       setPayMethod(null);
       setSplitQty({});
       setBillPayMode(null);
-      setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, covered, payer: joinedVisit.displayName });
+      setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, method: "DEMO_CARD", covered, payer: joinedVisit.displayName });
       setReceiptOpen(true);
       noteOrderChange(labels.goodbye);
     } catch (cause) {
@@ -1654,10 +1665,14 @@ export function GuestExperience({
             <article className="guest-receipt" aria-label={t.guest.receiptTitle}>
               <h2 tabIndex={-1}>{t.guest.receiptTitle}</h2>
               <p className="guest-receipt-amount"><bdi>{formatMenuPrice(receipt.amountMinor / 100, receipt.currency, locale)}</bdi></p>
-              <p>{receipt.last4 ? t.guest.receiptMethod(receipt.last4) : labels.cashCollected}</p>
+              <p>{receipt.method === "PAYPLUS_CARD" ? labels.payplusCard
+                : receipt.method === "DEMO_CARD" || receipt.last4 ? t.guest.receiptMethod(receipt.last4)
+                  : labels.cashCollected}</p>
               {receipt.payer && <p>{labels.paidBy}: <bdi>{receipt.payer}</bdi></p>}
               <p>{labels.summaryOnly}</p>
-              {receipt.last4 ? <p role="status">{t.guest.demoPaid}</p> : null}
+              {receipt.method === "DEMO_CARD" || (receipt.last4 && receipt.method !== "PAYPLUS_CARD") ? <p role="status">{t.guest.demoPaid}</p> : null}
+              {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource === "PAYPLUS_LIVE" ? <p role="status">{labels.payplusPaid}</p> : null}
+              {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource === "PAYPLUS_SANDBOX" ? <p role="status">{labels.payplusSandboxPaid}</p> : null}
               {receipt.covered.length > 0 ? <ul>{receipt.covered.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
               {!submitting && amountLeft && bill ? <><strong>{amountLeft}</strong>
                 <p>{bill.outstandingMinor > 0 ? t.guest.receiptOthers : t.guest.receiptTablePaid}</p></> : null}
@@ -1676,7 +1691,7 @@ export function GuestExperience({
               {payMethod.covered.length ? <ul>{payMethod.covered.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}
               {amountLeft && <p role="status">{amountLeft}</p>}
               {hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus(payMethod)}>
-                {locale === "he" ? "תשלום באשראי בסביבת בדיקה" : "Test card payment"} · PayPlus
+                {labels.payplusPay(payplusSandbox)}
               </button>}
               {demoCheckout ? (
                 <button type="button" disabled={payBlocked} onClick={() => {
@@ -1896,13 +1911,18 @@ export function GuestExperience({
                       const payer = payment.payerName || guestName(payment.payerId);
                       return <li key={payment.paymentId} className="guest-payment-record">
                         <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : payment.method === "DEMO_CARD" ? t.guest.demoPay
+                        : payment.method === "PAYPLUS_CARD" ? labels.payplusCard
                         : payment.method === "EXTERNAL_CARD_TERMINAL" ? labels.externalTerminal : labels.recordedPayment}
                           <strong> {priceMinor(payment.amountMinor)}</strong>
                           {covered.length ? <em className="guest-line-note">{covered.join(", ")}</em> : null}
                         </span>
-                        {viewerId && (payment.payerId === viewerId || payment.coverage.some(row => row.guestId === viewerId)) && (cash || payment.method === "DEMO_CARD") ?
+                        {viewerId && (payment.payerId === viewerId || payment.coverage.some(row => row.guestId === viewerId)) && (cash || payment.method === "DEMO_CARD" || payment.method === "PAYPLUS_CARD") ?
                           <button type="button" className="guest-secondary" onClick={() => {
-                            setReceipt({ paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency, last4: cash ? "" : "4242", covered });
+                            setReceipt({
+                              paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency,
+                              last4: payment.method === "DEMO_CARD" ? "4242" : "", method: payment.method,
+                              recordingSource: payment.recordingSource, covered,
+                            });
                             setReceiptOpen(true);
                           }}>{labels.viewReceipt}</button> : null}
                       </li>;
@@ -1964,15 +1984,15 @@ export function GuestExperience({
                           }}>{t.guest.demoPay}</button>
                         ) : null}
                         {account.hosted && hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus({accountId: account.accountId, amountMinor: account.billAmountMinor})}>
-                          {locale === "he" ? "בדיקת סטטוס תשלום" : "Check payment status"} · PayPlus
+                          {labels.payplusCheck}
                         </button>}
                         {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, true)}>
-                          {locale === "he" ? "המשך תשלום" : locale === "ar" ? "متابعة الدفع" : locale === "ru" ? "Продолжить оплату" : locale === "es" ? "Continuar el pago" : locale === "fr" ? "Continuer le paiement" : "Continue payment"}
+                          {labels.payplusContinue}
                         </button>}
                         {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, false, true)}>
-                          {locale === "he" ? "בקשת ביטול תשלום" : locale === "ar" ? "طلب إلغاء الدفع" : locale === "ru" ? "Запросить отмену оплаты" : locale === "es" ? "Solicitar cancelación" : locale === "fr" ? "Demander l’annulation" : "Request payment cancellation"}
+                          {labels.payplusCancel}
                         </button>}
-                        {account.cancelPending && <span role="status">{locale === "he" ? "ממתינים לאימות ביטול אצל ספק הסליקה" : locale === "ar" ? "بانتظار تأكيد الإلغاء" : locale === "ru" ? "Ожидаем подтверждения отмены" : locale === "es" ? "Esperando confirmar la cancelación" : locale === "fr" ? "Annulation en attente de confirmation" : "Waiting for payment provider to confirm cancellation"}</span>}
+                        {account.cancelPending && <span role="status">{labels.payplusCancelPending}</span>}
                         {!account.hosted && services.cancelReservation ? (
                           <button type="button" disabled={submitting} onClick={() => void (async () => {
                             setSubmitting(true);

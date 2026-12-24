@@ -11,7 +11,8 @@ vi.mock("firebase/functions", () => ({
 
 const data = {
   date: "2026-11-24", shift: "ALL", timeZone: "Asia/Jerusalem", availableShifts: ["ALL", "DINNER"],
-  salesMinor: 3200, vatMinor: 488, cashMinor: 3200, guestCount: 1, tableCount: 1, averagePerGuestMinor: 3200,
+  salesMinor: 3200, vatMinor: 488, cashMinor: 3200, gaiaMinor: 0, payplusMinor: 0, historicalCardMinor: 0,
+  guestCount: 1, tableCount: 1, averagePerGuestMinor: 3200,
   expectedCashMinor: 3200, varianceMinor: null, countedMinor: null, dishes: [], cashCount: null,
   adjustments: [
     { kind: "VOID", managerName: "Noa", reason: "Wrong dish", amountMinor: -250, atMs: 0, subject: "Soup" },
@@ -20,7 +21,55 @@ const data = {
   ],
 };
 
-it.each(["en", "ru", "he"])("shows the operating date and retains failed counts in %s", async (locale) => {
+it("shows historical card sales without PayPlus when only terminal receipts exist", async () => {
+  read.mockResolvedValue({
+    data: {
+      ...data,
+      salesMinor: 2500,
+      cashMinor: 2000,
+      gaiaMinor: 500,
+      payplusMinor: 0,
+      historicalCardMinor: 500,
+    },
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EndOfDayReport restaurantId="r" branchId="b" locale="en" />));
+    expect(host.textContent).toContain("Historical card sales");
+    expect(host.textContent).not.toContain("PayPlus card sales");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("shows PayPlus separately when live PayPlus sales exist", async () => {
+  read.mockResolvedValue({
+    data: {
+      ...data,
+      salesMinor: 3100,
+      cashMinor: 2000,
+      gaiaMinor: 1100,
+      payplusMinor: 1100,
+      historicalCardMinor: 0,
+    },
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EndOfDayReport restaurantId="r" branchId="b" locale="en" />));
+    expect(host.textContent).toContain("PayPlus card sales");
+    expect(host.textContent).not.toContain("Historical card sales");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it.each(["en", "ru", "he", "ar"])("shows the operating date and retains failed counts in %s", async (locale) => {
   read.mockResolvedValue({ data });
   save.mockRejectedValueOnce(new Error("Disconnected"));
   const host = document.createElement("div");
@@ -28,7 +77,7 @@ it.each(["en", "ru", "he"])("shows the operating date and retains failed counts 
   const root = createRoot(host);
   try {
     await act(async () => root.render(<EndOfDayReport restaurantId="r" branchId="b" locale={locale} />));
-    expect(host.querySelector("section")?.dir).toBe(locale === "he" ? "rtl" : "ltr");
+    expect(host.querySelector("section")?.dir).toBe(locale === "he" || locale === "ar" ? "rtl" : "ltr");
     expect(host.querySelector<HTMLInputElement>("[type=date]")?.value).toBe(data.date);
     expect(host.querySelector<HTMLOptionElement>("[value=MORNING]")?.disabled).toBe(true);
     expect(host.querySelector("details")?.textContent).toContain("Wrong dish");

@@ -29,6 +29,8 @@ export interface EndOfDayNumbers {
   salesMinor: number;
   vatMinor: number;
   gaiaMinor: number;
+  payplusMinor?: number;
+  historicalCardMinor?: number;
   cashMinor: number;
   unclassifiedMinor: number;
   tableCount: number;
@@ -74,7 +76,8 @@ export function endOfDayCsv(report: EndOfDayNumbers): string {
     ["endExclusive", instant(report.endMs)],
     ["sales", shekels(report.salesMinor)],
     ["vatIncluded", shekels(report.vatMinor)],
-    ...(report.gaiaMinor ? [["historicalCard", shekels(report.gaiaMinor)]] : []),
+    ...(report.payplusMinor ? [["payplus", shekels(report.payplusMinor)]] : []),
+    ...(report.historicalCardMinor ? [["historicalCard", shekels(report.historicalCardMinor)]] : []),
     ["cash", shekels(report.cashMinor)],
     ["itemAttribution", report.incompleteAllocation ? "incomplete" : "complete"],
     ["tables", report.tableCount],

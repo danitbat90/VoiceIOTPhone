@@ -54,6 +54,7 @@ describe("guest experience", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("voice-iot-locale", "en");
     document.documentElement.lang = "en";
     document.documentElement.dir = "ltr";
@@ -805,6 +806,40 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("Table bill");
     expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.textContent).not.toContain("Not sent yet");
+  });
+
+  it("reuses the order retry key after a failed submit and a remount", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    const keys: string[] = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({
+        orderId: null, status: "DRAFT" as const, currency: "ILS", subtotal: 32,
+        items: [],
+        unsentCart: [{ lineId: "line-1", menuItemId: "item-hidden", quantity: 1, modifierOptionIds: [], notes: "", allergyFlag: false }],
+      }),
+      submitOrder: async (_id: string, key: string) => {
+        keys.push(key);
+        throw new Error("offline");
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} services={services} viewportWidth={390} />);
+    await click("Review");
+    await click("Confirm and send");
+    expect(keys).toHaveLength(1);
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} services={services} viewportWidth={390} />);
+    await click("Review");
+    await click("Confirm and send");
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it("sends the chosen drink timing with the order", async () => {
@@ -1851,6 +1886,130 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-receipt")).toBeNull();
     expect(host?.textContent).toContain("Total");
     expect(host?.textContent).not.toContain("4242424242424242");
+  });
+
+  it("labels PayPlus sandbox and live checkout and opens a PayPlus receipt", async () => {
+    const checkoutCalls: Array<{ environment?: string }> = [];
+    const bill: GuestTableBill = {
+      currency: "ILS",
+      grossItemsMinor: 1800,
+      serviceChargeMinor: 0,
+      grossTotalMinor: 1800,
+      paidMinor: 0,
+      outstandingMinor: 1800,
+      sharedPayableMinor: 1800,
+      checkout: { providerId: "payplus", mode: "hosted", environment: "sandbox" },
+      orders: [{
+        orderId: "order-1",
+        status: "SUBMITTED",
+        subtotalMinor: 1800,
+        guestId: "dana",
+        guestName: "Dana",
+        lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [] }],
+      }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      viewerId: () => "dana",
+      loadBill: async () => bill,
+      payplusCheckout: async () => {
+        checkoutCalls.push({ environment: bill.checkout?.environment });
+        return { pending: true };
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={visit} services={services} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Bill"));
+    await act(async () => { orderButton?.click(); });
+    await click("Pay my share");
+    expect(button("Test card payment · PayPlus")).toBeTruthy();
+    expect(host?.textContent).not.toContain("Demo Card");
+    bill.checkout = { providerId: "payplus", mode: "hosted", environment: "production" };
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(button("Pay by card · PayPlus")).toBeTruthy();
+    expect(host?.textContent).not.toContain("Test card payment");
+    bill.paidMinor = 1800;
+    bill.outstandingMinor = 0;
+    bill.sharedPayableMinor = 0;
+    bill.orders[0].lines[0].availableQuantity = 0;
+    bill.orders[0].lines[0].lock = "paid";
+    bill.payments = [{
+      paymentId: "payplus-1",
+      method: "PAYPLUS_CARD",
+      recordingSource: "PAYPLUS_SANDBOX",
+      payerId: "dana",
+      payerName: "Dana",
+      amountMinor: 1800,
+      coverage: [{ orderId: "order-1", lineId: "hummus", quantity: 1, name: "Hummus", guestId: "dana", amountMinor: 1800 }],
+    }];
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain("PayPlus card");
+    await click("View receipt");
+    const receipt = host?.querySelector(".guest-receipt")?.textContent ?? "";
+    expect(receipt).toContain("PayPlus card");
+    expect(receipt).toContain("Paid by: Dana");
+    expect(receipt).toContain("Hummus");
+    expect(receipt).toContain("Sandbox PayPlus payment");
+    expect(receipt).not.toContain("4242");
+    expect(receipt).not.toContain("Demo card");
+    expect(checkoutCalls).toHaveLength(0);
+  });
+
+  it("treats missing checkout environment as test wording and hides sandbox receipt copy for unknown PayPlus source", async () => {
+    const bill: GuestTableBill = {
+      currency: "ILS",
+      grossItemsMinor: 1800,
+      serviceChargeMinor: 0,
+      grossTotalMinor: 1800,
+      paidMinor: 0,
+      outstandingMinor: 1800,
+      sharedPayableMinor: 1800,
+      checkout: { providerId: "payplus", mode: "hosted" },
+      orders: [{
+        orderId: "order-1",
+        status: "SUBMITTED",
+        subtotalMinor: 1800,
+        guestId: "dana",
+        guestName: "Dana",
+        lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [] }],
+      }],
+      payments: [{
+        paymentId: "payplus-unknown",
+        method: "PAYPLUS_CARD",
+        payerId: "dana",
+        payerName: "Dana",
+        amountMinor: 1800,
+        coverage: [{ orderId: "order-1", lineId: "hummus", quantity: 1, name: "Hummus", guestId: "dana", amountMinor: 1800 }],
+      }],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      viewerId: () => "dana",
+      loadBill: async () => bill,
+      payplusCheckout: async () => ({ pending: true }),
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={visit} services={services} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Bill"));
+    await act(async () => { orderButton?.click(); });
+    await click("Pay my share");
+    expect(button("Test card payment · PayPlus")).toBeTruthy();
+    expect(host?.textContent).not.toContain("Pay by card · PayPlus");
+    bill.paidMinor = 1800;
+    bill.outstandingMinor = 0;
+    bill.sharedPayableMinor = 0;
+    bill.orders[0].lines[0].availableQuantity = 0;
+    bill.orders[0].lines[0].lock = "paid";
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await click("View receipt");
+    const receipt = host?.querySelector(".guest-receipt")?.textContent ?? "";
+    expect(receipt).not.toContain("Sandbox PayPlus payment");
   });
 
   it("hides the demo card form unless checkout mode is demo_card", async () => {

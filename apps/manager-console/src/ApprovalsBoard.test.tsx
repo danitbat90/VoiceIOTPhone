@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsBoard } from "./ApprovalsBoard";
 
 const calls: Array<{ name: string; data?: unknown }> = [];
+const boardApi = vi.hoisted(() => ({ failStations: false }));
 
 vi.mock("./firebase", () => ({
   getDb: () => ({}),
@@ -14,6 +15,7 @@ vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => (data?: unknown) => {
     calls.push({ name, data });
     if (name === "listKitchenStations") {
+      if (boardApi.failStations) return Promise.reject("offline");
       return Promise.resolve({ data: { stations: [{ id: "station-1", name: "Kitchen" }] } });
     }
     return Promise.resolve({ data: {} });
@@ -105,6 +107,7 @@ describe("Approvals board", () => {
 
   beforeEach(() => {
     calls.length = 0;
+    boardApi.failStations = false;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -151,10 +154,24 @@ describe("Approvals board", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    expect(host.textContent).toContain("الموافقات");
     expect(host.textContent).toContain("حساسية");
     expect(host.textContent).toContain("موافقة");
     expect(host.textContent).toContain("رفض");
+    expect(host.textContent).not.toContain("Approvals");
     expect(host.querySelector("input[aria-label='سبب الرفض']")).not.toBeNull();
+  });
+
+  it("shows an Arabic approvals-unavailable fallback instead of English", async () => {
+    boardApi.failStations = true;
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} locale="ar" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(host.querySelector("[role=alert], [role=status]")?.textContent ?? host.textContent).not.toContain("Approvals unavailable");
+    expect(host.textContent).not.toContain("Approvals unavailable");
+    expect(host.textContent).not.toContain("Update failed");
   });
 
   it("prices an unpriced remake only after a reason and shows pending complaints", async () => {

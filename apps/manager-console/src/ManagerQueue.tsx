@@ -76,6 +76,9 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
   const [restaurant, setRestaurant] = useState<RestaurantProfile | null>(null);
   useRestaurantThemeId(restaurant?.themeId);
   const he = locale === "he";
+  const mq = (hebrew: string, english: string, russian: string, arabic: string) => (
+    locale === "he" ? hebrew : locale === "ru" ? russian : locale === "ar" ? arabic : english
+  );
   const labels = platformLabels(locale);
   const requestNavigation = useRequestNavigation();
   const [flash, setFlash] = useState<string | null>(null);
@@ -228,19 +231,19 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
         </div>
       )}
       {floorAlerts.length > 0 ? (
-        <p className="floor-alerts" aria-label={he ? "התראות משמרת" : locale === "ru" ? "Оповещения смены" : "Shift alerts"}>
+        <p className="floor-alerts" aria-label={he ? "התראות משמרת" : locale === "ru" ? "Оповещения смены" : locale === "ar" ? "تنبيهات الوردية" : "Shift alerts"}>
           {floorAlerts.map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
         </p>
       ) : null}
       {reminders.length > 0 ? (
         <p className="flash" role="status">
-          {he ? "עדיין ממתינים אישורים. בדקו את תור האישורים." : locale === "ru" ? "Подтверждения всё ещё ждут. Откройте очередь." : "Approvals are still waiting. Check the approval queue."}
+          {mq("עדיין ממתינים אישורים. בדקו את תור האישורים.", "Approvals are still waiting. Check the approval queue.", "Подтверждения всё ещё ждут. Откройте очередь.", "لا تزال الموافقات بانتظاركم. راجعوا قائمة الموافقات.")}
         </p>
       ) : null}
-      {incidentStale ? <p className="flash" role="status">{he ? "לא ניתן לרענן את ההתראות. מוצגים הנתונים האחרונים." : locale === "ru" ? "Не удалось обновить оповещения. Показаны последние данные." : "Alerts could not refresh. Showing last available data."}</p> : null}
+      {incidentStale ? <p className="flash" role="status">{mq("לא ניתן לרענן את ההתראות. מוצגים הנתונים האחרונים.", "Alerts could not refresh. Showing last available data.", "Не удалось обновить оповещения. Показаны последние данные.", "تعذر تحديث التنبيهات. تُعرض آخر بيانات متاحة.")}</p> : null}
       {incidents.length > 0 ? (
         <details className="floor-alerts-detail">
-          <summary>{he ? "התראות לפי שולחן" : locale === "ru" ? "Оповещения по столам" : "Alerts by table"} ({incidents.length})</summary>
+          <summary>{mq("התראות לפי שולחן", "Alerts by table", "Оповещения по столам", "تنبيهات حسب الطاولة")} ({incidents.length})</summary>
           <ul className="incident-list">
             {incidents.map((incident) => (
               <li key={incident.id}>
@@ -248,7 +251,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                   <strong>{labels.table} {incident.tableLabel}</strong>{" "}
                   {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
                   {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}m</small> : null}
-                  {incident.reminderDue ? <small className="incident-reminder"> {he ? "ממתין" : locale === "ru" ? "Ожидает" : "Still waiting"}</small> : null}
+                  {incident.reminderDue ? <small className="incident-reminder"> {mq("ממתין", "Still waiting", "Ожидает", "ما زال بانتظار")}</small> : null}
                 </button>
               </li>
             ))}
@@ -268,34 +271,34 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
           </>
         ) : (
           <button type="button" className={tab === "floor" ? "tab is-active" : "tab"} onClick={() => openTab("floor")}>
-            {he ? "רצפה" : "Floor"}
+            {mq("רצפה", "Floor", "Зал", "الصالة")}
           </button>
         )}
         {shiftConsole ? null : (
           <>
             <button type="button" className={tab === "approvals" ? "tab is-active" : "tab"} onClick={() => openTab("approvals")}>
-              {he ? "אישורים" : "Approvals"}{approvalCount > 0 ? ` (${approvalCount})` : ""}
+              {mq("אישורים", "Approvals", "Подтверждения", "الموافقات")}{approvalCount > 0 ? ` (${approvalCount})` : ""}
             </button>
             <button type="button" className={tab === "kitchen" ? "tab is-active" : "tab"} onClick={() => openTab("kitchen")}>
-              {he ? "מטבח" : "Kitchen"}
+              {mq("מטבח", "Kitchen", "Кухня", "المطبخ")}
             </button>
             <button type="button" className={tab === "bar" ? "tab is-active" : "tab"} onClick={() => openTab("bar")}>
-              {locale === "ru" ? "Бар" : he ? "בר" : "Bar"}
+              {mq("בר", "Bar", "Бар", "البار")}
             </button>
             <button type="button" className={tab === "runners" ? "tab is-active" : "tab"} onClick={() => openTab("runners")}>
-              {he ? "רצים" : "Runners"}
+              {mq("רצים", "Runners", "Раннеры", "طاقم الخدمة")}
             </button>
             <button type="button" className={tab === "conversations" ? "tab is-active" : "tab"} onClick={() => openTab("conversations")}>
-              {he ? "שיחות" : "Conversations"}
+              {mq("שיחות", "Conversations", "Разговоры", "المحادثات")}
             </button>
             <button type="button" className={tab === "operations" ? "tab is-active" : "tab"} onClick={() => openTab("operations")}>
-              {he ? "תפעול" : "Operations"}
+              {mq("תפעול", "Operations", "Операции", "التشغيل")}
             </button>
             <button type="button" className={tab === "entry" ? "tab is-active" : "tab"} onClick={() => openTab("entry")}>
               {labels.tables}
             </button>
             <button type="button" className={tab === "report" ? "tab is-active" : "tab"} onClick={() => openTab("report")}>
-              {locale === "ru" ? "Отчёт" : he ? "דוח" : "Report"}
+              {mq("דוח", "Report", "Отчёт", "التقرير")}
             </button>
           </>
         )}
@@ -375,12 +378,12 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
       ) : tab === "operations" ? (
         <div className="manager-operations">
           {operationsLocked && <div role="status">
-            {he ? "ממתינים לעדכון הסניף והמלאי. השמירה מושבתת." : "Waiting for current branch and stock data. Saving is disabled."}
-            <button type="button" onClick={() => setFeedVersion(n => n + 1)}>{he ? "ניסיון חוזר" : "Retry"}</button>
+            {mq("ממתינים לעדכון הסניף והמלאי. השמירה מושבתת.", "Waiting for current branch and stock data. Saving is disabled.", "Ожидание данных филиала и склада. Сохранение отключено.", "بانتظار بيانات الفرع والمخزون. الحفظ متوقف.")}
+            <button type="button" onClick={() => setFeedVersion(n => n + 1)}>{mq("ניסיון חוזר", "Retry", "Повторить", "إعادة المحاولة")}</button>
           </div>}
           <fieldset style={{display: "contents"}} disabled={operationsLocked}>
           {!branch ? (
-            <div className="empty"><strong>{he ? "טוען סניף" : "Loading branch"}</strong></div>
+            <div className="empty"><strong>{mq("טוען סניף", "Loading branch", "Загрузка филиала", "جارٍ تحميل الفرع")}</strong></div>
           ) : (
             <>
               <form
@@ -397,23 +400,23 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                   }).catch((error) => setFlash(error instanceof Error ? error.message : t.manager.actionFailed));
                 }}
               >
-                <h3>{he ? "מצב הסניף" : "Branch status"}</h3>
+                <h3>{mq("מצב הסניף", "Branch status", "Статус филиала", "حالة الفرع")}</h3>
                 <label className="checkbox-field">
                   <input name="orderingEnabled" type="checkbox" defaultChecked={branch.orderingEnabled} />
-                  {he ? "קבלת הזמנות" : "Accept orders"}
+                  {mq("קבלת הזמנות", "Accept orders", "Принимать заказы", "قبول الطلبات")}
                 </label>
-                <label className="field"><span>{he ? "מצב מטבח" : "Kitchen status"}</span>
+                <label className="field"><span>{mq("מצב מטבח", "Kitchen status", "Статус кухни", "حالة المطبخ")}</span>
                   <select name="kitchenStatus" defaultValue={branch.kitchenStatus}>
-                    <option value="OPEN">OPEN</option>
-                    <option value="BUSY">BUSY</option>
-                    <option value="PAUSED">PAUSED</option>
-                    <option value="CLOSED">CLOSED</option>
+                    <option value="OPEN">{mq("פתוח", "Open", "Открыто", "مفتوح")}</option>
+                    <option value="BUSY">{mq("עמוס", "Busy", "Занято", "مشغول")}</option>
+                    <option value="PAUSED">{mq("מושהה", "Paused", "Приостановлено", "متوقف")}</option>
+                    <option value="CLOSED">{mq("סגור", "Closed", "Закрыто", "مغلق")}</option>
                   </select>
                 </label>
-                <label className="field"><span>{he ? "זמן המתנה נוסף" : "Extra wait"}</span>
+                <label className="field"><span>{mq("זמן המתנה נוסף", "Extra wait", "Доп. ожидание", "انتظار إضافي")}</span>
                   <input name="estimatedWaitMinutes" type="number" min="0" defaultValue={branch.estimatedWaitMinutes} />
                 </label>
-                <button type="submit">{he ? "שמירה" : "Save"}</button>
+                <button type="submit">{mq("שמירה", "Save", "Сохранить", "حفظ")}</button>
               </form>
 
               <div className="resource-list">
@@ -437,7 +440,6 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                     { ...item, ...storedItem },
                     storedBranch ?? current ?? null,
                   );
-                  const ru = locale === "ru";
                   const saveStock = (stockStatus: MenuStockStatus, stockLeft: number | null) => {
                     if (operationsLocked || !navigator.onLine) return;
                     void setMenuItemBranchStock(getDb(), {
@@ -457,22 +459,22 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                         <h3>{item.name}</h3>
                         <p>
                           {item.price === 0
-                            ? (he ? "בקשת שירות · ₪0" : "Service request · ₪0")
+                            ? mq("בקשת שירות · ₪0", "Service request · ₪0", "Запрос обслуживания · ₪0", "طلب خدمة · ₪0")
                             : `${effective.preparationTimeMin}–${effective.preparationTimeMax + effective.additionalDelayMinutes} min`}
                         </p>
                         <p>
                           {stock.stockStatus === "LIMITED"
-                            ? (ru ? `Осталось ${stock.stockLeft}` : he ? `נותרו ${stock.stockLeft}` : `Only ${stock.stockLeft} left`)
+                            ? mq(`נותרו ${stock.stockLeft}`, `Only ${stock.stockLeft} left`, `Осталось ${stock.stockLeft}`, `تبقى ${stock.stockLeft}`)
                             : stock.stockStatus === "OUT_OF_STOCK"
-                              ? (ru ? "Нет в наличии" : he ? "אזל" : "Out of stock")
+                              ? mq("אזל", "Out of stock", "Нет в наличии", "نفد")
                               : stock.stockStatus === "HIDDEN"
-                                ? (ru ? "Скрыто" : he ? "מוסתר" : "Hidden")
-                                : (ru ? "В наличии" : he ? "זמין" : "Available")}
+                                ? mq("מוסתר", "Hidden", "Скрыто", "مخفي")
+                                : mq("זמין", "Available", "В наличии", "متاح")}
                         </p>
                       </div>
                       {!globallyAvailable ? (
                         <button type="button" disabled>
-                          {he ? "חסום ברמת המסעדה/תפריט" : "Disabled globally/menu"}
+                          {mq("חסום ברמת המסעדה/תפריט", "Disabled globally/menu", "Отключено на уровне ресторана/меню", "معطّل على مستوى المطعم/القائمة")}
                         </button>
                       ) : (
                         <div className="menu-stock-controls">
@@ -483,14 +485,14 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                               className={stock.stockStatus === status ? "tab is-active" : "tab"}
                               onClick={() => saveStock(status, status === "LIMITED" ? Number(limitedCounts[item.id] ?? stock.stockLeft ?? 1) : null)}
                             >
-                              {status === "AVAILABLE" ? (ru ? "В наличии" : he ? "זמין" : "Available")
-                                : status === "LIMITED" ? (ru ? "Осталось N" : he ? "נותרו N" : "Only N left")
-                                  : status === "OUT_OF_STOCK" ? (ru ? "Нет в наличии" : he ? "אזל" : "Out of stock")
-                                    : (ru ? "Скрыто" : he ? "מוסתר" : "Hidden")}
+                              {status === "AVAILABLE" ? mq("זמין", "Available", "В наличии", "متاح")
+                                : status === "LIMITED" ? mq("נותרו N", "Only N left", "Осталось N", "تبقى N")
+                                  : status === "OUT_OF_STOCK" ? mq("אזל", "Out of stock", "Нет в наличии", "نفد")
+                                    : mq("מוסתר", "Hidden", "Скрыто", "مخفي")}
                             </button>
                           ))}
                           <input
-                            aria-label={he ? "כמות שנותרה" : ru ? "Остаток" : "Remaining count"}
+                            aria-label={mq("כמות שנותרה", "Remaining count", "Остаток", "الكمية المتبقية")}
                             type="number"
                             min="1"
                             value={limitedCounts[item.id] ?? String(stock.stockLeft ?? 1)}
@@ -511,22 +513,25 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
   );
 }
 
-function queueAlertLabel(kind: string, locale: string): string {
-  const labels: Record<string, [string, string, string]> = {
-    other: ["אישור", "Approval", "Подтверждение"],
-    allergy: ["אלרגיה", "Allergy", "Аллергия"],
-    alcohol: ["אלכוהול", "Alcohol", "Алкоголь"],
-    quantity: ["כמות", "Quantity", "Количество"],
-    cash: ["מזומן", "Cash", "Наличные"],
-    late: ["איחור", "Late", "Опоздание"],
-    remake: ["הכנה חוזרת", "Remake", "Повтор"],
-    complaint: ["תלונה", "Complaint", "Жалоба"],
-    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
-    failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
+export function queueAlertLabel(kind: string, locale: string): string {
+  const labels: Record<string, [string, string, string, string]> = {
+    other: ["אישור", "Approval", "Подтверждение", "موافقة"],
+    allergy: ["אלרגיה", "Allergy", "Аллергия", "حساسية"],
+    alcohol: ["אלכוהול", "Alcohol", "Алкоголь", "كحول"],
+    quantity: ["כמות", "Quantity", "Количество", "الكمية"],
+    cash: ["מזומן", "Cash", "Наличные", "نقداً"],
+    late: ["איחור", "Late", "Опоздание", "تأخير"],
+    remake: ["הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير"],
+    complaint: ["תלונה", "Complaint", "Жалоба", "شكوى"],
+    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
+    failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
   };
   const row = labels[kind];
   if (!row) return kind;
-  return locale === "he" ? row[0] : locale === "ru" ? row[2] : row[1];
+  if (locale === "he") return row[0];
+  if (locale === "ru") return row[2];
+  if (locale === "ar") return row[3];
+  return row[1];
 }
 
 interface ShiftCopy {
@@ -595,6 +600,28 @@ function shiftCopy(locale: string): ShiftCopy {
       stationsLoading: "Загрузка станций",
     };
   }
+  if (locale === "ar") {
+    return {
+      tables: "الطاولات",
+      menu: "القائمة",
+      approvals: "الموافقات",
+      stations: "المحطات",
+      report: "التقرير",
+      seating: "الجلوس",
+      conversations: "المحادثات",
+      backStations: "العودة إلى المحطات",
+      backTables: "العودة إلى الطاولات",
+      openKitchen: "فتح المطبخ",
+      openBar: "فتح البار",
+      openRunners: "فتح طاقم الخدمة",
+      pause: "إيقاف مؤقت",
+      resume: "استئناف",
+      stationActive: "نشطة",
+      stationPaused: "متوقفة",
+      stationsEmpty: "لا توجد محطات تحضير في هذا الفرع.",
+      stationsLoading: "جارٍ تحميل المحطات",
+    };
+  }
   return {
     tables: "Tables",
     menu: "Menu",
@@ -622,8 +649,10 @@ function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: str
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
-  const title = tr("היסטוריית אישורים", "Approval history", "История решений");
+  const tr = (he: string, en: string, ru: string, ar: string) => (
+    locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en
+  );
+  const title = tr("היסטוריית אישורים", "Approval history", "История решений", "سجل الموافقات");
 
   async function load() {
     setLoading(true);
@@ -642,21 +671,21 @@ function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: str
   return (
     <section className="floor-section" aria-label={title}>
       {rows && <h3>{title}</h3>}
-      {failed && <p role="alert" className="login-error">{tr("טעינת ההיסטוריה נכשלה", "Could not load history", "Не удалось загрузить историю")}</p>}
-      {rows?.length === 0 && <p>{tr("אין החלטות", "No decisions recorded", "Нет решений")}</p>}
+      {failed && <p role="alert" className="login-error">{tr("טעינת ההיסטוריה נכשלה", "Could not load history", "Не удалось загрузить историю", "تعذر تحميل السجل")}</p>}
+      {rows?.length === 0 && <p>{tr("אין החלטות", "No decisions recorded", "Нет решений", "لا توجد قرارات")}</p>}
       {rows && rows.length > 0 && <ul className="floor-lines">
         {rows.map((row) => <li key={row.id}>
-          <strong>{row.approved ? tr("אושר", "Approved", "Одобрено") : tr("נדחה", "Rejected", "Отклонено")}</strong>
+          <strong>{row.approved ? tr("אושר", "Approved", "Одобрено", "موافق عليه") : tr("נדחה", "Rejected", "Отклонено", "مرفوض")}</strong>
           <span>
             <bdi>{row.actorName || row.actorId}</bdi> · {row.role.replaceAll("_", " ")}
             {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
-            <small>{tr("הזמנה", "Order", "Заказ")} <bdi>{row.orderId}</bdi> · {tr("פריט", "Item", "Позиция")} <bdi>{row.taskId}</bdi></small>
+            <small>{tr("הזמנה", "Order", "Заказ", "طلب")} <bdi>{row.orderId}</bdi> · {tr("פריט", "Item", "Позиция", "صنف")} <bdi>{row.taskId}</bdi></small>
             {row.reason && <small dir="auto">{row.reason}</small>}
           </span>
         </li>)}
       </ul>}
       {(!rows || cursor) && <button type="button" className="secondary-action" disabled={loading} onClick={() => void load()}>
-        {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить") : rows ? tr("עוד החלטות", "Load more", "Загрузить ещё") : title}
+        {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить", "إعادة المحاولة") : rows ? tr("עוד החלטות", "Load more", "Загрузить ещё", "تحميل المزيد") : title}
       </button>}
     </section>
   );

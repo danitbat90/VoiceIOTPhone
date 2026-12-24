@@ -3,11 +3,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RestaurantOperations } from "./RestaurantOperations";
+import { platformLabels } from "./platformLabels";
 
 const mocks = vi.hoisted(() => ({
   reorderMenuCategories: vi.fn(async () => undefined),
   cacheMenuCatalogTranslations: vi.fn(async () => ({ data: { ok: true } })),
   subscribeMenuData: vi.fn(),
+  createMenuItem: vi.fn(async () => "item-new"),
+  setMenuItemPreparationStation: vi.fn(async () => ({ data: { ok: true } })),
+  listPreparationStations: vi.fn(async () => ({ data: { stations: [{ id: "grill", name: "Grill", status: "ACTIVE" }] } })),
 }));
 
 vi.mock("./firebase", () => ({
@@ -16,11 +20,11 @@ vi.mock("./firebase", () => ({
 }));
 
 vi.mock("firebase/functions", () => ({
-  httpsCallable: (_functions: unknown, name: string) => (
-    name === "listPreparationStations"
-      ? async () => ({ data: { stations: [] } })
-      : mocks.cacheMenuCatalogTranslations
-  ),
+  httpsCallable: (_functions: unknown, name: string) => {
+    if (name === "listPreparationStations") return mocks.listPreparationStations;
+    if (name === "setMenuItemPreparationStation") return mocks.setMenuItemPreparationStation;
+    return mocks.cacheMenuCatalogTranslations;
+  },
 }));
 
 vi.mock("@voice-iot-waiter/firebase-data", async () => {
@@ -30,6 +34,7 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
     subscribeMenuData: mocks.subscribeMenuData,
     subscribeMenuStock: (...args: unknown[]) => { (args[5] as (live: boolean) => void)(true); return () => undefined; },
     reorderMenuCategories: mocks.reorderMenuCategories,
+    createMenuItem: mocks.createMenuItem,
   };
 });
 
@@ -48,6 +53,10 @@ describe("menu catalog owner controls", () => {
   beforeEach(() => {
     mocks.reorderMenuCategories.mockClear();
     mocks.cacheMenuCatalogTranslations.mockClear();
+    mocks.createMenuItem.mockClear();
+    mocks.setMenuItemPreparationStation.mockClear();
+    mocks.listPreparationStations.mockReset();
+    mocks.listPreparationStations.mockResolvedValue({ data: { stations: [{ id: "grill", name: "Grill", status: "ACTIVE" }] } });
     mocks.subscribeMenuData.mockImplementation((_db, _restaurantId, onChange, _error, _branch, live) => {
       live(true);
       onChange({
@@ -88,6 +97,129 @@ describe("menu catalog owner controls", () => {
     expect(fieldset().disabled).toBe(true);
     await act(async () => { [...host!.querySelectorAll("button")].find(b => b.textContent === "Retry")!.click(); });
     expect(fieldset().disabled).toBe(false);
+  });
+
+  it("assigns a preparation station when creating a dish", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RestaurantOperations mode="menu" restaurant={restaurant} branches={[{ id: "branch-a", name: "Main" } as never]} locale="en" />,
+      );
+    });
+    await act(async () => { [...host!.querySelectorAll("button")].find((button) => button.textContent === "New dish")!.click(); });
+    const form = host!.querySelector("form.operations-form.wide")!;
+    const set = (name: string, value: string) => {
+      const field = form.querySelector(`[name="${name}"]`) as HTMLInputElement | HTMLSelectElement;
+      const proto = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    set("categoryId", "mains");
+    set("name", "Test dish");
+    set("price", "42");
+    set("preparationStationId", "grill");
+    await act(async () => { form.querySelector("button.primary-action")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(mocks.createMenuItem).toHaveBeenCalledWith({}, expect.objectContaining({ preparationStationId: "grill", kitchenStation: "Grill" }));
+    expect(mocks.setMenuItemPreparationStation).toHaveBeenCalledWith({ menuItemId: "item-new", stationId: "grill" });
+  });
+
+  it("blocks dish creation and explains when no active preparation station exists", async () => {
+    mocks.listPreparationStations.mockResolvedValue({ data: { stations: [{ id: "grill", name: "Grill", status: "PAUSED" }] } });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RestaurantOperations mode="menu" restaurant={restaurant} branches={[{ id: "branch-a", name: "Main" } as never]} locale="en" />,
+      );
+    });
+    await act(async () => { [...host!.querySelectorAll("button")].find((button) => button.textContent === "New dish")!.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const form = host!.querySelector("form.operations-form.wide")!;
+    const add = form.querySelector<HTMLButtonElement>("button.primary-action")!;
+    expect(add.disabled).toBe(true);
+    expect(form.querySelector("[name=preparationStationId]")?.querySelectorAll("option[value='grill']")).toHaveLength(0);
+    expect(form.querySelector("[role=status], [role=alert]")?.textContent ?? "").toMatch(/station/i);
+    await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    expect(mocks.createMenuItem).not.toHaveBeenCalled();
+  });
+
+  it("shows Arabic create-dish chrome instead of English fallbacks", async () => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RestaurantOperations mode="menu" restaurant={restaurant} branches={[{ id: "branch-a", name: "Main" } as never]} locale="ar" />,
+      );
+    });
+    await act(async () => { [...host!.querySelectorAll("button")].find((button) => button.textContent === "طبق جديد")!.click(); });
+    const form = host!.querySelector("form.operations-form.wide")!;
+    expect(form.textContent).toContain("طبق جديد");
+    expect(form.textContent).toContain("محطة التحضير");
+    expect(form.textContent).toContain("إضافة طبق");
+    expect(form.textContent).not.toContain("New dish");
+    expect(form.textContent).not.toContain("Preparation station");
+    expect(form.textContent).not.toContain("Add dish");
+    expect(form.textContent).not.toContain("Category");
+  });
+
+  it("shows Arabic archive and station labels", async () => {
+    mocks.subscribeMenuData.mockImplementationOnce((_db, _restaurantId, onChange, _error, _branch, live) => {
+      live(true);
+      onChange({
+        menus: [{ id: "menu-a", restaurantId: "restaurant-a", name: "Main", currency: "ILS", language: "he", branchIds: [], version: 1, isDefault: true, active: true }],
+        categories: [{ id: "mains", restaurantId: "restaurant-a", menuId: "menu-a", name: "עיקריות", sortOrder: 0, parentCategoryId: null, active: true }],
+        items: [{
+          id: "dish-1", restaurantId: "restaurant-a", menuId: "menu-a", categoryId: "mains", name: "Soup",
+          price: 10, currency: "ILS", available: true, preparationStationId: "grill", allergens: [],
+          preparationTimeMin: 10, preparationTimeMax: 15,
+        } as never],
+        modifiers: [],
+        branchSettings: [],
+      });
+      return () => undefined;
+    });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RestaurantOperations mode="menu" restaurant={restaurant} branches={[{ id: "branch-a", name: "Main" } as never]} locale="ar" />,
+      );
+    });
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".menu-dish-select")?.click(); });
+    expect(host.textContent).toContain("محطة التحضير");
+    expect(host.textContent).toContain("أرشفة الطبق");
+    expect(host.textContent).toContain("طبق جديد");
+    expect(host.textContent).toContain("البحث عن الأطباق");
+    expect(host.textContent).toContain("قائمة جديدة");
+    expect(host.textContent).toContain("تحديث المخزون");
+    expect(host.textContent).toContain("القوائم والأطباق");
+    expect(host.textContent).toContain("עיקריות");
+    expect(host.textContent).toContain("Soup");
+    expect(host.textContent).not.toContain("New dish");
+    expect(host.textContent).not.toContain("Search dishes");
+    expect(host.textContent).not.toContain("New menu");
+    expect(host.textContent).not.toContain("Update stock");
+  });
+
+  it("shows Arabic owner navigation and platform chrome", () => {
+    const labels = platformLabels("ar");
+    expect(labels.logout).toBe("تسجيل الخروج");
+    expect(labels.ownerTitle).toBe("إدارة المطعم");
+    expect(labels.tables).toBe("الطاولات");
+    expect(labels.addTable).toBe("إضافة طاولة");
+    expect(labels.create).toBe("إنشاء");
+    expect(labels.cancel).toBe("إلغاء");
+    expect(labels.emptyRestaurants).toBe("لا توجد مطاعم بعد. أنشئ المطعم الأول.");
+    expect(labels.logout).not.toBe(platformLabels("en").logout);
+    expect(platformLabels("he").logout).toBe("התנתקות");
+    expect(platformLabels("en").logout).toBe("Sign out");
   });
 
   it("lets the owner move a category down", async () => {

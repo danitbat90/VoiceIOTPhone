@@ -247,6 +247,7 @@ export interface GuestTableBill {
   payments?: Array<{
     paymentId: string;
     method: string;
+    recordingSource?: string | null;
     amountMinor: number;
     payerId: string | null;
     payerName: string | null;
@@ -261,7 +262,7 @@ export interface GuestTableBill {
   paidMinor: number;
   outstandingMinor: number;
   sharedPayableMinor?: number;
-  checkout?: { providerId: string; mode: "demo_card" | "hosted" | "none" };
+  checkout?: { providerId: string; mode: "demo_card" | "hosted" | "none"; environment?: "sandbox" | "production" };
   cashEnabled?: boolean;
   serviceButtons?: Partial<Record<"WATER" | "NAPKINS" | "CUTLERY" | "HIGH_CHAIR" | "TAKEAWAY" | "STAFF", boolean>>;
   orders: Array<{

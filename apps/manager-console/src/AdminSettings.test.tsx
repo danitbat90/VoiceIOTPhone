@@ -13,7 +13,7 @@ vi.mock("@voice-iot-waiter/firebase-data", async (importActual) => ({
 }));
 
 describe("active restaurant settings", () => {
-  it.each(["he", "en", "ru"])("never shows or writes retired controls in %s", async (locale) => {
+  it.each(["he", "en", "ru", "ar"])("never shows or writes retired controls in %s", async (locale) => {
     capabilities.demoCheckout = locale === "en";
     const restaurant = {
       id: "restaurant-a", name: "Port", supportedLanguages: ["he"], defaultLanguage: "he",
@@ -25,7 +25,7 @@ describe("active restaurant settings", () => {
     const root = createRoot(host);
     try {
       await act(async () => {
-        root.render(<AdminSettings restaurant={restaurant} locale={locale} dir={locale === "he" ? "rtl" : "ltr"} />);
+        root.render(<AdminSettings restaurant={restaurant} locale={locale} dir={locale === "he" || locale === "ar" ? "rtl" : "ltr"} />);
       });
       expect(host.querySelector('[name="memory"], [name="autoOpen"]')).toBeNull();
       const water = host.querySelector<HTMLSelectElement>('[name="route-WATER"]')!;
@@ -44,6 +44,30 @@ describe("active restaurant settings", () => {
       expect(patch).not.toHaveProperty("autoOpenOnScan");
       if (capabilities.demoCheckout) expect(patch?.paymentProviderId).toBe("demo");
       else expect(patch).not.toHaveProperty("paymentProviderId");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("shows Arabic settings chrome instead of English request-button codes", async () => {
+    capabilities.demoCheckout = false;
+    const restaurant = {
+      id: "restaurant-a", name: "Port", supportedLanguages: ["he"], defaultLanguage: "he",
+      restaurantInfo: {}, serviceButtons: {}, approvalReminderMinutes: 3, cashPaymentsEnabled: true,
+      guestMemoryEnabled: true, autoOpenOnScan: true, paymentProviderId: "demo",
+      storeTranscripts: true, transcriptRetentionDays: 30,
+    } as unknown as RestaurantProfile;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(<AdminSettings restaurant={restaurant} locale="ar" dir="rtl" />);
+      });
+      expect(host.textContent).toContain("الإعدادات");
+      expect(host.textContent).toContain("أزرار طلبات الضيف");
+      expect(host.textContent).not.toContain("Settings");
+      expect(host.textContent).not.toContain("WATER");
+      expect(host.textContent).not.toContain("NAPKINS");
     } finally {
       act(() => root.unmount());
     }

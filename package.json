@@ -24,6 +24,7 @@
     "test:integration": "firebase emulators:exec --config firebase.security.json --only firestore --project demo-voice-iot-waiter \"npm run test:isolated\"",
     "test:isolated": "node -e \"if(process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8180' || process.env.GCLOUD_PROJECT !== 'demo-voice-iot-waiter') throw Error('Use npm run test:integration')\" && npm test --workspace firebase-security-tests -- --run && node --test --test-concurrency=1 functions/*.test.js functions/agent/*.test.js functions/providers/*.test.js functions/payments/*.test.js",
     "test:e2e": "npm test --prefix e2e -- --grep-invert \"visual.spec.ts|accessibility.spec.ts\" --output=test-results/functional",
+    "test:staging": "node e2e/staging-preflight.mjs && npm test --prefix e2e -- --config=playwright.staging.config.ts --workers=1 --reporter=list --output=test-results/staging",
     "test:visual": "npm test --prefix e2e -- visual.spec.ts --output=test-results/visual",
     "test:accessibility": "npm test --prefix e2e -- accessibility.spec.ts --output=test-results/accessibility",
     "test:regression": "npm run test:unit && npm run test:integration && npm test --prefix e2e -- --output=test-results/regression",
@@ -58,5 +59,18 @@
   },
   "devDependencies": {
     "firebase-tools": "^15.24.0"
+  },
+  "overrides": {
+    "websocket-driver": "0.8.3",
+    "protobufjs": "7.6.6",
+    "@grpc/grpc-js": "1.14.7",
+    "semver@7": "7.8.6",
+    "@fastify/busboy": "3.2.7",
+    "fast-xml-parser": "5.12.2",
+    "proxy-addr": "2.0.8",
+    "qs@6.15": "6.15.5",
+    "qs@6.16": "6.16.1",
+    "body-parser@1": "1.20.9",
+    "body-parser@2": "2.4.0"
   }
 }

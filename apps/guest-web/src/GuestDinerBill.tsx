@@ -11,10 +11,11 @@ function lockLabel(lock: DinerBillCard["status"], t: Messages) {
   return null;
 }
 
-function methodLabel(method: string | null, cash: string, demo: string, recorded: string, terminal: string) {
+function methodLabel(method: string | null, cash: string, demo: string, recorded: string, terminal: string, payplus: string) {
   if (!method) return null;
   if (method === "CASH") return cash;
   if (method === "DEMO_CARD") return demo;
+  if (method === "PAYPLUS_CARD") return payplus;
   if (method === "EXTERNAL_CARD_TERMINAL") return terminal;
   return recorded;
 }
@@ -40,6 +41,7 @@ export function GuestDinerBill({
     paidBy: string;
     cashCollected: string;
     recordedPayment: string;
+    payplusCard: string;
     externalTerminal: string;
     vatInclusive: string;
     expandDiner: (name: string) => string;
@@ -57,7 +59,7 @@ export function GuestDinerBill({
       <ul className="guest-bill-cards">
         {cards.map((card) => {
           const status = lockLabel(card.status, t);
-          const method = methodLabel(card.method, labels.cashCollected, t.guest.demoPay, labels.recordedPayment, labels.externalTerminal);
+          const method = methodLabel(card.method, labels.cashCollected, t.guest.demoPay, labels.recordedPayment, labels.externalTerminal, labels.payplusCard);
           return (
             <li key={card.guestId} className="guest-bill-card">
               <details open={payOthers || undefined}>

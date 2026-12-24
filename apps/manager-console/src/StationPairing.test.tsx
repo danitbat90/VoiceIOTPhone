@@ -19,12 +19,12 @@ describe("StationPairing", () => {
     return [...host.querySelectorAll("button")].find((node) => node.textContent === name);
   }
 
-  async function render(services: Partial<StationPairingServices>, allowCreate = false) {
+  async function render(services: Partial<StationPairingServices>, allowCreate = false, locale = "en") {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => {
-      root.render(<StationPairing allowCreate={allowCreate} restaurantId="restaurant-a" branchId="branch-a" locale="en" services={{
+      root.render(<StationPairing allowCreate={allowCreate} restaurantId="restaurant-a" branchId="branch-a" locale={locale} services={{
         origin: "https://voiceiotwaiter.web.app",
         path: "/manager/",
         listStations: async () => [{ id: "grill", name: "Grill" }],
@@ -40,6 +40,14 @@ describe("StationPairing", () => {
     await act(async () => { button("Manage station tablets")?.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   }
+
+  it("shows Arabic station pairing labels", async () => {
+    await render({}, false, "ar");
+    expect(host.textContent).toContain("إدارة أجهزة المحطات");
+    await act(async () => { button("إدارة أجهزة المحطات")?.click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(host.textContent).toContain("إنشاء رابط لمرة واحدة");
+  });
 
   it("creates a branch station and selects it for pairing", async () => {
     const createStation = vi.fn(async () => ({ id: "pastry", name: "Pastry" }));

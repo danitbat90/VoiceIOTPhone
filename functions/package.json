@@ -12,6 +12,19 @@
     "firebase-functions": "^7.3.2",
     "voice-iot-waiter": "file:.."
   },
+  "overrides": {
+    "websocket-driver": "0.8.3",
+    "protobufjs": "7.6.6",
+    "@grpc/grpc-js": "1.14.7",
+    "semver@7": "7.8.6",
+    "@fastify/busboy": "3.2.7",
+    "fast-xml-parser": "5.12.2",
+    "proxy-addr": "2.0.8",
+    "qs@6.15": "6.15.5",
+    "qs@6.16": "6.16.1",
+    "body-parser@1": "1.20.9",
+    "body-parser@2": "2.4.0"
+  },
   "scripts": {
     "test": "node --test appCheck.test.js agent/*.test.js providers/*.test.js payments/*.test.js restaurantTheme.test.js tableSession.test.js guestAllergens.test.js alcohol.test.js guestExperience.test.js guestChatRows.test.js guestTableView.test.js phoneOrdering.test.js phoneFloor.test.js seating.test.js stationDevices.test.js staffAccounts.test.js endOfDayMath.test.js endOfDayReport.test.js branchIncidents.test.js managerPush.test.js tableManagement.test.js publicRasterImage.test.js stationNoteTranslations.test.js menuTranslations.test.js legacyConversationPrivacy.test.js",
     "test:table-sessions": "node --test tableSession.test.js guestExperience.test.js seating.test.js"

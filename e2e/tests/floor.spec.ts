@@ -43,7 +43,7 @@ test("17 R55 Ready creates one pickup; undo recalls it", async ({ gaia }) => {
   await expect(pickup).toHaveCount(1);
   await gaia.capture(runner, "ready-pickup");
   expect((await food.get()).get("status")).toBe("READY");
-  await kitchen.getByRole("button", { name: /tap to undo/i }).click();
+  await kitchen.getByRole("button", { name: /הקשה לביטול/ }).click();
   await expect(ticket).toBeVisible();
   await expect(pickup).toHaveCount(0);
   expect((await food.get()).get("status")).toBe("PENDING");
@@ -68,7 +68,7 @@ test("29 R51 R74 offline station blocks work then resynchronizes a new ticket", 
   await expect(kitchen.locator(".station-board")).toBeVisible();
   await kitchen.context().setOffline(true);
   try {
-    await expect(kitchen.getByRole("alert")).toContainText(/offline/i);
+    await expect(kitchen.getByRole("alert")).toContainText(/התחנה מנותקת/);
     await expect(kitchen.locator("[inert] .station-board")).toBeAttached();
     await guest.order(["starter"]);
   } finally {

@@ -279,16 +279,16 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
   const branchTables = tables.filter((table) => table.branchId === branchValue);
   const navigation: Array<{ id: Section; label: string; count?: number }> = [
     { id: "overview", label: labels.restaurants, count: restaurants.length },
-    { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : "Restaurant profile" },
-    ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "settings" as const, label: locale === "ru" ? "Настройки" : locale === "he" ? "הגדרות" : "Settings" }]),
-    { id: "menu", label: locale === "he" ? "תפריטים ומנות" : "Menus & dishes" },
+    { id: "profile", label: locale === "he" ? "פרופיל המסעדה" : locale === "ar" ? "ملف المطعم" : locale === "ru" ? "Профиль ресторана" : "Restaurant profile" },
+    ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "settings" as const, label: locale === "ru" ? "Настройки" : locale === "he" ? "הגדרות" : locale === "ar" ? "الإعدادات" : "Settings" }]),
+    { id: "menu", label: locale === "he" ? "תפריטים ומנות" : locale === "ar" ? "القوائم والأطباق" : locale === "ru" ? "Меню и блюда" : "Menus & dishes" },
     ...(canEditRestaurantTheme(profile.role) ? [{ id: "theme" as const, label: t.themeSection }] : []),
-    { id: "conversations", label: locale === "he" ? "שיחות" : "Conversations" },
-    ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "knowledge" as const, label: locale === "he" ? "Knowledge Base / AI" : "Knowledge Base / AI" }]),
+    { id: "conversations", label: locale === "he" ? "שיחות" : locale === "ar" ? "المحادثات" : locale === "ru" ? "Разговоры" : "Conversations" },
+    ...(profile.role === "SHIFT_MANAGER" ? [] : [{ id: "knowledge" as const, label: locale === "he" ? "מאגר ידע / בינה" : locale === "ar" ? "قاعدة المعرفة / الذكاء" : locale === "ru" ? "База знаний / ИИ" : "Knowledge Base / AI" }]),
     { id: "branches", label: labels.branches, count: branches.length },
     { id: "tables", label: labels.tables, count: tables.length },
     { id: "team", label: labels.team, count: users.length },
-    { id: "audit", label: locale === "he" ? "ביקורת" : locale === "ru" ? "Аудит" : "Audit" },
+    { id: "audit", label: locale === "he" ? "ביקורת" : locale === "ru" ? "Аудит" : locale === "ar" ? "التدقيق" : "Audit" },
   ];
 
   return (
@@ -579,14 +579,14 @@ function ResourceSection({ title, action, onAction, disabled = false, children }
   return <section className="resource-section"><div className="resource-section-head"><h2>{title}</h2><button className="primary-action" type="button" onClick={onAction} disabled={disabled}>+ {action}</button></div><div className="resource-list">{children}</div></section>;
 }
 
-const WEEK_DAYS: Array<{ key: keyof WeeklyOperatingHours; he: string; en: string }> = [
-  { key: "sun", he: "א׳", en: "Sun" },
-  { key: "mon", he: "ב׳", en: "Mon" },
-  { key: "tue", he: "ג׳", en: "Tue" },
-  { key: "wed", he: "ד׳", en: "Wed" },
-  { key: "thu", he: "ה׳", en: "Thu" },
-  { key: "fri", he: "ו׳", en: "Fri" },
-  { key: "sat", he: "ש׳", en: "Sat" },
+const WEEK_DAYS: Array<{ key: keyof WeeklyOperatingHours; he: string; en: string; ru: string; ar: string }> = [
+  { key: "sun", he: "א׳", en: "Sun", ru: "Вс", ar: "الأحد" },
+  { key: "mon", he: "ב׳", en: "Mon", ru: "Пн", ar: "الاثنين" },
+  { key: "tue", he: "ג׳", en: "Tue", ru: "Вт", ar: "الثلاثاء" },
+  { key: "wed", he: "ד׳", en: "Wed", ru: "Ср", ar: "الأربعاء" },
+  { key: "thu", he: "ה׳", en: "Thu", ru: "Чт", ar: "الخميس" },
+  { key: "fri", he: "ו׳", en: "Fri", ru: "Пт", ar: "الجمعة" },
+  { key: "sat", he: "ש׳", en: "Sat", ru: "Сб", ar: "السبت" },
 ];
 
 function BranchOperationsForm({ branch, locale, busy, onSave }: {
@@ -600,7 +600,9 @@ function BranchOperationsForm({ branch, locale, busy, onSave }: {
     weeklyHours: WeeklyOperatingHours;
   }) => Promise<void>;
 }) {
-  const he = locale === "he";
+  const copy = (hebrew: string, english: string, russian: string, arabic: string) => (
+    locale === "he" ? hebrew : locale === "ru" ? russian : locale === "ar" ? arabic : english
+  );
   return (
     <form
       className="branch-operations-form"
@@ -621,25 +623,25 @@ function BranchOperationsForm({ branch, locale, busy, onSave }: {
       }}
     >
       <div className="branch-operations-controls">
-        <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={branch.orderingEnabled} />{he ? "קבלת הזמנות" : "Accept orders"}</label>
-        <Field label={he ? "מצב מטבח" : "Kitchen status"}>
+        <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={branch.orderingEnabled} />{copy("קבלת הזמנות", "Accept orders", "Принимать заказы", "قبول الطلبات")}</label>
+        <Field label={copy("מצב מטבח", "Kitchen status", "Статус кухни", "حالة المطبخ")}>
           <select name="kitchenStatus" defaultValue={branch.kitchenStatus}>
-            <option value="OPEN">OPEN</option>
-            <option value="BUSY">BUSY</option>
-            <option value="PAUSED">PAUSED</option>
-            <option value="CLOSED">CLOSED</option>
+            <option value="OPEN">{copy("פתוח", "Open", "Открыто", "مفتوح")}</option>
+            <option value="BUSY">{copy("עמוס", "Busy", "Занято", "مشغول")}</option>
+            <option value="PAUSED">{copy("מושהה", "Paused", "Приостановлено", "متوقف")}</option>
+            <option value="CLOSED">{copy("סגור", "Closed", "Закрыто", "مغلق")}</option>
           </select>
         </Field>
-        <Field label={he ? "זמן המתנה נוסף (דקות)" : "Extra wait (minutes)"}>
+        <Field label={copy("זמן המתנה נוסף (דקות)", "Extra wait (minutes)", "Доп. ожидание (минуты)", "انتظار إضافي (دقائق)")}>
           <input name="estimatedWaitMinutes" type="number" min="0" defaultValue={branch.estimatedWaitMinutes} />
         </Field>
       </div>
       <div className="weekly-hours-grid">
-        {WEEK_DAYS.map(({ key, he: heLabel, en }) => {
+        {WEEK_DAYS.map(({ key, he: heLabel, en, ru, ar }) => {
           const first = branch.weeklyHours[key]?.[0];
           return (
             <div className="weekly-hours-row" key={key}>
-              <strong>{he ? heLabel : en}</strong>
+              <strong>{locale === "he" ? heLabel : locale === "ru" ? ru : locale === "ar" ? ar : en}</strong>
               <input aria-label={`${key} open`} name={`${key}Open`} type="time" defaultValue={first?.open ?? ""} />
               <span>–</span>
               <input aria-label={`${key} close`} name={`${key}Close`} type="time" defaultValue={first?.close ?? ""} />
@@ -647,8 +649,8 @@ function BranchOperationsForm({ branch, locale, busy, onSave }: {
           );
         })}
       </div>
-      <p className="muted-copy">{he ? "ריק = אין שעות שירות מוגדרות לאותו יום. בפיילוט נשמר חלון שירות אחד לכל יום." : "Blank means no service hours configured for that day. Pilot supports one service window per day."}</p>
-      <button type="submit" disabled={busy}>{he ? "שמירת תפעול סניף" : "Save branch operations"}</button>
+      <p className="muted-copy">{copy("ריק = אין שעות שירות מוגדרות לאותו יום. בפיילוט נשמר חלון שירות אחד לכל יום.", "Blank means no service hours configured for that day. Pilot supports one service window per day.", "Пусто — часы обслуживания на этот день не заданы. Пилот поддерживает одно окно в день.", "الفراغ يعني عدم تحديد ساعات خدمة لذلك اليوم. يدعم التجريب نافذة خدمة واحدة في اليوم.")}</p>
+      <button type="submit" disabled={busy}>{copy("שמירת תפעול סניף", "Save branch operations", "Сохранить работу филиала", "حفظ تشغيل الفرع")}</button>
     </form>
   );
 }

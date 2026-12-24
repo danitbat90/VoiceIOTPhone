@@ -29,10 +29,11 @@ interface FloorDetail {
   requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
 
-function money(minor: number, currency: string, he: boolean): string {
+function money(minor: number, currency: string, locale: string): string {
   const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
+  const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : locale === "ru" ? "ru-RU" : "en-US";
   try {
-    return new Intl.NumberFormat(he ? "he-IL" : "en-US", {
+    return new Intl.NumberFormat(intl, {
       style: "currency",
       currency: code,
       maximumFractionDigits: 2,
@@ -42,22 +43,27 @@ function money(minor: number, currency: string, he: boolean): string {
   }
 }
 
-function statusLabel(status: string, he: boolean): string {
-  const labels: Record<string, [string, string]> = {
-    SUBMITTED: ["נשלחה", "Sent"],
-    PENDING: ["ממתינה", "Waiting"],
-    HELD: ["מוחזקת", "Held"],
-    IN_PROGRESS: ["בהכנה", "Preparing"],
-    READY: ["מוכנה", "Ready"],
-    SERVED: ["הוגשה", "Served"],
-    CANCELLED: ["בוטלה", "Cancelled"],
-    RESERVED: ["ממתינה לתשלום", "Awaiting payment"],
-    PAID: ["שולמה", "Paid"],
-    CASH: ["מזומן", "Cash"],
-    PAYPLUS_CARD: ["אשראי PayPlus", "PayPlus card"],
-    DEMO_CARD: ["כרטיס דמו", "Demo card"],
+function statusLabel(status: string, locale: string): string {
+  const labels: Record<string, [string, string, string, string]> = {
+    SUBMITTED: ["נשלחה", "Sent", "Отправлен", "مُرسل"],
+    PENDING: ["ממתינה", "Waiting", "Ожидание", "بانتظار"],
+    HELD: ["מוחזקת", "Held", "Удержано", "معلّق"],
+    IN_PROGRESS: ["בהכנה", "Preparing", "Готовится", "قيد التحضير"],
+    READY: ["מוכנה", "Ready", "Готово", "جاهز"],
+    SERVED: ["הוגשה", "Served", "Подано", "مُقدَّم"],
+    CANCELLED: ["בוטלה", "Cancelled", "Отменено", "ملغى"],
+    RESERVED: ["ממתינה לתשלום", "Awaiting payment", "Ожидает оплаты", "بانتظار الدفع"],
+    PAID: ["שולמה", "Paid", "Оплачено", "مدفوع"],
+    CASH: ["מזומן", "Cash", "Наличные", "نقداً"],
+    PAYPLUS_CARD: ["אשראי PayPlus", "PayPlus card", "Карта PayPlus", "بطاقة PayPlus"],
+    DEMO_CARD: ["כרטיס דמו", "Demo card", "Демо-карта", "بطاقة تجريبية"],
   };
-  return labels[status]?.[he ? 0 : 1] ?? status;
+  const row = labels[status];
+  if (!row) return status;
+  if (locale === "he") return row[0];
+  if (locale === "ru") return row[2];
+  if (locale === "ar") return row[3];
+  return row[1];
 }
 
 function statusTone(status: string): string {
@@ -67,21 +73,41 @@ function statusTone(status: string): string {
   return "is-wait";
 }
 
-function alertLabel(kind: string, he: boolean, ru: boolean): string {
-  const labels: Record<string, [string, string, string]> = {
-    allergy: ["אלרגיה", "Allergy", "Аллергия"],
-    alcohol: ["אלכוהול", "Alcohol", "Алкоголь"],
-    quantity: ["כמות", "Quantity", "Количество"],
-    cash: ["מזומן", "Cash", "Наличные"],
-    late: ["איחור", "Late", "Опоздание"],
-    remake: ["הכנה חוזרת", "Remake", "Повтор"],
-    complaint: ["תלונה", "Complaint", "Жалоба"],
-    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
-    failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты"],
+function alertLabel(kind: string, locale: string): string {
+  const labels: Record<string, [string, string, string, string]> = {
+    allergy: ["אלרגיה", "Allergy", "Аллергия", "حساسية"],
+    alcohol: ["אלכוהול", "Alcohol", "Алкоголь", "كحول"],
+    quantity: ["כמות", "Quantity", "Количество", "الكمية"],
+    cash: ["מזומן", "Cash", "Наличные", "نقداً"],
+    late: ["איחור", "Late", "Опоздание", "تأخير"],
+    remake: ["הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير"],
+    complaint: ["תלונה", "Complaint", "Жалоба", "شكوى"],
+    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
+    failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
   };
   const row = labels[kind];
   if (!row) return kind;
-  return ru ? row[2] : he ? row[0] : row[1];
+  if (locale === "he") return row[0];
+  if (locale === "ru") return row[2];
+  if (locale === "ar") return row[3];
+  return row[1];
+}
+
+function serviceKindLabel(kind: string, locale: string): string {
+  const he: Record<string, string> = {
+    CUTLERY: "סכו״ם", NAPKINS: "מפיות", WATER: "מים", STAFF: "איש צוות", TAKEAWAY: "קופסה לדרך",
+    HIGH_CHAIR: "כיסא תינוק", BILL: "חשבון", MISSING_ITEM: "פריט חסר", RETURN_DISH: "להחזיר את המנה", OTHER: "אחר",
+  };
+  const en: Record<string, string> = {
+    CUTLERY: "Cutlery", NAPKINS: "Napkins", WATER: "Water", STAFF: "Staff", TAKEAWAY: "Takeaway box",
+    HIGH_CHAIR: "High chair", BILL: "Bill", MISSING_ITEM: "Missing item", RETURN_DISH: "Return the dish", OTHER: "Other",
+  };
+  const ar: Record<string, string> = {
+    CUTLERY: "أدوات مائدة", NAPKINS: "مناديل", WATER: "ماء", STAFF: "موظف", TAKEAWAY: "علبة للخارج",
+    HIGH_CHAIR: "كرسي أطفال", BILL: "الحساب", MISSING_ITEM: "صنف ناقص", RETURN_DISH: "إرجاع الطبق", OTHER: "أخرى",
+  };
+  const table = locale === "he" ? he : locale === "ar" ? ar : en;
+  return table[kind] ?? kind;
 }
 
 type FloorProps = { restaurantId: string; branchId: string; role: string; he: boolean; locale?: string; cashEnabled?: boolean; initialSessionId?: string };
@@ -179,31 +205,29 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 
   return (
     <section className="floor-board">
-      {serviceRequests.length > 0 ? <section aria-label={he ? "בקשות שירות" : "Service requests"}>
-        <h2>{he ? "בקשות שירות" : "Service requests"}</h2>
+      {serviceRequests.length > 0 ? <section aria-label={floorCopy("בקשות שירות", "Service requests", "Запросы обслуживания", "طلبات الخدمة")}>
+        <h2>{floorCopy("בקשות שירות", "Service requests", "Запросы обслуживания", "طلبات الخدمة")}</h2>
         <ul>{serviceRequests.map((request) => <li key={`${request.sessionId}/${request.id}`}>
-          {he ? "שולחן" : "Table"} {request.tableLabel} · {he
-            ? (({ CUTLERY: "סכו״ם", NAPKINS: "מפיות", WATER: "מים", STAFF: "איש צוות", TAKEAWAY: "קופסה לדרך", HIGH_CHAIR: "כיסא תינוק", BILL: "חשבון", MISSING_ITEM: "פריט חסר", RETURN_DISH: "להחזיר את המנה", OTHER: "אחר" } as Record<string, string>)[request.kind] ?? request.kind)
-            : (({ CUTLERY: "Cutlery", NAPKINS: "Napkins", WATER: "Water", STAFF: "Staff", TAKEAWAY: "Takeaway box", HIGH_CHAIR: "High chair", BILL: "Bill", MISSING_ITEM: "Missing item", RETURN_DISH: "Return the dish", OTHER: "Other" } as Record<string, string>)[request.kind] ?? request.kind)}
+          {floorCopy("שולחן", "Table", "Стол", "طاولة")} {request.tableLabel} · {serviceKindLabel(request.kind, locale)}
           {request.note ? ` · ${request.note}` : ""}
           <button type="button" disabled={busy} onClick={() => void run(() =>
             httpsCallable(getFirebaseFunctions(), "completeTableServiceRequest")({
               sessionId: request.sessionId, requestId: request.id,
-            }))}>{he ? "סימון כבוצע" : "Mark done"}</button>
+            }))}>{floorCopy("סימון כבוצע", "Mark done", "Отметить выполненным", "تعليم كمنجز")}</button>
         </li>)}</ul>
       </section> : null}
       <header className="floor-head">
         <div>
-          <h2>{he ? "רצפה" : "Floor"}</h2>
-          <p>{he ? "שולחנות פתוחים. לחצי על שולחן כדי לראות את החשבון, ההזמנה והמטבח." : "Open tables. Choose a table to see the bill, order, and kitchen."}</p>
+          <h2>{floorCopy("רצפה", "Floor", "Зал", "الصالة")}</h2>
+          <p>{floorCopy("שולחנות פתוחים. לחצי על שולחן כדי לראות את החשבון, ההזמנה והמטבח.", "Open tables. Choose a table to see the bill, order, and kitchen.", "Открытые столы. Выберите стол, чтобы увидеть счёт, заказ и кухню.", "الطاولات المفتوحة. اختاروا طاولة لرؤية الحساب والطلب والمطبخ.")}</p>
         </div>
-        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh(selected).catch((cause: unknown) => { setStale(true); setError(cause instanceof Error ? cause.message : (he ? "הרצפה לא זמינה" : "Floor unavailable")); })}>
-          {he ? "רענון" : "Refresh"}
+        <button type="button" className="secondary-action" disabled={busy} onClick={() => void refresh(selected).catch((cause: unknown) => { setStale(true); setError(cause instanceof Error ? cause.message : floorCopy("הרצפה לא זמינה", "Floor unavailable", "Зал недоступен", "الصالة غير متاحة")); })}>
+          {floorCopy("רענון", "Refresh", "Обновить", "تحديث")}
         </button>
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="floor-tables">
-        {tables.length === 0 ? <div className="empty"><strong>{he ? "אין שולחנות פתוחים" : "No open tables"}</strong></div> : tables.map((table) => (
+        {tables.length === 0 ? <div className="empty"><strong>{floorCopy("אין שולחנות פתוחים", "No open tables", "Нет открытых столов", "لا توجد طاولات مفتوحة")}</strong></div> : tables.map((table) => (
           <button
             key={table.sessionId}
             type="button"
@@ -218,36 +242,36 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 
             }}
           >
-            <span className="floor-table-id">{he ? "שולחן" : ru ? "Стол" : "Table"} {table.tableLabel}</span>
+            <span className="floor-table-id">{floorCopy("שולחן", "Table", "Стол", "طاولة")} {table.tableLabel}</span>
             {(table.alerts ?? []).length > 0 ? (
               <span className="floor-alerts">
-                {(table.alerts ?? []).map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{alertLabel(kind, he, ru)}</span>)}
+                {(table.alerts ?? []).map((kind) => <span key={kind} className="floor-alert" data-alert={kind}>{alertLabel(kind, locale)}</span>)}
               </span>
             ) : null}
             <span className="floor-due">
-              <em>{he ? "נשאר" : "Left"}</em>
-              <strong>{money(table.outstandingMinor, table.currency, he)}</strong>
+              <em>{floorCopy("נשאר", "Left", "Осталось", "المتبقي")}</em>
+              <strong>{money(table.outstandingMinor, table.currency, locale)}</strong>
             </span>
             <span className="floor-facts">
-              <span><em>{he ? "חשבון" : "Bill"}</em> {money(table.grossTotalMinor, table.currency, he)}</span>
-              <span><em>{he ? "שולם" : "Paid"}</em> {money(table.paidMinor, table.currency, he)}</span>
-              <span><em>{he ? "הזמנות" : "Orders"}</em> {table.openOrderCount}</span>
-              <span><em>{he ? "במטבח" : "Kitchen"}</em> {table.activeTaskCount}</span>
+              <span><em>{floorCopy("חשבון", "Bill", "Счёт", "الحساب")}</em> {money(table.grossTotalMinor, table.currency, locale)}</span>
+              <span><em>{floorCopy("שולם", "Paid", "Оплачено", "مدفوع")}</em> {money(table.paidMinor, table.currency, locale)}</span>
+              <span><em>{floorCopy("הזמנות", "Orders", "Заказы", "الطلبات")}</em> {table.openOrderCount}</span>
+              <span><em>{floorCopy("במטבח", "Kitchen", "Кухня", "المطبخ")}</em> {table.activeTaskCount}</span>
             </span>
           </button>
         ))}
       </div>
       {detail && selected && detail.session.sessionId === selected ? (
         <article className="floor-detail" id="manager-table-detail">
-          {stale && <p role="alert">{he ? "החשבון אינו מעודכן. הפעולות מושבתות עד לסנכרון." : "Bill is out of date. Actions resume after sync."}</p>}
+          {stale && <p role="alert">{floorCopy("החשבון אינו מעודכן. הפעולות מושבתות עד לסנכרון.", "Bill is out of date. Actions resume after sync.", "Счёт устарел. Действия возобновятся после синхронизации.", "الحساب غير محدّث. تستأنف الإجراءات بعد المزامنة.")}</p>}
           <fieldset disabled={stale || busy} style={{display:"contents"}}>
           <header className="floor-detail-head">
-            <h3>{he ? "שולחן" : "Table"} {detail.session.tableLabel}</h3>
+            <h3>{floorCopy("שולחן", "Table", "Стол", "طاولة")} {detail.session.tableLabel}</h3>
             <p>
-              <span>{he ? "נשאר לתשלום" : "Left to pay"}</span>
-              <strong>{money(detail.session.outstandingMinor, currency, he)}</strong>
+              <span>{floorCopy("נשאר לתשלום", "Left to pay", "Осталось оплатить", "المتبقي للدفع")}</span>
+              <strong>{money(detail.session.outstandingMinor, currency, locale)}</strong>
             </p>
-            <p>{he ? "סה״כ" : "Total"} {money(detail.session.grossTotalMinor, currency, he)} · {he ? "שולם" : "Paid"} {money(detail.session.paidMinor, currency, he)} · {he ? "שמור לתשלום" : "Reserved"} {money(detail.session.reservedMinor, currency, he)}</p>
+            <p>{floorCopy("סה״כ", "Total", "Итого", "المجموع")} {money(detail.session.grossTotalMinor, currency, locale)} · {floorCopy("שולם", "Paid", "Оплачено", "مدفوع")} {money(detail.session.paidMinor, currency, locale)} · {floorCopy("שמור לתשלום", "Reserved", "Зарезервировано", "محجوز")} {money(detail.session.reservedMinor, currency, locale)}</p>
           </header>
 
           {detail.session.status === "OPEN" && detail.session.sessionId === selected && ["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(role) ? (
@@ -255,17 +279,17 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           ) : null}
 
           <section className="floor-section">
-            <h4>{he ? "הזמנות" : "Orders"}</h4>
-            {detail.orders.length === 0 ? <p>{he ? "עדיין אין הזמנה בשולחן הזה." : "This table has no order yet."}</p> : (
+            <h4>{floorCopy("הזמנות", "Orders", "Заказы", "الطلبات")}</h4>
+            {detail.orders.length === 0 ? <p>{floorCopy("עדיין אין הזמנה בשולחן הזה.", "This table has no order yet.", "На этом столе ещё нет заказа.", "لا يوجد طلب على هذه الطاولة بعد.")}</p> : (
               <ul className="floor-lines">
                 {detail.orders.map((order) => (
                   <li key={order.orderId}>
-                    <span className={`floor-status ${statusTone(order.status)}`}>{statusLabel(order.status, he)}</span>
-                    <span>{order.shared ? (he ? "לשולחן" : "For the table") : order.guestName || (he ? "סועד" : "Guest")} · {money(order.subtotalMinor ?? 0, currency, he)}</span>
-                    <ul>{order.lines.map(line => <li key={line.lineId}>{line.quantity} × {line.name} · {money(line.unitPriceMinor ?? 0, currency, he)} · {he ? "שולם" : "Paid"} {line.quantityPaid ?? 0} / {line.quantity} {line.quantityCancelled ? ` · ${he ? "בוטל" : "Cancelled"} ${line.quantityCancelled}` : ""}</li>)}</ul>
+                    <span className={`floor-status ${statusTone(order.status)}`}>{statusLabel(order.status, locale)}</span>
+                    <span>{order.shared ? floorCopy("לשולחן", "For the table", "На стол", "للطاولة") : order.guestName || floorCopy("סועד", "Guest", "Гость", "ضيف")} · {money(order.subtotalMinor ?? 0, currency, locale)}</span>
+                    <ul>{order.lines.map(line => <li key={line.lineId}>{line.quantity} × {line.name} · {money(line.unitPriceMinor ?? 0, currency, locale)} · {floorCopy("שולם", "Paid", "Оплачено", "مدفوع")} {line.quantityPaid ?? 0} / {line.quantity} {line.quantityCancelled ? ` · ${floorCopy("בוטל", "Cancelled", "Отменено", "ملغى")} ${line.quantityCancelled}` : ""}</li>)}</ul>
                     {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.filter((line) => (line.quantityCancelled ?? 0) < line.quantity).map((line) => (
                       <span key={line.lineId} className="floor-inline-actions">
-                        <label>{he ? "כמות לביטול" : ru ? "Количество к отмене" : "Void quantity"}
+                        <label>{floorCopy("כמות לביטול", "Void quantity", "Количество к отмене", "الكمية للإلغاء")}
                           <input type="number" min={1} max={line.quantity - (line.quantityCancelled ?? 0)} value={voidQty[line.lineId] ?? String(line.quantity - (line.quantityCancelled ?? 0))}
                             onChange={(event) => setVoidQty((current) => ({ ...current, [line.lineId]: event.target.value }))} />
                         </label>
@@ -274,21 +298,21 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                             sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "VOID", reason: correctionReason.trim(),
                             quantity: Number(voidQty[line.lineId] ?? line.quantity - (line.quantityCancelled ?? 0)),
                           })
-                        )}>{he ? "ביטול פריט" : ru ? "Отменить" : "Void item"}</button>
+                        )}>{floorCopy("ביטול פריט", "Void item", "Отменить", "إلغاء الصنف")}</button>
                         <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || line.comped === true} onClick={() => void run(() =>
                           httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")({
                             sessionId: selected, orderId: order.orderId, lineId: line.lineId, action: "COMP", reason: correctionReason.trim(),
                           })
-                        )}>{he ? "על חשבון הבית" : ru ? "За счёт заведения" : "Comp item"}</button>
+                        )}>{floorCopy("על חשבון הבית", "Comp item", "За счёт заведения", "على حساب المطعم")}</button>
                         <button type="button" className="secondary-action" disabled={busy} onClick={() => setEditing({
                           orderId: order.orderId, lineId: line.lineId, quantity: String(line.quantity), notes: line.notes ?? "",
-                        })}>{he ? "עריכת פריט" : ru ? "Изменить" : "Edit item"}</button>
+                        })}>{floorCopy("עריכת פריט", "Edit item", "Изменить", "تعديل الصنف")}</button>
                         {editing?.lineId === line.lineId && editing.orderId === order.orderId ? (
                           <span className="floor-inline-actions">
-                            <label>{he ? "כמות" : "Quantity"}
+                            <label>{floorCopy("כמות", "Quantity", "Количество", "الكمية")}
                               <input type="number" min={1} max={line.quantity} value={editing.quantity} onChange={(event) => setEditing({ ...editing, quantity: event.target.value })} />
                             </label>
-                            <label>{he ? "הערות" : "Notes"}
+                            <label>{floorCopy("הערות", "Notes", "Заметки", "ملاحظات")}
                               <input value={editing.notes} maxLength={240} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} />
                             </label>
                             <button type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(async () => {
@@ -297,7 +321,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                                 reason: correctionReason.trim(), notes: editing.notes, quantity: Number(editing.quantity),
                               });
                               setEditing(null);
-                            })}>{he ? "שמירת עריכה" : "Save edit"}</button>
+                            })}>{floorCopy("שמירת עריכה", "Save edit", "Сохранить", "حفظ التعديل")}</button>
                           </span>
                         ) : null}
                       </span>
@@ -309,12 +333,12 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           </section>
 
           <section className="floor-section">
-            <h4>{he ? "מטבח" : "Kitchen"}</h4>
-            {detail.tasks.length === 0 ? <p>{he ? "אין מנות במטבח." : "Nothing is in the kitchen."}</p> : (
+            <h4>{floorCopy("מטבח", "Kitchen", "Кухня", "المطبخ")}</h4>
+            {detail.tasks.length === 0 ? <p>{floorCopy("אין מנות במטבח.", "Nothing is in the kitchen.", "На кухне ничего нет.", "لا توجد أطباق في المطبخ.")}</p> : (
               <ul className="floor-lines">
                 {detail.tasks.map((task) => (
                   <li key={task.taskId}>
-                    <span className={`floor-status ${statusTone(task.status)}`}>{task.remake ? (he ? "הכנה חוזרת" : ru ? "Повтор" : "Remake") : statusLabel(task.status, he)}</span>
+                    <span className={`floor-status ${statusTone(task.status)}`}>{task.remake ? floorCopy("הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير") : statusLabel(task.status, locale)}</span>
                     <span>
                       {task.guestName ? <strong>{task.guestName}: </strong> : null}
                       <strong>{task.quantity} × {task.name}</strong><small>{task.stationName}</small>
@@ -352,7 +376,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                       </span>
                     ) : null}
                     {task.status !== "HELD" && task.status !== "SERVED" && task.status !== "CANCELLED" ? (
-                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: task.taskId, status: "SERVED" }))}>{he ? "סמן כהוגש" : "Mark served"}</button>
+                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: task.taskId, status: "SERVED" }))}>{floorCopy("סמן כהוגש", "Mark served", "Отметить поданным", "تعليم كمقدَّم")}</button>
                     ) : null}
                   </li>
                 ))}
@@ -361,35 +385,35 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           </section>
 
           <section className="floor-section">
-            <h4>{he ? "תשלום" : "Payment"}</h4>
+            <h4>{floorCopy("תשלום", "Payment", "Оплата", "الدفع")}</h4>
             {detail.accounts.length === 0 && detail.payments.length === 0 && detail.requests.length === 0 ? (
-              <p>{he ? "עדיין אין תשלום רשום." : "No payment has been recorded yet."}</p>
+              <p>{floorCopy("עדיין אין תשלום רשום.", "No payment has been recorded yet.", "Оплата ещё не записана.", "لم يُسجَّل دفع بعد.")}</p>
             ) : null}
             <ul className="floor-lines">
               {detail.accounts.map((account) => (
                 <li key={account.accountId}>
-                  <span className={`floor-status ${statusTone(account.status)}`}>{statusLabel(account.status, he)}</span>
-                  <span>{money(account.billAmountMinor, currency, he)} · {account.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
+                  <span className={`floor-status ${statusTone(account.status)}`}>{statusLabel(account.status, locale)}</span>
+                  <span>{money(account.billAmountMinor, currency, locale)} · {account.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ")}</span>
                   <span className="floor-inline-actions">
-                    {account.status === "RESERVED" && account.providerId === "payplus" && <span role="status">{he ? "ממתין לאימות PayPlus" : "Awaiting PayPlus verification"}</span>}
-                    {account.status === "RESERVED" && account.providerId !== "payplus" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "ביטול" : "Cancel"}</button> : null}
-                    {account.status === "PAID" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{he ? "סגירת חשבון מנות" : "Close item account"}</button> : null}
+                    {account.status === "RESERVED" && account.providerId === "payplus" && <span role="status">{floorCopy("ממתין לאימות PayPlus", "Awaiting PayPlus verification", "Ожидание подтверждения PayPlus", "بانتظار تأكيد PayPlus")}</span>}
+                    {account.status === "RESERVED" && account.providerId !== "payplus" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{floorCopy("ביטול", "Cancel", "Отмена", "إلغاء")}</button> : null}
+                    {account.status === "PAID" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{floorCopy("סגירת חשבון מנות", "Close item account", "Закрыть счёт блюд", "إغلاق حساب الأصناف")}</button> : null}
                   </span>
                 </li>
               ))}
               {detail.payments.map((payment) => (
                 <li key={payment.paymentId}>
                   <span className="floor-status is-done">{payment.method === "CASH" || payment.method === "DEMO_CARD" || payment.method === "PAYPLUS_CARD"
-                    ? statusLabel(payment.method, he) : he ? "תשלום קודם" : ru ? "Прошлый платёж" : "Previous payment"}</span>
-                  <span>{he ? "חשבון" : "Bill"} {money(payment.billAmountMinor, currency, he)} · {detail.participants?.find(p => p.participantId === payment.participantAuthUid)?.displayName ?? ""}</span>
-                  {payment.coverage?.length ? <ul>{payment.coverage.map((row, index) => <li key={index}>{detail.participants?.find(p => p.participantId === row.participantId)?.displayName ?? (he ? "לשולחן" : "Table")} · {row.quantity} × {row.name}</li>)}</ul> : null}
+                    ? statusLabel(payment.method, locale) : floorCopy("תשלום קודם", "Previous payment", "Прошлый платёж", "دفعة سابقة")}</span>
+                  <span>{floorCopy("חשבון", "Bill", "Счёт", "الحساب")} {money(payment.billAmountMinor, currency, locale)} · {detail.participants?.find(p => p.participantId === payment.participantAuthUid)?.displayName ?? ""}</span>
+                  {payment.coverage?.length ? <ul>{payment.coverage.map((row, index) => <li key={index}>{detail.participants?.find(p => p.participantId === row.participantId)?.displayName ?? floorCopy("לשולחן", "Table", "Стол", "طاولة")} · {row.quantity} × {row.name}</li>)}</ul> : null}
                 </li>
               ))}
               {detail.requests.map((request) => (
                 <li key={request.intentId}>
-                  <span className="floor-status is-wait">{he ? "בקשת תשלום" : "Payment request"}</span>
-                  <span>{money(request.billAmountMinor, currency, he)}</span>
-                  {cashEnabled && <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor }))}>{he ? "רישום מזומן" : ru ? "Записать наличные" : "Record cash"}</button>}
+                  <span className="floor-status is-wait">{floorCopy("בקשת תשלום", "Payment request", "Запрос оплаты", "طلب دفع")}</span>
+                  <span>{money(request.billAmountMinor, currency, locale)}</span>
+                  {cashEnabled && <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor }))}>{floorCopy("רישום מזומן", "Record cash", "Записать наличные", "تسجيل نقد")}</button>}
                 </li>
               ))}
             </ul>
@@ -403,14 +427,14 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                 billAmountMinor: Math.round(Number(data.get("amount") ?? 0) * 100),
               }));
             }}>
-              <label>{he ? "סכום לחשבון" : "Bill amount"}<input name="amount" type="number" min="0.01" step="0.01" required /></label>
-              <button type="submit" className="primary-action" disabled={busy}>{he ? "רישום מזומן" : ru ? "Записать наличные" : "Record cash"}</button>
+              <label>{floorCopy("סכום לחשבון", "Bill amount", "Сумма счёта", "مبلغ الحساب")}<input name="amount" type="number" min="0.01" step="0.01" required /></label>
+              <button type="submit" className="primary-action" disabled={busy}>{floorCopy("רישום מזומן", "Record cash", "Записать наличные", "تسجيل نقد")}</button>
             </form>}
           </section>
 
           {(detail.complaints ?? []).length > 0 || (detail.remakes ?? []).length > 0 ? (
             <section className="floor-section">
-              <h4>{he ? "תלונות והכנה חוזרת" : ru ? "Жалобы и повторы" : "Complaints and remakes"}</h4>
+              <h4>{floorCopy("תלונות והכנה חוזרת", "Complaints and remakes", "Жалобы и повторы", "الشكاوى وإعادة التحضير")}</h4>
               <ul className="floor-lines">
                 {(detail.complaints ?? []).map((complaint) => (
                   <li key={complaint.requestId}>{complaint.kind} · {complaint.note}</li>
@@ -425,7 +449,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                             httpsCallable(getFirebaseFunctions(), "priceRemake")({
                               sessionId: selected, remakeId: remake.remakeId, charge, reason: correctionReason.trim(),
                             })
-                          )}>{charge === "ONCE" ? (he ? "חיוב פעם אחת" : "Charge once") : charge === "TWICE" ? (he ? "חיוב פעמיים" : "Charge twice") : (he ? "ללא חיוב" : "No charge")}</button>
+                          )}>{charge === "ONCE" ? floorCopy("חיוב פעם אחת", "Charge once", "Одна оплата", "تحصيل مرة واحدة") : charge === "TWICE" ? floorCopy("חיוב פעמיים", "Charge twice", "Две оплаты", "تحصيل مرتين") : floorCopy("ללא חיוב", "No charge", "Без оплаты", "بدون تحصيل")}</button>
                         ))}
                       </span>
                     ) : null}
@@ -437,8 +461,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 
           {detail.session.status === "OPEN" && (staffCanCorrectSentItems(role) || staffCanCloseUnpaidSeat(role)) ? (
             <section className="floor-section">
-              <h4>{he ? "תיקון מנהל" : ru ? "Исправление менеджера" : "Manager correction"}</h4>
-              <label>{he ? "סיבה" : ru ? "Причина" : "Reason"}
+              <h4>{floorCopy("תיקון מנהל", "Manager correction", "Исправление менеджера", "تصحيح المدير")}</h4>
+              <label>{floorCopy("סיבה", "Reason", "Причина", "السبب")}
                 <input className="floor-reject-reason" value={correctionReason} maxLength={200} onChange={(event) => setCorrectionReason(event.target.value)} />
               </label>
               {staffCanCloseUnpaidSeat(role) ? (
@@ -448,32 +472,32 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                     sessionId: selected, participantId: seatId, reason: correctionReason.trim(),
                   }));
                 }}>
-                  <label>{he ? "סועד" : "Guest"}
+                  <label>{floorCopy("סועד", "Guest", "Гость", "ضيف")}
                     <select value={seatId} onChange={(event) => setSeatId(event.target.value)} required>
-                      <option value="">{he ? "בחירת סועד" : "Choose guest"}</option>
+                      <option value="">{floorCopy("בחירת סועד", "Choose guest", "Выберите гостя", "اختيار الضيف")}</option>
                       {(detail.participants ?? []).filter((person) => !person.unpaidClosed).map((person) => (
                         <option key={person.participantId} value={person.participantId}>{person.displayName || person.participantId}</option>
                       ))}
                     </select>
                   </label>
-                  <button type="submit" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || !seatId}>{he ? "סגירת מקום שלא שולם" : "Close unpaid seat"}</button>
+                  <button type="submit" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || !seatId}>{floorCopy("סגירת מקום שלא שולם", "Close unpaid seat", "Закрыть неоплаченное место", "إغلاق مقعد غير مدفوع")}</button>
                 </form>
               ) : null}
             </section>
           ) : null}
 
           <section className="floor-section floor-close">
-            <h4>{he ? "סגירת ביקור" : "Close table session"}</h4>
-            <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeTableSession")({ sessionId: selected, mode: "NORMAL" }))}>{he ? "סגירת ביקור השולחן" : "Close table session"}</button>
+            <h4>{floorCopy("סגירת ביקור", "Close table session", "Закрыть визит", "إغلاق زيارة الطاولة")}</h4>
+            <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeTableSession")({ sessionId: selected, mode: "NORMAL" }))}>{floorCopy("סגירת ביקור השולחן", "Close table session", "Закрыть визит стола", "إغلاق زيارة الطاولة")}</button>
             {role === "SHIFT_MANAGER" || role === "PLATFORM_ADMIN" ? (
               <form className="floor-pay" onSubmit={(event) => {
                 event.preventDefault();
                 void run(() => httpsCallable(getFirebaseFunctions(), "closeTableSession")({ sessionId: selected, mode: "EXCEPTIONAL", reason }));
               }}>
-                <label>{he ? "סיבה לחוב" : "Reason for the balance"}
-                  <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder={he ? "למה נשאר חוב" : "Why a balance remains"} />
+                <label>{floorCopy("סיבה לחוב", "Reason for the balance", "Причина остатка", "سبب الرصيد المتبقي")}
+                  <input value={reason} onChange={(event) => setReason(event.target.value)} placeholder={floorCopy("למה נשאר חוב", "Why a balance remains", "Почему остался долг", "لماذا بقي رصيد")} />
                 </label>
-                <button type="submit" className="secondary-action" disabled={busy || reason.trim().length < 3}>{he ? "סגירה עם חוב" : "Close with balance"}</button>
+                <button type="submit" className="secondary-action" disabled={busy || reason.trim().length < 3}>{floorCopy("סגירה עם חוב", "Close with balance", "Закрыть с долгом", "إغلاق مع رصيد")}</button>
               </form>
             ) : null}
           </section>

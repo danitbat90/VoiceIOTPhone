@@ -51,14 +51,24 @@ const csv = (value: FormDataEntryValue | null) => String(value ?? "")
   .filter(Boolean);
 
 const VOICE_START_LANGUAGE_CATALOG = [
-  { code: "he", labelHe: "עברית", labelEn: "Hebrew" },
-  { code: "en", labelHe: "אנגלית", labelEn: "English" },
-  { code: "fr", labelHe: "צרפתית", labelEn: "French" },
-  { code: "ru", labelHe: "רוסית", labelEn: "Russian" },
-  { code: "ar", labelHe: "ערבית", labelEn: "Arabic" },
-  { code: "es", labelHe: "ספרדית", labelEn: "Spanish" },
-  { code: "de", labelHe: "גרמנית", labelEn: "German" },
+  { code: "he", labelHe: "עברית", labelEn: "Hebrew", labelRu: "Иврит", labelAr: "العبرية" },
+  { code: "en", labelHe: "אנגלית", labelEn: "English", labelRu: "Английский", labelAr: "الإنجليزية" },
+  { code: "fr", labelHe: "צרפתית", labelEn: "French", labelRu: "Французский", labelAr: "الفرنسية" },
+  { code: "ru", labelHe: "רוסית", labelEn: "Russian", labelRu: "Русский", labelAr: "الروسية" },
+  { code: "ar", labelHe: "ערבית", labelEn: "Arabic", labelRu: "Арабский", labelAr: "العربية" },
+  { code: "es", labelHe: "ספרדית", labelEn: "Spanish", labelRu: "Испанский", labelAr: "الإسبانية" },
+  { code: "de", labelHe: "גרמנית", labelEn: "German", labelRu: "Немецкий", labelAr: "الألمانية" },
 ] as const;
+
+function catalogLanguageLabel(
+  option: { code: string; labelHe: string; labelEn: string; labelRu?: string; labelAr?: string },
+  locale: string,
+) {
+  if (locale === "he") return option.labelHe;
+  if (locale === "ru") return option.labelRu ?? option.labelEn;
+  if (locale === "ar") return option.labelAr ?? option.labelEn;
+  return option.labelEn;
+}
 
 function voiceStartLanguageOptions(restaurant: RestaurantProfile) {
   const supported = new Set(
@@ -75,7 +85,7 @@ function voiceStartLanguageOptions(restaurant: RestaurantProfile) {
   for (const option of VOICE_START_LANGUAGE_CATALOG) supported.add(option.code);
   return [...supported].map((code) => {
     const known = VOICE_START_LANGUAGE_CATALOG.find((option) => option.code === code);
-    return known ?? { code, labelHe: code, labelEn: code };
+    return known ?? { code, labelHe: code, labelEn: code, labelRu: code, labelAr: code };
   });
 }
 
@@ -90,14 +100,14 @@ function guestNameLanguageCodes(restaurant: RestaurantProfile): string[] {
 
 const MENU_STOCK_STATUSES: MenuStockStatus[] = ["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"];
 
-function stockLabel(status: MenuStockStatus, stockLeft: number | null, he: boolean, ru: boolean): string {
+function stockLabel(status: MenuStockStatus, stockLeft: number | null, locale: string): string {
   if (status === "LIMITED") {
     const count = stockLeft ?? 0;
-    return ru ? `Осталось ${count}` : he ? `נותרו ${count}` : `Only ${count} left`;
+    return menuOpCopy(locale, `נותרו ${count}`, `Only ${count} left`, `Осталось ${count}`, `متبقٍ ${count}`);
   }
-  if (status === "OUT_OF_STOCK") return ru ? "Нет в наличии" : he ? "אזל" : "Out of stock";
-  if (status === "HIDDEN") return ru ? "Скрыто" : he ? "מוסתר" : "Hidden";
-  return ru ? "В наличии" : he ? "זמין" : "Available";
+  if (status === "OUT_OF_STOCK") return menuOpCopy(locale, "אזל", "Out of stock", "Нет в наличии", "غير متوفر");
+  if (status === "HIDDEN") return menuOpCopy(locale, "מוסתר", "Hidden", "Скрыто", "مخفي");
+  return menuOpCopy(locale, "זמין", "Available", "В наличии", "متوفر");
 }
 
 function guestNamesFromForm(data: FormData, restaurant: RestaurantProfile): Record<string, string> {
@@ -108,9 +118,9 @@ function guestNamesFromForm(data: FormData, restaurant: RestaurantProfile): Reco
   return sanitizeLocalizedNames(names);
 }
 
-function GuestNameFields({ restaurant, he, values }: {
+function GuestNameFields({ restaurant, locale, values }: {
   restaurant: RestaurantProfile;
-  he: boolean;
+  locale: string;
   values?: Record<string, string>;
 }) {
   const codes = guestNameLanguageCodes(restaurant);
@@ -119,14 +129,24 @@ function GuestNameFields({ restaurant, he, values }: {
     <>
       {codes.map((code) => {
         const known = VOICE_START_LANGUAGE_CATALOG.find((option) => option.code === code);
-        const label = known ? (he ? known.labelHe : known.labelEn) : code;
+        const label = known ? catalogLanguageLabel(known, locale) : code;
         return (
           <label className="field" key={code}>
-            <span>{he ? `שם לאורח · ${label}` : `Guest name · ${label}`}</span>
+            <span>{menuOpCopy(locale, `שם לאורח · ${label}`, `Guest name · ${label}`, `Имя для гостя · ${label}`, `اسم للضيف · ${label}`)}</span>
             <input name={`guestName-${code}`} defaultValue={values?.[code] ?? ""} maxLength={160} />
           </label>
         );
       })}
+    </>
+  );
+}
+
+function knowledgeStatusOptions(locale: string) {
+  return (
+    <>
+      <option value="UNKNOWN">{menuOpCopy(locale, "לא ידוע", "Unknown", "Неизвестно", "غير معروف")}</option>
+      <option value="PARTIAL">{menuOpCopy(locale, "חלקי", "Partial", "Частично", "جزئي")}</option>
+      <option value="VERIFIED">{menuOpCopy(locale, "מאומת", "Verified", "Проверено", "موثّق")}</option>
     </>
   );
 }
@@ -161,9 +181,14 @@ type DemoDishSpec = {
   course: string;
 };
 
+function menuOpCopy(locale: string, he: string, en: string, ru: string, ar: string) {
+  if (locale === "he") return he;
+  if (locale === "ru") return ru;
+  if (locale === "ar") return ar;
+  return en;
+}
+
 export function RestaurantOperations({ mode, restaurant, branches, locale }: Props) {
-  const he = locale === "he";
-  const ru = locale === "ru";
   const [menus, setMenus] = useState<Menu[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -171,6 +196,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   const [branchSettings, setBranchSettings] = useState<MenuItemBranchSetting[]>([]);
   const [menuStock, setMenuStock] = useState<MenuStockMaps>({ items: {}, branchSettings: {} });
   const [stations, setStations] = useState<Array<{ id: string; name: string; status: "ACTIVE" | "PAUSED" }>>([]);
+  const [stationsReady, setStationsReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -230,12 +256,13 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   const stationBranchId = branches[0]?.id ?? "";
   useEffect(() => {
     setStations([]);
+    setStationsReady(false);
     if (!stationBranchId || !online) return;
     let active = true;
     const callable = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Array<{ id: string; name: string; status: "ACTIVE" | "PAUSED" }> }>(getFirebaseFunctions(), "listPreparationStations");
     void callable({ restaurantId: restaurant.id, branchId: stationBranchId })
-      .then((result) => { if (active) setStations(result.data.stations); })
-      .catch(() => { if (active) setStations([]); });
+      .then((result) => { if (active) { setStations(result.data.stations); setStationsReady(true); } })
+      .catch(() => { if (active) { setStations([]); setStationsReady(true); } });
     return () => { active = false; };
   }, [restaurant.id, stationBranchId, message, online, retry]);
 
@@ -397,7 +424,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       setMessage(success);
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to save");
+      setError(reason instanceof Error ? reason.message : menuOpCopy(locale, "לא ניתן לשמור", "Unable to save", "Не удалось сохранить", "تعذر الحفظ"));
       return false;
     } finally {
       saving.current = false;
@@ -415,19 +442,19 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
       throw new Error(
         reason instanceof Error
           ? reason.message
-          : (he ? "התרגום נכשל. העברית נשמרה. אפשר לנסות שוב." : "Translation failed. Hebrew was kept. You can retry."),
+          : menuOpCopy(locale, "התרגום נכשל. העברית נשמרה. אפשר לנסות שוב.", "Translation failed. Hebrew was kept. You can retry.", "Перевод не удался. Иврит сохранён. Можно повторить.", "فشلت الترجمة. بقيت العبرية. يمكن المحاولة مرة أخرى."),
       );
     }
   }
 
   async function seedHebrewDemoMenu() {
     if (!branches.length) {
-      throw new Error(he ? "נדרש לפחות סניף אחד פעיל כדי ליצור תפריט בדיקות." : "At least one branch is required to create a demo menu.");
+      throw new Error(menuOpCopy(locale, "נדרש לפחות סניף אחד פעיל כדי ליצור תפריט בדיקות.", "At least one branch is required to create a demo menu.", "Для создания демо-меню нужен хотя бы один филиал.", "يلزم فرع نشط واحد على الأقل لإنشاء قائمة تجريبية."));
     }
     const db = getDb();
-    const restaurantLabel = restaurant.name.trim() || (he ? "המסעדה" : "Restaurant");
-    const demoMenuName = he ? `תפריט דמו ${restaurantLabel}` : `Demo menu ${restaurantLabel}`;
-    const signatureBurgerName = he ? `המבורגר ${restaurantLabel}` : `${restaurantLabel} burger`;
+    const restaurantLabel = restaurant.name.trim() || menuOpCopy(locale, "המסעדה", "Restaurant", "Ресторан", "المطعم");
+    const demoMenuName = menuOpCopy(locale, `תפריט דמו ${restaurantLabel}`, `Demo menu ${restaurantLabel}`, `Демо-меню ${restaurantLabel}`, `قائمة تجريبية ${restaurantLabel}`);
+    const signatureBurgerName = `המבורגר ${restaurantLabel}`;
     const demoCategories = [
       { key: "starters" as const, name: "מנות פתיחה" },
       { key: "mains" as const, name: "עיקריות" },
@@ -1181,21 +1208,21 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   }
 
   if (mode === "profile") {
-    return <>{!online && <p role="alert">{he ? "אין חיבור. השמירה מושבתת." : "Offline. Saving is disabled."}</p>}<ProfileEditor restaurant={restaurant} busy={busy || locked} he={he} run={run} message={message} error={error} /></>;
+    return <>{!online && <p role="alert">{menuOpCopy(locale, "אין חיבור. השמירה מושבתת.", "Offline. Saving is disabled.", "Нет сети. Сохранение отключено.", "لا يوجد اتصال. الحفظ معطّل.")}</p>}<ProfileEditor restaurant={restaurant} busy={busy || locked} locale={locale} run={run} message={message} error={error} /></>;
   }
 
   return (
     <section className="operations-section menu-browser">
       <Notice message={message} error={error} />
       {locked && <div role={feedError || !online ? "alert" : "status"}>
-        {!online ? (he ? "אין חיבור. העריכה תתאפשר לאחר סנכרון." : "Offline. Editing will resume after sync.")
-          : feedError ? (he ? "טעינת התפריט נכשלה." : "Menu refresh failed.")
-          : hasData ? (he ? "ממתינים לסנכרון התפריט והמלאי" : "Waiting for menu and stock sync")
-          : (he ? "טוענים תפריט ומלאי" : "Loading menu and stock")}
-        {online && !busy && <button type="button" className="secondary-action" onClick={() => setRetry(x => x + 1)}>{he ? "ניסיון חוזר" : "Retry"}</button>}
+        {!online ? menuOpCopy(locale, "אין חיבור. העריכה תתאפשר לאחר סנכרון.", "Offline. Editing will resume after sync.", "Нет сети. Редактирование возобновится после синхронизации.", "لا يوجد اتصال. ستُستأنف التعديلات بعد المزامنة.")
+          : feedError ? menuOpCopy(locale, "טעינת התפריט נכשלה.", "Menu refresh failed.", "Не удалось обновить меню.", "فشل تحديث القائمة.")
+          : hasData ? menuOpCopy(locale, "ממתינים לסנכרון התפריט והמלאי", "Waiting for menu and stock sync", "Ожидание синхронизации меню и запасов", "بانتظار مزامنة القائمة والمخزون")
+          : menuOpCopy(locale, "טוענים תפריט ומלאי", "Loading menu and stock", "Загрузка меню и запасов", "جارٍ تحميل القائمة والمخزون")}
+        {online && !busy && <button type="button" className="secondary-action" onClick={() => setRetry(x => x + 1)}>{menuOpCopy(locale, "ניסיון חוזר", "Retry", "Повторить", "إعادة المحاولة")}</button>}
       </div>}
-      {busy && <p role="status">{he ? "שומרים שינויים…" : "Saving changes…"}</p>}
-      {!locked && menus.length === 0 && <p role="status">{he ? "עדיין אין תפריטים" : "No menus yet"}</p>}
+      {busy && <p role="status">{menuOpCopy(locale, "שומרים שינויים…", "Saving changes…", "Сохранение изменений…", "جارٍ حفظ التغييرات…")}</p>}
+      {!locked && menus.length === 0 && <p role="status">{menuOpCopy(locale, "עדיין אין תפריטים", "No menus yet", "Меню ещё нет", "لا توجد قوائم بعد")}</p>}
       <fieldset disabled={locked || busy} style={{display: !hasData && locked ? "none" : "contents"}}>
       {translationRetry ? (
         <button
@@ -1204,17 +1231,19 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           disabled={busy}
           onClick={() => void run(
             () => cacheCatalogTranslations(translationRetry.kind, translationRetry.id),
-            he ? "התרגומים נשמרו" : "Translations cached",
+            menuOpCopy(locale, "התרגומים נשמרו", "Translations cached", "Переводы сохранены", "تم حفظ الترجمات"),
           )}
         >
-          {he ? "ניסיון תרגום חוזר" : "Retry translation"}
+          {menuOpCopy(locale, "ניסיון תרגום חוזר", "Retry translation", "Повторить перевод", "إعادة محاولة الترجمة")}
         </button>
       ) : null}
-      <h2>{he ? "תפריטים ומנות" : "Menus & dishes"}</h2>
+      <h2>{menuOpCopy(locale, "תפריטים ומנות", "Menus & dishes", "Меню и блюда", "القوائم والأطباق")}</h2>
       <p className="muted-copy">
-        {he
-          ? "חפשו מנה, סננו לפי קטגוריה, ולחצו לפתיחת פרטים ועריכת זמינות."
-          : "Search for a dish, filter by category, then expand a row to edit availability and details."}
+        {menuOpCopy(locale,
+          "חפשו מנה, סננו לפי קטגוריה, ולחצו לפתיחת פרטים ועריכת זמינות.",
+          "Search for a dish, filter by category, then expand a row to edit availability and details.",
+          "Найдите блюдо, отфильтруйте по категории и откройте строку для правки.",
+          "ابحثوا عن طبق، صفّوا حسب الفئة، ثم افتحوا الصف لتعديل التوفر والتفاصيل.")}
       </p>
       {stations.length > 0 ? (
         <div className="device-actions">
@@ -1226,9 +1255,11 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               onClick={() => void run(async () => {
                 const callable = httpsCallable(getFirebaseFunctions(), "setPreparationStationStatus");
                 await callable({ stationId: station.id, status: station.status === "ACTIVE" ? "PAUSED" : "ACTIVE" });
-              }, he ? "מצב התחנה עודכן" : "Station status updated")}
+              }, menuOpCopy(locale, "מצב התחנה עודכן", "Station status updated", "Статус станции обновлён", "تم تحديث حالة المحطة"))}
             >
-              {station.name}: {station.status === "ACTIVE" ? (he ? "פעילה" : "Active") : (he ? "מושהית" : "Paused")}
+              {station.name}: {station.status === "ACTIVE"
+                ? menuOpCopy(locale, "פעילה", "Active", "Активна", "نشطة")
+                : menuOpCopy(locale, "מושהית", "Paused", "На паузе", "متوقفة")}
             </button>
           ))}
         </div>
@@ -1236,16 +1267,16 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
 
       <div className="menu-create-bar">
         <button type="button" className={`secondary-action${createPanel === "menu" ? " is-active" : ""}`} onClick={() => toggleCreatePanel("menu")}>
-          {he ? "תפריט חדש" : "New menu"}
+          {menuOpCopy(locale, "תפריט חדש", "New menu", "Новое меню", "قائمة جديدة")}
         </button>
         <button type="button" className={`secondary-action${createPanel === "category" ? " is-active" : ""}`} disabled={!menus.length} onClick={() => toggleCreatePanel("category")}>
-          {he ? "קטגוריה חדשה" : "New category"}
+          {menuOpCopy(locale, "קטגוריה חדשה", "New category", "Новая категория", "فئة جديدة")}
         </button>
         <button type="button" className={`secondary-action${createPanel === "dish" ? " is-active" : ""}`} disabled={!activeCategoriesForCreate.length} onClick={() => toggleCreatePanel("dish")}>
-          {he ? "מנה חדשה" : "New dish"}
+          {menuOpCopy(locale, "מנה חדשה", "New dish", "Новое блюдо", "طبق جديد")}
         </button>
         <button type="button" className={`secondary-action${createPanel === "modifier" ? " is-active" : ""}`} disabled={!itemsInSelectedMenu.length} onClick={() => toggleCreatePanel("modifier")}>
-          {he ? "תוספות" : "Modifiers"}
+          {menuOpCopy(locale, "תוספות", "Modifiers", "Модификаторы", "الإضافات")}
         </button>
         <button
           type="button"
@@ -1258,12 +1289,16 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               setSelectedCategoryId("all");
               setExpandedItemId(null);
             },
-            he
-              ? `תפריט דמו בעברית נוצר ל-${restaurant.name}.`
-              : `Hebrew demo menu created for ${restaurant.name}.`,
+            menuOpCopy(
+              locale,
+              `תפריט דמו בעברית נוצר ל-${restaurant.name}.`,
+              `Hebrew demo menu created for ${restaurant.name}.`,
+              `Демо-меню на иврите создано для ${restaurant.name}.`,
+              `تم إنشاء قائمة تجريبية بالعبرية لـ ${restaurant.name}.`,
+            ),
           )}
         >
-          {he ? "יצירת תפריט דמו" : "Create demo menu"}
+          {menuOpCopy(locale, "יצירת תפריט דמו", "Create demo menu", "Создать демо-меню", "إنشاء قائمة تجريبية")}
         </button>
       </div>
 
@@ -1285,16 +1320,16 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               setSelectedMenuId(menuId);
               setSelectedCategoryId("all");
               setCreatePanel(null);
-            }, he ? "התפריט נוצר" : "Menu created");
+            }, menuOpCopy(locale, "התפריט נוצר", "Menu created", "Меню создано", "تم إنشاء القائمة"));
           }}
         >
-          <h3>{he ? "תפריט חדש" : "New menu"}</h3>
+          <h3>{menuOpCopy(locale, "תפריט חדש", "New menu", "Новое меню", "قائمة جديدة")}</h3>
           <div className="form-grid">
-            <Field label={he ? "שם" : "Name"}><input name="name" required /></Field>
-            <Field label={he ? "מטבע" : "Currency"}><input name="currency" defaultValue={restaurant.currency} required /></Field>
-            <Field label={he ? "שפה" : "Language"}><input name="language" defaultValue={restaurant.defaultLanguage} required /></Field>
+            <Field label={menuOpCopy(locale, "שם", "Name", "Название", "الاسم")}><input name="name" required /></Field>
+            <Field label={menuOpCopy(locale, "מטבע", "Currency", "Валюта", "العملة")}><input name="currency" defaultValue={restaurant.currency} required /></Field>
+            <Field label={menuOpCopy(locale, "שפה", "Language", "Язык", "اللغة")}><input name="language" defaultValue={restaurant.defaultLanguage} required /></Field>
           </div>
-          <button className="primary-action" disabled={busy}>{he ? "הוספה" : "Add"}</button>
+          <button className="primary-action" disabled={busy}>{menuOpCopy(locale, "הוספה", "Add", "Добавить", "إضافة")}</button>
         </form>
       ) : null}
 
@@ -1317,27 +1352,27 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               setSelectedMenuId(menuId);
               setSelectedCategoryId(categoryId);
               setCreatePanel(null);
-            }, he ? "הקטגוריה נוצרה" : "Category created");
+            }, menuOpCopy(locale, "הקטגוריה נוצרה", "Category created", "Категория создана", "تم إنشاء الفئة"));
           }}
         >
-          <h3>{he ? "קטגוריה חדשה" : "New category"}</h3>
+          <h3>{menuOpCopy(locale, "קטגוריה חדשה", "New category", "Новая категория", "فئة جديدة")}</h3>
           <div className="form-grid">
-            <Field label={he ? "תפריט" : "Menu"}>
+            <Field label={menuOpCopy(locale, "תפריט", "Menu", "Меню", "القائمة")}>
               <select name="menuId" required defaultValue={selectedMenuId || undefined}>
                 {menus.map((menu) => <option key={menu.id} value={menu.id}>{menu.name}</option>)}
               </select>
             </Field>
-            <Field label={he ? "שם" : "Name"}><input name="name" required /></Field>
-            <Field label={he ? "תחת קטגוריה" : "Under category"}>
+            <Field label={menuOpCopy(locale, "שם", "Name", "Название", "الاسم")}><input name="name" required /></Field>
+            <Field label={menuOpCopy(locale, "תחת קטגוריה", "Under category", "Внутри категории", "ضمن فئة")}>
               <select name="parentCategoryId" defaultValue="">
-                <option value="">{he ? "קטגוריה ראשית" : "Top-level category"}</option>
+                <option value="">{menuOpCopy(locale, "קטגוריה ראשית", "Top-level category", "Корневая категория", "فئة رئيسية")}</option>
                 {categories
                   .filter((category) => category.menuId === (selectedMenuId || menus[0]?.id) && !category.parentCategoryId)
                   .map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
               </select>
             </Field>
           </div>
-          <button className="primary-action" disabled={busy || !menus.length}>{he ? "הוספה" : "Add"}</button>
+          <button className="primary-action" disabled={busy || !menus.length}>{menuOpCopy(locale, "הוספה", "Add", "Добавить", "إضافة")}</button>
         </form>
       ) : null}
 
@@ -1345,10 +1380,11 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
         <MenuItemForm
           restaurant={restaurant}
           locale={locale}
+          stations={stations}
+          stationsReady={stationsReady}
           categories={activeCategoriesForCreate}
           defaultCategoryId={selectedCategoryId !== "all" ? selectedCategoryId : undefined}
           busy={busy}
-          he={he}
           cacheTranslations={cacheCatalogTranslations}
           run={async (action, success) => {
             const ok = await run(action, success);
@@ -1363,7 +1399,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           restaurantId={restaurant.id}
           items={itemsInSelectedMenu}
           busy={busy}
-          he={he}
+          locale={locale}
           cacheTranslations={cacheCatalogTranslations}
           run={async (action, success) => {
             const ok = await run(action, success);
@@ -1375,7 +1411,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
 
       <div className="menu-toolbar">
         <label className="field menu-search-field">
-          <span>{he ? "חיפוש מנה" : "Search dishes"}</span>
+          <span>{menuOpCopy(locale, "חיפוש מנה", "Search dishes", "Поиск блюд", "البحث عن الأطباق")}</span>
           <input
             type="search"
             value={dishQuery}
@@ -1383,11 +1419,11 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               setDishQuery(event.target.value);
               setExpandedItemId(null);
             }}
-            placeholder={he ? "שם, כינוי, תיאור או קטגוריה…" : "Name, alias, description, or category…"}
+            placeholder={menuOpCopy(locale, "שם, כינוי, תיאור או קטגוריה…", "Name, alias, description, or category…", "Название, псевдоним, описание или категория…", "الاسم أو الاسم البديل أو الوصف أو الفئة…")}
           />
         </label>
         <label className="field">
-          <span>{he ? "תפריט" : "Menu"}</span>
+          <span>{menuOpCopy(locale, "תפריט", "Menu", "Меню", "القائمة")}</span>
           <select
             value={selectedMenuId}
             disabled={!menus.length}
@@ -1397,16 +1433,16 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               setExpandedItemId(null);
             }}
           >
-            {!menus.length ? <option value="">{he ? "אין תפריטים" : "No menus"}</option> : null}
+            {!menus.length ? <option value="">{menuOpCopy(locale, "אין תפריטים", "No menus", "Нет меню", "لا توجد قوائم")}</option> : null}
             {menus
               .slice()
               .sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name))
               .map((menu) => {
                 const count = menuItemCounts.get(menu.id) ?? 0;
                 const marks = [
-                  menu.isDefault ? (he ? "ברירת מחדל" : "default") : null,
-                  menu.active ? null : (he ? "כבוי" : "off"),
-                  he ? `${count} מנות` : `${count} dishes`,
+                  menu.isDefault ? menuOpCopy(locale, "ברירת מחדל", "default", "по умолчанию", "افتراضي") : null,
+                  menu.active ? null : menuOpCopy(locale, "כבוי", "off", "выкл.", "متوقف"),
+                  menuOpCopy(locale, `${count} מנות`, `${count} dishes`, `${count} блюд`, `${count} أطباق`),
                 ].filter(Boolean).join(" · ");
                 return (
                   <option key={menu.id} value={menu.id}>
@@ -1423,44 +1459,46 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
             disabled={busy}
             onClick={() => void run(
               () => setMenuActive(getDb(), selectedMenu.id, !selectedMenu.active),
-              he ? "סטטוס התפריט עודכן" : "Menu status updated",
+              menuOpCopy(locale, "סטטוס התפריט עודכן", "Menu status updated", "Статус меню обновлён", "تم تحديث حالة القائمة"),
             )}
           >
-            {selectedMenu.active ? (he ? "כיבוי תפריט" : "Disable menu") : (he ? "הפעלת תפריט" : "Enable menu")}
+            {selectedMenu.active
+              ? menuOpCopy(locale, "כיבוי תפריט", "Disable menu", "Отключить меню", "إيقاف القائمة")
+              : menuOpCopy(locale, "הפעלת תפריט", "Enable menu", "Включить меню", "تفعيل القائمة")}
           </button>
         ) : null}
         <p className="menu-result-count">
-          {he ? `${visibleItems.length} מנות` : `${visibleItems.length} dishes`}
+          {menuOpCopy(locale, `${visibleItems.length} מנות`, `${visibleItems.length} dishes`, `${visibleItems.length} блюд`, `${visibleItems.length} أطباق`)}
         </p>
       </div>
 
       {!menus.length ? (
         <div className="menu-empty-state">
-          <strong>{he ? "אין תפריטים עדיין" : "No menus yet"}</strong>
-          <p>{he ? "צרו תפריט חדש או טענו תפריט דמו כדי להתחיל." : "Create a new menu or load the demo menu to get started."}</p>
+          <strong>{menuOpCopy(locale, "אין תפריטים עדיין", "No menus yet", "Меню ещё нет", "لا توجد قوائم بعد")}</strong>
+          <p>{menuOpCopy(locale, "צרו תפריט חדש או טענו תפריט דמו כדי להתחיל.", "Create a new menu or load the demo menu to get started.", "Создайте новое меню или загрузите демо-меню, чтобы начать.", "أنشئ قائمة جديدة أو حمّل القائمة التجريبية للبدء.")}</p>
         </div>
       ) : (
         <div className="menu-browser-body">
-          <aside className="menu-category-rail" aria-label={he ? "קטגוריות" : "Categories"}>
+          <aside className="menu-category-rail" aria-label={menuOpCopy(locale, "קטגוריות", "Categories", "Категории", "الفئات")}>
             <button
               type="button"
               className={`menu-category-chip${selectedCategoryId === "all" ? " is-active" : ""}`}
               onClick={() => selectCategory("all")}
             >
-              <span>{he ? "הכל" : "All"}</span>
+              <span>{menuOpCopy(locale, "הכל", "All", "Все", "الكل")}</span>
               <strong>{itemsInSelectedMenu.length}</strong>
             </button>
             {categoryRows.map(({ category, depth }) => (
               <div className={`menu-category-row${depth > 0 ? " is-child" : ""}${selectedCategoryId === category.id ? " is-active" : ""}`} key={category.id} style={depth > 0 ? { marginInlineStart: `${depth * 0.85}rem` } : undefined}>
                 <button type="button" className="menu-category-chip" onClick={() => selectCategory(category.id)}>
-                  <span>{category.name}{category.active ? "" : he ? " (כבוי)" : " (off)"}</span>
+                  <span>{category.name}{category.active ? "" : menuOpCopy(locale, " (כבוי)", " (off)", " (выкл.)", " (متوقف)")}</span>
                   <strong>{dishCountFor(category.id)}</strong>
                 </button>
                 <button
                   type="button"
                   className="menu-category-toggle"
                   disabled={busy}
-                  aria-label={he ? `העלאת ${category.name}` : `Move ${category.name} up`}
+                  aria-label={menuOpCopy(locale, `העלאת ${category.name}`, `Move ${category.name} up`, `Поднять ${category.name}`, `نقل ${category.name} لأعلى`)}
                   onClick={() => void run(
                     () => reorderMenuCategories(
                       getDb(),
@@ -1468,16 +1506,16 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                       selectedMenuId,
                       siblingCategoryOrder(menuCategories, selectedMenuId, category.id, -1),
                     ),
-                    he ? "סדר הקטגוריות עודכן" : "Category order updated",
+                    menuOpCopy(locale, "סדר הקטגוריות עודכן", "Category order updated", "Порядок категорий обновлён", "تم تحديث ترتيب الفئات"),
                   )}
                 >
-                  {he ? "למעלה" : "Up"}
+                  {menuOpCopy(locale, "למעלה", "Up", "Вверх", "أعلى")}
                 </button>
                 <button
                   type="button"
                   className="menu-category-toggle"
                   disabled={busy}
-                  aria-label={he ? `הורדת ${category.name}` : `Move ${category.name} down`}
+                  aria-label={menuOpCopy(locale, `הורדת ${category.name}`, `Move ${category.name} down`, `Опустить ${category.name}`, `نقل ${category.name} لأسفل`)}
                   onClick={() => void run(
                     () => reorderMenuCategories(
                       getDb(),
@@ -1485,10 +1523,10 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                       selectedMenuId,
                       siblingCategoryOrder(menuCategories, selectedMenuId, category.id, 1),
                     ),
-                    he ? "סדר הקטגוריות עודכן" : "Category order updated",
+                    menuOpCopy(locale, "סדר הקטגוריות עודכן", "Category order updated", "Порядок категорий обновлён", "تم تحديث ترتيب الفئات"),
                   )}
                 >
-                  {he ? "למטה" : "Down"}
+                  {menuOpCopy(locale, "למטה", "Down", "Вниз", "أسفل")}
                 </button>
                 <button
                   type="button"
@@ -1496,10 +1534,12 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                   disabled={busy}
                   onClick={() => void run(
                     () => setMenuCategoryActive(getDb(), category.id, !category.active),
-                    he ? "סטטוס הקטגוריה עודכן" : "Category status updated",
+                    menuOpCopy(locale, "סטטוס הקטגוריה עודכן", "Category status updated", "Статус категории обновлён", "تم تحديث حالة الفئة"),
                   )}
                 >
-                  {category.active ? (he ? "כיבוי" : "Off") : (he ? "הפעלה" : "On")}
+                  {category.active
+                    ? menuOpCopy(locale, "כיבוי", "Off", "Выкл.", "إيقاف")
+                    : menuOpCopy(locale, "הפעלה", "On", "Вкл.", "تفعيل")}
                 </button>
               </div>
             ))}
@@ -1514,28 +1554,28 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                   void run(async () => {
                     await updateMenuCategoryHebrewName(getDb(), category.id, name);
                     await cacheCatalogTranslations("category", category.id);
-                  }, he ? "שם הקטגוריה נשמר" : "Category name saved");
+                  }, menuOpCopy(locale, "שם הקטגוריה נשמר", "Category name saved", "Название категории сохранено", "تم حفظ اسم الفئة"));
                 }}
               >
-                <Field label={he ? "שם קטגוריה בעברית" : "Hebrew category name"}>
+                <Field label={menuOpCopy(locale, "שם קטגוריה בעברית", "Hebrew category name", "Название категории на иврите", "اسم الفئة بالعبرية")}>
                   <input name="categoryName" defaultValue={categoryById.get(selectedCategoryId)?.name ?? ""} required />
                 </Field>
-                <button type="submit" disabled={busy}>{he ? "שמירת קטגוריה" : "Save category"}</button>
+                <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת קטגוריה", "Save category", "Сохранить категорию", "حفظ الفئة")}</button>
               </form>
             ) : null}
             {!menuCategories.length ? (
-              <p className="muted-copy">{he ? "אין קטגוריות בתפריט זה." : "No categories in this menu."}</p>
+              <p className="muted-copy">{menuOpCopy(locale, "אין קטגוריות בתפריט זה.", "No categories in this menu.", "В этом меню нет категорий.", "لا توجد فئات في هذه القائمة.")}</p>
             ) : null}
           </aside>
 
           <div className="menu-dish-list" role="list">
             {!visibleItems.length ? (
               <div className="menu-empty-state">
-                <strong>{he ? "לא נמצאו מנות" : "No dishes match"}</strong>
+                <strong>{menuOpCopy(locale, "לא נמצאו מנות", "No dishes match", "Блюда не найдены", "لم يتم العثور على أطباق")}</strong>
                 <p>
                   {dishQuery.trim()
-                    ? (he ? "נסו חיפוש אחר או בחרו קטגוריה אחרת." : "Try a different search or category.")
-                    : (he ? "הוסיפו מנה או בחרו קטגוריה אחרת." : "Add a dish or pick another category.")}
+                    ? menuOpCopy(locale, "נסו חיפוש אחר או בחרו קטגוריה אחרת.", "Try a different search or category.", "Попробуйте другой поиск или категорию.", "جرّبوا بحثاً آخر أو فئة أخرى.")
+                    : menuOpCopy(locale, "הוסיפו מנה או בחרו קטגוריה אחרת.", "Add a dish or pick another category.", "Добавьте блюдо или выберите другую категорию.", "أضيفوا طبقاً أو اختاروا فئة أخرى.")}
                 </p>
               </div>
             ) : visibleItems.map((item) => {
@@ -1558,21 +1598,20 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                       <span className="menu-dish-title">{item.name}</span>
                       <span className="menu-dish-meta">
                         {categoryMap.get(item.categoryId) ?? "—"} · {item.price} {item.currency}
-                        {item.imageUrl ? "" : ` · ${he ? "אין תמונה" : "no image"}`}
+                        {item.imageUrl ? "" : ` · ${menuOpCopy(locale, "אין תמונה", "no image", "нет фото", "لا توجد صورة")}`}
                       </span>
                       <span className={`menu-availability-badge${itemStock.available ? " is-on" : ""}`}>
-                        {stockLabel(itemStock.stockStatus, itemStock.stockLeft, he, ru)}
+                        {stockLabel(itemStock.stockStatus, itemStock.stockLeft, locale)}
                       </span>
                     </button>
                     <StockStatusSelect
                       status={itemStock.stockStatus}
                       stockLeft={itemStock.stockLeft}
                       disabled={busy}
-                      he={he}
-                      ru={ru}
+                      locale={locale}
                       onSave={(stockStatus, stockLeft) => void run(
                         () => setMenuItemStock(getDb(), item.id, { stockStatus, stockLeft }),
-                        he ? "המלאי הכללי עודכן" : ru ? "Общий запас обновлён" : "Global stock updated",
+                        menuOpCopy(locale, "המלאי הכללי עודכן", "Global stock updated", "Общий запас обновлён", "تم تحديث المخزون العام"),
                       )}
                     />
                   </div>
@@ -1580,22 +1619,22 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                   {expanded ? (
                     <div className="menu-item-main">
                       {itemStock.hidden ? (
-                        <p role="status">{he ? "המנה בארכיון. להחזרה לתפריט בחרו מצב מלאי מתאים." : "Archived. Choose a stock status to restore this dish."}</p>
+                        <p role="status">{menuOpCopy(locale, "המנה בארכיון. להחזרה לתפריט בחרו מצב מלאי מתאים.", "Archived. Choose a stock status to restore this dish.", "В архиве. Выберите статус наличия для возврата.", "مؤرشف. اختر حالة مخزون لاستعادة الطبق.")}</p>
                       ) : (
                         <button type="button" className="secondary-action" disabled={busy} onClick={() => {
-                          if (!window.confirm(he ? "להעביר את המנה לארכיון בכל הסניפים? הזמנות קודמות יישמרו." : "Archive this dish across all branches? Previous orders will be retained.")) return;
+                          if (!window.confirm(menuOpCopy(locale, "להעביר את המנה לארכיון בכל הסניפים? הזמנות קודמות יישמרו.", "Archive this dish across all branches? Previous orders will be retained.", "Архивировать блюдо во всех филиалах? Прошлые заказы сохранятся.", "أرشفة هذا الطبق في كل الفروع؟ ستُحفظ الطلبات السابقة."))) return;
                           void run(() => setMenuItemStock(getDb(), item.id, { stockStatus: "HIDDEN" }),
-                            he ? "המנה הועברה לארכיון" : "Dish archived");
-                        }}>{he ? "העברה לארכיון" : "Archive dish"}</button>
+                            menuOpCopy(locale, "המנה הועברה לארכיון", "Dish archived", "Блюдо архивировано", "تمت أرشفة الطبق"));
+                        }}>{menuOpCopy(locale, "העברה לארכיון", "Archive dish", "В архив", "أرشفة الطبق")}</button>
                       )}
                       <form className="menu-verification-row" key={JSON.stringify([item.id, item.isAlcohol])} onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
                         void run(() => setMenuItemAlcohol(getDb(), item.id, data.has("isAlcohol")),
-                          he ? "הגדרות ההזמנה נשמרו" : "Ordering settings saved");
+                          menuOpCopy(locale, "הגדרות ההזמנה נשמרו", "Ordering settings saved", "Настройки заказа сохранены", "تم حفظ إعدادات الطلب"));
                       }}>
-                        <label><input type="checkbox" name="isAlcohol" defaultChecked={item.isAlcohol} />{he ? "מכיל אלכוהול" : "Contains alcohol"}</label>
-                        <button type="submit" disabled={busy}>{he ? "שמירת הגדרות הזמנה" : "Save ordering settings"}</button>
+                        <label><input type="checkbox" name="isAlcohol" defaultChecked={item.isAlcohol} />{menuOpCopy(locale, "מכיל אלכוהול", "Contains alcohol", "Содержит алкоголь", "يحتوي على كحول")}</label>
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת הגדרות הזמנה", "Save ordering settings", "Сохранить настройки заказа", "حفظ إعدادات الطلب")}</button>
                       </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
@@ -1606,25 +1645,25 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                             description: String(data.get("hebrewDescription") ?? ""),
                           });
                           await cacheCatalogTranslations("dish", item.id);
-                        }, he ? "המנה נשמרה" : "Dish saved");
+                        }, menuOpCopy(locale, "המנה נשמרה", "Dish saved", "Блюдо сохранено", "تم حفظ الطبق"));
                       }}>
                         <label className="field">
-                          <span>{he ? "שם למטבח (עברית)" : "Kitchen name (Hebrew)"}</span>
+                          <span>{menuOpCopy(locale, "שם למטבח (עברית)", "Kitchen name (Hebrew)", "Название для кухни (иврит)", "اسم المطبخ (بالعبرية)")}</span>
                           <input name="hebrewName" defaultValue={item.name} required maxLength={160} />
                         </label>
                         <label className="field">
-                          <span>{he ? "תיאור בעברית" : "Hebrew description"}</span>
+                          <span>{menuOpCopy(locale, "תיאור בעברית", "Hebrew description", "Описание на иврите", "الوصف بالعبرية")}</span>
                           <input name="hebrewDescription" defaultValue={item.description} maxLength={2000} />
                         </label>
-                        <button type="submit" disabled={busy}>{he ? "שמירת מנה" : "Save dish"}</button>
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת מנה", "Save dish", "Сохранить блюдо", "حفظ الطبق")}</button>
                       </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
-                        void run(async () => setMenuItemImageUrl(getDb(), item.id, await imageValueFromForm(data, "imageUrl", item.imageUrl)), he ? "תמונת המנה נשמרה" : "Dish image saved");
+                        void run(async () => setMenuItemImageUrl(getDb(), item.id, await imageValueFromForm(data, "imageUrl", item.imageUrl)), menuOpCopy(locale, "תמונת המנה נשמרה", "Dish image saved", "Фото блюда сохранено", "تم حفظ صورة الطبق"));
                       }}>
                         <ImageUploadFields key={item.imageUrl} name="imageUrl" current={item.imageUrl} locale={locale} disabled={busy} />
-                        <button type="submit" disabled={busy}>{he ? "שמירת תמונה" : "Save image"}</button>
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת תמונה", "Save image", "Сохранить фото", "حفظ الصورة")}</button>
                       </form>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
@@ -1634,11 +1673,11 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                             await setMenuItemLocalizedNames(getDb(), item.id, guestNamesFromForm(data, restaurant));
                             await cacheCatalogTranslations("dish", item.id);
                           },
-                          he ? "שמות האורח נשמרו" : "Guest names saved",
+                          menuOpCopy(locale, "שמות האורח נשמרו", "Guest names saved", "Имена для гостей сохранены", "تم حفظ أسماء الضيوف"),
                         );
                       }}>
-                        <GuestNameFields restaurant={restaurant} he={he} values={item.localizedNames} />
-                        <button type="submit" disabled={busy}>{he ? "שמירת שמות לאורח" : "Save guest names"}</button>
+                        <GuestNameFields restaurant={restaurant} locale={locale} values={item.localizedNames} />
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת שמות לאורח", "Save guest names", "Сохранить имена для гостей", "حفظ أسماء الضيوف")}</button>
                       </form>
                       {stations.length > 0 ? (
                         <form className="menu-verification-row" onSubmit={(event) => {
@@ -1647,43 +1686,42 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                           void run(async () => {
                             const callable = httpsCallable(getFirebaseFunctions(), "setMenuItemPreparationStation");
                             await callable({ menuItemId: item.id, stationId });
-                          }, he ? "התחנה נשמרה" : "Station saved");
+                          }, menuOpCopy(locale, "התחנה נשמרה", "Station saved", "Станция сохранена", "تم حفظ المحطة"));
                         }}>
-                          <label>{he ? "תחנת הכנה" : "Preparation station"}
+                          <label>{menuOpCopy(locale, "תחנת הכנה", "Preparation station", "Станция приготовления", "محطة التحضير")}
                             <select name="stationId" required key={item.preparationStationId ?? "none"} defaultValue={item.preparationStationId ?? ""}>
-                              <option value="">{he ? "בחירת תחנה" : "Choose a station"}</option>
+                              <option value="">{menuOpCopy(locale, "בחירת תחנה", "Choose a station", "Выберите станцию", "اختر محطة")}</option>
                               {stations.map((station) => <option key={station.id} value={station.id} disabled={station.status !== "ACTIVE"}>{station.name}</option>)}
                             </select>
                           </label>
-                          <button type="submit" disabled={busy}>{he ? "שמירת תחנה" : "Save station"}</button>
+                          <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת תחנה", "Save station", "Сохранить станцию", "حفظ المحطة")}</button>
                         </form>
                       ) : null}
-                      <p>{item.preparationTimeMin}–{item.preparationTimeMax} {he ? "דקות" : "min"}</p>
+                      <p>{item.preparationTimeMin}–{item.preparationTimeMax} {menuOpCopy(locale, "דקות", "min", "мин", "دقيقة")}</p>
                       <p>{item.allergens.length
-                        ? `${he ? "אלרגנים" : "Allergens"}: ${item.allergens.join(", ")}`
-                        : he ? "לא הוזנו אלרגנים — אין להסיק שהמנה בטוחה" : "No allergens entered — do not infer safety"}</p>
+                        ? `${menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية")}: ${item.allergens.join(", ")}`
+                        : menuOpCopy(locale, "לא הוזנו אלרגנים — אין להסיק שהמנה בטוחה", "No allergens entered — do not infer safety", "Аллергены не указаны — нельзя считать блюдо безопасным", "لم تُدخل مسببات حساسية — لا تستنتج أن الطبق آمن")}</p>
                       <form className="menu-verification-row" onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
                         void run(() => setMenuItemKnowledgeVerification(getDb(), item.id, {
                           ingredientDataStatus: String(data.get("ingredientStatus")) as MenuItem["ingredientDataStatus"],
                           allergenDataStatus: String(data.get("allergenStatus")) as MenuItem["allergenDataStatus"],
-                        }), he ? "סטטוס אימות הידע נשמר" : "Knowledge verification saved");
+                        }), menuOpCopy(locale, "סטטוס אימות הידע נשמר", "Knowledge verification saved", "Статус проверки знаний сохранён", "تم حفظ حالة التحقق من المعرفة"));
                       }}>
-                        <label>{he ? "מרכיבים" : "Ingredients"}<select name="ingredientStatus" defaultValue={item.ingredientDataStatus}><option value="UNKNOWN">Unknown</option><option value="PARTIAL">Partial</option><option value="VERIFIED">Verified</option></select></label>
-                        <label>{he ? "אלרגנים" : "Allergens"}<select name="allergenStatus" defaultValue={item.allergenDataStatus}><option value="UNKNOWN">Unknown</option><option value="PARTIAL">Partial</option><option value="VERIFIED">Verified</option></select></label>
-                        <button type="submit" disabled={busy}>{he ? "אימות" : "Save verification"}</button>
+                        <label>{menuOpCopy(locale, "מרכיבים", "Ingredients", "Ингредиенты", "المكوّنات")}<select name="ingredientStatus" defaultValue={item.ingredientDataStatus}>{knowledgeStatusOptions(locale)}</select></label>
+                        <label>{menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية")}<select name="allergenStatus" defaultValue={item.allergenDataStatus}>{knowledgeStatusOptions(locale)}</select></label>
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "אימות", "Save verification", "Сохранить проверку", "حفظ التحقق")}</button>
                       </form>
-                      <p>{modifiers.filter((group) => group.menuItemId === item.id).map((group) => group.name).join(" · ") || (he ? "אין תוספות" : "No modifiers")}</p>
+                      <p>{modifiers.filter((group) => group.menuItemId === item.id).map((group) => group.name).join(" · ") || menuOpCopy(locale, "אין תוספות", "No modifiers", "Нет модификаторов", "لا توجد إضافات")}</p>
                       <StockStatusSelect
                         status={itemStock.stockStatus}
                         stockLeft={itemStock.stockLeft}
                         disabled={busy}
-                        he={he}
-                        ru={ru}
+                        locale={locale}
                         onSave={(stockStatus, stockLeft) => void run(
                           () => setMenuItemStock(getDb(), item.id, { stockStatus, stockLeft }),
-                          he ? "המלאי בכל הסניפים עודכן" : ru ? "Запас во всех филиалах обновлён" : "Stock updated for every branch",
+                          menuOpCopy(locale, "המלאי בכל הסניפים עודכן", "Stock updated for every branch", "Запас во всех филиалах обновлён", "تم تحديث المخزون في كل الفروع"),
                         )}
                       />
                       <div className="branch-availability-list">
@@ -1703,8 +1741,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                               current={current}
                               stock={branchStock}
                               busy={busy}
-                              he={he}
-                              ru={ru}
+                              locale={locale}
                               run={run}
                             />
                           );
@@ -1727,15 +1764,13 @@ function StockStatusSelect({
   status,
   stockLeft,
   disabled,
-  he,
-  ru,
+  locale,
   onSave,
 }: {
   status: MenuStockStatus;
   stockLeft: number | null;
   disabled: boolean;
-  he: boolean;
-  ru: boolean;
+  locale: string;
   onSave: (status: MenuStockStatus, stockLeft: number | null) => void;
 }) {
   const [next, setNext] = useState<MenuStockStatus>(status);
@@ -1747,19 +1782,19 @@ function StockStatusSelect({
   return (
     <div className="menu-stock-controls">
       <select
-        aria-label={he ? "מצב מלאי" : ru ? "Статус запаса" : "Stock status"}
+        aria-label={menuOpCopy(locale, "מצב מלאי", "Stock status", "Статус запаса", "حالة المخزون")}
         value={next}
         disabled={disabled}
         onClick={(event) => event.stopPropagation()}
         onChange={(event) => setNext(event.target.value as MenuStockStatus)}
       >
         {MENU_STOCK_STATUSES.map((value) => (
-          <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? Number(left) || 1 : null, he, ru)}</option>
+          <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? Number(left) || 1 : null, locale)}</option>
         ))}
       </select>
       {next === "LIMITED" ? (
         <input
-          aria-label={he ? "כמות שנותרה" : ru ? "Остаток" : "Remaining count"}
+          aria-label={menuOpCopy(locale, "כמות שנותרה", "Remaining count", "Остаток", "الكمية المتبقية")}
           type="number"
           min="1"
           value={left}
@@ -1777,7 +1812,7 @@ function StockStatusSelect({
           onSave(next, next === "LIMITED" ? Number(left) : null);
         }}
       >
-        {he ? "עדכון מלאי" : ru ? "Обновить запас" : "Update stock"}
+        {menuOpCopy(locale, "עדכון מלאי", "Update stock", "Обновить запас", "تحديث المخزون")}
       </button>
     </div>
   );
@@ -1790,8 +1825,7 @@ function BranchMenuSettingForm({
   current,
   stock,
   busy,
-  he,
-  ru,
+  locale,
   run,
 }: {
   restaurantId: string;
@@ -1800,8 +1834,7 @@ function BranchMenuSettingForm({
   current?: MenuItemBranchSetting;
   stock: { stockStatus: MenuStockStatus; stockLeft: number | null };
   busy: boolean;
-  he: boolean;
-  ru: boolean;
+  locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
 }) {
   return (
@@ -1820,34 +1853,34 @@ function BranchMenuSettingForm({
           preparationTimeMin: Number(data.get("prepMin")),
           preparationTimeMax: Number(data.get("prepMax")),
           additionalDelayMinutes: Number(data.get("delay")),
-        }), he ? `הגדרות ${branch.name} נשמרו` : ru ? `Настройки ${branch.name} сохранены` : `${branch.name} settings saved`);
+        }), menuOpCopy(locale, `הגדרות ${branch.name} נשמרו`, `${branch.name} settings saved`, `Настройки ${branch.name} сохранены`, `تم حفظ إعدادات ${branch.name}`));
       }}
     >
       <strong>{branch.name}</strong>
       <label>
-        <span>{he ? "מלאי" : ru ? "Запас" : "Stock"}</span>
+        <span>{menuOpCopy(locale, "מלאי", "Stock", "Запас", "المخزون")}</span>
         <select name="stockStatus" defaultValue={stock.stockStatus}>
           {MENU_STOCK_STATUSES.map((value) => (
-            <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? stock.stockLeft : null, he, ru)}</option>
+            <option key={value} value={value}>{stockLabel(value, value === "LIMITED" ? stock.stockLeft : null, locale)}</option>
           ))}
         </select>
       </label>
       <label>
-        <span>{he ? "נותרו" : ru ? "Осталось" : "Left"}</span>
+        <span>{menuOpCopy(locale, "נותרו", "Left", "Осталось", "متبقٍ")}</span>
         <input name="stockLeft" type="number" min="1" defaultValue={stock.stockLeft ?? 1} />
       </label>
-      <label><span>{he ? "מינ׳" : "Min"}</span><input name="prepMin" type="number" min="0" defaultValue={current?.preparationTimeMin ?? item.preparationTimeMin} /></label>
-      <label><span>{he ? "מקס׳" : "Max"}</span><input name="prepMax" type="number" min="0" defaultValue={current?.preparationTimeMax ?? item.preparationTimeMax} /></label>
-      <label><span>{he ? "עיכוב" : "Delay"}</span><input name="delay" type="number" min="0" defaultValue={current?.additionalDelayMinutes ?? 0} /></label>
-      <button disabled={busy}>{he ? "שמירה" : ru ? "Сохранить" : "Save"}</button>
+      <label><span>{menuOpCopy(locale, "מינ׳", "Min", "Мин.", "الحد الأدنى")}</span><input name="prepMin" type="number" min="0" defaultValue={current?.preparationTimeMin ?? item.preparationTimeMin} /></label>
+      <label><span>{menuOpCopy(locale, "מקס׳", "Max", "Макс.", "الحد الأقصى")}</span><input name="prepMax" type="number" min="0" defaultValue={current?.preparationTimeMax ?? item.preparationTimeMax} /></label>
+      <label><span>{menuOpCopy(locale, "עיכוב", "Delay", "Задержка", "التأخير")}</span><input name="delay" type="number" min="0" defaultValue={current?.additionalDelayMinutes ?? 0} /></label>
+      <button disabled={busy}>{menuOpCopy(locale, "שמירה", "Save", "Сохранить", "حفظ")}</button>
     </form>
   );
 }
 
-function ProfileEditor({ restaurant, busy, he, run, message, error }: {
+function ProfileEditor({ restaurant, busy, locale, run, message, error }: {
   restaurant: RestaurantProfile;
   busy: boolean;
-  he: boolean;
+  locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
   message: string | null;
   error: string | null;
@@ -1855,7 +1888,7 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
   return (
     <section className="operations-section">
       <Notice message={message} error={error} />
-      <h2>{he ? "פרופיל המסעדה" : "Restaurant profile"}</h2>
+      <h2>{menuOpCopy(locale, "פרופיל המסעדה", "Restaurant profile", "Профиль ресторана", "ملف المطعم")}</h2>
       <form
         className="profile-form"
         onSubmit={(event) => {
@@ -1883,56 +1916,65 @@ function ProfileEditor({ restaurant, busy, he, run, message, error }: {
             voiceEnabled: data.get("voiceEnabled") === "on",
             storeTranscripts: data.get("storeTranscripts") === "on",
             transcriptRetentionDays: normalizeTranscriptRetentionDays(Number(data.get("retention"))),
-          }), he ? "פרופיל המסעדה נשמר" : "Restaurant profile saved");
+          }), menuOpCopy(locale, "פרופיל המסעדה נשמר", "Restaurant profile saved", "Профиль ресторана сохранён", "تم حفظ ملف المطعم"));
         }}
       >
-        <Field label={he ? "שם המסעדה" : "Restaurant name"}><input name="name" defaultValue={restaurant.name} required /></Field>
-        <Field label={he ? "קונספט ותיאור" : "Concept and description"}><textarea name="concept" defaultValue={restaurant.conceptDescription} rows={4} /></Field>
-        <Field label={he ? "סוגי מטבח (מופרדים בפסיק)" : "Cuisine types (comma separated)"}><input name="cuisines" defaultValue={restaurant.cuisineTypes.join(", ")} /></Field>
-        <Field label={he ? "סגנון שירות" : "Service style"}><select name="serviceStyle" defaultValue={restaurant.serviceStyle}><option value="CASUAL_DINING">Casual dining</option><option value="FINE_DINING">Fine dining</option><option value="FAST_CASUAL">Fast casual</option><option value="CAFE">Cafe</option></select></Field>
-        <Field label={he ? "רמת מחיר (1–4)" : "Price level (1–4)"}><input name="priceLevel" type="number" min="1" max="4" defaultValue={restaurant.priceLevel} /></Field>
-        <Field label={he ? "קהל יעד" : "Target audience"}><input name="audience" defaultValue={restaurant.targetAudience} /></Field>
-        <Field label={he ? "אווירה ותגיות" : "Atmosphere tags"}><input name="atmosphere" defaultValue={restaurant.atmosphereTags.join(", ")} /></Field>
-        <Field label="Email"><input name="email" type="email" defaultValue={restaurant.contactEmail} /></Field>
-        <Field label={he ? "טלפון" : "Phone"}><input name="phone" defaultValue={restaurant.phone} /></Field>
-        <Field label="Website"><input name="website" defaultValue={restaurant.website} /></Field>
-        <Field label={he ? "אזור זמן" : "Timezone"}><input name="timezone" defaultValue={restaurant.timezone} /></Field>
-        <Field label={he ? "שפת ברירת מחדל (כללית)" : "Default language (general)"}><input name="language" defaultValue={restaurant.defaultLanguage} /></Field>
-        <Field label={he ? "שפות נתמכות" : "Supported languages"}><input name="languages" defaultValue={restaurant.supportedLanguages.join(", ")} /></Field>
-        <Field label={he ? "שפת פתיחת שיחה קולית" : "Voice conversation start language"}>
+        <Field label={menuOpCopy(locale, "שם המסעדה", "Restaurant name", "Название ресторана", "اسم المطعم")}><input name="name" defaultValue={restaurant.name} required /></Field>
+        <Field label={menuOpCopy(locale, "קונספט ותיאור", "Concept and description", "Концепция и описание", "المفهوم والوصف")}><textarea name="concept" defaultValue={restaurant.conceptDescription} rows={4} /></Field>
+        <Field label={menuOpCopy(locale, "סוגי מטבח (מופרדים בפסיק)", "Cuisine types (comma separated)", "Типы кухни (через запятую)", "أنواع المطبخ (مفصولة بفاصلة)")}><input name="cuisines" defaultValue={restaurant.cuisineTypes.join(", ")} /></Field>
+        <Field label={menuOpCopy(locale, "סגנון שירות", "Service style", "Стиль обслуживания", "أسلوب الخدمة")}><select name="serviceStyle" defaultValue={restaurant.serviceStyle}><option value="CASUAL_DINING">{menuOpCopy(locale, "מסעדה רגילה", "Casual dining", "Повседневный ресторан", "مطعم عادي")}</option><option value="FINE_DINING">{menuOpCopy(locale, "מסעדת יוקרה", "Fine dining", "Изысканный ресторан", "مطعم راقٍ")}</option><option value="FAST_CASUAL">{menuOpCopy(locale, "מהיר-קז'ואל", "Fast casual", "Фаст-кэжуал", "سريع غير رسمي")}</option><option value="CAFE">{menuOpCopy(locale, "בית קפה", "Cafe", "Кафе", "مقهى")}</option></select></Field>
+        <Field label={menuOpCopy(locale, "רמת מחיר (1–4)", "Price level (1–4)", "Уровень цен (1–4)", "مستوى السعر (1–4)")}><input name="priceLevel" type="number" min="1" max="4" defaultValue={restaurant.priceLevel} /></Field>
+        <Field label={menuOpCopy(locale, "קהל יעד", "Target audience", "Целевая аудитория", "الجمهور المستهدف")}><input name="audience" defaultValue={restaurant.targetAudience} /></Field>
+        <Field label={menuOpCopy(locale, "אווירה ותגיות", "Atmosphere tags", "Атмосфера и теги", "الأجواء والوسوم")}><input name="atmosphere" defaultValue={restaurant.atmosphereTags.join(", ")} /></Field>
+        <Field label={menuOpCopy(locale, "אימייל", "Email", "Эл. почта", "البريد الإلكتروني")}><input name="email" type="email" defaultValue={restaurant.contactEmail} /></Field>
+        <Field label={menuOpCopy(locale, "טלפון", "Phone", "Телефон", "الهاتف")}><input name="phone" defaultValue={restaurant.phone} /></Field>
+        <Field label={menuOpCopy(locale, "אתר", "Website", "Сайт", "الموقع الإلكتروني")}><input name="website" defaultValue={restaurant.website} /></Field>
+        <Field label={menuOpCopy(locale, "אזור זמן", "Timezone", "Часовой пояс", "المنطقة الزمنية")}><input name="timezone" defaultValue={restaurant.timezone} /></Field>
+        <Field label={menuOpCopy(locale, "שפת ברירת מחדל (כללית)", "Default language (general)", "Язык по умолчанию (общий)", "اللغة الافتراضية (عام)")}><input name="language" defaultValue={restaurant.defaultLanguage} /></Field>
+        <Field label={menuOpCopy(locale, "שפות נתמכות", "Supported languages", "Поддерживаемые языки", "اللغات المدعومة")}><input name="languages" defaultValue={restaurant.supportedLanguages.join(", ")} /></Field>
+        <Field label={menuOpCopy(locale, "שפת פתיחת שיחה קולית", "Voice conversation start language", "Язык начала голосового разговора", "لغة بدء المحادثة الصوتية")}>
           <select name="voiceStartLanguage" defaultValue={restaurant.voiceStartLanguage || restaurant.defaultLanguage}>
             {voiceStartLanguageOptions(restaurant).map((option) => (
-              <option key={option.code} value={option.code}>{he ? option.labelHe : option.labelEn}</option>
+              <option key={option.code} value={option.code}>{catalogLanguageLabel(option, locale)}</option>
             ))}
           </select>
         </Field>
-        <p className="field-help">{he
-          ? "זו השפה שבה GAIA תפתח את השיחה הקולית (ברכה ראשונה), עד שהאורח יבקש במפורש לעבור לשפה אחרת. חייבת להיות אחת מהשפות הנתמכות."
-          : "GAIA opens Live Voice in this language (first greeting) until the guest explicitly asks to switch. Must be one of the supported languages."}</p>
-        <Field label={he ? "מטבע" : "Currency"}><input name="currency" defaultValue={restaurant.currency} /></Field>
-        <Field label={he ? "מצב הפעלה" : "Operating mode"}><select name="mode" defaultValue={restaurant.operatingMode}><option value="SIMULATION">Simulation</option><option value="PILOT">Pilot</option><option value="PRODUCTION">Production</option></select></Field>
-        <label className="checkbox-field"><input name="active" type="checkbox" defaultChecked={restaurant.active} />{he ? "המסעדה פעילה" : "Restaurant active"}</label>
-        <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={restaurant.orderingEnabled} />{he ? "הזמנות פעילות" : "Ordering enabled"}</label>
-        <label className="checkbox-field"><input name="voiceEnabled" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{he ? "שיחה קולית פעילה" : "Voice enabled"}</label>
-        <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts} />{he ? "שמירת תמלילי צ'אט וקול" : "Store guest chat and voice transcripts"}</label>
-        <p className="field-help">{he
-          ? "כשהאפשרות כבויה, השיחה והקול מעובדים כדי לתת שירות, אבל התמליל לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר."
-          : "When disabled, chat and voice are processed to provide service, but transcripts are not kept after that turn. Raw microphone audio is not stored."}</p>
-        <Field label={he ? "שמירת תמלילי צ'אט וקול (ימים)" : "Keep guest chat and voice transcripts for (days)"}>
+        <p className="field-help">{menuOpCopy(
+          locale,
+          "זו השפה שבה GAIA תפתח את השיחה הקולית (ברכה ראשונה), עד שהאורח יבקש במפורש לעבור לשפה אחרת. חייבת להיות אחת מהשפות הנתמכות.",
+          "GAIA opens Live Voice in this language (first greeting) until the guest explicitly asks to switch. Must be one of the supported languages.",
+          "GAIA начинает голосовой разговор на этом языке (первое приветствие), пока гость явно не попросит сменить язык. Должен быть одним из поддерживаемых языков.",
+          "تفتح GAIA المحادثة الصوتية بهذه اللغة (التحية الأولى) حتى يطلب الضيف صراحة التبديل. يجب أن تكون إحدى اللغات المدعومة.",
+        )}</p>
+        <Field label={menuOpCopy(locale, "מטבע", "Currency", "Валюта", "العملة")}><input name="currency" defaultValue={restaurant.currency} /></Field>
+        <Field label={menuOpCopy(locale, "מצב הפעלה", "Operating mode", "Режим работы", "وضع التشغيل")}><select name="mode" defaultValue={restaurant.operatingMode}><option value="SIMULATION">{menuOpCopy(locale, "סימולציה", "Simulation", "Симуляция", "محاكاة")}</option><option value="PILOT">{menuOpCopy(locale, "פיילוט", "Pilot", "Пилот", "تجريبي")}</option><option value="PRODUCTION">{menuOpCopy(locale, "ייצור", "Production", "Продакшен", "إنتاج")}</option></select></Field>
+        <label className="checkbox-field"><input name="active" type="checkbox" defaultChecked={restaurant.active} />{menuOpCopy(locale, "המסעדה פעילה", "Restaurant active", "Ресторан активен", "المطعم نشط")}</label>
+        <label className="checkbox-field"><input name="orderingEnabled" type="checkbox" defaultChecked={restaurant.orderingEnabled} />{menuOpCopy(locale, "הזמנות פעילות", "Ordering enabled", "Заказы включены", "الطلبات مفعّلة")}</label>
+        <label className="checkbox-field"><input name="voiceEnabled" type="checkbox" defaultChecked={restaurant.voiceEnabled} />{menuOpCopy(locale, "שיחה קולית פעילה", "Voice enabled", "Голос включён", "الصوت مفعّل")}</label>
+        <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts} />{menuOpCopy(locale, "שמירת תמלילי צ'אט וקול", "Store guest chat and voice transcripts", "Сохранять расшифровки чата и голоса", "حفظ نصوص الدردشة والصوت")}</label>
+        <p className="field-help">{menuOpCopy(
+          locale,
+          "כשהאפשרות כבויה, השיחה והקול מעובדים כדי לתת שירות, אבל התמליל לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר.",
+          "When disabled, chat and voice are processed to provide service, but transcripts are not kept after that turn. Raw microphone audio is not stored.",
+          "Когда опция выключена, чат и голос обрабатываются для обслуживания, но расшифровка после хода не хранится. Сырой звук микрофона не сохраняется.",
+          "عند التعطيل تُعالَج الدردشة والصوت لتقديم الخدمة، لكن النص لا يُحفظ بعد تلك الجولة. لا يُحفظ صوت الميكروفون الخام.",
+        )}</p>
+        <Field label={menuOpCopy(locale, "שמירת תמלילי צ'אט וקול (ימים)", "Keep guest chat and voice transcripts for (days)", "Хранить расшифровки чата и голоса (дни)", "الاحتفاظ بنصوص الدردشة والصوت (أيام)")}>
           <input name="retention" type="number" min="1" max="365" defaultValue={restaurant.transcriptRetentionDays} />
         </Field>
-        <button className="primary-action" disabled={busy}>{he ? "שמירה" : "Save"}</button>
+        <button className="primary-action" disabled={busy}>{menuOpCopy(locale, "שמירה", "Save", "Сохранить", "حفظ")}</button>
       </form>
     </section>
   );
 }
 
-function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, locale, run, cacheTranslations }: {
+function MenuItemForm({ restaurant, categories, stations, stationsReady, defaultCategoryId, busy, locale, run, cacheTranslations }: {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
+  stations: Array<{ id: string; name: string; status: "ACTIVE" | "PAUSED" }>;
+  stationsReady: boolean;
   defaultCategoryId?: string;
   busy: boolean;
-  he: boolean;
   locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
   cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
@@ -1948,42 +1990,51 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, loc
         const data = new FormData(event.currentTarget);
         const category = categories.find((row) => row.id === data.get("categoryId"));
         if (!category) return;
-        void run(async () => createMenuItem(getDb(), {
-          restaurantId: restaurant.id,
-          menuId: category.menuId,
-          categoryId: category.id,
-          name: String(data.get("name")),
-          aliases: csv(data.get("aliases")),
-          localizedNames: guestNamesFromForm(data, restaurant),
-          description: String(data.get("description")),
-          price: Number(data.get("price")),
-          currency: restaurant.currency,
-          imageUrl: await imageValueFromForm(data, "imageUrl"),
-          ingredients: csv(data.get("ingredients")),
-          ingredientDataStatus: String(data.get("ingredientDataStatus") ?? "UNKNOWN") as MenuItem["ingredientDataStatus"],
-          allergens: csv(data.get("allergens")),
-          mayContain: csv(data.get("mayContain")),
-          allergenDataStatus: String(data.get("allergenDataStatus") ?? "UNKNOWN") as MenuItem["allergenDataStatus"],
-          dietaryTags: csv(data.get("dietary")),
-          flavorTags: csv(data.get("flavors")),
-          recommendationTags: csv(data.get("recommendations")),
-          pairingItemIds: [],
-          spiceLevel: String(data.get("spice")) as MenuItem["spiceLevel"],
-          portionDescription: String(data.get("portion")),
-          isAlcohol: data.has("isAlcohol"),
-          servesPeople: Number(data.get("serves")),
-          preparationTimeMin: Number(data.get("prepMin")),
-          preparationTimeMax: Number(data.get("prepMax")),
-          kitchenStation: String(data.get("station")),
-          courseType: String(data.get("course")),
-          quickPreparation: data.get("quick") === "on",
-          available: true,
-        }).then((itemId) => cacheTranslations("dish", itemId)), he ? "המנה נוצרה" : "Dish created");
+        const preparationStationId = String(data.get("preparationStationId") ?? "");
+        if (!preparationStationId) return;
+        const station = stations.find((row) => row.id === preparationStationId);
+        void run(async () => {
+          const itemId = await createMenuItem(getDb(), {
+            restaurantId: restaurant.id,
+            menuId: category.menuId,
+            categoryId: category.id,
+            name: String(data.get("name")),
+            aliases: csv(data.get("aliases")),
+            localizedNames: guestNamesFromForm(data, restaurant),
+            description: String(data.get("description")),
+            price: Number(data.get("price")),
+            currency: restaurant.currency,
+            imageUrl: await imageValueFromForm(data, "imageUrl"),
+            ingredients: csv(data.get("ingredients")),
+            ingredientDataStatus: String(data.get("ingredientDataStatus") ?? "UNKNOWN") as MenuItem["ingredientDataStatus"],
+            allergens: csv(data.get("allergens")),
+            mayContain: csv(data.get("mayContain")),
+            allergenDataStatus: String(data.get("allergenDataStatus") ?? "UNKNOWN") as MenuItem["allergenDataStatus"],
+            dietaryTags: csv(data.get("dietary")),
+            flavorTags: csv(data.get("flavors")),
+            recommendationTags: csv(data.get("recommendations")),
+            pairingItemIds: [],
+            spiceLevel: String(data.get("spice")) as MenuItem["spiceLevel"],
+            portionDescription: String(data.get("portion")),
+            isAlcohol: data.has("isAlcohol"),
+            servesPeople: Number(data.get("serves")),
+            preparationTimeMin: Number(data.get("prepMin")),
+            preparationTimeMax: Number(data.get("prepMax")),
+            kitchenStation: station?.name ?? "",
+            preparationStationId,
+            courseType: String(data.get("course")),
+            quickPreparation: data.get("quick") === "on",
+            available: true,
+          });
+          const callable = httpsCallable(getFirebaseFunctions(), "setMenuItemPreparationStation");
+          await callable({ menuItemId: itemId, stationId: preparationStationId });
+          await cacheTranslations("dish", itemId);
+        }, menuOpCopy(locale, "המנה נוצרה", "Dish created", "Блюдо создано", "تم إنشاء الطبق"));
       }}
     >
-      <h3>{he ? "מנה חדשה" : "New dish"}</h3>
+      <h3>{menuOpCopy(locale, "מנה חדשה", "New dish", "Новое блюдо", "طبق جديد")}</h3>
       <div className="form-grid">
-        <Field label={he ? "קטגוריה" : "Category"}>
+        <Field label={menuOpCopy(locale, "קטגוריה", "Category", "Категория", "الفئة")}>
           <select name="categoryId" required defaultValue={preferredCategoryId}>
             {categories.map((category) => {
               const parentName = category.parentCategoryId
@@ -1993,40 +2044,50 @@ function MenuItemForm({ restaurant, categories, defaultCategoryId, busy, he, loc
             })}
           </select>
         </Field>
-        <Field label={he ? "שם למטבח (עברית)" : "Kitchen name (Hebrew)"}><input name="name" required /></Field>
-        <GuestNameFields restaurant={restaurant} he={he} />
-        <Field label={he ? "תיאור" : "Description"}><input name="description" /></Field>
-        <Field label={he ? "מחיר" : "Price"}><input name="price" type="number" min="0" step="0.01" required /></Field>
+        <Field label={menuOpCopy(locale, "שם למטבח (עברית)", "Kitchen name (Hebrew)", "Название для кухни (иврит)", "اسم المطبخ (بالعبرية)")}><input name="name" required /></Field>
+        <GuestNameFields restaurant={restaurant} locale={locale} />
+        <Field label={menuOpCopy(locale, "תיאור", "Description", "Описание", "الوصف")}><input name="description" /></Field>
+        <Field label={menuOpCopy(locale, "מחיר", "Price", "Цена", "السعر")}><input name="price" type="number" min="0" step="0.01" required /></Field>
         <ImageUploadFields name="imageUrl" locale={locale} disabled={busy} />
-        <Field label={he ? "שמות חלופיים" : "Aliases"}><input name="aliases" /></Field>
-        <Field label={he ? "מרכיבים" : "Ingredients"}><input name="ingredients" /></Field>
-        <Field label={he ? "אלרגנים" : "Allergens"}><input name="allergens" /></Field>
-        <Field label={he ? "עלול להכיל" : "May contain"}><input name="mayContain" /></Field>
-        <Field label={he ? "אימות נתוני מרכיבים" : "Ingredient data verification"}><select name="ingredientDataStatus" defaultValue="UNKNOWN"><option value="UNKNOWN">Unknown</option><option value="PARTIAL">Partial</option><option value="VERIFIED">Verified</option></select></Field>
-        <Field label={he ? "אימות נתוני אלרגנים" : "Allergen data verification"}><select name="allergenDataStatus" defaultValue="UNKNOWN"><option value="UNKNOWN">Unknown</option><option value="PARTIAL">Partial</option><option value="VERIFIED">Verified</option></select></Field>
-        <Field label={he ? "תגיות תזונה" : "Dietary tags"}><input name="dietary" placeholder="vegan, gluten-free" /></Field>
-        <Field label={he ? "טעמים" : "Flavor tags"}><input name="flavors" /></Field>
-        <Field label={he ? "מתאים להמלצה" : "Recommendation tags"}><input name="recommendations" placeholder="kids, sharing, popular" /></Field>
-        <Field label={he ? "חריפות" : "Spice"}><select name="spice"><option value="NONE">None</option><option value="MILD">Mild</option><option value="MEDIUM">Medium</option><option value="HOT">Hot</option><option value="VERY_HOT">Very hot</option></select></Field>
-        <Field label={he ? "תיאור מנה/גודל" : "Portion"}><input name="portion" /></Field>
-        <label><input type="checkbox" name="isAlcohol" />{he ? "מכיל אלכוהול" : "Contains alcohol"}</label>
-        <Field label={he ? "מספר סועדים" : "Serves"}><input name="serves" type="number" min="1" defaultValue="1" /></Field>
-        <Field label={he ? "זמן הכנה מינימלי" : "Prep min"}><input name="prepMin" type="number" min="0" defaultValue="10" /></Field>
-        <Field label={he ? "זמן הכנה מקסימלי" : "Prep max"}><input name="prepMax" type="number" min="0" defaultValue="15" /></Field>
-        <Field label={he ? "תחנת מטבח" : "Kitchen station"}><input name="station" /></Field>
-        <Field label={he ? "סוג מנה" : "Course"}><input name="course" placeholder="starter, main, dessert" /></Field>
+        <Field label={menuOpCopy(locale, "שמות חלופיים", "Aliases", "Псевдонимы", "الأسماء البديلة")}><input name="aliases" /></Field>
+        <Field label={menuOpCopy(locale, "מרכיבים", "Ingredients", "Ингредиенты", "المكوّنات")}><input name="ingredients" /></Field>
+        <Field label={menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية")}><input name="allergens" /></Field>
+        <Field label={menuOpCopy(locale, "עלול להכיל", "May contain", "Может содержать", "قد يحتوي على")}><input name="mayContain" /></Field>
+        <Field label={menuOpCopy(locale, "אימות נתוני מרכיבים", "Ingredient data verification", "Проверка данных об ингредиентах", "التحقق من بيانات المكوّنات")}><select name="ingredientDataStatus" defaultValue="UNKNOWN">{knowledgeStatusOptions(locale)}</select></Field>
+        <Field label={menuOpCopy(locale, "אימות נתוני אלרגנים", "Allergen data verification", "Проверка данных об аллергенах", "التحقق من بيانات مسببات الحساسية")}><select name="allergenDataStatus" defaultValue="UNKNOWN">{knowledgeStatusOptions(locale)}</select></Field>
+        <Field label={menuOpCopy(locale, "תגיות תזונה", "Dietary tags", "Диетические теги", "وسوم النظام الغذائي")}><input name="dietary" placeholder="vegan, gluten-free" /></Field>
+        <Field label={menuOpCopy(locale, "טעמים", "Flavor tags", "Вкусовые теги", "وسوم النكهة")}><input name="flavors" /></Field>
+        <Field label={menuOpCopy(locale, "מתאים להמלצה", "Recommendation tags", "Теги рекомендаций", "وسوم التوصية")}><input name="recommendations" placeholder="kids, sharing, popular" /></Field>
+        <Field label={menuOpCopy(locale, "חריפות", "Spice", "Острота", "الحرارة")}><select name="spice"><option value="NONE">{menuOpCopy(locale, "ללא", "None", "Нет", "بدون")}</option><option value="MILD">{menuOpCopy(locale, "עדין", "Mild", "Слабая", "خفيف")}</option><option value="MEDIUM">{menuOpCopy(locale, "בינוני", "Medium", "Средняя", "متوسط")}</option><option value="HOT">{menuOpCopy(locale, "חריף", "Hot", "Острая", "حار")}</option><option value="VERY_HOT">{menuOpCopy(locale, "חריף מאוד", "Very hot", "Очень острая", "حار جداً")}</option></select></Field>
+        <Field label={menuOpCopy(locale, "תיאור מנה/גודל", "Portion", "Порция", "الحصة")}><input name="portion" /></Field>
+        <label><input type="checkbox" name="isAlcohol" />{menuOpCopy(locale, "מכיל אלכוהול", "Contains alcohol", "Содержит алкоголь", "يحتوي على كحول")}</label>
+        <Field label={menuOpCopy(locale, "מספר סועדים", "Serves", "Порций", "عدد الأشخاص")}><input name="serves" type="number" min="1" defaultValue="1" /></Field>
+        <Field label={menuOpCopy(locale, "זמן הכנה מינימלי", "Prep min", "Мин. время готовки", "الحد الأدنى للتحضير")}><input name="prepMin" type="number" min="0" defaultValue="10" /></Field>
+        <Field label={menuOpCopy(locale, "זמן הכנה מקסימלי", "Prep max", "Макс. время готовки", "الحد الأقصى للتحضير")}><input name="prepMax" type="number" min="0" defaultValue="15" /></Field>
+        <Field label={menuOpCopy(locale, "תחנת הכנה", "Preparation station", "Станция приготовления", "محطة التحضير")}>
+          <select name="preparationStationId" required defaultValue="">
+            <option value="">{menuOpCopy(locale, "בחירת תחנה", "Choose a station", "Выберите станцию", "اختر محطة")}</option>
+            {stations.filter((row) => row.status === "ACTIVE").map((row) => (
+              <option key={row.id} value={row.id}>{row.name}</option>
+            ))}
+          </select>
+        </Field>
+        {stationsReady && stations.every((row) => row.status !== "ACTIVE") ? <p role="status">{menuOpCopy(locale, "אין תחנת הכנה פעילה. הוסיפו או הפעילו תחנה לפני יצירת מנה.", "No active preparation station. Add or resume a station before creating a dish.", "Нет активной станции приготовления. Добавьте или возобновите станцию перед созданием блюда.", "لا توجد محطة تحضير نشطة. أضيفوا محطة أو أعيدوا تشغيلها قبل إنشاء طبق.")}</p> : null}
+        <Field label={menuOpCopy(locale, "סוג מנה", "Course", "Тип блюда", "نوع الطبق")}><input name="course" placeholder="starter, main, dessert" /></Field>
       </div>
-      <label className="checkbox-field"><input name="quick" type="checkbox" />{he ? "הכנה מהירה" : "Quick preparation"}</label>
-      <button className="primary-action" disabled={busy || !categories.length}>{he ? "הוספת מנה" : "Add dish"}</button>
+      <label className="checkbox-field"><input name="quick" type="checkbox" />{menuOpCopy(locale, "הכנה מהירה", "Quick preparation", "Быстрое приготовление", "تحضير سريع")}</label>
+      <button className="primary-action" disabled={busy || !categories.length || !stationsReady || stations.every((row) => row.status !== "ACTIVE")}>
+        {menuOpCopy(locale, "הוספת מנה", "Add dish", "Добавить блюдо", "إضافة طبق")}
+      </button>
     </form>
   );
 }
 
-function ModifierForm({ restaurantId, items, busy, he, run, cacheTranslations }: {
+function ModifierForm({ restaurantId, items, busy, locale, run, cacheTranslations }: {
   restaurantId: string;
   items: MenuItem[];
   busy: boolean;
-  he: boolean;
+  locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
   cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
 }) {
@@ -2052,28 +2113,28 @@ function ModifierForm({ restaurantId, items, busy, he, run, cacheTranslations }:
           minSelections: Number(data.get("min")),
           maxSelections: Number(data.get("max")),
           options,
-        }).then((groupId) => cacheTranslations("option", groupId)), he ? "קבוצת השינויים נוצרה" : "Modifier group created");
+        }).then((groupId) => cacheTranslations("option", groupId)), menuOpCopy(locale, "קבוצת השינויים נוצרה", "Modifier group created", "Группа модификаторов создана", "تم إنشاء مجموعة الإضافات"));
       }}
     >
-      <h3>{he ? "תוספות ושינויים" : "Modifiers"}</h3>
+      <h3>{menuOpCopy(locale, "תוספות ושינויים", "Modifiers", "Модификаторы", "الإضافات والتعديلات")}</h3>
       <div className="form-grid">
-        <Field label={he ? "מנה" : "Dish"}><select name="itemId" required>{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
-        <Field label={he ? "שם הקבוצה" : "Group name"}><input name="name" placeholder={he ? "בחירת תוספת" : "Choose a side"} required /></Field>
+        <Field label={menuOpCopy(locale, "מנה", "Dish", "Блюдо", "الطبق")}><select name="itemId" required>{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
+        <Field label={menuOpCopy(locale, "שם הקבוצה", "Group name", "Название группы", "اسم المجموعة")}><input name="name" placeholder={menuOpCopy(locale, "בחירת תוספת", "Choose a side", "Выберите дополнение", "اختر إضافة")} required /></Field>
         {optionRows.map((row, index) => <fieldset key={row}>
-          <legend>{he ? "אפשרות" : "Option"} {index + 1}</legend>
-          <Field label={he ? "שם התוספת" : "Option name"}><input name={"option-" + row} required pattern=".*\S.*" /></Field>
-          <Field label={he ? "תוספת מחיר" : "Extra price"}><input name={"price-" + row} type="number" min="0" step="0.01" defaultValue="0" required /></Field>
-          {optionRows.length > 1 && <button type="button" onClick={() => setOptionRows(rows => rows.filter(id => id !== row))}>{he ? "הסרה" : "Remove"}</button>}
+          <legend>{menuOpCopy(locale, "אפשרות", "Option", "Вариант", "خيار")} {index + 1}</legend>
+          <Field label={menuOpCopy(locale, "שם התוספת", "Option name", "Название варианта", "اسم الخيار")}><input name={"option-" + row} required pattern=".*\S.*" /></Field>
+          <Field label={menuOpCopy(locale, "תוספת מחיר", "Extra price", "Доплата", "سعر إضافي")}><input name={"price-" + row} type="number" min="0" step="0.01" defaultValue="0" required /></Field>
+          {optionRows.length > 1 && <button type="button" onClick={() => setOptionRows(rows => rows.filter(id => id !== row))}>{menuOpCopy(locale, "הסרה", "Remove", "Удалить", "إزالة")}</button>}
         </fieldset>)}
         <button type="button" onClick={() => {
           const id = nextRow.current++;
           setOptionRows(rows => [...rows, id]);
-        }}>{he ? "הוספת אפשרות" : "Add option"}</button>
-        <Field label={he ? "מינימום בחירות" : "Minimum"}><input name="min" type="number" min="0" defaultValue="0" /></Field>
-        <Field label={he ? "מקסימום בחירות" : "Maximum"}><input name="max" type="number" min="1" defaultValue="1" /></Field>
+        }}>{menuOpCopy(locale, "הוספת אפשרות", "Add option", "Добавить вариант", "إضافة خيار")}</button>
+        <Field label={menuOpCopy(locale, "מינימום בחירות", "Minimum", "Минимум", "الحد الأدنى")}><input name="min" type="number" min="0" defaultValue="0" /></Field>
+        <Field label={menuOpCopy(locale, "מקסימום בחירות", "Maximum", "Максимум", "الحد الأقصى")}><input name="max" type="number" min="1" defaultValue="1" /></Field>
       </div>
-      <label className="checkbox-field"><input name="required" type="checkbox" />{he ? "בחירה חובה" : "Required"}</label>
-      <button className="primary-action" disabled={busy || !items.length}>{he ? "הוספת קבוצה" : "Add group"}</button>
+      <label className="checkbox-field"><input name="required" type="checkbox" />{menuOpCopy(locale, "בחירה חובה", "Required", "Обязательно", "إلزامي")}</label>
+      <button className="primary-action" disabled={busy || !items.length}>{menuOpCopy(locale, "הוספת קבוצה", "Add group", "Добавить группу", "إضافة مجموعة")}</button>
     </form>
   );
 }

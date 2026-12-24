@@ -35,7 +35,7 @@ test.describe("rendered allergen safety", () => {
     const mia = await phone(gaia, "Mia");
     await openMenu(dana);
     await dana.getByRole("button", { name: "Hide my allergens" }).click();
-    await dana.getByRole("dialog", { name: "Allergens to hide" }).getByLabel("Sesame").check();
+    await dana.getByRole("region", { name: "Allergens to hide" }).getByLabel("Sesame").check();
     await expect(dana.locator(".guest-item").filter({ hasText: "Hummus" })).toHaveCount(0);
     await expect(dana.locator(".guest-item").filter({ hasText: "Fries" })).toBeVisible();
     await expect(dana.getByText("Allergens not verified — check with staff")).toBeVisible();

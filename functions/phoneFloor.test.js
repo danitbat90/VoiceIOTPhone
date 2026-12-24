@@ -463,6 +463,12 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
     assert.equal(await notify({ payment_request_uid: key("other") }), 409);
     assert.equal(await notify({ status_code: "001" }), 204);
     assert.equal(await notify({ status_code: "001" }), 204);
+    assert.equal((await db.collection("itemPaymentAccounts").doc(accountId).get()).data().status, "RESERVED");
+    await assert.rejects(
+      () => cancelItemPaymentAccount(db, { auth: table.guest }, { accountId }),
+      { code: "failed-precondition" },
+    );
+    assert.equal((await db.collection("itemPaymentAccounts").doc(accountId).get()).data().status, "RESERVED");
     const failures = await db.collection("paymentFailureIncidents").where("tableSessionId", "==", table.sessionId).get();
     assert.equal(failures.size, 1);
     assert.equal(failures.docs[0].data().reason, "PAYPLUS_DECLINED");
@@ -507,6 +513,11 @@ emulatorTest("PayPlus cancellation disables the existing link and preserves the 
     const details = { sessionId: table.sessionId, accountId, billAmountMinor: 10000 };
     assert.equal((await hostedCheckout(db, table.guest, { ...details, cancelLink: true }, api)).cancelPending, true);
     assert.equal(disabled, 1);
+    assert.equal((await account.get()).data().status, "RESERVED");
+    await assert.rejects(
+      () => cancelItemPaymentAccount(db, { auth: table.guest }, { accountId }),
+      { code: "failed-precondition" },
+    );
     assert.equal((await account.get()).data().status, "RESERVED");
     assert.equal((await hostedCheckout(db, table.guest, { ...details, resumeLink: true }, api)).url, undefined);
     assert.equal(disabled, 1);

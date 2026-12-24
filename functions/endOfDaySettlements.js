@@ -41,6 +41,8 @@ export function settledMetrics(payments, orders, sessions, startMs, endMs) {
   const consumed = new Map();
   let cashMinor = 0;
   let gaiaMinor = 0;
+  let payplusMinor = 0;
+  let historicalCardMinor = 0;
   let incompleteAllocation = false;
   for (const payment of payments) {
     if (!realReceipt(payment) || !Number.isFinite(payment.createdAtMs)
@@ -49,7 +51,13 @@ export function settledMetrics(payments, orders, sessions, startMs, endMs) {
     const visit = visits.get(sessionId);
     if (visit && synthetic(visit)) continue;
     if (payment.method === "CASH") cashMinor += payment.billAmountMinor;
-    else gaiaMinor += payment.billAmountMinor;
+    else if (payment.method === "EXTERNAL_CARD_TERMINAL") {
+      historicalCardMinor += payment.billAmountMinor;
+      gaiaMinor += payment.billAmountMinor;
+    } else {
+      payplusMinor += payment.billAmountMinor;
+      gaiaMinor += payment.billAmountMinor;
+    }
     if (visit?.tableId) tables.add(visit.tableId);
     const rows = [];
     for (const selected of payment.coverage ?? []) {
@@ -94,7 +102,7 @@ export function settledMetrics(payments, orders, sessions, startMs, endMs) {
     }
   }
   return {
-    salesMinor: cashMinor + gaiaMinor, cashMinor, gaiaMinor, unclassifiedMinor: 0,
+    salesMinor: cashMinor + gaiaMinor, cashMinor, gaiaMinor, payplusMinor, historicalCardMinor, unclassifiedMinor: 0,
     tableCount: tables.size, guestCount: guests.size, incompleteAllocation,
     dishes: [...dishes.values()].map((dish) => ({ ...dish, quantity: Number(dish.quantity.toFixed(6)) }))
       .sort((a, b) => b.amountMinor - a.amountMinor || b.quantity - a.quantity || a.name.localeCompare(b.name)),

@@ -635,7 +635,7 @@ describe("floor plan navigation guard", () => {
     await renderDashboard();
     await openTables("الطاولات");
     await makeDirty("تعديل مخطط الصالة", "التراس");
-    await click(navButton("Team"));
+    await click(navButton("الفريق"));
     const arabic = host.querySelector(".navigation-guard [role='dialog']");
     expect(arabic?.getAttribute("dir")).toBe("rtl");
     expect(arabic?.textContent).toContain("البقاء ومتابعة التعديل");

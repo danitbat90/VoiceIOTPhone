@@ -10,6 +10,8 @@ describe("end of day spreadsheet", () => {
       salesMinor: 5500,
       vatMinor: 839,
       gaiaMinor: 3500,
+      payplusMinor: 3500,
+      historicalCardMinor: 0,
       cashMinor: 2000,
       unclassifiedMinor: 0,
       tableCount: 2,
@@ -21,10 +23,36 @@ describe("end of day spreadsheet", () => {
       dishes: [{ name: "Sea bass", quantity: 1, amountMinor: 1200 }],
     });
     expect(csv).toContain("sales,55.00");
+    expect(csv).toContain("payplus,35.00");
     expect(csv).toContain("cash,20.00");
+    expect(csv).not.toContain("historicalCard");
     expect(csv).toContain("countedCash,");
     expect(csv).toContain("Sea bass,1,12.00");
     expect(csv).not.toMatch(/terminal|refund|tabit/i);
+  });
+
+  it("labels historical terminal sales separately from PayPlus", () => {
+    const csv = endOfDayCsv({
+      date: "2026-11-24",
+      shift: "ALL",
+      timeZone: "UTC",
+      salesMinor: 2500,
+      vatMinor: 381,
+      gaiaMinor: 500,
+      payplusMinor: 0,
+      historicalCardMinor: 500,
+      cashMinor: 2000,
+      unclassifiedMinor: 0,
+      tableCount: 1,
+      guestCount: 1,
+      averagePerGuestMinor: 2500,
+      expectedCashMinor: 2000,
+      countedMinor: null,
+      varianceMinor: null,
+      dishes: [],
+    });
+    expect(csv).toContain("historicalCard,5.00");
+    expect(csv).not.toContain("payplus,");
   });
 
   it("exports scoped, signed and attributed corrections without interpreting text as formulas", () => {

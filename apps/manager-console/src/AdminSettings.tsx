@@ -115,11 +115,48 @@ const COPY = {
     saved: "Настройки сохранены",
     failed: "Не удалось сохранить настройки.",
   },
+  ar: {
+    title: "الإعدادات",
+    name: "اسم المطعم",
+    logo: "عنوان الشعار",
+    gaia: "بطاقة تجريبية (للاختبار فقط)",
+    cash: "نقداً",
+    voice: "صوت غايا",
+    storeTranscripts: "حفظ نصوص المحادثة والصوت",
+    storeTranscriptsHelp: "عند الإيقاف تُعالَج المحادثة والصوت لتقديم الخدمة، لكن النص لا يُحفظ بعد هذا الدور. صوت الميكروفون الخام لا يُحفظ.",
+    retentionDays: "مدة حفظ نصوص المحادثة والصوت (أيام)",
+    language: "لغة شاشات الطاقم",
+    timers: "مؤقتات المحطات (برتقالي / أحمر بالدقائق)",
+    kitchen: "المطبخ",
+    bar: "البار",
+    runners: "طاقم الخدمة",
+    reminder: "تذكير الموافقة (دقائق)",
+    reminderNote: "الموافقات غير المحلولة تنبّه المدير مرة أخرى بعد هذه المدة.",
+    shifts: "ساعات الوردية",
+    morning: "صباح",
+    dinner: "عشاء",
+    cutoff: "نهاية اليوم",
+    shiftNote: "اترك ساعات الوردية فارغة حتى تُعرف. يبقى التقرير على اليوم كله. اترك نهاية اليوم فارغة لاستخدام منتصف الليل.",
+    timezone: "المنطقة الزمنية",
+    timezoneNote: "يستخدم التقرير التوقيت العالمي حتى تُحفظ منطقة زمنية.",
+    info: "معلومات المطعم",
+    wifi: "Wi-Fi",
+    toilets: "دورات المياه",
+    hours: "ساعات العمل",
+    kosher: "الكوشر",
+    parking: "المواقف",
+    buttons: "أزرار طلبات الضيف",
+    save: "حفظ",
+    saving: "جارٍ الحفظ",
+    saved: "تم حفظ الإعدادات",
+    failed: "تعذر حفظ الإعدادات.",
+  },
 } as const;
 
 function copyFor(locale: string) {
   if (locale === "he") return COPY.he;
   if (locale === "ru") return COPY.ru;
+  if (locale === "ar") return COPY.ar;
   return COPY.en;
 }
 
@@ -226,7 +263,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
   return (
     <section className="station-board" dir={dir} aria-label={copy.title}>
       <header className="station-head"><h2>{copy.title}</h2></header>
-      {offline && <p role="alert">{locale === "he" ? "אין חיבור. השמירה מושבתת." : "Offline. Saving is disabled."}</p>}
+      {offline && <p role="alert">{locale === "he" ? "אין חיבור. השמירה מושבתת." : locale === "ar" ? "لا يوجد اتصال. الحفظ متوقف." : locale === "ru" ? "Нет сети. Сохранение отключено." : "Offline. Saving is disabled."}</p>}
       {message ? <p className="login-notice" role="status">{message}</p> : null}
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <form className="profile-form" onSubmit={(event) => void save(event)}>
@@ -250,7 +287,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
           </select>
         </label>
         <label className="field">
-          <span>{locale === "he" ? "שפת ברירת המחדל של התחנות" : locale === "ar" ? "لغة المحطات الافتراضية" : "Default station language"}</span>
+          <span>{locale === "he" ? "שפת ברירת המחדל של התחנות" : locale === "ar" ? "لغة المحطات الافتراضية" : locale === "ru" ? "Язык станций по умолчанию" : "Default station language"}</span>
           <select name="stationDisplayLanguage" defaultValue={restaurant.stationDisplayLanguage ?? "he"}>
             <option value="he">עברית</option><option value="en">English</option><option value="ar">العربية</option>
           </select>
@@ -300,7 +337,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
           {(["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF"] as const).map((kind) => (
             <label key={kind} className="checkbox-field">
               <input name={kind} type="checkbox" defaultChecked={restaurant.serviceButtons[kind]} />
-              {kind}
+              {routeLabels[kind][locale === "he" ? 0 : locale === "ar" ? 2 : 1]}
             </label>
           ))}
         </fieldset>

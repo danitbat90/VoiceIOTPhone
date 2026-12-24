@@ -87,7 +87,9 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
   services?: Partial<StationPairingServices>;
 }) {
   const api = { ...defaultServices(), ...services };
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const tr = (he: string, en: string, ru: string, ar: string) => (
+    locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en
+  );
   const [newStation, setNewStation] = useState("");
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<DeviceMode>("KITCHEN");
@@ -103,8 +105,8 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
   const [copied, setCopied] = useState(false);
   const requiresStation = mode === "KITCHEN" || mode === "BAR";
   const modes: Array<[DeviceMode, string]> = [
-    ["KITCHEN", tr("מטבח", "Kitchen", "Кухня")], ["BAR", tr("בר", "Bar", "Бар")],
-    ["RUNNERS", tr("ראנרים", "Runners", "Раннеры")], ["HOSTESS", tr("מארחת", "Hostess", "Хостес")],
+    ["KITCHEN", tr("מטבח", "Kitchen", "Кухня", "المطبخ")], ["BAR", tr("בר", "Bar", "Бар", "البار")],
+    ["RUNNERS", tr("ראנרים", "Runners", "Раннеры", "النوادل")], ["HOSTESS", tr("מארחת", "Hostess", "Хостес", "الاستقبال")],
   ];
 
   useEffect(() => {
@@ -112,10 +114,10 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
     let active = true;
     void api.listStations({ restaurantId, branchId }).then((rows) => {
       if (active) setStations(current => [...rows, ...current.filter(station => !rows.some(row => row.id === station.id))]);
-    }).catch(() => { if (active) setError(tr("לא ניתן לטעון תחנות", "Stations could not be loaded.", "Не удалось загрузить станции.")); });
+    }).catch(() => { if (active) setError(tr("לא ניתן לטעון תחנות", "Stations could not be loaded.", "Не удалось загрузить станции.", "تعذر تحميل المحطات.")); });
     const reload = () => void api.listDevices({ restaurantId, branchId }).then((rows) => {
       if (active) setDevices(rows);
-    }).catch(() => { if (active) setError(tr("לא ניתן לטעון טאבלטים", "Station tablets could not be loaded.", "Не удалось загрузить планшеты.")); });
+    }).catch(() => { if (active) setError(tr("לא ניתן לטעון טאבלטים", "Station tablets could not be loaded.", "Не удалось загрузить планшеты.", "تعذر تحميل أجهزة المحطات.")); });
     reload();
     const timer = window.setInterval(reload, 6000);
     return () => { active = false; window.clearInterval(timer); };
@@ -136,6 +138,7 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
       "להחליף את קישור התחנה? הטאבלטים הנוכחיים יאבדו גישה. הכרטיסים נשארים על הלוח.",
       "Replace this station link? Current tablets will lose access. Tickets stay on the board.",
       "Заменить ссылку станции? Текущие планшеты потеряют доступ. Заказы останутся на экране.",
+      "استبدال رابط المحطة؟ ستفقد الأجهزة الحالية الوصول. تبقى الطلبات على اللوحة.",
     ))) return;
     setError("");
     setLink("");
@@ -150,7 +153,7 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
       const rows = await api.listDevices({ restaurantId, branchId });
       setDevices(rows);
     } catch {
-      setError(tr("לא ניתן ליצור קישור תחנה", "Could not create the station link.", "Не удалось создать ссылку станции."));
+      setError(tr("לא ניתן ליצור קישור תחנה", "Could not create the station link.", "Не удалось создать ссылку станции.", "تعذر إنشاء رابط المحطة."));
     } finally { setBusy(false); }
   }
 
@@ -159,6 +162,7 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
       "לנתק את הטאבלט? הגישה תסתיים מיד.",
       "Disconnect this tablet? Access ends immediately.",
       "Отключить этот планшет? Доступ закончится сразу.",
+      "قطع اتصال هذا الجهاز؟ سينتهي الوصول فوراً.",
     ))) return;
     setError("");
     setBusy(true);
@@ -166,14 +170,14 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
       await api.revokeDevice(deviceId);
       setDevices((current) => current.filter((device) => device.id !== deviceId));
     } catch {
-      setError(tr("לא ניתן לנתק את הטאבלט", "Could not disconnect the tablet.", "Не удалось отключить планшет."));
+      setError(tr("לא ניתן לנתק את הטאבלט", "Could not disconnect the tablet.", "Не удалось отключить планшет.", "تعذر قطع اتصال الجهاز."));
     } finally { setBusy(false); }
   }
 
   return (
     <section className="floor-section">
       <button type="button" className="secondary-action" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {tr("ניהול טאבלטים לתחנות", "Manage station tablets", "Управление планшетами станций")}
+        {tr("ניהול טאבלטים לתחנות", "Manage station tablets", "Управление планшетами станций", "إدارة أجهزة المحطات")}
       </button>
       {open ? <div className="staff-order-entry">
         {error ? <p role="alert">{error}</p> : null}
@@ -193,59 +197,59 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
             setLink("");
             setShowQr(false);
           } catch {
-            setError(tr("יצירת התחנה נכשלה. בדקו את שם התחנה ואת הסניף.", "Could not create the station. Check its name and branch.", "Не удалось создать станцию."));
+            setError(tr("יצירת התחנה נכשלה. בדקו את שם התחנה ואת הסניף.", "Could not create the station. Check its name and branch.", "Не удалось создать станцию.", "تعذر إنشاء المحطة. تحقق من الاسم والفرع."));
           } finally {
             setBusy(false);
           }
         }}>
-          <label>{tr("שם תחנת ההכנה", "Preparation station name", "Название станции")}
+          <label>{tr("שם תחנת ההכנה", "Preparation station name", "Название станции", "اسم محطة التحضير")}
             <input value={newStation} onChange={event => setNewStation(event.target.value)} required maxLength={40} disabled={busy} />
           </label>
-          <button type="submit" disabled={busy || !newStation.trim()}>{tr("הוספת תחנה", "Add station", "Добавить станцию")}</button>
+          <button type="submit" disabled={busy || !newStation.trim()}>{tr("הוספת תחנה", "Add station", "Добавить станцию", "إضافة محطة")}</button>
         </form>}
-        <label>{tr("מסך", "Display", "Экран")}
+        <label>{tr("מסך", "Display", "Экран", "الشاشة")}
           <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setLink(""); setShowQr(false); }} disabled={busy}>
             {modes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        {requiresStation ? <label>{tr("תחנת הכנה", "Preparation station", "Станция приготовления")}
+        {requiresStation ? <label>{tr("תחנת הכנה", "Preparation station", "Станция приготовления", "محطة التحضير")}
           <select value={stationId} onChange={(event) => { setStationId(event.target.value); setLink(""); setShowQr(false); }} disabled={busy}>
-            <option value="">{tr("בחר תחנה", "Choose station", "Выберите станцию")}</option>
+            <option value="">{tr("בחר תחנה", "Choose station", "Выберите станцию", "اختر محطة")}</option>
             {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
           </select>
         </label> : null}
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false, true)}>
-          {tr("קישור קבוע לתחנה", "Get station link", "Постоянная ссылка станции")}
+          {tr("קישור קבוע לתחנה", "Get station link", "Постоянная ссылка станции", "رابط دائم للمحطة")}
         </button>
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false)}>
-          {tr("צור קישור חד פעמי", "Create one-time link", "Создать одноразовую ссылку")}
+          {tr("צור קישור חד פעמי", "Create one-time link", "Создать одноразовую ссылку", "إنشاء رابط لمرة واحدة")}
         </button>
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true, !link || persistentLink)}>
-          {tr("החלפת קישור תחנה", "Replace station link", "Заменить ссылку станции")}
+          {tr("החלפת קישור תחנה", "Replace station link", "Заменить ссылку станции", "استبدال رابط المحطة")}
         </button>
         {link ? <>
-          <label>{persistentLink ? tr("כתובת התחנה, תקפה עד להחלפה", "Station address, valid until replaced", "Адрес станции, действителен до замены") : tr("קישור לטאבלט תקף ל-10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут")}
+          <label>{persistentLink ? tr("כתובת התחנה, תקפה עד להחלפה", "Station address, valid until replaced", "Адрес станции, действителен до замены", "عنوان المحطة، صالح حتى الاستبدال") : tr("קישור לטאבלט תקף ל-10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут", "رابط الجهاز صالح لـ 10 دقائق")}
             <input value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
           </label>
-          {persistentLink ? <small>{tr("יש לשתף רק עם טאבלטים מורשים. החליפו את הקישור אם נחשף.", "Share only with authorized tablets. Replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Замените ссылку при её раскрытии.")}</small> : null}
-          <button type="button" className="secondary-action" onClick={() => void api.copyText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.")))}>
-            {copied ? tr("הועתק", "Copied", "Скопировано") : tr("העתק קישור", "Copy link", "Копировать")}
+          {persistentLink ? <small>{tr("יש לשתף רק עם טאבלטים מורשים. החליפו את הקישור אם נחשף.", "Share only with authorized tablets. Replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Замените ссылку при её раскрытии.", "شارك فقط مع الأجهزة المصرح بها. استبدل الرابط إذا تسرّب.")}</small> : null}
+          <button type="button" className="secondary-action" onClick={() => void api.copyText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.", "انسخ الرابط من الحقل يدوياً.")))}>
+            {copied ? tr("הועתק", "Copied", "Скопировано", "تم النسخ") : tr("העתק קישור", "Copy link", "Копировать", "نسخ الرابط")}
           </button>
           <button type="button" className="secondary-action" onClick={() => api.openLink(link)}>
-            {tr("פתיחת קישור", "Open link", "Открыть ссылку")}
+            {tr("פתיחת קישור", "Open link", "Открыть ссылку", "فتح الرابط")}
           </button>
           <button type="button" className="secondary-action" onClick={() => setShowQr((value) => !value)}>
-            {tr("הצגת QR", "Show QR", "Показать QR")}
+            {tr("הצגת QR", "Show QR", "Показать QR", "عرض QR")}
           </button>
-          {showQr && qr ? <div className="table-entry-qr" role="img" aria-label={tr("QR לתחנה", "Station QR", "QR станции")} dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+          {showQr && qr ? <div className="table-entry-qr" role="img" aria-label={tr("QR לתחנה", "Station QR", "QR станции", "رمز QR للمحطة")} dangerouslySetInnerHTML={{ __html: qr }} /> : null}
         </> : null}
         {devices.length ? <ul className="floor-lines">
           {devices.map((device) => <li key={device.id}>
             <span>{modes.find(([value]) => value === device.mode)?.[1]} {stations.find((station) => station.id === device.stationId)?.name}</span>
-            <small>{device.id.slice(-6)} · {device.online ? tr("מחובר", "Online", "В сети") : tr("מנותק", "Offline", "Не в сети")}</small>
-            {device.lastSeenMs !== null ? <small>{tr("חיבור אחרון", "Last seen", "Последнее подключение")}: <time dateTime={new Date(device.lastSeenMs).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(device.lastSeenMs)}</time></small> : null}
+            <small>{device.id.slice(-6)} · {device.online ? tr("מחובר", "Online", "В сети", "متصل") : tr("מנותק", "Offline", "Не в сети", "غير متصل")}</small>
+            {device.lastSeenMs !== null ? <small>{tr("חיבור אחרון", "Last seen", "Последнее подключение", "آخر اتصال")}: <time dateTime={new Date(device.lastSeenMs).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(device.lastSeenMs)}</time></small> : null}
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void revoke(device.id)}>
-              {tr("נתק טאבלט", "Disconnect tablet", "Отключить планшет")}
+              {tr("נתק טאבלט", "Disconnect tablet", "Отключить планшет", "قطع اتصال الجهاز")}
             </button>
           </li>)}
         </ul> : null}

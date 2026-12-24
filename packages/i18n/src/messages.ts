@@ -1378,6 +1378,7 @@ const ar: Messages = {
   theme: "المظهر",
   themeLight: "فاتح",
   themeDark: "داكن",
+  themeSection: "المظهر",
   common: {
     ...en.common,
     table: "طاولة",

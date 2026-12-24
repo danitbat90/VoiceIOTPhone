@@ -27,18 +27,18 @@ const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string; ar:
   other: { he: "אישור מנהל", en: "Manager approval", ru: "Подтверждение менеджера", ar: "موافقة المدير" },
 };
 
-const COMPLAINT_KIND: Record<string, { he: string; en: string; ru: string }> = {
-  MISSING_ITEM: { he: "פריט חסר", en: "Missing item", ru: "Не хватает блюда" },
-  RETURN_DISH: { he: "להחזיר את המנה", en: "Return the dish", ru: "Возврат блюда" },
-  COLD: { he: "קר", en: "Cold", ru: "Холодное" },
-  WRONG: { he: "לא נכון", en: "Wrong dish", ru: "Не то блюдо" },
-  OTHER: { he: "אחר", en: "Other", ru: "Другое" },
+const COMPLAINT_KIND: Record<string, { he: string; en: string; ru: string; ar: string }> = {
+  MISSING_ITEM: { he: "פריט חסר", en: "Missing item", ru: "Не хватает блюда", ar: "صنف ناقص" },
+  RETURN_DISH: { he: "להחזיר את המנה", en: "Return the dish", ru: "Возврат блюда", ar: "إرجاع الطبق" },
+  COLD: { he: "קר", en: "Cold", ru: "Холодное", ar: "بارد" },
+  WRONG: { he: "לא נכון", en: "Wrong dish", ru: "Не то блюдо", ar: "طبق خاطئ" },
+  OTHER: { he: "אחר", en: "Other", ru: "Другое", ar: "أخرى" },
 };
 
-const CHARGE_LABEL: Record<RemakeCharge, { he: string; en: string; ru: string }> = {
-  ONCE: { he: "חיוב פעם אחת", en: "Charge once", ru: "Списать один раз" },
-  TWICE: { he: "חיוב פעמיים", en: "Charge twice", ru: "Списать дважды" },
-  NONE: { he: "ללא חיוב", en: "No charge", ru: "Без оплаты" },
+const CHARGE_LABEL: Record<RemakeCharge, { he: string; en: string; ru: string; ar: string }> = {
+  ONCE: { he: "חיוב פעם אחת", en: "Charge once", ru: "Списать один раз", ar: "تحصيل مرة واحدة" },
+  TWICE: { he: "חיוב פעמיים", en: "Charge twice", ru: "Списать дважды", ar: "تحصيل مرتين" },
+  NONE: { he: "ללא חיוב", en: "No charge", ru: "Без оплаты", ar: "بدون تحصيل" },
 };
 
 function secondsOf(value: unknown): number | undefined {
@@ -331,18 +331,21 @@ export function ApprovalsBoard({
     }
   }
 
-  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(he ? "he-IL" : "en-GB", { hour: "2-digit", minute: "2-digit" });
+  const clock = new Date(nowSeconds * 1000).toLocaleTimeString(
+    language === "he" ? "he-IL" : language === "ar" ? "ar" : language === "ru" ? "ru-RU" : "en-GB",
+    { hour: "2-digit", minute: "2-digit" },
+  );
   const canPrice = staffCanCorrectSentItems(role);
 
   return (
-    <section className="station-board" aria-label={he ? "אישורים" : "Approvals"}>
+    <section className="station-board" aria-label={approvalsCopy(language, "אישורים", "Approvals", "Подтверждения", "الموافقات")}>
       <header className="station-head">
-        <h2>{he ? "אישורים" : "Approvals"} ({waiting})</h2>
+        <h2>{approvalsCopy(language, "אישורים", "Approvals", "Подтверждения", "الموافقات")} ({waiting})</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
       <div className="station-list">
-        {waiting === 0 ? <div className="empty"><strong>{he ? "אין ממתינים" : "Nothing is waiting"}</strong></div> : null}
+        {waiting === 0 ? <div className="empty"><strong>{approvalsCopy(language, "אין ממתינים", "Nothing is waiting", "Нет ожидающих", "لا يوجد منتظرون")}</strong></div> : null}
         {[...queue].sort((a,b) => Number(b.sessionId === focusedSession) - Number(a.sessionId === focusedSession)).map((item) => (
           <article key={item.taskId} className={item.kinds.includes("allergy") ? "station-job is-red" : item.ageSeconds >= 180 ? "station-job is-orange" : "station-job"}>
             <span className="station-job-main">
@@ -375,7 +378,7 @@ export function ApprovalsBoard({
             <span className="station-job-main">
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
               <span>{item.name}{item.reason ? ` · ${item.reason}` : ""}</span>
-              <span>{language === "he" ? "הכנה חוזרת" : language === "ru" ? "Повтор" : "Remake"}</span>
+              <span>{approvalsCopy(language, "הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير")}</span>
             </span>
             {canPrice ? (
               <div className="floor-inline-actions">
@@ -383,8 +386,8 @@ export function ApprovalsBoard({
                   className="floor-reject-reason"
                   value={reasons[item.remakeId] ?? ""}
                   maxLength={200}
-                  aria-label={he ? "סיבת תמחור" : "Pricing reason"}
-                  placeholder={he ? "סיבת תמחור" : "Pricing reason"}
+                  aria-label={approvalsCopy(language, "סיבת תמחור", "Pricing reason", "Причина цены", "سبب التسعير")}
+                  placeholder={approvalsCopy(language, "סיבת תמחור", "Pricing reason", "Причина цены", "سبب التسعير")}
                   onChange={(event) => setReasons((current) => ({ ...current, [item.remakeId]: event.target.value }))}
                 />
                 {(["ONCE", "TWICE", "NONE"] as const).map((charge) => (
@@ -406,7 +409,7 @@ export function ApprovalsBoard({
               <strong>{item.tableLabel}</strong>
               <span>{labelOf(COMPLAINT_KIND[item.kind] ?? { he: item.kind, en: item.kind, ru: item.kind }, language)} · {item.note}</span>
               <span>{language === "he" ? "תלונה" : language === "ru" ? "Жалоба" : language === "ar" ? "شكوى" : "Complaint"}</span>
-              <span>{item.remakeDeclined ? (he ? "הסועד ויתר על הכנה חוזרת" : "Guest declined a remake") : item.remakeRequested ? (he ? "התבקשה הכנה חוזרת" : "Remake requested") : null}</span>
+              <span>{item.remakeDeclined ? approvalsCopy(language, "הסועד ויתר על הכנה חוזרת", "Guest declined a remake", "Гость отказался от повтора", "رفض الضيف إعادة التحضير") : item.remakeRequested ? approvalsCopy(language, "התבקשה הכנה חוזרת", "Remake requested", "Запрошен повтор", "طُلبت إعادة التحضير") : null}</span>
               {staffCanCorrectSentItems(role) && <button type="button" disabled={busyId !== null} onClick={async () => {
                 setBusyId(item.requestId);
                 setError(null);
@@ -415,7 +418,7 @@ export function ApprovalsBoard({
                   setComplaintRows(rows => rows.filter(row => row.requestId !== item.requestId || row.sessionId !== item.sessionId));
                 } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not acknowledge complaint"); }
                 finally { setBusyId(null); }
-              }}>{he ? "אישור קבלת התלונה" : "Acknowledge complaint"}</button>}
+              }}>{approvalsCopy(language, "אישור קבלת התלונה", "Acknowledge complaint", "Подтвердить жалобу", "تأكيد استلام الشكوى")}</button>}
             </span>
           </article>
         ))}

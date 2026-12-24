@@ -17,7 +17,8 @@ const COPY = {
     download: "Download",
     total: "Total",
     vat: "VAT included (18%)",
-    card: "Historical card sales",
+    card: "PayPlus card sales",
+    historicalCard: "Historical card sales",
     cash: "Cash",
     expected: "Expected cash",
     history: "Count history",
@@ -55,7 +56,8 @@ const COPY = {
     download: "הורדה",
     total: "סה״כ",
     vat: "מע״מ כלול (18%)",
-    card: "תשלומי כרטיס היסטוריים",
+    card: "מכירות אשראי PayPlus",
+    historicalCard: "מכירות אשראי היסטוריות",
     cash: "מזומן",
     expected: "מזומן צפוי",
     history: "היסטוריית ספירות",
@@ -93,7 +95,8 @@ const COPY = {
     download: "Скачать",
     total: "Итого",
     vat: "НДС включён (18%)",
-    card: "Архивные оплаты картой",
+    card: "Продажи картой PayPlus",
+    historicalCard: "Исторические продажи по карте",
     cash: "Наличные",
     expected: "Ожидается наличных",
     history: "История подсчётов",
@@ -123,11 +126,51 @@ const COPY = {
     dayCutoff: "Сутки считаются от сохранённого закрытия до следующего закрытия в",
     shiftsLater: "Для недоступных смен задайте корректные часы в настройках.",
   },
+  ar: {
+    title: "التقرير",
+    all: "طوال اليوم",
+    morning: "الصباح",
+    dinner: "المساء",
+    download: "تنزيل",
+    total: "الإجمالي",
+    vat: "ضريبة القيمة المضافة مشمولة (18%)",
+    card: "مبيعات بطاقة PayPlus",
+    historicalCard: "مبيعات بطاقة تاريخية",
+    cash: "نقداً",
+    expected: "النقد المتوقع",
+    history: "سجل العد",
+    date: "تاريخ العمل",
+    incomplete: "بعض الإيصالات بلا توزيع كامل للأصناف. أعداد الضيوف والأطباق جزئية.",
+    unavailable: "غير متاح",
+    kinds: { VOID: "إلغاء", COMP: "على حساب المطعم", SEAT: "مقعد غير مدفوع", TABLE: "إغلاق طاولة استثنائي", REMAKE: "إعادة تحضير", REVERSAL: "عكس تحصيل نقدي", REJECTED: "صنف مرفوض" },
+    noneRecorded: "لا توجد سجلات",
+    tables: "الطاولات",
+    guests: "الضيوف",
+    average: "لكل ضيف",
+    adjustments: "التعديلات والاستثناءات",
+    coverage: "تتوفر الأحداث المسجّلة فقط. المبالغ والأسباب الناقصة غير معروفة.",
+    dishes: "الأطباق الأكثر طلباً",
+    dishesEmpty: "لا توجد أطباق في هذه الفترة.",
+    stock: "أوقات نفاد المخزون",
+    stockEmpty: "لا تُسجَّل أوقات نفاد المخزون.",
+    count: "النقد المعدود",
+    note: "ملاحظة",
+    save: "حفظ العد",
+    variance: "الفرق",
+    countedBy: "عدّه",
+    empty: "لا توجد مدفوعات في هذه الفترة.",
+    loading: "جارٍ تحميل التقرير",
+    failed: "تعذر تحميل التقرير.",
+    dayBoundary: "يُحتسب هذا اليوم من منتصف الليل حتى منتصف الليل في",
+    dayCutoff: "يُحتسب هذا اليوم من وقت الإغلاق المحفوظ حتى الإغلاق التالي في",
+    shiftsLater: "الورديات غير المتاحة تحتاج ساعات صحيحة في الإعدادات.",
+  },
 } as const;
 
 function copyFor(locale: string) {
   if (locale === "he") return COPY.he;
   if (locale === "ru") return COPY.ru;
+  if (locale === "ar") return COPY.ar;
   return COPY.en;
 }
 
@@ -210,7 +253,7 @@ function BranchReport({ restaurantId, branchId, locale }: Props) {
   }
 
   return (
-    <section className="station-board report-sheet" aria-label={copy.title} dir={locale === "he" ? "rtl" : "ltr"} style={{ overflowWrap: "anywhere" }}>
+    <section className="station-board report-sheet" aria-label={copy.title} dir={locale === "he" || locale === "ar" ? "rtl" : "ltr"} style={{ overflowWrap: "anywhere" }}>
       <header className="station-head">
         <h2>{copy.title}</h2>
       </header>
@@ -240,7 +283,8 @@ function BranchReport({ restaurantId, branchId, locale }: Props) {
           <div className="report-totals">
             <p><span>{copy.total}</span><strong>{shekels(report.salesMinor)}</strong></p>
             <p><span>{copy.vat}</span><strong>{shekels(report.vatMinor)}</strong></p>
-            {report.gaiaMinor > 0 && <p><span>{copy.card}</span><strong>{shekels(report.gaiaMinor)}</strong></p>}
+            {(report.payplusMinor ?? 0) > 0 && <p><span>{copy.card}</span><strong>{shekels(report.payplusMinor ?? 0)}</strong></p>}
+            {(report.historicalCardMinor ?? 0) > 0 && <p><span>{copy.historicalCard}</span><strong>{shekels(report.historicalCardMinor ?? 0)}</strong></p>}
             <p><span>{copy.cash}</span><strong>{shekels(report.cashMinor)}</strong></p>
             <p><span>{copy.tables} {report.tableCount} · {copy.guests} {report.guestCount}</span><strong>{copy.average} {report.averagePerGuestMinor === null ? "—" : shekels(report.averagePerGuestMinor)}</strong></p>
           </div>

@@ -5,7 +5,7 @@ import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branch
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
-import { payplusEnabled } from "./payments/payplus.js";
+import { payplusEnabled, payplusEnvironment } from "./payments/payplus.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { linkDrink } from "./courseLinks.js";
@@ -312,7 +312,9 @@ export async function getGuestTableBill(db, auth, data) {
     .map((task) => ({ orderId: task.orderId, course: courseOf(task.course) }));
   const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
   bill.voiceEnabled = restaurant.voiceEnabled !== false;
-  bill.checkout = payplusEnabled(session.restaurantId) ? { providerId: "payplus", mode: "hosted" } : { providerId: provider.id, mode: provider.checkout };
+  bill.checkout = payplusEnabled(session.restaurantId)
+    ? { providerId: "payplus", mode: "hosted", environment: payplusEnvironment() === "production" ? "production" : "sandbox" }
+    : { providerId: provider.id, mode: provider.checkout };
   bill.cashEnabled = restaurantSnap.exists && restaurant.cashPaymentsEnabled !== false;
   bill.sharedDraftsEnabled = true;
   bill.serviceButtons = {
@@ -348,6 +350,7 @@ export async function getGuestTableBill(db, auth, data) {
     const account = rawAccounts.find((row) => row.id === payment.itemPaymentAccountId);
     return {
       paymentId: doc.id, method: payment.method, amountMinor: payment.billAmountMinor,
+      recordingSource: payment.recordingSource ?? null,
       payerId: payment.participantAuthUid ?? null, payerName: guestNames.get(payment.participantAuthUid) ?? null,
       coverage: asArray(account?.lines ?? payment.coverage).map((row) => {
         const order = ordersById.get(row.orderId);

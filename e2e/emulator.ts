@@ -121,6 +121,7 @@ export async function createVenue(dishes: Dish[] = defaultDishes, extraTable = f
         const collections = [
           "users", "tables", "branches", "menus", "menuCategories", "menuItems", "modifierGroups",
           "menuItemBranchSettings", "preparationStations", "stationDevices", "stationInvites", "waitlistEntries",
+          "branchServiceRoutes",
           "tableSessions", "draftCarts", "orders", "preparationTasks", "allergyDisclosures", "auditLogs",
           "payments", "paymentIntents", "itemPaymentAccounts", "restaurantAiConfigs", "cashCounts",
         ];
