@@ -306,7 +306,7 @@ export function ApprovalsBoard({
         ...(decision === "REJECT" ? { reason } : {}),
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+      setError(cause instanceof Error ? cause.message : approvalsCopy(language, "העדכון נכשל", "Update failed", "Не удалось обновить", "فشل التحديث"));
     } finally {
       setBusyId(null);
     }
@@ -325,7 +325,7 @@ export function ApprovalsBoard({
         reason,
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : (he ? "העדכון נכשל" : "Update failed"));
+      setError(cause instanceof Error ? cause.message : approvalsCopy(language, "העדכון נכשל", "Update failed", "Не удалось обновить", "فشل التحديث"));
     } finally {
       setBusyId(null);
     }
@@ -416,7 +416,7 @@ export function ApprovalsBoard({
                 try {
                   await httpsCallable(getFirebaseFunctions(), "acknowledgeComplaint")({ sessionId: item.sessionId, requestId: item.requestId });
                   setComplaintRows(rows => rows.filter(row => row.requestId !== item.requestId || row.sessionId !== item.sessionId));
-                } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not acknowledge complaint"); }
+                } catch (cause) { setError(cause instanceof Error ? cause.message : approvalsCopy(language, "לא ניתן לאשר את התלונה", "Could not acknowledge complaint", "Не удалось подтвердить жалобу", "تعذر تأكيد الشكوى")); }
                 finally { setBusyId(null); }
               }}>{approvalsCopy(language, "אישור קבלת התלונה", "Acknowledge complaint", "Подтвердить жалобу", "تأكيد استلام الشكوى")}</button>}
             </span>

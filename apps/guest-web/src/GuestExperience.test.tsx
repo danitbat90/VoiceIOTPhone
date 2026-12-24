@@ -842,6 +842,38 @@ describe("guest experience", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it("reuses the add-line retry key after a failed add and a remount", async () => {
+    const available: GuestMenuResult = {
+      ...menu,
+      items: [{ ...menu.items[0], available: true, modifierGroups: [] }],
+    };
+    const keys: string[] = [];
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => available,
+      ask: async () => { throw new Error("no"); },
+      addOrderLine: async (_id: string, input: { clientMutationId: string }) => {
+        keys.push(input.clientMutationId);
+        throw new Error("offline");
+      },
+    } satisfies GuestServices;
+    const addHummus = async () => {
+      await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-item-main")?.click(); });
+      const confirm = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Add to order"));
+      await act(async () => { confirm?.click(); });
+    };
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await addHummus();
+    expect(keys).toHaveLength(1);
+    await act(async () => { root?.unmount(); });
+    host?.remove();
+    await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
+    await addHummus();
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
   it("sends the chosen drink timing with the order", async () => {
     const available: GuestMenuResult = {
       ...menu,

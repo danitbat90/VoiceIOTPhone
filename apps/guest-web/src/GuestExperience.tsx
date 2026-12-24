@@ -278,6 +278,7 @@ export function GuestExperience({
   const [checkedCart, setCheckedCart] = useState<string | null>(null);
   const [savingTiming, setSavingTiming] = useState(false);
   const orderAttempt = useRetryKey(`order:${sessionId}`);
+  const addLineAttempt = useRetryKey(`add-line:${sessionId}`);
   const chatAttempt = useRetryKey(`chat:${sessionId}`);
   const chatPending = useRef(false);
   const [editingSplit, setEditingSplit] = useState<string | null>(null);
@@ -801,16 +802,20 @@ export function GuestExperience({
         return true;
       }
       if (!services.addOrderLine) return false;
+      const clientMutationId = addLineAttempt.get([
+        visit.session.id, item.id, quantity, modifierOptionIds, notes, allergyFlag, guestAllergens, allergyText,
+      ]);
       const next = await services.addOrderLine(visit.session.id, {
         menuItemId: item.id,
         quantity,
         modifierOptionIds,
-        clientMutationId: crypto.randomUUID(),
+        clientMutationId,
       });
       if (next.ok === false) {
         setDishError(next.error || t.guest.orderFailed);
         return false;
       }
+      addLineAttempt.reset();
       setOrderOverride(next);
       setOrderOpen(true);
       setChatOpen(false);

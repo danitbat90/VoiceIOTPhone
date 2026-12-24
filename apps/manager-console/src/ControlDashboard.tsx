@@ -144,7 +144,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
     if (profile.role === "PLATFORM_ADMIN" || profile.role === "RESTAURANT_OWNER") {
       let cancelled = false;
       void refreshStaff(selectedId).catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load staff.");
+        if (!cancelled) setError(err instanceof Error ? err.message : dashboardCopy(locale, "לא ניתן לטעון את הצוות.", "Unable to load staff.", "Не удалось загрузить сотрудников.", "تعذر تحميل الموظفين."));
       });
       return () => {
         cancelled = true;
@@ -157,7 +157,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       setUsers,
       (err) => setError(err.message),
     );
-  }, [profile, refreshStaff, selectedId]);
+  }, [locale, profile, refreshStaff, selectedId]);
 
   const refreshInvites = useCallback(async (restaurantId = selectedId) => {
     if (!restaurantId) {
@@ -177,9 +177,9 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       return;
     }
     void refreshInvites(selectedId).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Unable to load invitations.");
+      setError(err instanceof Error ? err.message : dashboardCopy(locale, "לא ניתן לטעון את ההזמנות.", "Unable to load invitations.", "Не удалось загрузить приглашения.", "تعذر تحميل الدعوات."));
     });
-  }, [profile.role, refreshInvites, selectedId]);
+  }, [locale, profile.role, refreshInvites, selectedId]);
 
   const selected = restaurants.find((row) => row.id === selectedId) ?? null;
   useRestaurantThemeId(selected?.themeId);
@@ -205,7 +205,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       setNotice(success);
       setForm(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to save the change.");
+      setError(err instanceof Error ? err.message : dashboardCopy(locale, "לא ניתן לשמור את השינוי.", "Unable to save the change.", "Не удалось сохранить изменение.", "تعذر حفظ التغيير."));
     } finally {
       setBusy(false);
     }
@@ -278,7 +278,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       setForm(null);
       await refreshInvites();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to create the invitation.");
+      setError(err instanceof Error ? err.message : dashboardCopy(locale, "לא ניתן ליצור את ההזמנה.", "Unable to create the invitation.", "Не удалось создать приглашение.", "تعذر إنشاء الدعوة."));
     } finally {
       setBusy(false);
     }
@@ -450,9 +450,9 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                           disabled={busy}
                           onClick={() => void submit(
                             () => setBranchActive(getDb(), branch.id, !branch.active),
-                            locale === "he"
-                              ? (branch.active ? "הסניף הושבת." : "הסניף הופעל.")
-                              : (branch.active ? "Branch disabled." : "Branch enabled."),
+                            branch.active
+                              ? dashboardCopy(locale, "הסניף הושבת.", "Branch disabled.", "Филиал отключён.", "تم إيقاف الفرع.")
+                              : dashboardCopy(locale, "הסניף הופעל.", "Branch enabled.", "Филиал включён.", "تم تفعيل الفرع."),
                           )}
                         >
                           {branch.active ? labels.disable : labels.enable}

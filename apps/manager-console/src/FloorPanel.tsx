@@ -36,6 +36,13 @@ function floorUnavailable(locale: string, he: boolean): string {
   return "Floor unavailable";
 }
 
+function floorActionFailed(locale: string, he: boolean): string {
+  if (locale === "ar") return "فشل الإجراء";
+  if (locale === "ru") return "Не удалось выполнить действие";
+  if (he || locale === "he") return "הפעולה נכשלה";
+  return "Action failed";
+}
+
 function money(minor: number, currency: string, locale: string): string {
   const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
   const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : locale === "ru" ? "ru-RU" : "en-US";
@@ -113,7 +120,11 @@ function serviceKindLabel(kind: string, locale: string): string {
     CUTLERY: "أدوات مائدة", NAPKINS: "مناديل", WATER: "ماء", STAFF: "موظف", TAKEAWAY: "علبة للخارج",
     HIGH_CHAIR: "كرسي أطفال", BILL: "الحساب", MISSING_ITEM: "صنف ناقص", RETURN_DISH: "إرجاع الطبق", OTHER: "أخرى",
   };
-  const table = locale === "he" ? he : locale === "ar" ? ar : en;
+  const ru: Record<string, string> = {
+    CUTLERY: "Приборы", NAPKINS: "Салфетки", WATER: "Вода", STAFF: "Сотрудник", TAKEAWAY: "Контейнер с собой",
+    HIGH_CHAIR: "Детский стул", BILL: "Счёт", MISSING_ITEM: "Не хватает блюда", RETURN_DISH: "Вернуть блюдо", OTHER: "Другое",
+  };
+  const table = locale === "he" ? he : locale === "ar" ? ar : locale === "ru" ? ru : en;
   return table[kind] ?? kind;
 }
 
@@ -196,7 +207,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
       await action();
       await refresh(selected);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Action failed");
+      setError(cause instanceof Error ? cause.message : floorActionFailed(locale, he));
     } finally {
       lock.current = false;
       setBusy(false);
