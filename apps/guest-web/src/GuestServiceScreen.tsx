@@ -2,6 +2,7 @@ import type { Locale, Messages } from "@voice-iot-waiter/i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GuestComplaintKind, GuestServiceKind, GuestServiceRequestRow, GuestServices, GuestTableBill } from "./entryFlow";
 import { guestFlowLabels } from "./guestFlowLabels";
+import { clearRetryKey, readRetryKey, writeRetryKey } from "./retryKey";
 
 const QUICK: GuestServiceKind[] = ["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF"];
 const REPORTS: GuestComplaintKind[] = ["MISSING_ITEM", "RETURN_DISH"];
@@ -93,10 +94,19 @@ export function GuestServiceScreen({
   const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
   const [error, setError] = useState(false);
   const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const retryScope = `service:${sessionId}`;
   function requestKey(input: unknown) {
     const signature = JSON.stringify([sessionId, input]);
-    if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
-    return attempt.current.key;
+    if (attempt.current?.signature === signature) return attempt.current.key;
+    const restored = readRetryKey(retryScope, signature);
+    const key = restored ?? crypto.randomUUID();
+    attempt.current = { signature, key };
+    writeRetryKey(retryScope, signature, key);
+    return key;
+  }
+  function clearAttempt() {
+    attempt.current = null;
+    clearRetryKey(retryScope);
   }
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => services.subscribeServiceRequests?.(sessionId, setRows) ?? (() => undefined), [services, sessionId]);
@@ -149,7 +159,7 @@ export function GuestServiceScreen({
           ...(dish ? { orderId: dish.orderId, lineId: dish.lineId } : {}),
         };
         await services.requestComplaint(sessionId, input, requestKey(input));
-        attempt.current = null;
+        clearAttempt();
         closeSheet();
         return true;
       } catch {
@@ -164,7 +174,7 @@ export function GuestServiceScreen({
     setError(false);
     try {
       await services.requestService(sessionId, kind, requestNote.trim(), requestKey([kind, requestNote.trim()]));
-      attempt.current = null;
+      clearAttempt();
       closeSheet();
       return true;
     } catch {
@@ -216,7 +226,7 @@ export function GuestServiceScreen({
           {REPORTS.map((kind) => (
             <button key={kind} type="button" disabled={busyKind !== null} onClick={(event) => openReport(kind, event.currentTarget)}>
               <span>{labelFor(kind, t)}</span>
-              <span aria-hidden="true">‹</span>
+              <span aria-hidden="true">{locale === "he" || locale === "ar" ? "‹" : "›"}</span>
             </button>
           ))}
         </section>

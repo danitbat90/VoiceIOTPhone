@@ -250,7 +250,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                 <button type="button" className="secondary-action" onClick={() => requestNavigation(() => { setFocusedSession(incident.sessionId); setTab(incident.destination); })}>
                   <strong>{labels.table} {incident.tableLabel}</strong>{" "}
                   {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
-                  {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}m</small> : null}
+                  {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}{mq(" דק׳", " min", " мин", " د")}</small> : null}
                   {incident.reminderDue ? <small className="incident-reminder"> {mq("ממתין", "Still waiting", "Ожидает", "ما زال بانتظار")}</small> : null}
                 </button>
               </li>
@@ -460,7 +460,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                         <p>
                           {item.price === 0
                             ? mq("בקשת שירות · ₪0", "Service request · ₪0", "Запрос обслуживания · ₪0", "طلب خدمة · ₪0")
-                            : `${effective.preparationTimeMin}–${effective.preparationTimeMax + effective.additionalDelayMinutes} min`}
+                            : `${effective.preparationTimeMin}–${effective.preparationTimeMax + effective.additionalDelayMinutes}${mq(" דק׳", " min", " мин", " د")}`}
                         </p>
                         <p>
                           {stock.stockStatus === "LIMITED"
@@ -468,7 +468,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                             : stock.stockStatus === "OUT_OF_STOCK"
                               ? mq("אזל", "Out of stock", "Нет в наличии", "نفد")
                               : stock.stockStatus === "HIDDEN"
-                                ? mq("מוסתר", "Hidden", "Скрыто", "مخفي")
+                                ? mq("בארכיון", "Archived", "В архиве", "مؤرشف")
                                 : mq("זמין", "Available", "В наличии", "متاح")}
                         </p>
                       </div>
@@ -488,7 +488,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                               {status === "AVAILABLE" ? mq("זמין", "Available", "В наличии", "متاح")
                                 : status === "LIMITED" ? mq("נותרו N", "Only N left", "Осталось N", "تبقى N")
                                   : status === "OUT_OF_STOCK" ? mq("אזל", "Out of stock", "Нет в наличии", "نفد")
-                                    : mq("מוסתר", "Hidden", "Скрыто", "مخفي")}
+                                    : mq("בארכיון", "Archived", "В архиве", "مؤرشف")}
                             </button>
                           ))}
                           <input
@@ -677,7 +677,7 @@ function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: str
         {rows.map((row) => <li key={row.id}>
           <strong>{row.approved ? tr("אושר", "Approved", "Одобрено", "موافق عليه") : tr("נדחה", "Rejected", "Отклонено", "مرفوض")}</strong>
           <span>
-            <bdi>{row.actorName || row.actorId}</bdi> · {row.role.replaceAll("_", " ")}
+            <bdi>{row.actorName || row.actorId}</bdi> · {row.role === "SHIFT_MANAGER" ? tr("מנהל משמרת", "Shift manager", "Менеджер смены", "مدير الوردية") : row.role === "RESTAURANT_OWNER" ? tr("בעל המסעדה", "Restaurant owner", "Владелец ресторана", "صاحب المطعم") : row.role === "PLATFORM_ADMIN" ? tr("מנהל פלטפורמה", "Platform admin", "Администратор платформы", "مسؤول المنصة") : row.role.replaceAll("_", " ")}
             {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
             <small>{tr("הזמנה", "Order", "Заказ", "طلب")} <bdi>{row.orderId}</bdi> · {tr("פריט", "Item", "Позиция", "صنف")} <bdi>{row.taskId}</bdi></small>
             {row.reason && <small dir="auto">{row.reason}</small>}

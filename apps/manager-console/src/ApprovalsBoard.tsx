@@ -358,7 +358,7 @@ export function ApprovalsBoard({
                 return names ? `${label}: ${item.name} (${names})` : label;
               }).join(" · ")}</span>
             </span>
-            <span className="station-job-meta">{Math.floor(item.ageSeconds / 60)}m</span>
+            <span className="station-job-meta">{Math.floor(item.ageSeconds / 60)}{approvalsCopy(language, " דק׳", " min", " мин", " د")}</span>
             <div className="floor-inline-actions">
               <button type="button" className="primary-action" disabled={busyId !== null || (item.hasAllergyDisclosure && !allergyNotes[item.taskId])} onClick={() => void decide(item, "APPROVE")}>{approvalsCopy(language, "אישור", "Approve", "Подтвердить", "موافقة")}</button>
               <input

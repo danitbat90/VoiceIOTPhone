@@ -56,11 +56,29 @@ export function StationConsole() {
   const t = stationText(locale);
   const [secret, setSecret] = useState(() => new URLSearchParams(location.hash.slice(1)).get("station") ?? "");
   const [device, setDevice] = useState<Device | null | undefined>(undefined);
+  const [stationTitle, setStationTitle] = useState("");
   const assignmentKey = device ? stationLocaleKey(device) : "";
   useEffect(() => {
     if (!device) return;
     setStationLocale(readStoredStationLocale(device) ?? "he");
   }, [assignmentKey]);
+  useEffect(() => {
+    if (!device?.active || !device.stationId || (device.mode !== "KITCHEN" && device.mode !== "BAR")) {
+      setStationTitle("");
+      return;
+    }
+    let cancelled = false;
+    const list = httpsCallable<{ restaurantId: string; branchId: string }, { stations: Array<{ id: string; name: string }> }>(
+      getFirebaseFunctions(), "listKitchenStations", { timeout: 10000 },
+    );
+    void list({ restaurantId: device.restaurantId, branchId: device.branchId }).then(({ data }) => {
+      if (cancelled) return;
+      setStationTitle(data.stations.find((row) => row.id === device.stationId)?.name ?? "");
+    }).catch(() => {
+      if (!cancelled) setStationTitle("");
+    });
+    return () => { cancelled = true; };
+  }, [device?.active, device?.restaurantId, device?.branchId, device?.stationId, device?.mode]);
   const [theme, setTheme] = useState<string | null>(null);
   const [timers, setTimers] = useState<StationTimers>(DEFAULT_STATION_TIMERS);
   const [error, setError] = useState("");
@@ -358,7 +376,7 @@ export function StationConsole() {
           <i />{boardText("online", "מחובר", "متصل", "в сети")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
         </span> : null}
         {kitchenBar && !blocked && lastSync ? <span className="station-live">
-          <i />{boardText("online", "מחובר", "متصل", "в сети")} · {device.mode === "BAR" ? boardText("Bar", "בר", "البار", "Бар") : boardText("Kitchen", "מטבח", "المطبخ", "Кухня")} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
+          <i />{boardText("online", "מחובר", "متصل", "в сети")} · {stationTitle || (device.mode === "BAR" ? boardText("Bar", "בר", "البار", "Бар") : boardText("Kitchen", "מטבח", "المطبخ", "Кухня"))} · {new Date(lastSync).toLocaleTimeString(stationClockLocale(boardLocale), { hour: "2-digit", minute: "2-digit" })}
         </span> : null}
         {blocked ? <p className="login-error" role="alert">
           {boardText("Station offline. The display will refresh on reconnect.", "התחנה מנותקת. המסך יתרענן עם חזרת החיבור.", "المحطة غير متصلة. سيتم التحديث عند عودة الاتصال.", "Станция вне сети. Экран обновится при подключении.")}
@@ -371,7 +389,7 @@ export function StationConsole() {
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {!blocked && device.mode !== "RUNNERS" && <ServiceQueue {...scope} locale={boardLocale} />}
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
-          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} />
+          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} stationTitle={stationTitle || undefined} />
         ) : device.mode === "RUNNERS" ? (
           <RunnersBoard {...scope} he={boardLocale === "he"} locale={boardLocale} deviceTimers={timers} onChime={chime} announceConnection={!blocked} />
         ) : (

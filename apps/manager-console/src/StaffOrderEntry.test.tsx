@@ -209,3 +209,16 @@ it("can retry the same ambiguous order even when its first attempt consumed the 
   } finally { close(); }
 });
 
+it("shows Arabic staff order chrome", async () => {
+  const { host, root, click, close } = setup();
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="ar" onSubmitted={async () => undefined} />));
+    await click("طلب لضيف بلا هاتف");
+    expect(host.textContent).toContain("الضيف");
+    expect(host.textContent).toContain("الطبق");
+    expect(host.textContent).not.toContain("Order for a diner without a phone");
+    expect(host.textContent).not.toContain("Diner");
+    expect(host.textContent).not.toContain("Menu item");
+  } finally { close(); }
+});
+

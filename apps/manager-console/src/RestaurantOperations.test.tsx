@@ -246,6 +246,10 @@ describe("menu catalog owner controls", () => {
     expect(labels.logout).not.toBe(platformLabels("en").logout);
     expect(platformLabels("he").logout).toBe("התנתקות");
     expect(platformLabels("en").logout).toBe("Sign out");
+    expect(platformLabels("ru").resetPassword).toBe("Отправить сброс пароля");
+    expect(platformLabels("ru").resetPassword).not.toBe(platformLabels("en").resetPassword);
+    expect(platformLabels("ru").logout).toBe("Выйти");
+    expect(platformLabels("ru").table).toBe("Стол");
   });
 
   it("lets the owner move a category down", async () => {

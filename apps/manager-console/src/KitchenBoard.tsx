@@ -23,6 +23,7 @@ export function KitchenBoard({
   deviceTimers,
   onChime,
   announceConnection = true,
+  stationTitle,
 }: {
   restaurantId: string;
   branchId: string;
@@ -34,6 +35,7 @@ export function KitchenBoard({
   onModeChange?: (mode: StationMode) => void;
   onLocaleChange?: (locale: string) => void;
   announceConnection?: boolean;
+  stationTitle?: string;
 }) {
   const [boardLang, setBoardLang] = useState(() => boardLocale(locale));
   const switched = useRef(false);
@@ -51,6 +53,7 @@ export function KitchenBoard({
     language: t("Station language", "שפת התחנה", "لغة المحطة", "Язык станции"),
     missing: t("Check with manager", "יש לבדוק עם המנהל", "راجع المدير", "Уточните у менеджера"),
   };
+  const heading = stationTitle?.trim() || (mode === "bar" ? copy.bar : copy.kitchen);
   const { tasks, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
   const live = state === "live";
   const [error, setError] = useState<string | null>(null);
@@ -96,9 +99,9 @@ export function KitchenBoard({
   }
 
   return (
-    <section className="station-board" dir={stationDir(boardLang)} lang={boardLang} aria-label={mode === "bar" ? copy.bar : copy.kitchen}>
+    <section className="station-board" dir={stationDir(boardLang)} lang={boardLang} aria-label={heading}>
       <header className="station-head">
-        <h2>{mode === "bar" ? copy.bar : copy.kitchen}</h2>
+        <h2>{heading}</h2>
         <time dateTime={new Date(nowSeconds * 1000).toISOString()}>{clock}</time>
         {live ? <span className="station-live"><i />{t("online", "מחובר", "متصل", "в сети")}</span>
           : state === "loading" ? <span role="status">{t("Loading", "טוען", "جارٍ التحميل", "Загрузка")}</span>

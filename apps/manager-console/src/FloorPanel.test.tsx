@@ -125,6 +125,8 @@ describe("floor alerts", () => {
     expect(host.textContent).toContain("رفض");
     expect(host.textContent).toContain("إلغاء الصنف");
     expect(host.textContent).toContain("بانتظار تأكيد PayPlus");
+    expect(host.textContent).toContain("إرجاع الطبق");
+    expect(host.textContent).not.toContain("RETURN_DISH");
     expect(host.querySelector("input[aria-label='سبب الرفض']")).not.toBeNull();
   });
 

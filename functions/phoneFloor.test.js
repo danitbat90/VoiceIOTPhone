@@ -529,6 +529,54 @@ emulatorTest("PayPlus cancellation disables the existing link and preserves the 
   }
 });
 
+emulatorTest("owner PayPlus off hides guest checkout, rejects a new reservation, and leaves cash plus reserved PayPlus unchanged", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const submitted = await send(db, table);
+  const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted"),
+    selections: [{ orderId: submitted.orderId, lineId, quantity: 1 }] };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  const api = { generate: async () => ({ uid: "test", url: "sandbox" }), verify: async () => null };
+  const restaurantRef = db.collection("restaurants").doc(table.restaurantId);
+  try {
+    const missing = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+    assert.equal(missing.checkout.providerId, "payplus");
+    assert.equal(missing.checkout.mode, "hosted");
+    assert.equal(missing.cashEnabled, true);
+    await restaurantRef.update({ payplusPaymentsEnabled: false });
+    const hidden = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+    assert.notEqual(hidden.checkout.providerId, "payplus");
+    assert.notEqual(hidden.checkout.mode, "hosted");
+    assert.equal(hidden.cashEnabled, true);
+    await assert.rejects(() => hostedCheckout(db, table.guest, { ...input, idempotencyKey: key("off") }, api),
+      (error) => error instanceof TableSessionError && error.code === "failed-precondition");
+    await assert.rejects(() => createItemPaymentAccount(db, table.guest, { ...input, idempotencyKey: key("reserve-off") }, true),
+      (error) => error instanceof TableSessionError && error.code === "failed-precondition");
+    await restaurantRef.update({ payplusPaymentsEnabled: true });
+    const reserved = await hostedCheckout(db, table.guest, { ...input, idempotencyKey: key("on") }, api);
+    assert.equal(reserved.url, "sandbox");
+    await restaurantRef.update({ payplusPaymentsEnabled: false, cashPaymentsEnabled: true });
+    const after = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+    assert.notEqual(after.checkout.mode, "hosted");
+    const accounts = await db.collection("itemPaymentAccounts").where("tableSessionId", "==", table.sessionId).get();
+    assert.equal(accounts.size, 1);
+    assert.equal(accounts.docs[0].data().status, "RESERVED");
+    assert.equal(accounts.docs[0].data().providerId, "payplus");
+    await assert.rejects(() => cancelItemPaymentAccount(db, { auth: table.guest }, { sessionId: table.sessionId, accountId: accounts.docs[0].id }),
+      /Verify provider status/);
+    await restaurantRef.update({ cashPaymentsEnabled: false });
+    const cashOff = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
+    assert.equal(cashOff.cashEnabled, false);
+    await restaurantRef.update({ cashPaymentsEnabled: true });
+    assert.equal((await getGuestTableBill(db, table.guest, { sessionId: table.sessionId })).cashEnabled, true);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
 emulatorTest("PayPlus sandbox reserves once, verifies and records one simulated receipt", async () => {
   const db = getFirestore();
   const table = await place(db);

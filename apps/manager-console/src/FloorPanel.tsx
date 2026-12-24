@@ -107,6 +107,23 @@ function alertLabel(kind: string, locale: string): string {
   return row[1];
 }
 
+function complaintKindLabel(kind: string, locale: string): string {
+  const he: Record<string, string> = {
+    MISSING_ITEM: "פריט חסר", RETURN_DISH: "להחזיר את המנה", COLD: "קר", WRONG: "לא נכון", OTHER: "אחר",
+  };
+  const en: Record<string, string> = {
+    MISSING_ITEM: "Missing item", RETURN_DISH: "Return the dish", COLD: "Cold", WRONG: "Wrong dish", OTHER: "Other",
+  };
+  const ru: Record<string, string> = {
+    MISSING_ITEM: "Не хватает блюда", RETURN_DISH: "Возврат блюда", COLD: "Холодное", WRONG: "Не то блюдо", OTHER: "Другое",
+  };
+  const ar: Record<string, string> = {
+    MISSING_ITEM: "صنف ناقص", RETURN_DISH: "إرجاع الطبق", COLD: "بارد", WRONG: "طبق خاطئ", OTHER: "أخرى",
+  };
+  const table = locale === "he" ? he : locale === "ar" ? ar : locale === "ru" ? ru : en;
+  return table[kind] ?? kind;
+}
+
 function serviceKindLabel(kind: string, locale: string): string {
   const he: Record<string, string> = {
     CUTLERY: "סכו״ם", NAPKINS: "מפיות", WATER: "מים", STAFF: "איש צוות", TAKEAWAY: "קופסה לדרך",
@@ -455,7 +472,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               <h4>{floorCopy("תלונות והכנה חוזרת", "Complaints and remakes", "Жалобы и повторы", "الشكاوى وإعادة التحضير")}</h4>
               <ul className="floor-lines">
                 {(detail.complaints ?? []).map((complaint) => (
-                  <li key={complaint.requestId}>{complaint.kind} · {complaint.note}</li>
+                  <li key={complaint.requestId}>{complaintKindLabel(complaint.kind, locale)} · {complaint.note}</li>
                 ))}
                 {(detail.remakes ?? []).filter((remake) => !remake.charge).map((remake) => (
                   <li key={remake.remakeId}>

@@ -40,11 +40,17 @@ export interface Messages {
     connecting: string;
     welcome: string;
     welcomeSub: string;
+    signInSub: string;
     email: string;
     password: string;
     startShift: string;
     signingIn: string;
     inactiveManager: string;
+    inactiveProfile: string;
+    missingAssignment: string;
+    unsupportedRole: string;
+    enterEmailFirst: string;
+    resetFailed: string;
     profileFailed: string;
     signInFailed: string;
     greeting: (name: string) => string;
@@ -385,11 +391,17 @@ const en: Messages = {
     connecting: "Connecting…",
     welcome: "Welcome back",
     welcomeSub: "Open your floor queue to see table orders as they come in.",
+    signInSub: "Platform admin, restaurant owner and shift-manager access",
     email: "Work email",
     password: "Password",
     startShift: "Start my shift",
     signingIn: "Signing in…",
     inactiveManager: "This account isn’t an active shift manager.",
+    inactiveProfile: "This login does not have an active platform profile.",
+    missingAssignment: "This access is missing its restaurant or branch assignment.",
+    unsupportedRole: "This platform profile has an unsupported role.",
+    enterEmailFirst: "Enter your email first.",
+    resetFailed: "Unable to send reset email.",
     profileFailed: "Couldn’t load manager profile.",
     signInFailed: "Couldn’t sign in. Check your email and password.",
     greeting: (name) => `Hi ${name} — stay on top of the floor`,
@@ -730,11 +742,17 @@ const he: Messages = {
     connecting: "מתחברים…",
     welcome: "ברוכים השבים",
     welcomeSub: "פתחו את תור הרצפה כדי לראות הזמנות מהשולחנות בזמן אמת.",
+    signInSub: "גישה למנהל הפלטפורמה, לבעל המסעדה ולמנהל המשמרת",
     email: "אימייל עבודה",
     password: "סיסמה",
     startShift: "התחלת משמרת",
     signingIn: "מתחברים…",
     inactiveManager: "החשבון הזה אינו מנהל משמרת פעיל.",
+    inactiveProfile: "לכניסה הזו אין פרופיל פלטפורמה פעיל.",
+    missingAssignment: "לגישה הזו חסר שיוך למסעדה או לסניף.",
+    unsupportedRole: "לפרופיל הפלטפורמה הזה יש תפקיד שאינו נתמך.",
+    enterEmailFirst: "הזינו קודם את האימייל.",
+    resetFailed: "לא ניתן לשלוח אימייל לאיפוס.",
     profileFailed: "לא הצלחנו לטעון את פרופיל המנהל.",
     signInFailed: "ההתחברות נכשלה. בדקו אימייל וסיסמה.",
     greeting: (name) => `היי ${name} — שמרו על קצב הרצפה`,
@@ -1075,11 +1093,17 @@ const ru: Messages = {
     connecting: "Подключение…",
     welcome: "С возвращением",
     welcomeSub: "Откройте очередь зала, чтобы видеть заказы столов в реальном времени.",
+    signInSub: "Доступ администратора платформы, владельца ресторана и менеджера смены",
     email: "Рабочий email",
     password: "Пароль",
     startShift: "Начать смену",
     signingIn: "Вход…",
     inactiveManager: "Этот аккаунт не является активным менеджером смены.",
+    inactiveProfile: "У этого входа нет активного профиля платформы.",
+    missingAssignment: "Для этого доступа не указан ресторан или филиал.",
+    unsupportedRole: "У этого профиля платформы неподдерживаемая роль.",
+    enterEmailFirst: "Сначала введите email.",
+    resetFailed: "Не удалось отправить письмо для сброса.",
     profileFailed: "Не удалось загрузить профиль менеджера.",
     signInFailed: "Не удалось войти. Проверьте email и пароль.",
     greeting: (name) => `Привет, ${name} — следите за залом`,
@@ -1390,11 +1414,17 @@ const ar: Messages = {
     connecting: "جارٍ الاتصال…",
     welcome: "مرحباً بعودتك",
     welcomeSub: "افتح قائمة الصالة لرؤية طلبات الطاولات فور وصولها.",
+    signInSub: "دخول مدير المنصة وصاحب المطعم ومدير الوردية",
     email: "البريد المهني",
     password: "كلمة المرور",
     startShift: "بدء الوردية",
     signingIn: "جارٍ الدخول…",
     inactiveManager: "هذا الحساب ليس مديراً نشطاً للوردية.",
+    inactiveProfile: "لا يوجد ملف منصة نشط لهذا الدخول.",
+    missingAssignment: "هذا الوصول يفتقد تعيين المطعم أو الفرع.",
+    unsupportedRole: "ملف المنصة هذا يحمل دوراً غير مدعوم.",
+    enterEmailFirst: "أدخلوا البريد أولاً.",
+    resetFailed: "تعذر إرسال رسالة إعادة التعيين.",
     profileFailed: "تعذر تحميل الملف.",
     signInFailed: "تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور.",
     greeting: (name) => `مرحباً ${name}`,

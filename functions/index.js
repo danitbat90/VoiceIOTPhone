@@ -12,6 +12,7 @@ import { logger } from "firebase-functions";
 import { defineSecret } from "firebase-functions/params";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { demoCheckoutEnabled } from "./payments/providers.js";
+import { payplusEnabled } from "./payments/payplus.js";
 import { receivePayplus } from "./payments/webhook.js";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { loadAgentTurnContext } from "./agent/context.js";
@@ -1533,7 +1534,8 @@ export const getPaymentCapabilities = onCall({ region: "europe-west1", enforceAp
   if (!request.auth?.uid || request.auth.token?.firebase?.sign_in_provider === "anonymous") {
     throw new HttpsError("permission-denied", "Staff authentication is required.");
   }
-  return { demoCheckout: demoCheckoutEnabled() };
+  const restaurantId = String(request.data?.restaurantId ?? "").trim();
+  return { demoCheckout: demoCheckoutEnabled(), payplusCheckout: Boolean(restaurantId) && payplusEnabled(restaurantId) };
 });
 
 /** Anonymous participant: every submitted ticket on this visit, plus the shared bill. */

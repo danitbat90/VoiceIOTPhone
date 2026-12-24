@@ -106,6 +106,24 @@ describe("restaurant payment provider defaults", () => {
     expect(stored).toEqual({ name: "Harbor", paymentProviderId: "none" });
   });
 
+  it.each([
+    ["missing", undefined, true],
+    ["null", null, true],
+    ["true", true, true],
+    ["false", false, false],
+  ] as const)("loads PayPlus flag %s as %s without writing", async (_label, payplusPaymentsEnabled, expected) => {
+    const stored: Record<string, unknown> = { name: "Harbor" };
+    if (payplusPaymentsEnabled !== undefined) stored.payplusPaymentsEnabled = payplusPaymentsEnabled;
+    firestore.docs.set("restaurants/payplus", stored);
+
+    const loaded = await getRestaurantProfile(db, "payplus");
+
+    expect(loaded?.payplusPaymentsEnabled).toBe(expected);
+    expect(loaded?.cashPaymentsEnabled).toBe(true);
+    expect(firestore.writes).toEqual([]);
+    expect(firestore.docs.get("restaurants/payplus")).toBe(stored);
+  });
+
   it("saves an explicitly selected demo provider", async () => {
     firestore.docs.set("restaurants/explicit", { name: "Harbor", paymentProviderId: "none" });
 
@@ -119,5 +137,20 @@ describe("restaurant payment provider defaults", () => {
       }),
     ]);
     expect(firestore.docs.get("restaurants/explicit")?.paymentProviderId).toBe("demo");
+  });
+
+  it("saves an explicit PayPlus owner flag", async () => {
+    firestore.docs.set("restaurants/payplus-save", { name: "Harbor" });
+
+    await updateRestaurantProfile(db, "payplus-save", { payplusPaymentsEnabled: false });
+
+    expect(firestore.writes).toEqual([
+      expect.objectContaining({
+        op: "update",
+        path: "restaurants/payplus-save",
+        data: expect.objectContaining({ payplusPaymentsEnabled: false }),
+      }),
+    ]);
+    expect(firestore.docs.get("restaurants/payplus-save")?.payplusPaymentsEnabled).toBe(false);
   });
 });

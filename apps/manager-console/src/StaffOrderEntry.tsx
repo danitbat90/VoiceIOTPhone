@@ -83,7 +83,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
   const [unresolvedAttempt, setUnresolvedAttempt] = useState(false);
   const attempted = useRef<{ snapshot: string; key: string } | null>(null);
   const carts = useRef(new Map<string, { lines: Line[]; attempt: typeof attempted.current }>());
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const tr = (he: string, en: string, ru: string, ar: string) => locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en;
 
   useEffect(() => {
     if (!open) return;
@@ -108,7 +108,7 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
     return () => { active = false; window.clearInterval(timer); };
   }, [open, reload, sessionId]);
 
-  const allergyCopy = (locale === "he" || locale === "ru" ? MESSAGES[locale] : MESSAGES.en).guest;
+  const allergyCopy = (locale === "he" || locale === "ru" || locale === "ar" ? MESSAGES[locale] : MESSAGES.en).guest;
   const menuItems = context?.items.filter((item) => item.stockStatus !== "HIDDEN") ?? [];
   const items = menuItems.filter((item) => item.available && item.stockStatus !== "OUT_OF_STOCK");
   const item = items.find((entry) => entry.id === itemId);
@@ -253,46 +253,46 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
     }
   }
 
-  const title = tr("הזמנה לאורח ללא טלפון", "Order for a diner without a phone", "Заказ для гостя без телефона");
+  const title = tr("הזמנה לאורח ללא טלפון", "Order for a diner without a phone", "Заказ для гостя без телефона", "طلب لضيف بلا هاتف");
   return (
     <section className="floor-section">
       <button className="secondary-action" type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>{title}</button>
       {open ? <div className="staff-order-entry">
         {error ? <p role="alert">{error}</p> : null}
-        {success ? <p role="status">{tr("ההזמנה התקבלה", "Order accepted", "Заказ принят")}</p> : null}
-        {!context && !error ? <p role="status">{tr("טוען תפריט", "Loading menu", "Загрузка меню")}</p> : null}
-        {stale ? <button type="button" className="secondary-action" disabled={refreshing} onClick={() => { setError(""); setReload(reload + 1); }}>{tr("נסה שוב", "Retry", "Повторить")}</button> : null}
+        {success ? <p role="status">{tr("ההזמנה התקבלה", "Order accepted", "Заказ принят", "تم قبول الطلب")}</p> : null}
+        {!context && !error ? <p role="status">{tr("טוען תפריט", "Loading menu", "Загрузка меню", "جارٍ تحميل القائمة")}</p> : null}
+        {stale ? <button type="button" className="secondary-action" disabled={refreshing} onClick={() => { setError(""); setReload(reload + 1); }}>{tr("נסה שוב", "Retry", "Повторить", "إعادة المحاولة")}</button> : null}
         {context ? <>
-          <label>{tr("אורח", "Diner", "Гость")}
+          <label>{tr("אורח", "Diner", "Гость", "الضيف")}
             <select value={participantId} disabled={busy || unresolvedAttempt || refreshing} onChange={(event) => switchDiner(event.target.value)}>
-              <option value="">{tr("אורח חדש", "New diner", "Новый гость")}</option>
-              {participantId && !participant ? <option value={participantId} disabled>{tr("אורח לא זמין", "Diner unavailable", "Гость недоступен")}</option> : null}
+              <option value="">{tr("אורח חדש", "New diner", "Новый гость", "ضيف جديد")}</option>
+              {participantId && !participant ? <option value={participantId} disabled>{tr("אורח לא זמין", "Diner unavailable", "Гость недоступен", "الضيف غير متاح")}</option> : null}
               {context.participants.map((entry) => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}
             </select>
           </label>
-          {!participantId ? <label>{tr("שם האורח", "Diner name", "Имя гостя")}
+          {!participantId ? <label>{tr("שם האורח", "Diner name", "Имя гостя", "اسم الضيف")}
             <input value={displayName} disabled={busy || unresolvedAttempt || lines.length > 0} maxLength={60} onChange={(event) => setDisplayName(event.target.value)} />
           </label> : null}
-          <label>{tr("מנה", "Menu item", "Блюдо")}
+          <label>{tr("מנה", "Menu item", "Блюдо", "الطبق")}
             <select value={itemId} disabled={busy || unresolvedAttempt || !validDiner || stale || refreshing || context.orderingAvailable === false} onChange={(event) => {
               const id = event.target.value;
               clearEditor();
               if (id) setEditingLineId(editingLineId);
               setItemId(id);
             }}>
-              <option value="">{tr("בחר מנה", "Choose an item", "Выберите блюдо")}</option>
+              <option value="">{tr("בחר מנה", "Choose an item", "Выберите блюдо", "اختر طبقاً")}</option>
               {menuItems.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.available || entry.stockStatus === "OUT_OF_STOCK"}>
-                {entry.name} ({money(entry.price)}){entry.stockStatus === "LIMITED" ? ` · ${tr("נותרו", "Remaining", "Осталось")}: ${entry.stockLeft ?? 0}`
-                  : !entry.available || entry.stockStatus === "OUT_OF_STOCK" ? ` · ${tr("אזל מהמלאי", "Out of stock", "Нет в наличии")}` : ""}
+                {entry.name} ({money(entry.price)}){entry.stockStatus === "LIMITED" ? ` · ${tr("נותרו", "Remaining", "Осталось", "المتبقي")}: ${entry.stockLeft ?? 0}`
+                  : !entry.available || entry.stockStatus === "OUT_OF_STOCK" ? ` · ${tr("אזל מהמלאי", "Out of stock", "Нет в наличии", "نفد المخزون")}` : ""}
               </option>)}
             </select>
           </label>
-          {!item && itemId ? <button type="button" className="secondary-action" disabled={busy || unresolvedAttempt} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена")}</button> : null}
+          {!item && itemId ? <button type="button" className="secondary-action" disabled={busy || unresolvedAttempt} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена", "إلغاء")}</button> : null}
           {item ? <>
-            <label>{tr("כמות", "Quantity", "Количество")}
+            <label>{tr("כמות", "Quantity", "Количество", "الكمية")}
               <input type="number" min={1} max={Math.min(20, editorStockLeft)} value={quantity} disabled={busy} onChange={(event) => setQuantity(event.target.valueAsNumber || 0)} />
             </label>
-            {editorStockApplies ? <small>{tr("נותרו להזמנה", "Remaining for this order", "Осталось для заказа")}: {editorStockLeft}</small> : null}
+            {editorStockApplies ? <small>{tr("נותרו להזמנה", "Remaining for this order", "Осталось для заказа", "المتبقي لهذا الطلب")}: {editorStockLeft}</small> : null}
             {item.modifierGroups.map((group) => <fieldset key={group.id} disabled={busy}>
               <legend>{group.name} ({Math.max(group.required ? 1 : 0, group.minSelections)}–{group.maxSelections})</legend>
               {group.options.filter((option) => option.available).map((option) => <label key={option.id}>
@@ -304,14 +304,14 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
                 }} /> {option.name}{option.priceDelta ? ` (${money(option.priceDelta)})` : ""}
               </label>)}
             </fieldset>)}
-            <label>{tr("הערות למנה", "Dish notes", "Примечания к блюду")}
+            <label>{tr("הערות למנה", "Dish notes", "Примечания к блюду", "ملاحظات الطبق")}
               <input maxLength={500} value={notes} disabled={busy} onChange={(event) => setNotes(event.target.value)} />
             </label>
             <label><input type="checkbox" checked={allergyFlag} disabled={busy} onChange={(event) => {
               setAllergyFlag(event.target.checked);
               if (!event.target.checked) { setGuestAllergens([]); setAllergyText(""); }
             }} />
-              {tr("דורש בדיקת אלרגיה", "Requires allergy review", "Требуется проверка аллергии")}
+              {tr("דורש בדיקת אלרגיה", "Requires allergy review", "Требуется проверка аллергии", "يتطلب مراجعة الحساسية")}
             </label>
             {allergyFlag ? <fieldset disabled={busy}>
               <legend>{allergyCopy.allergyAllergens}</legend>
@@ -327,11 +327,11 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
               <small>{allergyCopy.allergyTextHint}</small>
             </fieldset> : null}
             <button type="button" className="secondary-action" disabled={busy || stale || context.orderingAvailable === false || !validDiner || !validOptions || quantity < 1 || quantity > Math.min(20, editorStockLeft) || !Number.isInteger(quantity) || (!editingLineId && lines.length >= 20)} onClick={addLine}>
-              {editingLineId ? tr("שמור מנה", "Save item", "Сохранить блюдо") : tr("הוסף להזמנה", "Add to order", "Добавить к заказу")}
+              {editingLineId ? tr("שמור מנה", "Save item", "Сохранить блюдо", "حفظ الطبق") : tr("הוסף להזמנה", "Add to order", "Добавить к заказу", "أضف إلى الطلب")}
             </button>
-            <button type="button" className="secondary-action" disabled={busy} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена")}</button>
+            <button type="button" className="secondary-action" disabled={busy} onClick={clearEditor}>{tr("ביטול", "Cancel", "Отмена", "إلغاء")}</button>
           </> : null}
-          {context.orderingAvailable === false ? <p role="alert">{tr("ההזמנות אינן זמינות כרגע. הטיוטה נשמרה.", "Ordering is currently unavailable. Your draft is retained.", "Приём заказов сейчас недоступен. Черновик сохранён.")}</p> : null}
+          {context.orderingAvailable === false ? <p role="alert">{tr("ההזמנות אינן זמינות כרגע. הטיוטה נשמרה.", "Ordering is currently unavailable. Your draft is retained.", "Приём заказов сейчас недоступен. Черновик сохранён.", "الطلبات غير متاحة حالياً. تم الاحتفاظ بالمسودة.")}</p> : null}
           {lines.length ? <>
             <ul className="floor-lines">
               {lines.map((line) => <li key={line.lineId}>
@@ -339,44 +339,44 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
                   {line.optionNames.length ? <span> · <bdi>{line.optionNames.join(", ")}</bdi></span> : null}
                   {line.notes ? <span> · <bdi>{line.notes}</bdi></span> : null}
                   {line.allergyFlag ? <span className="prep-allergy">
-                    <strong>⚠ {tr("אלרגיה", "ALLERGY", "АЛЛЕРГИЯ")} · <bdi>{participant?.displayName ?? displayName}</bdi></strong>
+                    <strong>⚠ {tr("אלרגיה", "ALLERGY", "АЛЛЕРГИЯ", "حساسية")} · <bdi>{participant?.displayName ?? displayName}</bdi></strong>
                     <span>{allergenList(locale, line.guestAllergens)}</span>
                     {line.allergyText ? <span>{unverifiedAllergy(locale, line.allergyText)}</span> : null}
                   </span> : null}
                 </span>
                 <span>{money(line.quantity * line.unitPrice)}</span>
-                <button className="secondary-action" type="button" disabled={busy || unresolvedAttempt || Boolean(editingLineId)} onClick={() => editLine(line)}>{tr("ערוך", "Edit", "Изменить")}</button>
-                <button aria-label={`${tr("הסר", "Remove", "Удалить")} ${line.name}`} className="secondary-action" type="button" disabled={busy || unresolvedAttempt}
+                <button className="secondary-action" type="button" disabled={busy || unresolvedAttempt || Boolean(editingLineId)} onClick={() => editLine(line)}>{tr("ערוך", "Edit", "Изменить", "تعديل")}</button>
+                <button aria-label={`${tr("הסר", "Remove", "Удалить", "إزالة")} ${line.name}`} className="secondary-action" type="button" disabled={busy || unresolvedAttempt}
                   onClick={() => {
                     setLines(lines.filter((entry) => entry.lineId !== line.lineId));
                     setCheckedQuantity(false);
                     if (editingLineId === line.lineId) clearEditor();
-                  }}>{tr("הסר", "Remove", "Удалить")}</button>
+                  }}>{tr("הסר", "Remove", "Удалить", "إزالة")}</button>
             {line.isDrink && (timingOptions.length > 1 || (line.drinkTiming && !timingOptions.includes(line.drinkTiming))) ? <label>
-              {tr("תזמון משקאות", "Drink timing", "Когда подать напитки")} · <bdi>{line.name}</bdi>
+              {tr("תזמון משקאות", "Drink timing", "Когда подать напитки", "توقيت المشروبات")} · <bdi>{line.name}</bdi>
               <select value={line.drinkTiming && timingOptions.includes(line.drinkTiming) ? line.drinkTiming : ""} disabled={busy || unresolvedAttempt} onChange={(event) => {
                 const drinkTiming = event.target.value as Timing;
                 setLines(lines.map((entry) => entry.lineId === line.lineId ? { ...entry, drinkTiming } : entry));
               }}>
-                <option disabled value="">{tr("בחרו תזמון", "Choose timing", "Выберите время")}</option>
+                <option disabled value="">{tr("בחרו תזמון", "Choose timing", "Выберите время", "اختر التوقيت")}</option>
                 {timingOptions.map((value) => <option key={value} value={value}>
-                  {value === "NOW" ? tr("עכשיו", "Now", "Сейчас") : value === "WITH_STARTERS"
-                    ? tr("עם הראשונות", "With starters", "С закусками") : tr("עם העיקריות", "With mains", "С основными")}
+                  {value === "NOW" ? tr("עכשיו", "Now", "Сейчас", "الآن") : value === "WITH_STARTERS"
+                    ? tr("עם הראשונות", "With starters", "С закусками", "مع المقبلات") : tr("עם העיקריות", "With mains", "С основными", "مع الأطباق الرئيسية")}
                 </option>)}
               </select>
-            </label> : line.isDrink ? <span>{tr("עכשיו", "Now", "Сейчас")}</span> : null}
+            </label> : line.isDrink ? <span>{tr("עכשיו", "Now", "Сейчас", "الآن")}</span> : null}
               </li>)}
             </ul>
-            {unresolvedAttempt ? <p role="status">{tr("תוצאת השליחה עדיין לא ידועה. נסו לאשר שוב בלי לשנות את ההזמנה.", "The last send result is unknown. Confirm again without editing the order.", "Результат последней отправки неизвестен. Подтвердите снова без изменения заказа.")}</p> : null}
-            {unavailable ? <p role="alert">{tr("מנה או תוספת לא זמינה. ערכו או הסירו אותה.", "An item or option is unavailable. Edit or remove it.", "Блюдо или опция недоступны. Измените или удалите их.")}</p> : null}
-            {priceChanged ? <p role="alert">{tr("מחיר השתנה. ערכו את הפריט ובדקו את המחיר המעודכן לפני האישור.", "A price has changed. Edit the item and review the updated price before sending.", "Цена изменилась. Измените позицию и проверьте новую цену перед отправкой.")}</p> : null}
-            <strong>{tr("סך הכול", "Total", "Итого")}: {money(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))}</strong>
+            {unresolvedAttempt ? <p role="status">{tr("תוצאת השליחה עדיין לא ידועה. נסו לאשר שוב בלי לשנות את ההזמנה.", "The last send result is unknown. Confirm again without editing the order.", "Результат последней отправки неизвестен. Подтвердите снова без изменения заказа.", "نتيجة الإرسال الأخيرة غير معروفة. أكدوا مرة أخرى دون تعديل الطلب.")}</p> : null}
+            {unavailable ? <p role="alert">{tr("מנה או תוספת לא זמינה. ערכו או הסירו אותה.", "An item or option is unavailable. Edit or remove it.", "Блюдо или опция недоступны. Измените или удалите их.", "طبق أو خيار غير متاح. عدّلوه أو أزيلوه.")}</p> : null}
+            {priceChanged ? <p role="alert">{tr("מחיר השתנה. ערכו את הפריט ובדקו את המחיר המעודכן לפני האישור.", "A price has changed. Edit the item and review the updated price before sending.", "Цена изменилась. Измените позицию и проверьте новую цену перед отправкой.", "تغير السعر. عدّلوا الصنف وراجعوا السعر المحدّث قبل الإرسال.")}</p> : null}
+            <strong>{tr("סך הכול", "Total", "Итого", "المجموع")}: {money(lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0))}</strong>
             {large.length ? <label className="staff-quantity-check">
               <input type="checkbox" checked={checkedQuantity} disabled={busy || unresolvedAttempt} onChange={(event) => setCheckedQuantity(event.target.checked)} />
-              {tr("אישרתי את הכמות עם האורח", "I confirmed the quantity with the diner", "Количество подтверждено гостем")}: {large.map((row) => `${row.quantity} × ${row.name}`).join(", ")}
+              {tr("אישרתי את הכמות עם האורח", "I confirmed the quantity with the diner", "Количество подтверждено гостем", "أكدت الكمية مع الضيف")}: {large.map((row) => `${row.quantity} × ${row.name}`).join(", ")}
             </label> : null}
             <button type="button" className="secondary-action" disabled={blockSend} onClick={() => void submit()}>
-              {tr("אישור ושליחה", "Confirm and send", "Подтвердить и отправить")}
+              {tr("אישור ושליחה", "Confirm and send", "Подтвердить и отправить", "تأكيد وإرسال")}
             </button>
           </> : null}
         </> : null}

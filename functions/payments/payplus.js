@@ -42,6 +42,11 @@ export function payplusEnabled(restaurantId, env = process.env) {
     && payplusEnvironment(env));
 }
 
+/** New guest checkout requires both server PayPlus config and the owner flag. Missing field stays enabled. */
+export function payplusRestaurantEnabled(restaurantId, restaurant, env = process.env) {
+  return Boolean(restaurant) && payplusEnabled(restaurantId, env) && restaurant.payplusPaymentsEnabled !== false;
+}
+
 export function payplusClient(env = process.env, transport = fetch) {
   if (!payplusEnabled(env.PAYPLUS_RESTAURANT_ID, env) || !env.PAYPLUS_API_KEY || !env.PAYPLUS_SECRET_KEY)
     throw new TableSessionError("failed-precondition", "PayPlus is not configured.");

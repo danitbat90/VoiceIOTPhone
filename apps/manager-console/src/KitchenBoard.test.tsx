@@ -114,6 +114,23 @@ it("groups bar cards by recorded timing and keeps Hebrew dish names after a lang
   }
 });
 
+it("titles a custom station board with the assigned station name", async () => {
+  api.stations.mockReturnValue([{ id: "pastry", name: "Pastry" }]);
+  api.snapshot.mockReturnValue(docs([]));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  await act(async () => root.render(
+    <KitchenBoard restaurantId="r" branchId="b" locale="en" mode="kitchen" canCook stationTitle="Pastry" />,
+  ));
+  try {
+    expect(host.querySelector("h2")?.textContent).toBe("Pastry");
+    expect(host.querySelector(".station-board")?.getAttribute("aria-label")).toBe("Pastry");
+    expect(host.textContent).not.toContain("Kitchen");
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("keeps a retrying connection as status when the station console already announces offline", async () => {
   api.stations.mockReturnValue([{ id: "k", name: "Kitchen" }]);
   api.snapshot.mockReturnValue({ ...docs([]), metadata: { fromCache: true } });

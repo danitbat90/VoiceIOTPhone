@@ -709,6 +709,44 @@ describe("voice transcript privacy rules", () => {
     }));
   });
 
+  test("owners toggle PayPlus on their restaurant and other roles cannot", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const otherOwner = environment.authenticatedContext("owner-b").firestore();
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      payplusPaymentsEnabled: false,
+      cashPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      payplusPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      payplusPaymentsEnabled: "yes",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      payplusPaymentsEnabled: false,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      cashPaymentsEnabled: false,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "restaurants/restaurant-a"), {
+      payplusPaymentsEnabled: false,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-b"), {
+      payplusPaymentsEnabled: false,
+      updatedAt: serverTimestamp(),
+    }));
+    const saved = await getDoc(doc(owner, "restaurants/restaurant-a"));
+    expect(saved.data()?.payplusPaymentsEnabled).toBe(true);
+    expect(saved.data()?.cashPaymentsEnabled).toBe(true);
+  });
+
   test("owners save their own restaurant theme and other roles cannot", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();

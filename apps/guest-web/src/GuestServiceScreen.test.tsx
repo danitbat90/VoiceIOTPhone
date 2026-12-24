@@ -181,4 +181,33 @@ describe("guest service screen", () => {
       lineId: "line-salmon",
     }]);
   });
+
+  it("reuses the same service retry key after the screen remounts", async () => {
+    sessionStorage.clear();
+    const keys: string[] = [];
+    const services = {
+      requestService: async (_sessionId: string, _kind: string, _note?: string, idempotencyKey?: string) => {
+        keys.push(idempotencyKey ?? "");
+        throw new Error("nope");
+      },
+      subscribeServiceRequests: (_sessionId: string, onRows: (rows: GuestServiceRequestRow[]) => void) => {
+        onRows([]);
+        return () => undefined;
+      },
+    } as unknown as GuestServices;
+    const t = (await import("@voice-iot-waiter/i18n")).MESSAGES.en;
+    await renderGuest(<GuestServiceScreen sessionId="session-1" services={services} t={t} locale="en" onBack={() => undefined} />);
+    const water = () => [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Water");
+    await act(async () => { water()?.click(); });
+    act(() => { root?.unmount(); });
+    host?.remove();
+    host = null;
+    root = null;
+    await renderGuest(<GuestServiceScreen sessionId="session-1" services={services} t={t} locale="en" onBack={() => undefined} />);
+    await act(async () => { water()?.click(); });
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    sessionStorage.clear();
+  });
 });

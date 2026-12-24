@@ -5,7 +5,7 @@ import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branch
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
-import { payplusEnabled, payplusEnvironment } from "./payments/payplus.js";
+import { payplusEnvironment, payplusRestaurantEnabled } from "./payments/payplus.js";
 import { resolvePaymentProvider } from "./payments/providers.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { linkDrink } from "./courseLinks.js";
@@ -312,7 +312,7 @@ export async function getGuestTableBill(db, auth, data) {
     .map((task) => ({ orderId: task.orderId, course: courseOf(task.course) }));
   const restaurant = restaurantSnap.exists ? restaurantSnap.data() : {};
   bill.voiceEnabled = restaurant.voiceEnabled !== false;
-  bill.checkout = payplusEnabled(session.restaurantId)
+  bill.checkout = restaurantSnap.exists && payplusRestaurantEnabled(session.restaurantId, restaurant)
     ? { providerId: "payplus", mode: "hosted", environment: payplusEnvironment() === "production" ? "production" : "sandbox" }
     : { providerId: provider.id, mode: provider.checkout };
   bill.cashEnabled = restaurantSnap.exists && restaurant.cashPaymentsEnabled !== false;

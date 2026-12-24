@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { payplusClient, payplusEnabled, payplusEnvironment } from "./payplus.js";
+import { payplusClient, payplusEnabled, payplusEnvironment, payplusRestaurantEnabled } from "./payplus.js";
 const env = { PAYPLUS_RESTAURANT_ID: "r", PAYPLUS_PAGE_UID: "page", PAYPLUS_API_KEY: "fixture", PAYPLUS_SECRET_KEY: "fixture",
   GAIA_ENVIRONMENT: "test", PAYPLUS_MODE: "sandbox", PAYPLUS_WEBHOOK_URL: "https://example.org/payplusWebhook" };
 const uid = "request-123456";
@@ -9,6 +9,14 @@ const client = response => payplusClient(env, async () => Response.json(response
 test("sandbox never routes another tenant or production", () => {
   assert.equal(payplusEnabled("other", env), false);
   assert.equal(payplusEnabled("r", { ...env, GAIA_ENVIRONMENT: "production" }), false);
+});
+test("owner PayPlus flag defaults on and still requires server PayPlus", () => {
+  assert.equal(payplusRestaurantEnabled("r", {}, env), true);
+  assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: true }, env), true);
+  assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: false }, env), false);
+  assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: false }, { ...env, PAYPLUS_MODE: "" }), false);
+  assert.equal(payplusRestaurantEnabled("other", {}, env), false);
+  assert.equal(payplusRestaurantEnabled("r", null, env), false);
 });
 test("PayPlus link uses server agorot, ILS and only the hosted sandbox", async () => {
   const response = { results: { status: "success", code: 0 }, data: { page_request_uid: uid, payment_page_link: url } };

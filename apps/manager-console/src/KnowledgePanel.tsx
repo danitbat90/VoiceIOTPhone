@@ -85,6 +85,13 @@ const GEMINI_VOICE_SAMPLES: Record<string, string> = Object.fromEntries(
   ]),
 );
 
+function kb(locale: Locale, he: string, en: string, ru: string, ar: string): string {
+  if (locale === "he") return he;
+  if (locale === "ru") return ru;
+  if (locale === "ar") return ar;
+  return en;
+}
+
 function defaultRealtimeVoice(provider: string): string {
   return provider === "GEMINI" ? "Aoede" : "marin";
 }
@@ -95,14 +102,15 @@ function realtimeVoiceSampleUrl(provider: string, voice: string): string | null 
   return null;
 }
 
-function realtimeVoiceOptions(provider: string, currentVoice: string): Array<{ id: string; label: string }> {
+function realtimeVoiceOptions(provider: string, currentVoice: string, locale: Locale): Array<{ id: string; label: string }> {
+  const saved = kb(locale, "שמור", "saved", "сохранено", "محفوظ");
   if (provider === "GEMINI") {
     const options: Array<{ id: string; label: string }> = GEMINI_LIVE_VOICES.map((voice) => ({
       id: voice.id,
       label: `${voice.id} · ${voice.hint}`,
     }));
     if (currentVoice && !options.some((option) => option.id === currentVoice)) {
-      options.unshift({ id: currentVoice, label: `${currentVoice} · saved` });
+      options.unshift({ id: currentVoice, label: `${currentVoice} · ${saved}` });
     }
     return options;
   }
@@ -112,11 +120,11 @@ function realtimeVoiceOptions(provider: string, currentVoice: string): Array<{ i
       label: voice,
     }));
     if (currentVoice && !options.some((option) => option.id === currentVoice)) {
-      options.unshift({ id: currentVoice, label: `${currentVoice} · saved` });
+      options.unshift({ id: currentVoice, label: `${currentVoice} · ${saved}` });
     }
     return options;
   }
-  return currentVoice ? [{ id: currentVoice, label: `${currentVoice} · saved` }] : [];
+  return currentVoice ? [{ id: currentVoice, label: `${currentVoice} · ${saved}` }] : [];
 }
 
 const csv = (value: FormDataEntryValue | null) => String(value ?? "")
@@ -129,13 +137,13 @@ type ParsedKnowledgeEntry = {
   content: string;
 };
 
-function parseMarkdownKnowledge(markdown: string): ParsedKnowledgeEntry[] {
+function parseMarkdownKnowledge(markdown: string, untitled: string, untitledSection: string): ParsedKnowledgeEntry[] {
   const text = markdown.replace(/\r\n/g, "\n").trim();
   if (!text) return [];
   const sections = text.split(/^##\s+/m);
   if (sections.length <= 1) {
     return [{
-      title: "Imported markdown",
+      title: untitled,
       content: text.slice(0, 12000),
     }];
   }
@@ -149,32 +157,36 @@ function parseMarkdownKnowledge(markdown: string): ParsedKnowledgeEntry[] {
       const body = (newlineIndex >= 0 ? trimmed.slice(newlineIndex + 1) : "").trim();
       if (!body) return null;
       return {
-        title: heading.slice(0, 180) || "Imported section",
+        title: heading.slice(0, 180) || untitledSection,
         content: body.slice(0, 12000),
       };
     })
     .filter((entry): entry is ParsedKnowledgeEntry => entry !== null);
 }
 
-function kindLabel(kind: KnowledgeKind, he: boolean): string {
-  const labels: Record<KnowledgeKind, [string, string]> = {
-    FAQ: ["שאלות נפוצות", "FAQ"],
-    POLICY: ["מדיניות", "Policy"],
-    DISH_STORY: ["סיפור / רקע על מנה", "Dish story"],
-    SERVICE_GUIDE: ["הנחיות שירות", "Service guide"],
-    GENERAL: ["ידע כללי", "General"],
+function kindLabel(kind: KnowledgeKind, locale: Locale): string {
+  const labels: Record<KnowledgeKind, [string, string, string, string]> = {
+    FAQ: ["שאלות נפוצות", "FAQ", "Частые вопросы", "أسئلة شائعة"],
+    POLICY: ["מדיניות", "Policy", "Политика", "سياسة"],
+    DISH_STORY: ["סיפור / רקע על מנה", "Dish story", "История блюда", "قصة الطبق"],
+    SERVICE_GUIDE: ["הנחיות שירות", "Service guide", "Руководство по обслуживанию", "دليل الخدمة"],
+    GENERAL: ["ידע כללי", "General", "Общие сведения", "عام"],
   };
-  return labels[kind][he ? 0 : 1];
+  const row = labels[kind];
+  return kb(locale, row[0], row[1], row[2], row[3]);
 }
 
-function knowledgeModeLabel(mode: KnowledgeMode, he: boolean): string {
-  if (mode === "FIRESTORE") return he ? "Firestore בלבד" : "Firestore only";
-  if (mode === "OPENAI_VECTOR") return he ? "Vector RAG בלבד" : "Vector RAG only";
-  return he ? "Hybrid: Firestore + Vector RAG" : "Hybrid: Firestore + Vector RAG";
+function knowledgeModeLabel(mode: KnowledgeMode, locale: Locale): string {
+  if (mode === "FIRESTORE") return kb(locale, "Firestore בלבד", "Firestore only", "Только Firestore", "Firestore فقط");
+  if (mode === "OPENAI_VECTOR") return kb(locale, "Vector RAG בלבד", "Vector RAG only", "Только Vector RAG", "Vector RAG فقط");
+  return kb(locale, "Hybrid: Firestore + Vector RAG", "Hybrid: Firestore + Vector RAG", "Гибрид: Firestore + Vector RAG", "هجين: Firestore + Vector RAG");
+}
+
+function savedAdapter(locale: Locale): string {
+  return kb(locale, "שמור", "saved", "сохранено", "محفوظ");
 }
 
 export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: Props) {
-  const he = locale === "he";
   const [tab, setTab] = useState<KnowledgeTab>("entries");
   const [entries, setEntries] = useState<RestaurantKnowledgeEntry[]>([]);
   const [config, setConfig] = useState<RestaurantAiConfig | null>(null);
@@ -185,6 +197,7 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const voicePreviewRef = useRef<HTMLAudioElement | null>(null);
+  const t = (he: string, en: string, ru: string, ar: string) => kb(locale, he, en, ru, ar);
 
   useEffect(() => {
     setTab("entries");
@@ -209,7 +222,7 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
     voicePreviewRef.current = null;
   }, []);
 
-  const voiceOptions = realtimeVoiceOptions(voiceProviderDraft, realtimeVoiceDraft);
+  const voiceOptions = realtimeVoiceOptions(voiceProviderDraft, realtimeVoiceDraft, locale);
   const voiceSampleUrl = realtimeVoiceSampleUrl(voiceProviderDraft, realtimeVoiceDraft);
 
   function stopVoicePreview() {
@@ -265,37 +278,42 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
       await action();
       setNotice(success);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to save knowledge settings.");
+      setError(reason instanceof Error ? reason.message : t("לא ניתן לשמור את הגדרות הידע.", "Unable to save knowledge settings.", "Не удалось сохранить настройки знаний.", "تعذر حفظ إعدادات المعرفة."));
     } finally {
       setBusy(false);
     }
   }
 
+  const installed = t("מותקן", "installed", "установлен", "مثبّت");
+
   return (
     <section className="operations-section knowledge-panel">
       <div className="conversation-console-heading">
         <div>
-          <p className="eyebrow">AI / KNOWLEDGE</p>
-          <h2>{he ? "Knowledge Base ובקרת AI" : "Knowledge Base & AI controls"}</h2>
-          <p>{he
-            ? "מידע זה הוא Advisory בלבד. מחירים, זמינות, מרכיבים, אלרגנים ו־modifiers נלקחים תמיד מהנתונים המובנים ולא מה־RAG."
-            : "This knowledge is advisory only. Prices, availability, ingredients, allergens and modifiers always come from structured canonical data, never from RAG."}</p>
+          <p className="eyebrow">{t("בינה / ידע", "AI / KNOWLEDGE", "ИИ / ЗНАНИЯ", "الذكاء / المعرفة")}</p>
+          <h2>{t("מאגר ידע ובקרת AI", "Knowledge Base & AI controls", "База знаний и настройки ИИ", "قاعدة المعرفة وضوابط الذكاء")}</h2>
+          <p>{t(
+            "מידע זה הוא Advisory בלבד. מחירים, זמינות, מרכיבים, אלרגנים ו־modifiers נלקחים תמיד מהנתונים המובנים ולא מה־RAG.",
+            "This knowledge is advisory only. Prices, availability, ingredients, allergens and modifiers always come from structured canonical data, never from RAG.",
+            "Эти сведения только рекомендательные. Цены, наличие, состав, аллергены и модификаторы всегда берутся из канонических данных, а не из RAG.",
+            "هذه المعرفة إرشادية فقط. الأسعار والتوفر والمكونات ومسببات الحساسية والخيارات تأتي دائماً من البيانات المنظمة وليس من RAG.",
+          )}</p>
         </div>
       </div>
 
       {notice && <div className="notice success">{notice}</div>}
       {error && <div className="notice error">{error}</div>}
 
-      <nav className="tabs" aria-label={he ? "תצוגות Knowledge Base" : "Knowledge Base views"}>
+      <nav className="tabs" aria-label={t("תצוגות מאגר הידע", "Knowledge Base views", "Разделы базы знаний", "عروض قاعدة المعرفة")}>
         <button type="button" className={tab === "entries" ? "tab is-active" : "tab"} onClick={() => setTab("entries")}>
-          {he ? "פריטי ידע" : "Knowledge"}
+          {t("פריטי ידע", "Knowledge", "Знания", "المعرفة")}
           <span className="tab-count">{entries.length}</span>
         </button>
         <button type="button" className={tab === "import" ? "tab is-active" : "tab"} onClick={() => setTab("import")}>
-          {he ? "ייבוא" : "Import"}
+          {t("ייבוא", "Import", "Импорт", "استيراد")}
         </button>
         <button type="button" className={tab === "ai" ? "tab is-active" : "tab"} onClick={() => setTab("ai")}>
-          {he ? "בקרת AI" : "AI controls"}
+          {t("בקרת AI", "AI controls", "Настройки ИИ", "ضوابط الذكاء")}
         </button>
       </nav>
 
@@ -324,30 +342,30 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
               autoTranslateForStaff: data.get("autoTranslateForStaff") === "on",
               knowledgeMode: String(data.get("knowledgeMode") ?? "FIRESTORE") as KnowledgeMode,
               maxToolRounds: Number(data.get("maxToolRounds") ?? 4),
-            }), he ? "הגדרות ה־AI נשמרו." : "AI settings saved.");
+            }), t("הגדרות ה־AI נשמרו.", "AI settings saved.", "Настройки ИИ сохранены.", "تم حفظ إعدادات الذكاء."));
           }}
         >
           <div className="knowledge-form-block">
-            <h3>{he ? "Agent" : "Agent"}</h3>
-            <label className="checkbox-field"><input name="enabled" type="checkbox" defaultChecked={config.enabled} />{he ? "הפעלת AI למסעדה" : "Enable AI for this restaurant"}</label>
-            <label className="field"><span>AgentProvider</span><select name="provider" defaultValue={config.provider}><option value="OPENAI">OpenAI</option><option value="GEMINI">Gemini · installed</option><option value="ANTHROPIC">Anthropic · adapter not installed</option><option value="CUSTOM">Custom · adapter not installed</option></select></label>
-            <label className="field"><span>{he ? "מודל" : "Model"}</span><input name="model" defaultValue={config.model} /></label>
-            <label className="field"><span>{he ? "Temperature (נמוכה בכוונה)" : "Temperature (intentionally low)"}</span><input name="temperature" type="number" min="0" max="0.3" step="0.05" defaultValue={config.temperature} /></label>
-            <label className="field"><span>{he ? "מקסימום סבבי tools" : "Max tool rounds"}</span><input name="maxToolRounds" type="number" min="1" max="8" defaultValue={config.maxToolRounds} /></label>
+            <h3>{t("סוכן", "Agent", "Агент", "الوكيل")}</h3>
+            <label className="checkbox-field"><input name="enabled" type="checkbox" defaultChecked={config.enabled} />{t("הפעלת AI למסעדה", "Enable AI for this restaurant", "Включить ИИ для ресторана", "تفعيل الذكاء لهذا المطعم")}</label>
+            <label className="field"><span>{t("ספק הסוכן", "Agent provider", "Провайдер агента", "مزود الوكيل")}</span><select name="provider" defaultValue={config.provider}><option value="OPENAI">OpenAI</option><option value="GEMINI">Gemini · {installed}</option>{config.provider === "ANTHROPIC" ? <option value="ANTHROPIC">Anthropic · {savedAdapter(locale)}</option> : null}{config.provider === "CUSTOM" ? <option value="CUSTOM">{t("מותאם", "Custom", "Свой", "مخصص")} · {savedAdapter(locale)}</option> : null}</select></label>
+            <label className="field"><span>{t("מודל", "Model", "Модель", "النموذج")}</span><input name="model" defaultValue={config.model} /></label>
+            <label className="field"><span>{t("Temperature (נמוכה בכוונה)", "Temperature (intentionally low)", "Temperature (намеренно низкая)", "درجة الحرارة (منخفضة عمداً)")}</span><input name="temperature" type="number" min="0" max="0.3" step="0.05" defaultValue={config.temperature} /></label>
+            <label className="field"><span>{t("מקסימום סבבי כלים", "Max tool rounds", "Макс. циклов инструментов", "الحد الأقصى لجولات الأدوات")}</span><input name="maxToolRounds" type="number" min="1" max="8" defaultValue={config.maxToolRounds} /></label>
           </div>
 
           <div className="knowledge-form-block">
-            <h3>{he ? "קול ותרגום" : "Voice & language"}</h3>
-            <div className="knowledge-sync-state"><strong>{he ? "Voice provider abstraction" : "Voice provider abstraction"}</strong> · {he ? "OpenAI Realtime ו־Gemini Live מותקנים. ElevenLabs, Deepgram וספקים נוספים נשמרים כחיבורים עתידיים בלי שינוי business logic." : "OpenAI Realtime and Gemini Live are installed. ElevenLabs, Deepgram and other providers remain future adapters without changing business logic."}</div>
+            <h3>{t("קול ותרגום", "Voice & language", "Голос и язык", "الصوت واللغة")}</h3>
+            <div className="knowledge-sync-state"><strong>{t("הפשטת ספקי קול", "Voice provider abstraction", "Абстракция голосовых провайдеров", "تجريد مزودي الصوت")}</strong> · {t("OpenAI Realtime ו־Gemini Live מותקנים. ElevenLabs, Deepgram וספקים נוספים נשמרים כחיבורים עתידיים בלי שינוי לוגיקת העסק.", "OpenAI Realtime and Gemini Live are installed. ElevenLabs, Deepgram and other providers remain future adapters without changing business logic.", "OpenAI Realtime и Gemini Live установлены. ElevenLabs, Deepgram и другие провайдеры остаются будущими адаптерами без изменения бизнес-логики.", "OpenAI Realtime وGemini Live مثبتان. تبقى ElevenLabs وDeepgram ومزودون آخرون محولات مستقبلية دون تغيير منطق العمل.")}</div>
             <label className="field">
-              <span>VoiceProvider</span>
+              <span>{t("ספק הקול", "Voice provider", "Голосовой провайдер", "مزود الصوت")}</span>
               <select
                 name="voiceProvider"
                 value={voiceProviderDraft}
                 onChange={(event) => {
                   const next = event.target.value as RestaurantAiConfig["voiceProvider"];
                   setVoiceProviderDraft(next);
-                  const nextVoices = realtimeVoiceOptions(next, "");
+                  const nextVoices = realtimeVoiceOptions(next, "", locale);
                   const nextVoice = nextVoices.some((option) => option.id === realtimeVoiceDraft)
                     ? realtimeVoiceDraft
                     : defaultRealtimeVoice(next);
@@ -356,15 +374,15 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                 }}
               >
                 <option value="OPENAI">OpenAI Realtime</option>
-                <option value="ELEVENLABS">ElevenLabs · adapter not installed</option>
-                <option value="DEEPGRAM">Deepgram · adapter not installed</option>
-                <option value="GEMINI">Gemini Live · installed</option>
-                <option value="CUSTOM">Custom · adapter not installed</option>
+                {config.voiceProvider === "ELEVENLABS" ? <option value="ELEVENLABS">ElevenLabs · {savedAdapter(locale)}</option> : null}
+                {config.voiceProvider === "DEEPGRAM" ? <option value="DEEPGRAM">Deepgram · {savedAdapter(locale)}</option> : null}
+                <option value="GEMINI">Gemini Live · {installed}</option>
+                {config.voiceProvider === "CUSTOM" ? <option value="CUSTOM">{t("מותאם", "Custom", "Свой", "مخصص")} · {savedAdapter(locale)}</option> : null}
               </select>
             </label>
-            <label className="field"><span>Realtime model</span><input name="realtimeModel" defaultValue={config.realtimeModel} /></label>
+            <label className="field"><span>{t("מודל השיחה החיה", "Realtime model", "Модель живого диалога", "نموذج المحادثة المباشرة")}</span><input name="realtimeModel" defaultValue={config.realtimeModel} /></label>
             <label className="field">
-              <span>{he ? "קול בשיחה חיה" : "Realtime voice"}</span>
+              <span>{t("קול בשיחה חיה", "Realtime voice", "Голос живого диалога", "صوت المحادثة المباشرة")}</span>
               <div className="voice-picker-row">
                 {voiceOptions.length > 0 ? (
                   <select
@@ -381,7 +399,7 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                     name="realtimeVoice"
                     value={realtimeVoiceDraft}
                     onChange={(event) => setRealtimeVoiceDraft(event.target.value)}
-                    placeholder={he ? "ספק הקול עדיין לא מותקן" : "Voice adapter not installed"}
+                    placeholder={t("ספק הקול עדיין לא מותקן", "Voice adapter not installed", "Голосовой адаптер не установлен", "محول الصوت غير مثبت")}
                   />
                 )}
                 <button
@@ -391,46 +409,47 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                   onClick={() => void playVoicePreview(voiceProviderDraft, realtimeVoiceDraft)}
                 >
                   {voicePreviewState === "loading"
-                    ? (he ? "טוען…" : "Loading…")
+                    ? t("טוען…", "Loading…", "Загрузка…", "جارٍ التحميل…")
                     : voicePreviewState === "playing"
-                      ? (he ? "מנגן…" : "Playing…")
-                      : (he ? "השמע דוגמה" : "Play sample")}
+                      ? t("מנגן…", "Playing…", "Воспроизведение…", "جارٍ التشغيل…")
+                      : t("השמע דוגמה", "Play sample", "Проиграть образец", "تشغيل عينة")}
                 </button>
               </div>
               {voicePreviewState === "missing" || (!voiceSampleUrl && voiceOptions.length > 0) ? (
                 <span className="muted-copy voice-preview-hint">
-                  {he
-                    ? "אין דגימת שמע זמינה לקול הזה עדיין."
-                    : "No audio sample is available for this voice yet."}
+                  {t("אין דגימת שמע זמינה לקול הזה עדיין.", "No audio sample is available for this voice yet.", "Для этого голоса пока нет аудиообразца.", "لا تتوفر عينة صوت لهذا الصوت بعد.")}
                 </span>
               ) : null}
             </label>
-            <label className="field"><span>TranscriptionProvider</span><select name="transcriptionProvider" defaultValue={config.transcriptionProvider}><option value="OPENAI">OpenAI</option><option value="DEEPGRAM">Deepgram · adapter not installed</option><option value="GEMINI">Gemini Live · installed</option><option value="CUSTOM">Custom · adapter not installed</option></select></label>
-            <label className="field"><span>Transcription model</span><input name="transcriptionModel" defaultValue={config.transcriptionModel} /></label>
-            <label className="field"><span>TTSProvider</span><select name="ttsProvider" defaultValue={config.ttsProvider}><option value="OPENAI">OpenAI Realtime</option><option value="ELEVENLABS">ElevenLabs · adapter not installed</option><option value="DEEPGRAM">Deepgram · adapter not installed</option><option value="GEMINI">Gemini Live · installed</option><option value="CUSTOM">Custom · adapter not installed</option></select></label>
-            <label className="field"><span>TranslationProvider</span><select name="translationProvider" defaultValue={config.translationProvider}><option value="OPENAI">OpenAI</option><option value="GEMINI">Gemini · installed</option><option value="CUSTOM">Custom · adapter not installed</option><option value="NONE">None</option></select></label>
-            <label className="field"><span>Translation model</span><input name="translationModel" defaultValue={config.translationModel} /></label>
-            <label className="field"><span>{he ? "שפת הצוות" : "Staff language"}</span><input name="staffLanguage" defaultValue={config.staffLanguage || restaurant.defaultLanguage} maxLength={20} /></label>
-            <label className="checkbox-field"><input name="autoDetectLanguage" type="checkbox" defaultChecked={config.autoDetectLanguage} />{he ? "זיהוי אוטומטי של שפת האורח" : "Automatically detect guest language"}</label>
-            <label className="checkbox-field"><input name="autoTranslateForStaff" type="checkbox" defaultChecked={config.autoTranslateForStaff} />{he ? "תרגום אוטומטי לצוות" : "Automatically translate for staff"}</label>
+            <label className="field"><span>{t("ספק התמלול", "Transcription provider", "Провайдер расшифровки", "مزود التفريغ")}</span><select name="transcriptionProvider" defaultValue={config.transcriptionProvider}><option value="OPENAI">OpenAI</option>{config.transcriptionProvider === "DEEPGRAM" ? <option value="DEEPGRAM">Deepgram · {savedAdapter(locale)}</option> : null}<option value="GEMINI">Gemini Live · {installed}</option>{config.transcriptionProvider === "CUSTOM" ? <option value="CUSTOM">{t("מותאם", "Custom", "Свой", "مخصص")} · {savedAdapter(locale)}</option> : null}</select></label>
+            <label className="field"><span>{t("מודל התמלול", "Transcription model", "Модель расшифровки", "نموذج التفريغ")}</span><input name="transcriptionModel" defaultValue={config.transcriptionModel} /></label>
+            <label className="field"><span>{t("ספק ההקראה", "Speech provider", "Провайдер озвучки", "مزود النطق")}</span><select name="ttsProvider" defaultValue={config.ttsProvider}><option value="OPENAI">OpenAI Realtime</option>{config.ttsProvider === "ELEVENLABS" ? <option value="ELEVENLABS">ElevenLabs · {savedAdapter(locale)}</option> : null}{config.ttsProvider === "DEEPGRAM" ? <option value="DEEPGRAM">Deepgram · {savedAdapter(locale)}</option> : null}<option value="GEMINI">Gemini Live · {installed}</option>{config.ttsProvider === "CUSTOM" ? <option value="CUSTOM">{t("מותאם", "Custom", "Свой", "مخصص")} · {savedAdapter(locale)}</option> : null}</select></label>
+            <label className="field"><span>{t("ספק התרגום", "Translation provider", "Провайдер перевода", "مزود الترجمة")}</span><select name="translationProvider" defaultValue={config.translationProvider}><option value="OPENAI">OpenAI</option><option value="GEMINI">Gemini · {installed}</option>{config.translationProvider === "CUSTOM" ? <option value="CUSTOM">{t("מותאם", "Custom", "Свой", "مخصص")} · {savedAdapter(locale)}</option> : null}<option value="NONE">{t("ללא", "None", "Нет", "بدون")}</option></select></label>
+            <label className="field"><span>{t("מודל התרגום", "Translation model", "Модель перевода", "نموذج الترجمة")}</span><input name="translationModel" defaultValue={config.translationModel} /></label>
+            <label className="field"><span>{t("שפת הצוות", "Staff language", "Язык персонала", "لغة الطاقم")}</span><input name="staffLanguage" defaultValue={config.staffLanguage || restaurant.defaultLanguage} maxLength={20} /></label>
+            <label className="checkbox-field"><input name="autoDetectLanguage" type="checkbox" defaultChecked={config.autoDetectLanguage} />{t("זיהוי אוטומטי של שפת האורח", "Automatically detect guest language", "Автоматически определять язык гостя", "اكتشاف لغة الضيف تلقائياً")}</label>
+            <label className="checkbox-field"><input name="autoTranslateForStaff" type="checkbox" defaultChecked={config.autoTranslateForStaff} />{t("תרגום אוטומטי לצוות", "Automatically translate for staff", "Автоматически переводить для персонала", "الترجمة التلقائية للطاقم")}</label>
           </div>
 
           <div className="knowledge-form-block">
-            <h3>{he ? "שליפת ידע" : "Knowledge retrieval"}</h3>
-            <label className="field"><span>{he ? "Knowledge retrieval" : "Knowledge retrieval"}</span><select name="knowledgeMode" defaultValue={config.knowledgeMode}><option value="FIRESTORE">{knowledgeModeLabel("FIRESTORE", he)}</option><option value="HYBRID">{knowledgeModeLabel("HYBRID", he)}</option><option value="OPENAI_VECTOR">{knowledgeModeLabel("OPENAI_VECTOR", he)}</option></select></label>
+            <h3>{t("שליפת ידע", "Knowledge retrieval", "Извлечение знаний", "استرجاع المعرفة")}</h3>
+            <label className="field"><span>{t("מצב שליפה", "Knowledge retrieval", "Режим извлечения", "وضع الاسترجاع")}</span><select name="knowledgeMode" defaultValue={config.knowledgeMode}><option value="FIRESTORE">{knowledgeModeLabel("FIRESTORE", locale)}</option><option value="HYBRID">{knowledgeModeLabel("HYBRID", locale)}</option><option value="OPENAI_VECTOR">{knowledgeModeLabel("OPENAI_VECTOR", locale)}</option></select></label>
             <div className="knowledge-sync-state">
-              <strong>Vector RAG:</strong> {config.vectorStoreId ? `${config.knowledgeSyncStatus} · ${config.vectorStoreId.slice(0, 18)}…` : (he ? "לא סונכרן" : "not synced")}
+              <strong>Vector RAG:</strong> {config.vectorStoreId ? `${config.knowledgeSyncStatus} · ${config.vectorStoreId.slice(0, 18)}…` : t("לא סונכרן", "not synced", "не синхронизировано", "غير متزامن")}
               {config.knowledgeSyncError ? <span className="error-inline">{config.knowledgeSyncError}</span> : null}
             </div>
             <div className="knowledge-sync-state">
-              <strong>{he ? "ניסוי חינמי עם Gemini" : "Gemini free-tier trial"}</strong> · {he
-                ? "ה־preset משתמש ב־Gemini ל־Agent, קול ותרגום, וב־Firestore Knowledge בלבד. Vector RAG של OpenAI נשאר כבוי ולכן אינו דורש OpenAI API key."
-                : "The preset uses Gemini for the agent, voice and translation with Firestore Knowledge only. OpenAI Vector RAG stays off, so no OpenAI API key is required."}
+              <strong>{t("ניסוי חינמי עם Gemini", "Gemini free-tier trial", "Бесплатный пробный режим Gemini", "تجربة Gemini المجانية")}</strong> · {t(
+                "ה־preset משתמש ב־Gemini לסוכן, קול ותרגום, וב־Firestore Knowledge בלבד. Vector RAG של OpenAI נשאר כבוי ולכן אינו דורש OpenAI API key.",
+                "The preset uses Gemini for the agent, voice and translation with Firestore Knowledge only. OpenAI Vector RAG stays off, so no OpenAI API key is required.",
+                "Пресет использует Gemini для агента, голоса и перевода и только знания Firestore. OpenAI Vector RAG остаётся выключенным, поэтому ключ OpenAI не нужен.",
+                "يستخدم الإعداد المسبق Gemini للوكيل والصوت والترجمة مع معرفة Firestore فقط. يبقى Vector RAG الخاص بـ OpenAI متوقفاً لذلك لا يلزم مفتاح OpenAI.",
+              )}
             </div>
           </div>
 
           <div className="reply-actions">
-            <button type="submit" className="primary-action" disabled={busy}>{he ? "שמירת הגדרות" : "Save AI settings"}</button>
+            <button type="submit" className="primary-action" disabled={busy}>{t("שמירת הגדרות", "Save AI settings", "Сохранить настройки", "حفظ الإعدادات")}</button>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(
               () => saveRestaurantAiConfig(getDb(), restaurant.id, {
                 enabled: true,
@@ -451,12 +470,12 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                 knowledgeMode: "FIRESTORE",
                 maxToolRounds: 4,
               }),
-              he ? "Gemini הוגדר לניסוי החינמי. נשאר רק להגדיר GEMINI_API_KEY ב־Firebase Secret Manager." : "Gemini free-tier defaults saved. The remaining step is setting GEMINI_API_KEY in Firebase Secret Manager.",
-            )}>{he ? "הגדרות Gemini לניסוי חינמי" : "Use Gemini free defaults"}</button>
+              t("Gemini הוגדר לניסוי החינמי. נשאר רק להגדיר GEMINI_API_KEY ב־Firebase Secret Manager.", "Gemini free-tier defaults saved. The remaining step is setting GEMINI_API_KEY in Firebase Secret Manager.", "Сохранены бесплатные настройки Gemini. Осталось задать GEMINI_API_KEY в Firebase Secret Manager.", "تم حفظ إعدادات Gemini المجانية. الخطوة المتبقية هي تعيين GEMINI_API_KEY في Firebase Secret Manager."),
+            )}>{t("הגדרות Gemini לניסוי חינמי", "Use Gemini free defaults", "Бесплатные настройки Gemini", "استخدام إعدادات Gemini المجانية")}</button>
             <button type="button" className="secondary-action" disabled={busy || !actorId || entries.length === 0 || config.knowledgeMode === "FIRESTORE"} onClick={() => void run(
               () => requestKnowledgeVectorSync(getDb(), restaurant.id, actorId),
-              he ? "בקשת סנכרון Vector RAG נשלחה. הסטטוס יתעדכן כאן." : "Vector RAG sync requested. Status will update here.",
-            )}>{he ? "Sync OpenAI Vector RAG" : "Sync OpenAI Vector RAG"}</button>
+              t("בקשת סנכרון Vector RAG נשלחה. הסטטוס יתעדכן כאן.", "Vector RAG sync requested. Status will update here.", "Запрос синхронизации Vector RAG отправлен. Статус обновится здесь.", "تم إرسال طلب مزامنة Vector RAG. ستتحدث الحالة هنا."),
+            )}>{t("סנכרון OpenAI Vector RAG", "Sync OpenAI Vector RAG", "Синхронизировать OpenAI Vector RAG", "مزامنة OpenAI Vector RAG")}</button>
           </div>
         </form>
       )}
@@ -479,51 +498,54 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                   content: String(data.get("content") ?? ""),
                   tags: csv(data.get("tags")),
                   active: true,
-                  sourceLabel: String(data.get("sourceLabel") ?? "Restaurant knowledge base"),
+                  sourceLabel: String(data.get("sourceLabel") ?? t("מאגר הידע של המסעדה", "Restaurant knowledge base", "База знаний ресторана", "قاعدة معرفة المطعم")),
                 });
                 form.reset();
-              }, he ? "פריט הידע נוסף." : "Knowledge entry added.");
+              }, t("פריט הידע נוסף.", "Knowledge entry added.", "Запись знаний добавлена.", "تمت إضافة عنصر المعرفة."));
             }}
           >
-            <h3>{he ? "הוספת ידע" : "Add knowledge"}</h3>
-            <label className="field"><span>{he ? "סוג" : "Kind"}</span><select name="kind">{(["FAQ", "POLICY", "DISH_STORY", "SERVICE_GUIDE", "GENERAL"] as KnowledgeKind[]).map((kind) => <option value={kind} key={kind}>{kindLabel(kind, he)}</option>)}</select></label>
-            <label className="field"><span>{he ? "סניף (ריק = כל המסעדה)" : "Branch (empty = restaurant-wide)"}</span><select name="branchId" defaultValue=""><option value="">{he ? "כל הסניפים" : "All branches"}</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
-            <label className="field"><span>{he ? "שפה" : "Language"}</span><input name="language" defaultValue={restaurant.defaultLanguage} /></label>
-            <label className="field"><span>{he ? "כותרת" : "Title"}</span><input name="title" maxLength={180} required /></label>
-            <label className="field"><span>{he ? "תוכן" : "Content"}</span><textarea name="content" rows={5} maxLength={8000} required /></label>
-            <label className="field"><span>{he ? "תגיות (פסיקים)" : "Tags (comma separated)"}</span><input name="tags" /></label>
-            <label className="field"><span>{he ? "מקור / בעל ידע" : "Source / owner"}</span><input name="sourceLabel" defaultValue="Restaurant knowledge base" maxLength={160} /></label>
-            <button type="submit" className="primary-action" disabled={busy}>{he ? "הוספה" : "Add entry"}</button>
+            <h3>{t("הוספת ידע", "Add knowledge", "Добавить знание", "إضافة معرفة")}</h3>
+            <label className="field"><span>{t("סוג", "Kind", "Тип", "النوع")}</span><select name="kind">{(["FAQ", "POLICY", "DISH_STORY", "SERVICE_GUIDE", "GENERAL"] as KnowledgeKind[]).map((kind) => <option value={kind} key={kind}>{kindLabel(kind, locale)}</option>)}</select></label>
+            <label className="field"><span>{t("סניף (ריק = כל המסעדה)", "Branch (empty = restaurant-wide)", "Филиал (пусто = весь ресторан)", "الفرع (فارغ = كل المطعم)")}</span><select name="branchId" defaultValue=""><option value="">{t("כל הסניפים", "All branches", "Все филиалы", "كل الفروع")}</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+            <label className="field"><span>{t("שפה", "Language", "Язык", "اللغة")}</span><input name="language" defaultValue={restaurant.defaultLanguage} /></label>
+            <label className="field"><span>{t("כותרת", "Title", "Заголовок", "العنوان")}</span><input name="title" maxLength={180} required /></label>
+            <label className="field"><span>{t("תוכן", "Content", "Содержание", "المحتوى")}</span><textarea name="content" rows={5} maxLength={8000} required /></label>
+            <label className="field"><span>{t("תגיות (פסיקים)", "Tags (comma separated)", "Теги через запятую", "الوسوم مفصولة بفواصل")}</span><input name="tags" /></label>
+            <label className="field"><span>{t("מקור / בעל ידע", "Source / owner", "Источник / владелец", "المصدر / المالك")}</span><input name="sourceLabel" defaultValue={t("מאגר הידע של המסעדה", "Restaurant knowledge base", "База знаний ресторана", "قاعدة معرفة المطعم")} maxLength={160} /></label>
+            <button type="submit" className="primary-action" disabled={busy}>{t("הוספה", "Add entry", "Добавить", "إضافة")}</button>
           </form>
 
           <div className="knowledge-entry-list">
-            {entries.length === 0 ? <div className="conversation-placeholder compact">{he ? "עדיין אין פריטי Knowledge Base." : "No Knowledge Base entries yet."}</div> : entries.map((entry) => (
+            {entries.length === 0 ? <div className="conversation-placeholder compact">{t("עדיין אין פריטי מאגר ידע.", "No Knowledge Base entries yet.", "Записей базы знаний пока нет.", "لا توجد عناصر في قاعدة المعرفة بعد.")}</div> : entries.map((entry) => (
               <article className={`resource-card knowledge-entry ${entry.active ? "" : "is-disabled"}`} key={entry.id}>
                 <div>
-                  <div className="knowledge-entry-meta"><span>{kindLabel(entry.kind, he)}</span><span>{entry.language}</span><span>{entry.branchId ? branches.find((branch) => branch.id === entry.branchId)?.name ?? entry.branchId : (he ? "כל הסניפים" : "All branches")}</span><span>ADVISORY</span></div>
+                  <div className="knowledge-entry-meta"><span>{kindLabel(entry.kind, locale)}</span><span>{entry.language}</span><span>{entry.branchId ? branches.find((branch) => branch.id === entry.branchId)?.name ?? entry.branchId : t("כל הסניפים", "All branches", "Все филиалы", "كل الفروع")}</span><span>{t("ייעוצי", "ADVISORY", "РЕКОМЕНДАТЕЛЬНО", "إرشادي")}</span></div>
                   <strong>{entry.title}</strong>
                   <p>{entry.content}</p>
                   {entry.tags.length ? <small>{entry.tags.join(" · ")}</small> : null}
                 </div>
                 <div className="reply-actions">
-                  <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => updateRestaurantKnowledgeEntry(getDb(), entry.id, { active: !entry.active }), entry.active ? (he ? "פריט הידע כובה." : "Knowledge entry disabled.") : (he ? "פריט הידע הופעל." : "Knowledge entry enabled."))}>{entry.active ? (he ? "כיבוי" : "Disable") : (he ? "הפעלה" : "Enable")}</button>
+                  <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => updateRestaurantKnowledgeEntry(getDb(), entry.id, { active: !entry.active }), entry.active ? t("פריט הידע כובה.", "Knowledge entry disabled.", "Запись знаний отключена.", "تم تعطيل عنصر المعرفة.") : t("פריט הידע הופעל.", "Knowledge entry enabled.", "Запись знаний включена.", "تم تفعيل عنصر المعرفة."))}>{entry.active ? t("כיבוי", "Disable", "Отключить", "تعطيل") : t("הפעלה", "Enable", "Включить", "تفعيل")}</button>
                   <button
                     type="button"
                     className="secondary-action"
                     disabled={busy}
                     onClick={() => {
                       const confirmed = window.confirm(
-                        he
-                          ? `למחוק את "${entry.title}" מה־Knowledge Base לצמיתות?`
-                          : `Permanently delete "${entry.title}" from the Knowledge Base?`,
+                        t(
+                          `למחוק את "${entry.title}" ממאגר הידע לצמיתות?`,
+                          `Permanently delete "${entry.title}" from the Knowledge Base?`,
+                          `Удалить «${entry.title}» из базы знаний навсегда?`,
+                          `حذف "${entry.title}" من قاعدة المعرفة نهائياً؟`,
+                        ),
                       );
                       if (!confirmed) return;
                       void run(
                         () => deleteRestaurantKnowledgeEntry(getDb(), entry.id),
-                        he ? "פריט הידע נמחק." : "Knowledge entry deleted.",
+                        t("פריט הידע נמחק.", "Knowledge entry deleted.", "Запись знаний удалена.", "تم حذف عنصر المعرفة."),
                       );
                     }}
-                  >{he ? "מחיקה" : "Delete"}</button>
+                  >{t("מחיקה", "Delete", "Удалить", "حذف")}</button>
                 </div>
               </article>
             ))}
@@ -540,19 +562,23 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
             const data = new FormData(form);
             const file = data.get("markdownFile");
             if (!(file instanceof File) || file.size === 0) {
-              setError(he ? "בחרי קובץ Markdown לייבוא." : "Select a Markdown file to import.");
+              setError(t("בחרו קובץ Markdown לייבוא.", "Select a Markdown file to import.", "Выберите файл Markdown для импорта.", "اختر ملف Markdown للاستيراد."));
               return;
             }
             void run(async () => {
               const markdown = await file.text();
-              const sections = parseMarkdownKnowledge(markdown);
+              const sections = parseMarkdownKnowledge(
+                markdown,
+                t("ידע מיובא", "Imported markdown", "Импортированный markdown", "معرفة مستوردة"),
+                t("מקטע מיובא", "Imported section", "Импортированный раздел", "قسم مستورد"),
+              );
               if (!sections.length) {
-                throw new Error(he ? "לא נמצאו מקטעים בקובץ." : "No importable sections found in markdown file.");
+                throw new Error(t("לא נמצאו מקטעים בקובץ.", "No importable sections found in markdown file.", "В файле нет разделов для импорта.", "لم يتم العثور على أقسام قابلة للاستيراد في الملف."));
               }
               const baseKind = String(data.get("kind") ?? "GENERAL") as KnowledgeKind;
               const baseLanguage = String(data.get("language") ?? restaurant.defaultLanguage);
               const baseBranchId = String(data.get("branchId") ?? "") || null;
-              const baseSourceLabel = String(data.get("sourceLabel") ?? "Markdown import");
+              const baseSourceLabel = String(data.get("sourceLabel") ?? t("ייבוא Markdown", "Markdown import", "Импорт Markdown", "استيراد Markdown"));
               const baseTags = csv(data.get("tags"));
               for (const section of sections) {
                 await createRestaurantKnowledgeEntry(getDb(), {
@@ -568,38 +594,41 @@ export function KnowledgePanel({ restaurant, branches, locale, actorId = "" }: P
                 });
               }
               form.reset();
-            }, he ? "קובץ ה-Markdown יובא ל-KB." : "Markdown file imported into KB.");
+            }, t("קובץ ה-Markdown יובא למאגר הידע.", "Markdown file imported into KB.", "Файл Markdown импортирован в базу знаний.", "تم استيراد ملف Markdown إلى قاعدة المعرفة."));
           }}
         >
-          <h3>{he ? "ייבוא Knowledge מקובץ MD" : "Import Knowledge from Markdown"}</h3>
+          <h3>{t("ייבוא ידע מקובץ Markdown", "Import Knowledge from Markdown", "Импорт знаний из Markdown", "استيراد المعرفة من Markdown")}</h3>
           <label className="field">
-            <span>{he ? "קובץ Markdown" : "Markdown file"}</span>
+            <span>{t("קובץ Markdown", "Markdown file", "Файл Markdown", "ملف Markdown")}</span>
             <input name="markdownFile" type="file" accept=".md,text/markdown" required />
           </label>
           <label className="field">
-            <span>{he ? "סוג ברירת מחדל" : "Default kind"}</span>
+            <span>{t("סוג ברירת מחדל", "Default kind", "Тип по умолчанию", "النوع الافتراضي")}</span>
             <select name="kind" defaultValue="GENERAL">
               {(["FAQ", "POLICY", "DISH_STORY", "SERVICE_GUIDE", "GENERAL"] as KnowledgeKind[]).map((kind) => (
-                <option value={kind} key={kind}>{kindLabel(kind, he)}</option>
+                <option value={kind} key={kind}>{kindLabel(kind, locale)}</option>
               ))}
             </select>
           </label>
           <label className="field">
-            <span>{he ? "סניף (ריק = כל המסעדה)" : "Branch (empty = restaurant-wide)"}</span>
+            <span>{t("סניף (ריק = כל המסעדה)", "Branch (empty = restaurant-wide)", "Филиал (пусто = весь ресторан)", "الفرع (فارغ = كل المطعم)")}</span>
             <select name="branchId" defaultValue="">
-              <option value="">{he ? "כל הסניפים" : "All branches"}</option>
+              <option value="">{t("כל הסניפים", "All branches", "Все филиалы", "كل الفروع")}</option>
               {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
-          <label className="field"><span>{he ? "שפה" : "Language"}</span><input name="language" defaultValue={restaurant.defaultLanguage} /></label>
-          <label className="field"><span>{he ? "תגיות (פסיקים)" : "Tags (comma separated)"}</span><input name="tags" placeholder="menu, policy, allergens" /></label>
-          <label className="field"><span>{he ? "מקור / בעל ידע" : "Source / owner"}</span><input name="sourceLabel" defaultValue="Markdown import" maxLength={160} /></label>
+          <label className="field"><span>{t("שפה", "Language", "Язык", "اللغة")}</span><input name="language" defaultValue={restaurant.defaultLanguage} /></label>
+          <label className="field"><span>{t("תגיות (פסיקים)", "Tags (comma separated)", "Теги через запятую", "الوسوم مفصولة بفواصل")}</span><input name="tags" placeholder="menu, policy, allergens" /></label>
+          <label className="field"><span>{t("מקור / בעל ידע", "Source / owner", "Источник / владелец", "المصدر / المالك")}</span><input name="sourceLabel" defaultValue={t("ייבוא Markdown", "Markdown import", "Импорт Markdown", "استيراد Markdown")} maxLength={160} /></label>
           <p className="muted-copy">
-            {he
-              ? "המייבא מחלק את הקובץ למקטעים לפי כותרות ##. כל מקטע נשמר כפריט KB נפרד."
-              : "The importer splits the file by ## headings. Each section becomes a separate KB entry."}
+            {t(
+              "המייבא מחלק את הקובץ למקטעים לפי כותרות ##. כל מקטע נשמר כפריט ידע נפרד.",
+              "The importer splits the file by ## headings. Each section becomes a separate KB entry.",
+              "Импорт делит файл по заголовкам ##. Каждый раздел становится отдельной записью.",
+              "يقسم المستورد الملف حسب عناوين ##. يصبح كل قسم عنصراً مستقلاً في قاعدة المعرفة.",
+            )}
           </p>
-          <button type="submit" className="primary-action" disabled={busy}>{he ? "ייבוא מקובץ" : "Import markdown"}</button>
+          <button type="submit" className="primary-action" disabled={busy}>{t("ייבוא מקובץ", "Import markdown", "Импортировать Markdown", "استيراد الملف")}</button>
         </form>
       )}
     </section>

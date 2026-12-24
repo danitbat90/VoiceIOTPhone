@@ -14,6 +14,20 @@ import { NavigationGuardProvider, useRequestNavigation } from "./navigationGuard
 import { platformLabels } from "./platformLabels";
 import { routeForProfile } from "./profileRouting";
 
+function roleLabel(role: string, locale: string): string {
+  const labels: Record<string, { he: string; en: string; ru: string; ar: string }> = {
+    PLATFORM_ADMIN: { he: "מנהל פלטפורמה", en: "Platform admin", ru: "Администратор платформы", ar: "مسؤول المنصة" },
+    RESTAURANT_OWNER: { he: "בעל המסעדה", en: "Restaurant owner", ru: "Владелец ресторана", ar: "صاحب المطعم" },
+    SHIFT_MANAGER: { he: "מנהל משמרת", en: "Shift manager", ru: "Менеджер смены", ar: "مدير الوردية" },
+  };
+  const row = labels[role];
+  if (!row) return role.replaceAll("_", " ");
+  if (locale === "he") return row.he;
+  if (locale === "ru") return row.ru;
+  if (locale === "ar") return row.ar;
+  return row.en;
+}
+
 function GuardedSignOut({ label }: { label: string }) {
   const requestNavigation = useRequestNavigation();
   return (
@@ -43,6 +57,11 @@ function PersonalApp() {
   const [stationMode, setStationMode] = useState<"kitchen" | "bar">("kitchen");
 
   useEffect(() => {
+    setLoginError(null);
+    setLoginNotice(null);
+  }, [locale]);
+
+  useEffect(() => {
     initFirebase();
     let cancelled = false;
     let authGeneration = 0;
@@ -60,7 +79,7 @@ function PersonalApp() {
         const loaded = await getUserProfile(getDb(), user.uid);
         if (cancelled || generation !== authGeneration) return;
         if (!loaded || !loaded.active) {
-          setLoginError("This login does not have an active platform profile.");
+          setLoginError(tRef.current.manager.inactiveProfile);
           await disableManagerPush();
           await signOut(getFirebaseAuth());
           return;
@@ -69,7 +88,9 @@ function PersonalApp() {
         if (route.kind === "INVALID") {
           setProfile(null);
           setLiveQueue(null);
-          setLoginError(route.reason);
+          setLoginError(route.reason === "This access is missing its restaurant or branch assignment."
+            ? tRef.current.manager.missingAssignment
+            : tRef.current.manager.unsupportedRole);
           await disableManagerPush();
           await signOut(getFirebaseAuth());
           return;
@@ -84,7 +105,7 @@ function PersonalApp() {
         );
       } catch (error) {
         if (cancelled || generation !== authGeneration) return;
-        setLoginError(error instanceof Error ? error.message : tRef.current.manager.profileFailed);
+        setLoginError(tRef.current.manager.profileFailed);
         await disableManagerPush();
           await signOut(getFirebaseAuth());
       } finally {
@@ -113,7 +134,7 @@ function PersonalApp() {
     try {
       await signInWithEmailAndPassword(getFirebaseAuth(), email.trim().toLowerCase(), password);
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : t.manager.signInFailed);
+      setLoginError(t.manager.signInFailed);
     } finally {
       setLoggingIn(false);
     }
@@ -121,7 +142,7 @@ function PersonalApp() {
 
   async function resetPassword() {
     if (!email.trim()) {
-      setLoginError("Enter your email first.");
+      setLoginError(t.manager.enterEmailFirst);
       return;
     }
     try {
@@ -129,7 +150,7 @@ function PersonalApp() {
       setLoginNotice(labels.resetSent);
       setLoginError(null);
     } catch (error) {
-      setLoginError(error instanceof Error ? error.message : "Unable to send reset email.");
+      setLoginError(t.manager.resetFailed);
     }
   }
 
@@ -148,7 +169,7 @@ function PersonalApp() {
         <form className="login" onSubmit={login}>
           <p className="brand">{t.brand}</p>
           <h1>{t.manager.welcome}</h1>
-          <p className="sub">Platform admin, restaurant owner and shift-manager access</p>
+          <p className="sub">{t.manager.signInSub}</p>
           <label htmlFor="email">{t.manager.email}</label>
           <input id="email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
           <label htmlFor="password">{t.manager.password}</label>
@@ -190,7 +211,7 @@ function PersonalApp() {
     <NavigationGuardProvider>
       <div className={isManager ? "app" : "platform-app"}>
         <header className="platform-topbar">
-          <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName} · {profile.role.replaceAll("_", " ")}</p></div>
+          <div><h1 className="brand">{t.brand}</h1><p className="greeting">{profile.displayName} · {roleLabel(profile.role, locale)}</p></div>
           <div className="topbar-actions"><ThemeToggle /><LanguageSwitcher /><GuardedSignOut label={labels.logout} /></div>
         </header>
         {profileRoute.kind === "SHIFT_QUEUE" ? (

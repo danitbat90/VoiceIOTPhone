@@ -205,6 +205,7 @@ service cloud.firestore {
         && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he'))
           in data.get('supportedLanguages', ['he'])
         && (!data.keys().hasAny(['cashPaymentsEnabled']) || data.cashPaymentsEnabled is bool)
+        && (!data.keys().hasAny(['payplusPaymentsEnabled']) || data.payplusPaymentsEnabled is bool)
         && (!data.keys().hasAny(['approvalReminderMinutes']) || (data.approvalReminderMinutes is int && data.approvalReminderMinutes >= 1 && data.approvalReminderMinutes <= 180))
         && (!data.keys().hasAny(['shiftHours']) || validShiftHours(data.shiftHours))
         && (!data.keys().hasAny(['dayCutoff']) || validClock(data.dayCutoff))
@@ -336,6 +337,7 @@ service cloud.firestore {
                 'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'stationDisplayLanguage', 'voiceStartLanguage',
                 'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
                 'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
+                'payplusPaymentsEnabled',
                 'approvalReminderMinutes', 'shiftHours', 'dayCutoff',
                 'stationTimers', 'serviceRoutes', 'serviceButtons', 'restaurantInfo', 'updatedAt'])));
       allow delete: if isAdmin();

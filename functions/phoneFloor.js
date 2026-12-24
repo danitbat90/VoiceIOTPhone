@@ -1,4 +1,4 @@
-import { payplusEnabled, payplusClient, payplusEnvironment, payplusLinkOrigin } from "./payments/payplus.js";
+import { payplusEnabled, payplusClient, payplusEnvironment, payplusLinkOrigin, payplusRestaurantEnabled } from "./payments/payplus.js";
 import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
@@ -1037,7 +1037,7 @@ export async function createItemPaymentAccount(db, auth, data, hosted = false) {
     const cash = restaurant && restaurant.cashPaymentsEnabled !== false;
     const demo = resolvePaymentProvider(restaurant?.paymentProviderId).checkout === "demo_card";
     if (hosted) {
-      if (!restaurant || !payplusEnabled(visit.session.restaurantId) || (visit.session.currency || "ILS") !== "ILS")
+      if (!payplusRestaurantEnabled(visit.session.restaurantId, restaurant) || (visit.session.currency || "ILS") !== "ILS")
         fail("failed-precondition", "PayPlus unavailable.");
       if (!selections.length) selections.push(...openRemainderSelections(visit));
     } else if (data?.method != null && !["CASH", "DEMO_CARD"].includes(data.method)) {

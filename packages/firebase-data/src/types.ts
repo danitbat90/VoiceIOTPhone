@@ -48,6 +48,8 @@ export interface RestaurantProfile {
   transcriptRetentionDays: number;
   timezoneConfigured: boolean;
   cashPaymentsEnabled: boolean;
+  /** Owner PayPlus visibility. Missing values stay enabled so existing restaurants keep current behavior. */
+  payplusPaymentsEnabled: boolean;
   approvalReminderMinutes: number;
   shiftHours: ShiftHours | null;
   dayCutoff: string | null;

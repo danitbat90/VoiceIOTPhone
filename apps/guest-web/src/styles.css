@@ -2210,14 +2210,15 @@ button.guest-person {
 }
 .guest-service-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.35rem; }
 .guest-service-head button {
-  width: 2.5rem;
-  height: 2.5rem;
+  min-width: 3rem;
+  min-height: 3rem;
+  padding: 0.45rem 0.9rem;
   border: 0;
   border-radius: 999px;
   background: var(--color-surface);
   color: var(--color-text-primary);
   font: inherit;
-  font-size: 1.4rem;
+  font-size: 1rem;
   box-shadow: var(--shadow-card);
 }
 .guest-service h2,
@@ -2451,7 +2452,7 @@ button.guest-person {
 .guest-service-mine small { overflow-wrap: anywhere; }
 .guest-service-mine small { color: var(--color-text-secondary); }
 .guest-service-mine li button {
-  min-height: 2.2rem;
+  min-height: 3rem;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   background: transparent;

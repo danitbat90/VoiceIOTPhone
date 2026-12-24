@@ -362,6 +362,7 @@ export function GuestExperience({
   const selections = splitSelection.map(row => row.selection);
   const splitTotalMinor = splitSelection.reduce((sum, line) => sum + line.amountMinor, 0);
   const hosted = bill?.checkout?.providerId === "payplus" && bill.checkout.mode === "hosted" && Boolean(services.payplusCheckout);
+  const payplusService = Boolean(services.payplusCheckout);
   const demoCheckout = bill?.checkout?.providerId === "demo" && bill.checkout.mode === "demo_card" && Boolean(services.completeCheckout);
   const cashCheckout = Boolean(services.requestPayment && bill && bill.cashEnabled !== false);
   const sharedPayableMinor = Math.max(0, bill?.sharedPayableMinor ?? bill?.outstandingMinor ?? 0);
@@ -463,7 +464,11 @@ export function GuestExperience({
   }, [orderOpen, staleTarget, submitting, labels.stale]);
 
   async function payplus(target: PaymentTarget, resumeLink = false, cancelLink = false) {
-    if (!hosted || !services.payplusCheckout || payBlocked || paying.current || !bill || (!target.accountId && !currentTarget(bill, target))) return;
+    const reservedHosted = Boolean(target.accountId && bill?.accounts?.some((account) =>
+      account.accountId === target.accountId && account.hosted === true && account.status === "RESERVED"
+      && account.participantAuthUid === viewerId));
+    if ((!hosted && !reservedHosted) || !services.payplusCheckout || payBlocked || paying.current || !bill
+      || (!target.accountId && !currentTarget(bill, target))) return;
     paying.current = true;
     setSubmitting(true);
     setOrderError(null);
@@ -1988,13 +1993,13 @@ export function GuestExperience({
                             setCardPay({ amountMinor: account.billAmountMinor, accountId: account.accountId });
                           }}>{t.guest.demoPay}</button>
                         ) : null}
-                        {account.hosted && hosted && <button type="button" disabled={payBlocked} onClick={() => void payplus({accountId: account.accountId, amountMinor: account.billAmountMinor})}>
+                        {account.hosted && payplusService && <button type="button" disabled={payBlocked} onClick={() => void payplus({accountId: account.accountId, amountMinor: account.billAmountMinor})}>
                           {labels.payplusCheck}
                         </button>}
-                        {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, true)}>
+                        {account.hosted && payplusService && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, true)}>
                           {labels.payplusContinue}
                         </button>}
-                        {account.hosted && hosted && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, false, true)}>
+                        {account.hosted && payplusService && !account.cancelPending && <button type="button" disabled={payBlocked} onClick={() => void payplus({ accountId: account.accountId, amountMinor: account.billAmountMinor }, false, true)}>
                           {labels.payplusCancel}
                         </button>}
                         {account.cancelPending && <span role="status">{labels.payplusCancelPending}</span>}

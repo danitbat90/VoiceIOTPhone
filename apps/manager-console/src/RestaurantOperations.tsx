@@ -106,7 +106,7 @@ function stockLabel(status: MenuStockStatus, stockLeft: number | null, locale: s
     return menuOpCopy(locale, `נותרו ${count}`, `Only ${count} left`, `Осталось ${count}`, `متبقٍ ${count}`);
   }
   if (status === "OUT_OF_STOCK") return menuOpCopy(locale, "אזל", "Out of stock", "Нет в наличии", "غير متوفر");
-  if (status === "HIDDEN") return menuOpCopy(locale, "מוסתר", "Hidden", "Скрыто", "مخفي");
+  if (status === "HIDDEN") return menuOpCopy(locale, "בארכיון", "Archived", "В архиве", "مؤرشف");
   return menuOpCopy(locale, "זמין", "Available", "В наличии", "متوفر");
 }
 

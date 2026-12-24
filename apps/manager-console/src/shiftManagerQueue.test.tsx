@@ -138,12 +138,14 @@ describe("shift manager console", () => {
     expect(calls).not.toContain("history:restaurant-a:branch-a");
     await act(async () => { button("Approval history")?.click(); });
     expect(calls).toContain("history:restaurant-a:branch-a");
-    for (const value of ["Rejected", "Dana", "order-a", "task-a", "ID required"]) {
+    for (const value of ["Rejected", "Dana", "Shift manager", "order-a", "task-a", "ID required"]) {
       expect(host.textContent).toContain(value);
     }
+    expect(host.textContent).not.toContain("SHIFT MANAGER");
     await act(async () => { button("Audit history")?.click(); });
     expect(calls).toContain("audit:restaurant-a:branch-a");
-    expect(host.textContent).toContain("ORDER LINE VOIDED");
+    expect(host.textContent).toContain("Order line voided");
+    expect(host.textContent).not.toContain("ORDER LINE VOIDED");
     expect(host.textContent).toContain("wrong dish");
   });
 

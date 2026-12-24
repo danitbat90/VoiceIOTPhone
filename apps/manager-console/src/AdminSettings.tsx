@@ -13,6 +13,7 @@ const COPY = {
     logo: "Logo address",
     gaia: "Demo Card (test only)",
     cash: "Cash",
+    payplus: "PayPlus card",
     voice: "Gaia voice",
     storeTranscripts: "Store guest chat and voice transcripts",
     storeTranscriptsHelp: "When off, chat and voice are processed to provide service, but transcripts are not kept after that turn. Raw microphone audio is not stored.",
@@ -49,6 +50,7 @@ const COPY = {
     logo: "כתובת הלוגו",
     gaia: "כרטיס הדגמה (לבדיקות בלבד)",
     cash: "מזומן",
+    payplus: "אשראי PayPlus",
     voice: "קול של גאיה",
     storeTranscripts: "שמירת תמלילי צ'אט וקול",
     storeTranscriptsHelp: "כשהאפשרות כבויה, השיחה והקול מעובדים כדי לתת שירות, אבל התמליל לא נשמר אחרי הטיפול. אודיו גולמי אינו נשמר.",
@@ -85,6 +87,7 @@ const COPY = {
     logo: "Адрес логотипа",
     gaia: "Демо-карта (только для тестов)",
     cash: "Наличные",
+    payplus: "Карта PayPlus",
     voice: "Голос Gaia",
     storeTranscripts: "Хранить расшифровки чата и голоса",
     storeTranscriptsHelp: "Если выключено, чат и голос обрабатываются для сервиса, но расшифровка не хранится после ответа. Сырой звук микрофона не сохраняется.",
@@ -121,6 +124,7 @@ const COPY = {
     logo: "عنوان الشعار",
     gaia: "بطاقة تجريبية (للاختبار فقط)",
     cash: "نقداً",
+    payplus: "بطاقة PayPlus",
     voice: "صوت غايا",
     storeTranscripts: "حفظ نصوص المحادثة والصوت",
     storeTranscriptsHelp: "عند الإيقاف تُعالَج المحادثة والصوت لتقديم الخدمة، لكن النص لا يُحفظ بعد هذا الدور. صوت الميكروفون الخام لا يُحفظ.",
@@ -181,17 +185,24 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
     };
   }, []);
   const [demoCheckout, setDemoCheckout] = useState(false);
+  const [payplusCheckout, setPayplusCheckout] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const callable = httpsCallable<Record<string, never>, { demoCheckout: boolean }>(getFirebaseFunctions(), "getPaymentCapabilities");
-    void callable({}).then(({ data }) => {
-      if (active) setDemoCheckout(data.demoCheckout === true);
+    const callable = httpsCallable<{ restaurantId: string }, { demoCheckout: boolean; payplusCheckout?: boolean }>(getFirebaseFunctions(), "getPaymentCapabilities");
+    void callable({ restaurantId: restaurant.id }).then(({ data }) => {
+      if (active) {
+        setDemoCheckout(data.demoCheckout === true);
+        setPayplusCheckout(data.payplusCheckout === true);
+      }
     }).catch(() => {
-      if (active) setDemoCheckout(false);
+      if (active) {
+        setDemoCheckout(false);
+        setPayplusCheckout(false);
+      }
     });
     return () => { active = false; };
-  }, []);
+  }, [restaurant.id]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -216,6 +227,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
         logoUrl: await imageValueFromForm(data, "logoUrl", restaurant.logoUrl),
         ...(demoCheckout ? { paymentProviderId: data.get("gaiaPayments") === "on" ? "demo" : "none" } : {}),
         cashPaymentsEnabled: data.get("cash") === "on",
+        ...(payplusCheckout ? { payplusPaymentsEnabled: data.get("payplus") === "on" } : {}),
         voiceEnabled: data.get("voice") === "on",
         storeTranscripts: data.get("storeTranscripts") === "on",
         transcriptRetentionDays: normalizeTranscriptRetentionDays(Number(data.get("retention"))),
@@ -273,6 +285,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
           <ImageUploadFields name="logoUrl" current={restaurant.logoUrl} locale={locale} disabled={busy} />
         </fieldset>
         {demoCheckout ? <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label> : null}
+        {payplusCheckout ? <label className="checkbox-field"><input name="payplus" type="checkbox" defaultChecked={restaurant.payplusPaymentsEnabled !== false} />{copy.payplus}</label> : null}
         <label className="checkbox-field"><input name="cash" type="checkbox" defaultChecked={restaurant.cashPaymentsEnabled} />{copy.cash}</label>
         <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled !== false} />{copy.voice}</label>
         <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts !== false} />{copy.storeTranscripts}</label>

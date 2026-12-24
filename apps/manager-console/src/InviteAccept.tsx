@@ -20,7 +20,7 @@ export function inviteTokenFromHash(hash = window.location.hash): string {
 export function InviteAccept({ token }: { token: string }) {
   const { locale } = useI18n();
   const labels = platformLabels(locale);
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
+  const tr = (he: string, en: string, ru: string, ar: string) => locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en;
   const [preview, setPreview] = useState<Preview | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -35,8 +35,8 @@ export function InviteAccept({ token }: { token: string }) {
         setPreview(data);
         setDisplayName(data.displayName);
       })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "This invitation is invalid.");
+      .catch(() => {
+        if (!cancelled) setError(tr("ההזמנה אינה תקפה", "This invitation is invalid.", "Приглашение недействительно.", "هذه الدعوة غير صالحة."));
       });
     return () => {
       cancelled = true;
@@ -53,7 +53,7 @@ export function InviteAccept({ token }: { token: string }) {
       window.location.hash = "";
       await signInWithEmailAndPassword(getFirebaseAuth(), preview.email, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr("לא ניתן להשלים את ההזמנה", "The invitation could not be completed.", "Не удалось принять приглашение."));
+      setError(tr("לא ניתן להשלים את ההזמנה", "The invitation could not be completed.", "Не удалось принять приглашение.", "تعذر إكمال الدعوة."));
     } finally {
       setBusy(false);
     }
@@ -64,7 +64,7 @@ export function InviteAccept({ token }: { token: string }) {
       <div className="login-toolbar"><ThemeToggle /><LanguageSwitcher /></div>
       <form className="login" onSubmit={(event) => void submit(event)}>
         <p className="brand">GAIA</p>
-        <h1>{tr("השלמת הזמנה", "Complete invitation", "Принять приглашение")}</h1>
+        <h1>{tr("השלמת הזמנה", "Complete invitation", "Принять приглашение", "إكمال الدعوة")}</h1>
         {preview ? (
           <>
             <p className="sub">{preview.restaurantName} · {preview.role === "SHIFT_MANAGER" ? labels.manager : labels.owner}</p>
@@ -72,12 +72,12 @@ export function InviteAccept({ token }: { token: string }) {
             <input id="invite-email" type="email" value={preview.email} readOnly />
             <label htmlFor="invite-name">{labels.displayName}</label>
             <input id="invite-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required maxLength={120} />
-            <label htmlFor="invite-password">{tr("סיסמה", "Password", "Пароль")}</label>
+            <label htmlFor="invite-password">{tr("סיסמה", "Password", "Пароль", "كلمة المرور")}</label>
             <input id="invite-password" type="password" autoComplete="new-password" minLength={12} value={password} onChange={(event) => setPassword(event.target.value)} required />
           </>
-        ) : !error ? <p className="sub">{tr("טוען הזמנה", "Loading invitation", "Загрузка приглашения")}</p> : null}
+        ) : !error ? <p className="sub">{tr("טוען הזמנה", "Loading invitation", "Загрузка приглашения", "جارٍ تحميل الدعوة")}</p> : null}
         {error && <p className="login-error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy || !preview}>{busy ? "…" : tr("יצירת חשבון", "Create account", "Создать аккаунт")}</button>
+        <button type="submit" disabled={busy || !preview}>{busy ? "…" : tr("יצירת חשבון", "Create account", "Создать аккаунт", "إنشاء حساب")}</button>
       </form>
     </div>
   );

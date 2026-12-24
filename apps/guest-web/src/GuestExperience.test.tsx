@@ -2047,6 +2047,133 @@ describe("guest experience", () => {
     expect(receipt).not.toContain("4242");
   });
 
+  it("keeps Check, Continue, and Cancel on a reserved PayPlus account after new hosted checkout is hidden", async () => {
+    const calls: Array<{ accountId?: string; resumeLink?: boolean; cancelLink?: boolean }> = [];
+    const reservedAccount = {
+      accountId: "payplus-reserved",
+      hosted: true,
+      status: "RESERVED",
+      participantAuthUid: "dana",
+      billAmountMinor: 1800,
+      fullSelectionPriceMinor: 1800,
+      lines: [{ name: "Hummus", quantity: 1, orderId: "order-1", lineId: "hummus", amountMinor: 1800 }],
+    };
+    const bill: GuestTableBill = {
+      currency: "ILS",
+      grossItemsMinor: 1800,
+      serviceChargeMinor: 0,
+      grossTotalMinor: 1800,
+      paidMinor: 0,
+      outstandingMinor: 1800,
+      sharedPayableMinor: 1800,
+      cashEnabled: true,
+      checkout: { providerId: "payplus", mode: "hosted", environment: "sandbox" },
+      orders: [{
+        orderId: "order-1",
+        status: "SUBMITTED",
+        subtotalMinor: 1800,
+        guestId: "dana",
+        guestName: "Dana",
+        lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 0, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "reserved" }],
+      }],
+      accounts: [reservedAccount],
+    };
+    const services = {
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      viewerId: () => "dana",
+      loadBill: async () => bill,
+      requestPayment: async () => undefined,
+      payplusCheckout: async (input) => {
+        calls.push({ accountId: input.accountId, resumeLink: input.resumeLink, cancelLink: input.cancelLink });
+        return { pending: true };
+      },
+    } satisfies GuestServices;
+    await renderGuest(<GuestExperience joinedVisit={visit} services={services} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Bill"));
+    await act(async () => { orderButton?.click(); });
+    expect(button("Check payment status · PayPlus")).toBeTruthy();
+    expect(button("Continue payment")).toBeTruthy();
+    expect(button("Request payment cancellation")).toBeTruthy();
+    bill.checkout = { providerId: "none", mode: "none" };
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain("Reserved items");
+    expect(button("Check payment status · PayPlus")).toBeTruthy();
+    expect(button("Continue payment")).toBeTruthy();
+    expect(button("Request payment cancellation")).toBeTruthy();
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent?.includes("PayPlus") && node.textContent?.includes("card"))).toBe(false);
+    expect(host?.textContent).not.toContain("Test card payment · PayPlus");
+    expect(host?.textContent).not.toContain("Pay by card · PayPlus");
+    expect(host?.textContent).not.toContain("Pay the remaining bill");
+    const amount = formatMenuPrice(18, "ILS", "en") ?? "";
+    expect(button(`Call runner for Cash (${amount})`)).toBeTruthy();
+    await click("Check payment status · PayPlus");
+    await click("Continue payment");
+    await click("Request payment cancellation");
+    expect(calls).toEqual([
+      { accountId: "payplus-reserved", resumeLink: false, cancelLink: false },
+      { accountId: "payplus-reserved", resumeLink: true, cancelLink: false },
+      { accountId: "payplus-reserved", resumeLink: false, cancelLink: true },
+    ]);
+    bill.accounts = [{ ...reservedAccount, cancelPending: true }];
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(button("Check payment status · PayPlus")).toBeTruthy();
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Continue payment")).toBe(false);
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Request payment cancellation")).toBe(false);
+    expect(host?.textContent).toContain("Waiting for payment provider to confirm cancellation");
+    bill.accounts = [{ ...reservedAccount, participantAuthUid: "other" }];
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Check payment status · PayPlus")).toBe(false);
+  });
+
+  it("hides reserved PayPlus actions when PayPlus checkout service is unavailable", async () => {
+    const bill: GuestTableBill = {
+      currency: "ILS",
+      grossItemsMinor: 1800,
+      serviceChargeMinor: 0,
+      grossTotalMinor: 1800,
+      paidMinor: 0,
+      outstandingMinor: 1800,
+      sharedPayableMinor: 1800,
+      checkout: { providerId: "none", mode: "none" },
+      orders: [{
+        orderId: "order-1",
+        status: "SUBMITTED",
+        subtotalMinor: 1800,
+        guestId: "dana",
+        guestName: "Dana",
+        lines: [{ lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 0, unitPriceMinor: 1800, extrasMinor: 0, modifiers: [], lock: "reserved" }],
+      }],
+      accounts: [{
+        accountId: "payplus-reserved",
+        hosted: true,
+        status: "RESERVED",
+        participantAuthUid: "dana",
+        billAmountMinor: 1800,
+        fullSelectionPriceMinor: 1800,
+        lines: [{ name: "Hummus", quantity: 1, orderId: "order-1", lineId: "hummus", amountMinor: 1800 }],
+      }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={visit} services={{
+      ensureAnonymous: async () => "existing" as const,
+      join: async () => visit,
+      loadMenu: async () => menu,
+      ask: async () => { throw new Error("no"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT" as const, currency: "ILS", items: [], subtotal: 0 }),
+      viewerId: () => "dana",
+      loadBill: async () => bill,
+    }} viewportWidth={390} />);
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Bill"));
+    await act(async () => { orderButton?.click(); });
+    expect(host?.textContent).toContain("Reserved items");
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Check payment status · PayPlus")).toBe(false);
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Continue payment")).toBe(false);
+    expect([...(host?.querySelectorAll("button") ?? [])].some((node) => node.textContent === "Request payment cancellation")).toBe(false);
+  });
+
   it("hides the demo card form unless checkout mode is demo_card", async () => {
     const services = {
       ensureAnonymous: async () => "existing" as const,

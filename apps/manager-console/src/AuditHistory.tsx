@@ -24,8 +24,72 @@ export function AuditHistory({
   const [rows, setRows] = useState<AuditHistoryEntry[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const tr = (he: string, en: string, ru: string) => locale === "he" ? he : locale === "ru" ? ru : en;
-  const title = tr("היסטוריית ביקורת", "Audit history", "История аудита");
+  const tr = (he: string, en: string, ru: string, ar: string) => locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en;
+  const title = tr("היסטוריית ביקורת", "Audit history", "История аудита", "سجل التدقيق");
+  const roleLabel = (role: string) => {
+    if (role === "PLATFORM_ADMIN") return tr("מנהל פלטפורמה", "Platform admin", "Администратор платформы", "مسؤول المنصة");
+    if (role === "RESTAURANT_OWNER") return tr("בעל המסעדה", "Restaurant owner", "Владелец ресторана", "صاحب المطعم");
+    if (role === "SHIFT_MANAGER") return tr("מנהל משמרת", "Shift manager", "Менеджер смены", "مدير الوردية");
+    return role.replaceAll("_", " ") || tr("תפקיד לא ידוע", "Unknown role", "Роль неизвестна", "دور غير معروف");
+  };
+  const actionLabel = (action: string) => {
+    const labels: Record<string, [string, string, string, string]> = {
+      TABLE_CLEARING_CORRECTED: ["פינוי קודם סומן כשגוי", "Previous clearing marked as mistaken", "Предыдущая уборка отмечена ошибочной", "تم تعليم التنظيف السابق كخطأ"],
+      TABLE_CLEARING_UNDONE: ["ביטול פינוי שולחן", "Table clearing undone", "Уборка стола отменена", "تم التراجع عن تنظيف الطاولة"],
+      TABLE_CLEARED: ["השולחן פונה", "Table cleared", "Стол убран", "تم تنظيف الطاولة"],
+      TABLE_MOVED: ["השולחן הועבר", "Table moved", "Стол перемещён", "تم نقل الطاولة"],
+      TABLE_SESSION_OPENED: ["ביקור בשולחן נפתח", "Table visit opened", "Визит за столом открыт", "تم فتح زيارة الطاولة"],
+      TABLE_SESSION_CLOSED_NORMAL: ["ביקור בשולחן נסגר", "Table visit closed", "Визит за столом закрыт", "تم إغلاق زيارة الطاولة"],
+      TABLE_SESSION_CLOSED_EXCEPTIONAL: ["ביקור בשולחן נסגר באופן חריג", "Table visit closed exceptionally", "Визит за столом закрыт исключительно", "أُغلقت زيارة الطاولة بشكل استثنائي"],
+      TABLE_ENTRY_TOKEN_ISSUED: ["קישור כניסה לשולחן הונפק", "Table entry link issued", "Ссылка входа к столу выдана", "تم إصدار رابط دخول الطاولة"],
+      TABLE_ENTRY_TOKEN_DISABLED: ["קישור כניסה לשולחן בוטל", "Table entry link disabled", "Ссылка входа к столу отключена", "تم تعطيل رابط دخول الطاولة"],
+      TABLE_ENTRY_TOKEN_REPLACED: ["קישור כניסה לשולחן הוחלף", "Table entry link replaced", "Ссылка входа к столу заменена", "تم استبدال رابط دخول الطاولة"],
+      ORDER_LINE_REJECTED: ["שורת הזמנה נדחתה", "Order line rejected", "Строка заказа отклонена", "تم رفض سطر الطلب"],
+      ORDER_LINE_VOIDED: ["שורת הזמנה בוטלה", "Order line voided", "Строка заказа аннулирована", "تم إلغاء سطر الطلب"],
+      ORDER_LINE_COMPED: ["שורת הזמנה זוכתה", "Order line comped", "Строка заказа списана как комплимент", "تم إعفاء سطر الطلب"],
+      ORDER_ADJUSTED: ["ההזמנה עודכנה", "Order adjusted", "Заказ изменён", "تم تعديل الطلب"],
+      ITEM_PAYMENT_ACCOUNT_RESERVED: ["יתרת תשלום נשמרה", "Payment balance reserved", "Остаток оплаты зарезервирован", "تم حجز رصيد الدفع"],
+      ITEM_PAYMENT_ACCOUNT_PAID: ["יתרת תשלום שולמה", "Payment balance paid", "Остаток оплаты оплачен", "تم دفع رصيد الدفع"],
+      ITEM_PAYMENT_ACCOUNT_CANCELLED: ["יתרת תשלום בוטלה", "Payment balance cancelled", "Остаток оплаты отменён", "تم إلغاء رصيد الدفع"],
+      ITEM_PAYMENT_ACCOUNT_CLOSED: ["יתרת תשלום נסגרה", "Payment balance closed", "Остаток оплаты закрыт", "تم إغلاق رصيد الدفع"],
+      PAYMENT_RECORDED: ["תשלום נרשם", "Payment recorded", "Оплата записана", "تم تسجيل الدفع"],
+      PAYMENT_FAILED: ["התשלום נכשל", "Payment failed", "Оплата не прошла", "فشل الدفع"],
+      CASH_COLLECTION_REVERSED: ["גביית מזומן בוטלה", "Cash collection reversed", "Получение наличных отменено", "تم عكس تحصيل النقد"],
+      GUEST_PAYMENT_REQUEST_CANCELLED: ["בקשת תשלום של אורח בוטלה", "Guest payment request cancelled", "Запрос оплаты гостя отменён", "تم إلغاء طلب دفع الضيف"],
+      SERVICE_REQUEST_COMPLETED: ["בקשת שירות הושלמה", "Service request completed", "Запрос обслуживания выполнен", "اكتمل طلب الخدمة"],
+      SERVICE_REQUEST_RECALLED: ["בקשת שירות הוחזרה", "Service request recalled", "Запрос обслуживания возвращён", "أُعيد طلب الخدمة"],
+      STAFF_ORDER_SUBMITTED: ["הזמנת צוות נשלחה", "Staff order submitted", "Заказ персонала отправлен", "أُرسل طلب الطاقم"],
+      STATION_CREATED: ["תחנה נוצרה", "Station created", "Станция создана", "تم إنشاء المحطة"],
+      STATION_UPDATED: ["תחנה עודכנה", "Station updated", "Станция обновлена", "تم تحديث المحطة"],
+      STATION_ASSIGNMENT_CHANGED: ["שיוך תחנה השתנה", "Station assignment changed", "Назначение станции изменено", "تم تغيير تعيين المحطة"],
+      PREPARATION_RETURNED: ["הכנה הוחזרה", "Preparation returned", "Приготовление возвращено", "أُعيد التحضير"],
+      PREPARATION_RECALLED: ["הכנה הוחזרה לתחנה", "Preparation recalled", "Приготовление отозвано", "استُدعي التحضير"],
+      LINKED_COURSE_CANCELLED: ["מנה מקושרת בוטלה", "Linked course cancelled", "Связанное блюдо отменено", "أُلغي الطبق المرتبط"],
+      REMAKE_REQUESTED: ["הכנה חוזרת התבקשה", "Remake requested", "Запрошено повторное приготовление", "طُلب إعادة التحضير"],
+      REMAKE_PRICED: ["הכנה חוזרת תומחרה", "Remake priced", "Повторное приготовление оценено", "سُعّرت إعادة التحضير"],
+      GUEST_COMPLAINT_RECORDED: ["תלונת אורח נרשמה", "Guest complaint recorded", "Жалоба гостя записана", "سُجّلت شكوى الضيف"],
+      COMPLAINT_ACKNOWLEDGED: ["תלונה אושרה לקבלה", "Complaint acknowledged", "Жалоба принята", "تم الإقرار بالشكوى"],
+      UNPAID_SEAT_CLOSED: ["מושב לא שולם נסגר", "Unpaid seat closed", "Неоплаченное место закрыто", "أُغلق مقعد غير مدفوع"],
+      STOCK_CHANGED: ["מלאי עודכן", "Stock changed", "Остаток изменён", "تم تغيير المخزون"],
+      GUEST_LIMIT_UPDATED: ["מגבלת אורחים עודכנה", "Guest limit updated", "Лимит гостей обновлён", "تم تحديث حد الضيوف"],
+      WAITLIST_ADDED: ["נוסף לרשימת המתנה", "Added to waitlist", "Добавлен в лист ожидания", "أُضيف إلى قائمة الانتظار"],
+      WAITLIST_REMOVED: ["הוסר מרשימת המתנה", "Removed from waitlist", "Удалён из листа ожидания", "أُزيل من قائمة الانتظار"],
+      WAITLIST_SEATED: ["מרשימת המתנה הושב", "Waitlist guest seated", "Гость из листа ожидания посажен", "أُجلس ضيف من قائمة الانتظار"],
+      FLOOR_PLAN_SAVED: ["תוכנית הרצפה נשמרה", "Floor plan saved", "План зала сохранён", "حُفظ مخطط الصالة"],
+      STAFF_INVITED: ["עובד הוזמן", "Staff invited", "Сотрудник приглашён", "تمت دعوة أحد الطاقم"],
+      STAFF_INVITE_RESENT: ["הזמנת עובד נשלחה שוב", "Staff invite resent", "Приглашение сотрудника отправлено снова", "أُعيد إرسال دعوة الطاقم"],
+      STAFF_INVITE_CANCELLED: ["הזמנת עובד בוטלה", "Staff invite cancelled", "Приглашение сотрудника отменено", "أُلغيت دعوة الطاقم"],
+      STAFF_INVITE_REDEEMED: ["הזמנת עובד מומשה", "Staff invite redeemed", "Приглашение сотрудника принято", "تم قبول دعوة الطاقم"],
+      STAFF_ROLE_CHANGED: ["תפקיד עובד שונה", "Staff role changed", "Роль сотрудника изменена", "تم تغيير دور الطاقم"],
+      CASH_COUNT_RECORDED: ["ספירת מזומן נרשמה", "Cash count recorded", "Подсчёт наличных записан", "سُجّل عدّ النقد"],
+      STAFF_DEACTIVATED: ["גישת עובד הושבתה", "Staff access deactivated", "Доступ сотрудника отключён", "تم إيقاف وصول الطاقم"],
+      STAFF_REACTIVATED: ["גישת עובד הופעלה מחדש", "Staff access reactivated", "Доступ сотрудника восстановлен", "أُعيد تفعيل وصول الطاقم"],
+      TABLE_ENTRY_TOKEN_REVOKED: ["קישור כניסה לשולחן בוטל לצמיתות", "Table entry link revoked", "Ссылка входа к столу отозвана", "أُلغي رابط دخول الطاولة نهائياً"],
+      SCRUB_RETAINED_VOICE: ["תמלילי קול שמורים נוקו", "Retained voice transcripts scrubbed", "Сохранённые голосовые расшифровки очищены", "تم مسح نصوص الصوت المحفوظة"],
+    };
+    const row = labels[action];
+    return row ? tr(row[0], row[1], row[2], row[3]) : action.replaceAll("_", " ");
+  };
 
   const sequence = useRef(0);
   const load = useCallback(async () => {
@@ -52,31 +116,29 @@ export function AuditHistory({
   return (
     <section className="floor-section audit-history" aria-label={title}>
       <h3>{title}</h3>
-      {failed && <p role="alert" className="login-error">{tr("טעינת היסטוריית הביקורת נכשלה", "Could not load audit history", "Не удалось загрузить историю аудита")}</p>}
-      {rows?.length === 0 && <p>{tr("אין אירועים", "No audit events recorded", "Событий пока нет")}</p>}
+      {failed && <p role="alert" className="login-error">{tr("טעינת היסטוריית הביקורת נכשלה", "Could not load audit history", "Не удалось загрузить историю аудита", "تعذر تحميل سجل التدقيق")}</p>}
+      {rows?.length === 0 && <p>{tr("אין אירועים", "No audit events recorded", "Событий пока нет", "لا توجد أحداث تدقيق")}</p>}
       {rows && rows.length > 0 && (
         <ul className="floor-lines">
           {rows.map((row) => (
             <li key={row.id}>
-              <strong>{row.action === "TABLE_CLEARING_CORRECTED"
-                ? tr("פינוי קודם סומן כשגוי", "Previous clearing marked as mistaken", "Предыдущая уборка отмечена ошибочной")
-                : row.action.replaceAll("_", " ")}</strong>
+              <strong>{actionLabel(row.action)}</strong>
               <span>
-                <bdi>{row.actorName || row.actorId || tr("לא ידוע", "Unknown", "Неизвестно")}</bdi>
+                <bdi>{row.actorName || row.actorId || tr("לא ידוע", "Unknown", "Неизвестно", "غير معروف")}</bdi>
                 {" · "}
-                {row.role.replaceAll("_", " ") || tr("תפקיד לא ידוע", "Unknown role", "Роль неизвестна")}
+                {roleLabel(row.role)}
                 {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
                 {row.affected.length > 0 && <small>{row.affected.join(" · ")}</small>}
-                {row.reason && <small dir="auto">{tr("סיבה", "Reason", "Причина")}: {row.reason}</small>}
-                {formatValue(row.before) && <small>{tr("לפני", "Before", "До")}: {formatValue(row.before)}</small>}
-                {formatValue(row.after) && <small>{tr("אחרי", "After", "После")}: {formatValue(row.after)}</small>}
+                {row.reason && <small dir="auto">{tr("סיבה", "Reason", "Причина", "السبب")}: {row.reason}</small>}
+                {formatValue(row.before) && <small>{tr("לפני", "Before", "До", "قبل")}: {formatValue(row.before)}</small>}
+                {formatValue(row.after) && <small>{tr("אחרי", "After", "После", "بعد")}: {formatValue(row.after)}</small>}
               </span>
             </li>
           ))}
         </ul>
       )}
       <button type="button" className="secondary-action" disabled={loading} onClick={() => void load()}>
-        {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить") : rows ? tr("רענון", "Refresh", "Обновить") : title}
+        {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить", "إعادة المحاولة") : rows ? tr("רענון", "Refresh", "Обновить", "تحديث") : title}
       </button>
     </section>
   );
