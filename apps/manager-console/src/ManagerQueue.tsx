@@ -52,6 +52,7 @@ interface BranchIncident {
   reminderOrdinal?: number;
   startedAtMs: number;
   ageMs: number;
+  payment?: { guestName: string; amountMinor: number; pendingVerification: boolean };
 }
 
 interface Props {
@@ -249,7 +250,15 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
               <li key={incident.id}>
                 <button type="button" className="secondary-action" onClick={() => requestNavigation(() => { setFocusedSession(incident.sessionId); setTab(incident.destination); })}>
                   <strong>{labels.table} {incident.tableLabel}</strong>{" "}
-                  {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>{queueAlertLabel(kind, locale)}</span>)}
+                  {incident.kinds.map((kind) => <span className="floor-alert" key={kind} data-alert={kind}>
+                    {kind === "payment" && incident.payment
+                      ? queueAlertLabel(incident.payment.pendingVerification ? "paymentReview" : "failedPayment", locale)
+                      : queueAlertLabel(kind, locale)}
+                  </span>)}
+                  {incident.payment?.guestName && <> · <bdi>{incident.payment.guestName}</bdi></>}
+                  {incident.payment && incident.payment.amountMinor > 0 && <> · <bdi>
+                    {new Intl.NumberFormat(locale, { style: "currency", currency: "ILS" }).format(incident.payment.amountMinor / 100)}
+                  </bdi></>}
                   {incident.startedAtMs > 0 ? <small> {Math.floor(incident.ageMs / 60000)}{mq(" דק׳", " min", " мин", " د")}</small> : null}
                   {incident.reminderDue ? <small className="incident-reminder"> {mq("ממתין", "Still waiting", "Ожидает", "ما زال بانتظار")}</small> : null}
                 </button>
@@ -523,7 +532,8 @@ export function queueAlertLabel(kind: string, locale: string): string {
     late: ["איחור", "Late", "Опоздание", "تأخير"],
     remake: ["הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير"],
     complaint: ["תלונה", "Complaint", "Жалоба", "شكوى"],
-    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
+    payment: ["בעיית תשלום", "Payment issue", "Проблема с оплатой", "مشكلة في الدفع"],
+    paymentReview: ["תשלום בבירור", "Payment under review", "Проверка оплаты", "الدفع قيد المراجعة"],
     failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
   };
   const row = labels[kind];

@@ -322,6 +322,7 @@ export interface Messages {
       shareCount: (count: number) => string;
       allocationUnlocked: string;
       allocationLocked: string;
+      allocationChanged: string;
       paidShares: (paid: number, total: number) => string;
       editAllocation: string;
       allocationTitle: string;
@@ -673,6 +674,7 @@ const en: Messages = {
       shareCount: (count) => (count === 1 ? "1 guest" : `${count} guests`),
       allocationUnlocked: "Split can be changed",
       allocationLocked: "Split locked: a share is reserved or paid",
+      allocationChanged: "The split changed. Close and reopen it to review the new shares.",
       paidShares: (paid, total) => `${paid}/${total} paid`,
       editAllocation: "Change split",
       allocationTitle: "Who shares this dish",
@@ -1024,6 +1026,7 @@ const he: Messages = {
       shareCount: (count) => (count === 1 ? "אורח אחד" : `${count} אורחים`),
       allocationUnlocked: "אפשר לשנות את החלוקה",
       allocationLocked: "החלוקה נעולה כי חלק מהמנה שמור לתשלום או שולם",
+      allocationChanged: "החלוקה השתנתה. סגרו ופתחו אותה מחדש כדי לראות את החלקים המעודכנים.",
       paidShares: (paid, total) => `${paid}/${total} שולמו`,
       editAllocation: "שינוי חלוקה",
       allocationTitle: "מי חולק את המנה",
@@ -1384,6 +1387,7 @@ const ru: Messages = {
       shareCount: (count) => (count === 1 ? "1 гость" : `${count} гостей`),
       allocationUnlocked: "Разделение можно изменить",
       allocationLocked: "Разделение закрыто: доля зарезервирована или оплачена",
+      allocationChanged: "Доли изменились. Закройте и снова откройте разделение, чтобы проверить их.",
       paidShares: (paid, total) => `${paid}/${total} оплачено`,
       editAllocation: "Изменить разделение",
       allocationTitle: "Кто делит это блюдо",
@@ -1592,6 +1596,7 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
         sharedSplit: (n, each) => l(`مشترك بين ${n} · ${each} لكل شخص`, `Entre ${n} · ${each} por persona`, `À ${n} · ${each} par personne`),
         paidShares: (n, total) => l(`${n}/${total} مدفوع`, `${n}/${total} pagado`, `${n}/${total} réglé`),
         allocationLocked: l("التقسيم مقفل: حصة محجوزة أو مدفوعة", "Reparto bloqueado: parte reservada o pagada", "Partage verrouillé : part réservée ou payée"),
+        allocationChanged: l("تغيّر التقسيم. أغلقه وافتحه مجددًا لمراجعة الحصص.", "El reparto ha cambiado. Ciérralo y vuelve a abrirlo para revisar las partes.", "Le partage a changé. Fermez-le puis rouvrez-le pour vérifier les parts."),
         allocationUnlocked: l("يمكن تعديل التقسيم", "Reparto modificable", "Partage modifiable"),
         editAllocation: l("تعديل التقسيم", "Cambiar reparto", "Modifier le partage"),
         allocationTitle: l("من يشارك الطبق؟", "¿Quién comparte el plato?", "Qui partage le plat ?"),

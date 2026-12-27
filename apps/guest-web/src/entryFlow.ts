@@ -194,6 +194,7 @@ export interface GuestTableSharedItem {
   totalMinor: number;
   quantity: number;
   allocationMode: "ALL" | "SUBSET";
+  allocationVersion?: number;
   participantIds: string[];
   participantCount: number;
   shares?: Array<GuestShare & { lineId: string }>;
@@ -495,12 +496,13 @@ export interface GuestServices {
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
   saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;
   loadTableView?: (sessionId: string) => Promise<GuestTableView>;
-  subscribeTableView?: (sessionId: string, onView: (view: GuestTableView) => void) => () => void;
+  subscribeTableView?: (sessionId: string, onView: (view: GuestTableView) => void, onError?: () => void) => () => void;
   setSharedAllocation?: (
     sessionId: string,
     orderId: string,
     mode: "ALL" | "SUBSET",
     participantIds: string[],
+    expectedVersion?: number,
   ) => Promise<void>;
   viewerId?: () => string | null;
   submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming, quantityConfirmed?: boolean) => Promise<{ orderId: string; grossTotalMinor: number }>;
@@ -519,7 +521,7 @@ export interface GuestServices {
     selections?: PaySelection[],
   ) => Promise<void>;
   cancelCashRequest?: (intentId: string) => Promise<void>;
-  payplusCheckout?: (input: {sessionId: string; accountId?: string; selections?: PaySelection[]; billAmountMinor: number; idempotencyKey: string; returnPath?: string; resumeLink?: boolean; cancelLink?: boolean}) => Promise<{ url?: string; paid?: boolean; pending?: boolean; cancelPending?: boolean }>;
+  payplusCheckout?: (input: {sessionId: string; accountId?: string; selections?: PaySelection[]; billAmountMinor: number; idempotencyKey: string; returnPath?: string; resumeLink?: boolean; cancelLink?: boolean}) => Promise<{ url?: string; paid?: boolean; pending?: boolean; cancelPending?: boolean; released?: boolean }>;
   completeCheckout?: (
     sessionId: string,
     payment: {

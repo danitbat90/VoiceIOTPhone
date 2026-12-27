@@ -70,22 +70,29 @@ async function setup(browser: Browser, info: TestInfo, dishes?: Dish[], extraTab
     // Use a separate manager browser, never tracing the one-time enrollment link.
     const issuer = await login("manager");
     const tablet = await open(mode, false);
+    let step = "opening station settings";
     try {
       await issuer.getByRole("button", { name: "Stations", exact: true }).click();
       await issuer.getByRole("button", { name: "Manage station tablets" }).click();
       await issuer.getByLabel("Display", { exact: false }).selectOption(mode.toUpperCase());
       if (mode === "kitchen" || mode === "bar") {
-        await issuer.getByLabel("Preparation station").selectOption(venue.stations[mode]);
+        step = "selecting preparation station";
+        await issuer.getByLabel("Preparation station").selectOption(venue.stations[mode], { timeout: 40_000 });
       }
+      step = "creating the one-time link";
       await issuer.getByRole("button", { name: "Create one-time link" }).click();
-      const link = await issuer.getByLabel("Tablet link valid for 10 minutes").inputValue();
+      const field = issuer.getByLabel("Tablet link valid for 10 minutes");
+      await expect.poll(async () => (await field.inputValue()).startsWith(`${managerUrl}#station=`), { timeout: 40_000 }).toBe(true);
+      const link = await field.inputValue();
       if (!link.startsWith(`${managerUrl}#station=`)) throw new Error("Unexpected station destination");
+      step = "opening the station link";
       await tablet.goto(link);
       await tablet.getByRole("button", { name: "English" }).click();
+      step = "connecting the tablet";
       await tablet.getByRole("button", { name: "Connect this tablet" }).click();
-      await tablet.locator(".platform-topbar").waitFor();
+      await tablet.locator(".platform-topbar").waitFor({ timeout: 40_000 });
     } catch {
-      throw new Error(`Local ${mode} station pairing failed`);
+      throw new Error(`Local ${mode} station pairing failed while ${step}`);
     } finally {
       await issuer.context().close();
     }

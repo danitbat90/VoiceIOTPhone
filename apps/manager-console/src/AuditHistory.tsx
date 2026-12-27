@@ -2,15 +2,37 @@ import { getAuditHistory, type AuditHistoryEntry } from "@voice-iot-waiter/fireb
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDb } from "./firebase";
 
-function formatValue(value: unknown): string {
-  if (value == null || value === "") return "";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return "";
-  }
-}
+type Label = [string, string, string, string];
+const fieldLabels: Record<string, Label> = {
+  orderId: ["הזמנה", "Order", "Заказ", "الطلب"],
+  taskId: ["משימה", "Task", "Задача", "المهمة"],
+  tableId: ["שולחן", "Table", "Стол", "الطاولة"],
+  sessionId: ["ביקור", "Visit", "Визит", "الزيارة"],
+  lineId: ["שורת הזמנה", "Order line", "Строка заказа", "سطر الطلب"],
+  uid: ["משתמש", "User", "Пользователь", "المستخدم"],
+  inviteId: ["הזמנה לצוות", "Invitation", "Приглашение", "الدعوة"],
+  email: ["דוא״ל", "Email", "Почта", "البريد الإلكتروني"],
+  paymentId: ["תשלום", "Payment", "Оплата", "الدفع"],
+  remakeId: ["הכנה חוזרת", "Remake", "Повторное приготовление", "إعادة التحضير"],
+  role: ["תפקיד", "Role", "Роль", "الدور"],
+  active: ["פעיל", "Active", "Активен", "نشط"],
+  branchId: ["סניף", "Branch", "Филиал", "الفرع"],
+  restaurantIds: ["מסעדות", "Restaurants", "Рестораны", "المطاعم"],
+  status: ["מצב", "Status", "Статус", "الحالة"],
+};
+const stateLabels: Record<string, Label> = {
+  PENDING: ["ממתין", "Pending", "Ожидает", "قيد الانتظار"],
+  REJECTED: ["נדחה", "Rejected", "Отклонено", "مرفوض"],
+  ACTIVE: ["פעיל", "Active", "Активен", "نشط"],
+  DISABLED: ["מושבת", "Disabled", "Отключён", "معطّل"],
+  REVOKED: ["בוטל לצמיתות", "Revoked", "Отозван", "ملغى نهائيًا"],
+  READY: ["מוכן", "Ready", "Готово", "جاهز"],
+  IN_PROGRESS: ["בטיפול", "In progress", "В работе", "قيد التنفيذ"],
+  COMPLETED: ["הושלם", "Completed", "Завершено", "مكتمل"],
+  CANCELLED: ["בוטל", "Cancelled", "Отменено", "ملغى"],
+  PAID: ["שולם", "Paid", "Оплачено", "مدفوع"],
+  RESERVED: ["שמור", "Reserved", "Зарезервировано", "محجوز"],
+};
 
 export function AuditHistory({
   restaurantId,
@@ -30,8 +52,33 @@ export function AuditHistory({
     if (role === "PLATFORM_ADMIN") return tr("מנהל פלטפורמה", "Platform admin", "Администратор платформы", "مسؤول المنصة");
     if (role === "RESTAURANT_OWNER") return tr("בעל המסעדה", "Restaurant owner", "Владелец ресторана", "صاحب المطعم");
     if (role === "SHIFT_MANAGER") return tr("מנהל משמרת", "Shift manager", "Менеджер смены", "مدير الوردية");
-    return role.replaceAll("_", " ") || tr("תפקיד לא ידוע", "Unknown role", "Роль неизвестна", "دور غير معروف");
+    if (role === "GUEST") return tr("אורח", "Guest", "Гость", "ضيف");
+    if (role === "STATION_DEVICE") return tr("מכשיר תחנה", "Station device", "Устройство станции", "جهاز المحطة");
+    if (role === "HOSTESS") return tr("מארחת", "Host", "Хостес", "مضيف");
+    if (role === "WAITER") return tr("מלצר", "Waiter", "Официант", "نادل");
+    if (role === "KITCHEN_EMPLOYEE") return tr("עובד מטבח", "Kitchen staff", "Сотрудник кухни", "موظف المطبخ");
+    const unknown = tr("תפקיד לא ידוע", "Unknown role", "Роль неизвестна", "دور غير معروف");
+    return role ? `${unknown} (${role})` : unknown;
   };
+  const fieldLabel = (key: string) => Object.hasOwn(fieldLabels, key)
+    ? tr(...fieldLabels[key]) : `${tr("שדה נוסף", "Other field", "Другое поле", "حقل إضافي")} (${key})`;
+  const affectedLabel = (entry: string) => {
+    const separator = entry.indexOf(":");
+    return separator < 0 ? entry : `${fieldLabel(entry.slice(0, separator))}: ${entry.slice(separator + 1)}`;
+  };
+  function formatValue(value: unknown, field = ""): string {
+    if (value == null || value === "") return "";
+    if (typeof value === "boolean") return value ? tr("כן", "Yes", "Да", "نعم") : tr("לא", "No", "Нет", "لا");
+    if (Array.isArray(value)) return value.map((part) => formatValue(part, field)).join(", ");
+    if (typeof value === "object") {
+      return Object.entries(value).map(([key, part]) => `${fieldLabel(key)}: ${formatValue(part, key)}`).join(" · ");
+    }
+    if (field === "role") return roleLabel(String(value));
+    if ((!field || field === "status") && typeof value === "string" && Object.hasOwn(stateLabels, value)) {
+      return tr(...stateLabels[value]);
+    }
+    return String(value);
+  }
   const actionLabel = (action: string) => {
     const labels: Record<string, [string, string, string, string]> = {
       TABLE_CLEARING_CORRECTED: ["פינוי קודם סומן כשגוי", "Previous clearing marked as mistaken", "Предыдущая уборка отмечена ошибочной", "تم تعليم التنظيف السابق كخطأ"],
@@ -87,8 +134,12 @@ export function AuditHistory({
       TABLE_ENTRY_TOKEN_REVOKED: ["קישור כניסה לשולחן בוטל לצמיתות", "Table entry link revoked", "Ссылка входа к столу отозвана", "أُلغي رابط دخول الطاولة نهائياً"],
       SCRUB_RETAINED_VOICE: ["תמלילי קול שמורים נוקו", "Retained voice transcripts scrubbed", "Сохранённые голосовые расшифровки очищены", "تم مسح نصوص الصوت المحفوظة"],
     };
-    const row = labels[action];
-    return row ? tr(row[0], row[1], row[2], row[3]) : action.replaceAll("_", " ");
+    const row = Object.hasOwn(labels, action) ? labels[action] : undefined;
+    if (row) return tr(...row);
+    return <details>
+      <summary>{tr("פעולה לא מוכרת", "Unknown action", "Неизвестное действие", "إجراء غير معروف")}</summary>
+      <bdi>{action}</bdi>
+    </details>;
   };
 
   const sequence = useRef(0);
@@ -128,7 +179,7 @@ export function AuditHistory({
                 {" · "}
                 {roleLabel(row.role)}
                 {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
-                {row.affected.length > 0 && <small>{row.affected.join(" · ")}</small>}
+                {row.affected.length > 0 && <small>{row.affected.map(affectedLabel).join(" · ")}</small>}
                 {row.reason && <small dir="auto">{tr("סיבה", "Reason", "Причина", "السبب")}: {row.reason}</small>}
                 {formatValue(row.before) && <small>{tr("לפני", "Before", "До", "قبل")}: {formatValue(row.before)}</small>}
                 {formatValue(row.after) && <small>{tr("אחרי", "After", "После", "بعد")}: {formatValue(row.after)}</small>}

@@ -44,7 +44,7 @@ describe("audit history", () => {
       root.render(<I18nProvider><ThemeProvider><AuditHistory restaurantId="restaurant-a" branchId="branch-a" locale="en" /></ThemeProvider></I18nProvider>);
     });
     expect(load).toHaveBeenCalledWith({}, "restaurant-a", "branch-a");
-    for (const value of ["Dana", "Shift manager", "Order line rejected", "orderId:order-a", "ID required", "PENDING", "REJECTED"]) {
+    for (const value of ["Dana", "Shift manager", "Order line rejected", "Order: order-a", "ID required", "Pending", "Rejected"]) {
       expect(host.textContent).toContain(value);
     }
     expect(host.textContent).not.toContain("SHIFT MANAGER");
@@ -66,6 +66,21 @@ describe("audit history", () => {
     expect(host.textContent).toContain("تم فتح زيارة الطاولة");
     expect(host.textContent).not.toContain("RESTAURANT OWNER");
     expect(host.textContent).not.toContain("TABLE SESSION OPENED");
+  });
+
+  it("localizes Arabic audit fields and nested values while preserving record identifiers", async () => {
+    load.mockResolvedValue({ rows: [{
+      id: "log-3", role: "STATION_DEVICE", action: "LEGACY_EVENT", affected: ["tableId:table:7"],
+      before: "DISABLED", after: { role: "SHIFT_MANAGER", active: true, branchId: "ACTIVE" },
+    }] });
+    await act(async () => {
+      root.render(<AuditHistory restaurantId="restaurant-a" locale="ar" />);
+    });
+    for (const value of ["جهاز المحطة", "إجراء غير معروف", "الطاولة: table:7", "معطّل", "مدير الوردية", "نشط: نعم", "الفرع: ACTIVE"]) {
+      expect(host.textContent).toContain(value);
+    }
+    expect(host.textContent).not.toMatch(/STATION_DEVICE|tableId|branchId|SHIFT_MANAGER/);
+    expect(host.querySelector("details bdi")?.textContent).toBe("LEGACY_EVENT");
   });
 
   it("shows Arabic audit chrome instead of English fallbacks", async () => {

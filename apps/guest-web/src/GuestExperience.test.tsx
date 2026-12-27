@@ -114,6 +114,19 @@ describe("guest experience", () => {
     expect(button("الحساب")).toBeTruthy();
   });
 
+  it("refreshes a preloaded menu immediately when the guest switches languages", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, ask: async () => { throw Error(); },
+      loadMenu: async (_, language) => ({
+        ...menu,
+        items: [{ ...menu.items[0], description: language === "ar" ? "حمص طازج" : "Chickpeas" }],
+      }),
+    }} />);
+    const arabic = [...host!.querySelectorAll<HTMLButtonElement>(".lang-btn")].find((button) => button.textContent === "العربية");
+    await act(async () => { arabic!.click(); });
+    expect(host!.textContent).toContain("حمص طازج");
+  });
+
   it("shows cached category names in the guest language", async () => {
     localStorage.setItem("voice-iot-locale", "fr");
     const localized: GuestMenuResult = {
@@ -1979,6 +1992,7 @@ describe("guest experience", () => {
     }];
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(host?.textContent).toContain("PayPlus card");
+    expect(host?.querySelector(".guest-payment-record")?.textContent).toContain("Sandbox PayPlus payment");
     await click("View receipt");
     const receipt = host?.querySelector(".guest-receipt")?.textContent ?? "";
     expect(receipt).toContain("PayPlus card");

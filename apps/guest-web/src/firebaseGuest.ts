@@ -266,7 +266,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable({ sessionId });
       return result.data;
     },
-    subscribeTableView: (sessionId, onView) => {
+    subscribeTableView: (sessionId, onView, onError) => {
       let disposed = false;
       let retried = false;
       let unsubscribe: (() => void) | undefined;
@@ -274,13 +274,15 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         if (disposed) return;
         unsubscribe = onSnapshot(
           doc(getFirebaseFirestore(), "tableSessions", sessionId, "guestView", "current"),
+          { includeMetadataChanges: true },
           (snapshot) => {
-            if (!disposed && snapshot.exists()) onView(snapshot.data() as GuestTableView);
+            if (!disposed && !snapshot.metadata.fromCache && snapshot.exists()) onView(snapshot.data() as GuestTableView);
           },
           (error) => {
             // A legacy projection is intentionally unreadable. Ask the scoped
             // server callable to publish the current redacted format and reattach.
-            if (disposed || retried || error.code !== "permission-denied") return;
+            if (disposed) return;
+            if (retried || error.code !== "permission-denied") return onError?.();
             retried = true;
             unsubscribe?.();
             const refresh = httpsCallable<{ sessionId: string }, GuestTableView>(getFirebaseFunctions(), "getGuestTableView");
@@ -288,16 +290,16 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
               if (disposed) return;
               onView(data);
               attach();
-            }).catch(() => undefined);
+            }).catch(() => { if (!disposed) onError?.(); });
           },
         );
       };
       attach();
       return () => { disposed = true; unsubscribe?.(); };
     },
-    setSharedAllocation: async (sessionId, orderId, mode, participantIds) => {
+    setSharedAllocation: async (sessionId, orderId, mode, participantIds, expectedVersion) => {
       const callable = httpsCallable(getFirebaseFunctions(), "setSharedDishAllocation");
-      await callable({ sessionId, orderId, mode, participantIds });
+      await callable({ sessionId, orderId, mode, participantIds, ...(expectedVersion !== undefined && { expectedVersion }) });
     },
     viewerId: () => getFirebaseAuth().currentUser?.uid ?? null,
     reserveItems: async (sessionId: string, selections, idempotencyKey: string) => {
@@ -317,7 +319,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await callable({ intentId });
     },
     payplusCheckout: async input => {
-      const callable = httpsCallable<typeof input, {url?: string; paid?: boolean; pending?: boolean; cancelPending?: boolean}>(getFirebaseFunctions(), "payplusCheckout");
+      const callable = httpsCallable<typeof input, {url?: string; paid?: boolean; pending?: boolean; cancelPending?: boolean; released?: boolean}>(getFirebaseFunctions(), "payplusCheckout");
       return (await callable(input)).data;
     },
     completeCheckout: async (sessionId, payment, idempotencyKey) => {

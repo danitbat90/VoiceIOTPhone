@@ -25,7 +25,15 @@ interface FloorDetail {
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
   accounts: Array<{ accountId: string; status: string; providerId?: string | null; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
-  payments: Array<{ paymentId: string; method: string; billAmountMinor: number; totalCollectedMinor: number; participantAuthUid?: string | null; coverage?: Array<{participantId: string | null; name: string; quantity: number}> }>;
+  payments: Array<{
+    paymentId: string;
+    method: string;
+    recordingSource?: string;
+    billAmountMinor: number;
+    totalCollectedMinor: number;
+    participantAuthUid?: string | null;
+    coverage?: Array<{participantId: string | null; name: string; quantity: number}>;
+  }>;
   requests: Array<{ intentId: string; billAmountMinor: number }>;
 }
 
@@ -96,7 +104,7 @@ function alertLabel(kind: string, locale: string): string {
     late: ["איחור", "Late", "Опоздание", "تأخير"],
     remake: ["הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير"],
     complaint: ["תלונה", "Complaint", "Жалоба", "شكوى"],
-    payment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
+    payment: ["בעיית תשלום", "Payment issue", "Проблема с оплатой", "مشكلة في الدفع"],
     failedPayment: ["תשלום נכשל", "Failed payment", "Ошибка оплаты", "فشل الدفع"],
   };
   const row = labels[kind];
@@ -439,7 +447,10 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
               {detail.payments.map((payment) => (
                 <li key={payment.paymentId}>
                   <span className="floor-status is-done">{payment.method === "CASH" || payment.method === "DEMO_CARD" || payment.method === "PAYPLUS_CARD"
-                    ? statusLabel(payment.method, locale) : floorCopy("תשלום קודם", "Previous payment", "Прошлый платёж", "دفعة سابقة")}</span>
+                    ? statusLabel(payment.method, locale) : floorCopy("תשלום קודם", "Previous payment", "Прошлый платёж", "دفعة سابقة")}
+                    {payment.method === "PAYPLUS_CARD" && payment.recordingSource !== "PAYPLUS_LIVE"
+                      ? floorCopy(" · בדיקה", " · Test", " · Тест", " · اختبار") : null}
+                  </span>
                   <span>{floorCopy("חשבון", "Bill", "Счёт", "الحساب")} {money(payment.billAmountMinor, currency, locale)} · {detail.participants?.find(p => p.participantId === payment.participantAuthUid)?.displayName ?? ""}</span>
                   {payment.coverage?.length ? <ul>{payment.coverage.map((row, index) => <li key={index}>{detail.participants?.find(p => p.participantId === row.participantId)?.displayName ?? floorCopy("לשולחן", "Table", "Стол", "طاولة")} · {row.quantity} × {row.name}</li>)}</ul> : null}
                 </li>

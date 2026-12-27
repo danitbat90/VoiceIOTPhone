@@ -673,5 +673,17 @@ emulatorTest("unpaid concurrent allocation edits leave one valid roster, and a n
   const shares = view.sharedItems[0].shares;
   assert.equal(shares.reduce((sum, share) => sum + share.amountMinor, 0), 4000);
   assert.equal(shares.every((share) => Number.isInteger(share.amountMinor)), true);
+  const expectedVersion = view.sharedItems[0].allocationVersion;
+  assert.ok(Number.isSafeInteger(expectedVersion));
+  const request = { sessionId: joined.session.id, orderId: submitted.orderId, expectedVersion, mode: "SUBSET" };
+  const results = await Promise.allSettled([
+    setSharedDishAllocation(db, ada, { ...request, participantIds: [ada.uid] }),
+    setSharedDishAllocation(db, ben, { ...request, participantIds: [ben.uid] }),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.find((result) => result.status === "rejected").reason.code, "failed-precondition");
+  const finalOrder = (await db.collection("orders").doc(submitted.orderId).get()).data();
+  assert.equal(finalOrder.allocationVersion, expectedVersion + 1);
+  assert.equal(finalOrder.allocationParticipantIds.length, 1);
 });
 

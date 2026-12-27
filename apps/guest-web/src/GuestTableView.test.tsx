@@ -522,6 +522,25 @@ describe("guest table view", () => {
     expect(unsubscribed).toBe(true);
   });
 
+  it("blocks stale table actions offline and ignores a delayed reply after reconnect", async () => {
+    const first = deferred<GuestTableView>();
+    let calls = 0;
+    const services = {
+      loadTableView: () => ++calls === 1 ? first.promise : Promise.resolve(view),
+    } as unknown as GuestServices;
+    function Probe() {
+      const state = useGuestTableView("session-1", services);
+      return <p>{state.error ? "offline" : state.view?.participants[0]?.displayName}</p>;
+    }
+    await renderGuest(<Probe />);
+    await act(async () => { window.dispatchEvent(new Event("offline")); });
+    expect(host?.textContent).toBe("offline");
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toBe("Ada");
+    await act(async () => { first.resolve({ ...view, participants: [] }); });
+    expect(host?.textContent).toBe("Ada");
+  });
+
   it("keeps the current table view while a same-session reload is in flight", async () => {
     let resolveReload: ((next: GuestTableView) => void) | null = null;
     let calls = 0;
@@ -579,6 +598,23 @@ describe("guest table view", () => {
     );
     expect(host?.querySelector(".guest-allocation")).not.toBeNull();
     expect(host?.textContent).toContain("Save split");
+    const save = [...host!.querySelectorAll("button")].find((button) => button.textContent === "Save split");
+    expect(save?.disabled).toBe(true);
+    await rerenderGuest(
+      <TableView
+        view={{ ...view, sharedItems: view.sharedItems.map(item => ({ ...item, allocationVersion: 1 })) }}
+        loading={false}
+        error={false}
+        locale="en"
+        t={messages}
+        busy={false}
+        onRetry={() => undefined}
+        onSaveAllocation={() => undefined}
+        onAddDish={() => undefined}
+      />,
+    );
+    expect(host?.textContent).toContain(messages.guest.tableView.allocationChanged);
+    expect(save?.disabled).toBe(true);
   });
 
   it("shows the server confirmation count without a kitchen success", async () => {

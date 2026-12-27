@@ -205,7 +205,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [createPanel, setCreatePanel] = useState<null | "menu" | "category" | "dish" | "modifier">(null);
-  const [translationRetry, setTranslationRetry] = useState<null | { kind: "category" | "dish" | "option"; id: string }>(null);
+  const [translationRetry, setTranslationRetry] = useState<null | { kind: "category" | "dish" | "option"; id: string; missingOnly: boolean }>(null);
 
   const [online, setOnline] = useState(navigator.onLine);
   const [retry, setRetry] = useState(0);
@@ -432,13 +432,27 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
     }
   }
 
-  async function cacheCatalogTranslations(kind: "category" | "dish" | "option", id: string) {
+  async function completeMenuTranslations() {
+    const selectedItems = items.filter((item) => item.menuId === selectedMenuId);
+    const itemIds = new Set(selectedItems.map((item) => item.id));
+    const targets = [
+      ...menuCategories.map(({ id }) => ({ kind: "category" as const, id })),
+      ...selectedItems.map(({ id }) => ({ kind: "dish" as const, id })),
+      ...modifiers.filter((group) => itemIds.has(group.menuItemId))
+        .map(({ id }) => ({ kind: "option" as const, id })),
+    ];
+    for (const target of targets) {
+      await cacheCatalogTranslations(target.kind, target.id, true);
+    }
+  }
+
+  async function cacheCatalogTranslations(kind: "category" | "dish" | "option", id: string, missingOnly = false) {
     const callable = httpsCallable(getFirebaseFunctions(), "cacheMenuCatalogTranslations");
     try {
-      await callable({ restaurantId: restaurant.id, kind, id });
+      await callable({ restaurantId: restaurant.id, kind, id, missingOnly });
       setTranslationRetry(null);
     } catch (reason) {
-      setTranslationRetry({ kind, id });
+      setTranslationRetry({ kind, id, missingOnly });
       throw new Error(
         reason instanceof Error
           ? reason.message
@@ -1230,7 +1244,7 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
           className="secondary-action"
           disabled={busy}
           onClick={() => void run(
-            () => cacheCatalogTranslations(translationRetry.kind, translationRetry.id),
+            () => cacheCatalogTranslations(translationRetry.kind, translationRetry.id, translationRetry.missingOnly),
             menuOpCopy(locale, "התרגומים נשמרו", "Translations cached", "Переводы сохранены", "تم حفظ الترجمات"),
           )}
         >
@@ -1469,6 +1483,12 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
               : menuOpCopy(locale, "הפעלת תפריט", "Enable menu", "Включить меню", "تفعيل القائمة")}
           </button>
         ) : null}
+        {selectedMenu && (
+          <button type="button" className="secondary-action menu-toolbar-action" disabled={busy || locked}
+            onClick={() => void run(completeMenuTranslations, menuOpCopy(locale, "תרגומי התפריט הושלמו", "Menu translations completed", "Переводы меню завершены", "اكتملت ترجمات القائمة"))}>
+            {menuOpCopy(locale, "השלמת תרגומים חסרים", "Fill missing translations", "Дополнить переводы", "استكمال الترجمات الناقصة")}
+          </button>
+        )}
         <p className="menu-result-count">
           {menuOpCopy(locale, `${visibleItems.length} מנות`, `${visibleItems.length} dishes`, `${visibleItems.length} блюд`, `${visibleItems.length} أطباق`)}
         </p>

@@ -479,8 +479,8 @@ export function GuestExperience({
         idempotencyKey: checkoutAttempt.get(["payplus", sessionId, target]), returnPath: window.location.pathname, resumeLink, cancelLink });
       if (result.url && ["https://paymentsdev.payplus.co.il", "https://payments.payplus.co.il"].includes(new URL(result.url).origin)) {
         window.location.assign(result.url);
-      } else if (!result.paid && !result.cancelPending) setOrderError(labels.unconfirmed);
-      if (result.paid) checkoutAttempt.reset();
+      } else if (!result.paid && !result.cancelPending && !result.released) setOrderError(labels.unconfirmed);
+      if (result.paid || result.released) checkoutAttempt.reset();
       setPayMethod(null);
     } catch { setOrderError(labels.unconfirmed); }
     finally {
@@ -578,7 +578,10 @@ export function GuestExperience({
   }, [restaurantThemeId, restaurantThemeReady, syncSavedPalette]);
 
   const readySessionId = flow.step === "ready" ? flow.visit.session.id : null;
+  const previousMenuLocale = useRef(locale);
   useEffect(() => {
+    const languageChanged = previousMenuLocale.current !== locale;
+    previousMenuLocale.current = locale;
     if (!readySessionId) return undefined;
     const sessionId = readySessionId;
     let cancelled = false;
@@ -592,6 +595,7 @@ export function GuestExperience({
         });
       }).catch(() => undefined);
     };
+    if (languageChanged) refreshAvailability();
     const timer = window.setInterval(refreshAvailability, 5000);
     document.addEventListener("visibilitychange", refreshAvailability);
     window.addEventListener("online", refreshAvailability);
@@ -877,7 +881,7 @@ export function GuestExperience({
     }
   }
 
-  async function saveAllocation(id: string, mode: "ALL" | "SUBSET", participantIds: string[], draft = false) {
+  async function saveAllocation(id: string, mode: "ALL" | "SUBSET", participantIds: string[], draft = false, expectedVersion?: number) {
     if (submitting) return;
     setSubmitting(true);
     setOrderError(null);
@@ -889,7 +893,7 @@ export function GuestExperience({
         await services.saveDraftCart(sessionId, next);
         setCart(next);
       } else if (!draft && services.setSharedAllocation) {
-        await services.setSharedAllocation(sessionId, id, mode, participantIds);
+        await services.setSharedAllocation(sessionId, id, mode, participantIds, expectedVersion);
         setSplitQty({});
         setTableReload(current => current + 1);
         await refreshBill();
@@ -897,6 +901,11 @@ export function GuestExperience({
       setEditingSplit(null);
     } catch {
       setOrderError(t.guest.orderFailed);
+      if (!draft) {
+        setEditingSplit(null);
+        setTableReload(current => current + 1);
+        await refreshBill();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1493,7 +1502,7 @@ export function GuestExperience({
           t={t}
           busy={submitting}
           onRetry={() => setTableReload((current) => current + 1)}
-          onSaveAllocation={(...args) => void saveAllocation(...args)}
+          onSaveAllocation={(id, mode, ids, version) => void saveAllocation(id, mode, ids, false, version)}
           viewerId={services.viewerId?.() ?? null}
           onAddDish={canDraftShared ? () => {
             setSharingDish(true);
@@ -1901,8 +1910,9 @@ export function GuestExperience({
                         <span>{shownDishName(item.name, menu.items, locale, item.menuItemId)}</span>
                         {locked ? <span>{t.guest.tableView.allocationLocked}</span>
                           : editingSplit === item.orderId ? <GuestTableAllocationEditor item={item} participants={participants ?? []}
+                            stale={tableState.loading || tableState.error || billUnavailable}
                             busy={submitting} t={t} currency={bill.currency} locale={locale} onClose={() => setEditingSplit(null)}
-                            onSave={(mode, ids) => void saveAllocation(item.orderId, mode, ids)} />
+                            onSave={(mode, ids) => void saveAllocation(item.orderId, mode, ids, false, item.allocationVersion)} />
                           : <button type="button" data-split-opener={item.orderId} disabled={payBlocked} onClick={() => setEditingSplit(item.orderId)}>{t.guest.tableView.editAllocation}</button>}
                       </li>;
                     })}
@@ -1923,6 +1933,7 @@ export function GuestExperience({
                         <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : payment.method === "DEMO_CARD" ? t.guest.demoPay
                         : payment.method === "PAYPLUS_CARD" ? labels.payplusCard
                         : payment.method === "EXTERNAL_CARD_TERMINAL" ? labels.externalTerminal : labels.recordedPayment}
+                          {payment.method === "PAYPLUS_CARD" && payment.recordingSource !== "PAYPLUS_LIVE" && <em className="guest-line-note">{labels.payplusSandboxPaid}</em>}
                           <strong> {priceMinor(payment.amountMinor)}</strong>
                           {covered.length ? <em className="guest-line-note">{covered.join(", ")}</em> : null}
                         </span>

@@ -492,6 +492,87 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
   }
 });
 
+emulatorTest("PayPlus cancellation before generation releases once and allows cash even with a stale checkout retry", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  await send(db, table);
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("before-link") };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  try {
+    const { accountId } = await createItemPaymentAccount(db, table.guest, input, true);
+    const cancel = { ...input, accountId, cancelLink: true };
+    await assert.rejects(() => hostedCheckout(db, anonymous(id("other")), cancel, {}), { code: "permission-denied" });
+    const results = await Promise.all([hostedCheckout(db, table.guest, cancel, {}), hostedCheckout(db, table.guest, cancel, {})]);
+    assert.deepEqual(results, [{ released: true }, { released: true }]);
+    assert.deepEqual(await hostedCheckout(db, table.guest, input, {}), { released: true });
+    assert.equal((await db.collection("payplusPages").doc(accountId).get()).exists, false);
+    const session = (await db.collection("tableSessions").doc(table.sessionId).get()).data();
+    assert.equal(session.reservedMinor, 0);
+    assert.equal(session.sharedPayableMinor, 10000);
+    const cash = await createGuestPaymentRequest(db, table.guest, {
+      ...input, idempotencyKey: key("cash-after-release"), method: "CASH", tipAmountMinor: 0,
+    });
+    assert.ok(cash.intentId);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
+emulatorTest("PayPlus rejects stale generation after owner opt-out and never assumes a legacy missing page is unpaid", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  await send(db, table);
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("owner-opt-out") };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  try {
+    const restaurant = db.collection("restaurants").doc(table.restaurantId);
+    const { accountId } = await createItemPaymentAccount(db, table.guest, input, true);
+    await restaurant.update({ payplusPaymentsEnabled: false });
+    assert.deepEqual(await hostedCheckout(db, table.guest, { ...input, accountId }, {}), { released: true });
+    await restaurant.update({ payplusPaymentsEnabled: true });
+    const legacy = await createItemPaymentAccount(db, table.guest, { ...input, idempotencyKey: key("legacy") }, true);
+    const account = db.collection("itemPaymentAccounts").doc(legacy.accountId);
+    await account.update({ payplusGenerationStarted: null });
+    const cancel = { ...input, accountId: legacy.accountId, cancelLink: true };
+    assert.equal((await hostedCheckout(db, table.guest, cancel, {})).cancelPending, true);
+    assert.equal((await account.get()).data().status, "RESERVED");
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
+emulatorTest("an interrupted PayPlus generation is not retried or released without provider evidence", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  await send(db, table);
+  const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("interrupted") };
+  const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
+  const old = { ...process.env };
+  Object.assign(process.env, values);
+  let accountId, calls = 0;
+  const api = {
+    generate: async id => { accountId = id; calls++; throw new Error("connection lost"); },
+    verify: async () => null,
+  };
+  try {
+    await assert.rejects(() => hostedCheckout(db, table.guest, input, api), /connection lost/);
+    assert.equal((await hostedCheckout(db, table.guest, input, api)).pending, true);
+    assert.equal((await hostedCheckout(db, table.guest, { ...input, accountId, cancelLink: true }, api)).cancelPending, true);
+    assert.equal(calls, 1);
+    assert.equal((await db.collection("itemPaymentAccounts").doc(accountId).get()).data().status, "RESERVED");
+    assert.equal((await db.collection("payplusPages").doc(accountId).get()).data().state, "CREATING");
+    const failures = await db.collection("paymentFailureIncidents").where("tableSessionId", "==", table.sessionId).get();
+    assert.equal(failures.size, 1);
+    assert.equal(failures.docs[0].data().failureCount, 1);
+  } finally {
+    for (const k of Object.keys(values)) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k];
+  }
+});
+
 emulatorTest("PayPlus cancellation disables the existing link and preserves the reservation until provider evidence", async () => {
   const db = getFirestore();
   const table = await place(db);

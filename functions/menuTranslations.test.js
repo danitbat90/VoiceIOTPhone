@@ -75,6 +75,20 @@ test("cached serving uses stored translations and never invents a guest-time tra
   assert.equal(serveCachedText("חומוס חדש", { en: "Hummus" }, "en", { status: "READY", source: "חומוס" }), "חומוס חדש");
 });
 
+test("missing-only translation preserves manual names and keeps them on provider failure", async () => {
+  const db = ownerDb();
+  const item = db.store.menuItems["item-a"];
+  item.localizedNames = { en: "House hummus" };
+  const data = { restaurantId: "restaurant-a", kind: "dish", id: "item-a", missingOnly: true };
+  await assert.rejects(cacheMenuCatalogTranslations(db, "owner-a", data, {
+    translateText: async () => { throw new Error("Unavailable"); },
+  }));
+  assert.equal(db.store.menuItems["item-a"].localizedNames.en, "House hummus");
+  await cacheMenuCatalogTranslations(db, "owner-a", data, { translateText: fakeTranslate });
+  assert.equal(db.store.menuItems["item-a"].localizedNames.en, "House hummus");
+  assert.equal(db.store.menuItems["item-a"].localizedDescriptions.ar, "ar:חומוס טרי");
+});
+
 test("owner save caches Hebrew plus five guest languages without changing canonical Hebrew", async () => {
   const db = ownerDb();
   await cacheMenuCatalogTranslations(db, "owner-a", { restaurantId: "restaurant-a", kind: "dish", id: "item-a" }, {

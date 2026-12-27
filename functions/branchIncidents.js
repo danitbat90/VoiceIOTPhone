@@ -30,7 +30,7 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
   const kitchenLateMs = minutes(settings.stationTimers?.kitchenRed, 15) * 60_000;
   const barLateMs = minutes(settings.stationTimers?.barRed, 7) * 60_000;
   const result = [];
-  const add = (session, id, kinds, started, destination, approval = false) => {
+  const add = (session, id, kinds, started, destination, approval = false, payment = null) => {
     const since = millis(started);
     const ageMs = since ? Math.max(0, nowMs - since) : 0;
     result.push({
@@ -39,6 +39,7 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
       reminderDue: approval && approvalReminderDue(since, settings.approvalReminderMinutes, nowMs),
       reminderOrdinal: approval ? approvalReminderOrdinal(since, settings.approvalReminderMinutes, nowMs) : 0,
       startedAtMs: since, ageMs,
+      ...(payment && { payment }),
     });
   };
   const isLate = (value) => millis(value) > 0 && nowMs - millis(value) >= lateMs;
@@ -90,7 +91,13 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
       if (intent.status === "OPEN") add(session, `cash:${intent.id}`, isLate(intent.createdAt) ? ["cash", "late"] : ["cash"], intent.createdAt, "runners");
     }
     for (const failure of failures.filter(valid)) {
-      if (failure.status === "OPEN") add(session, `payment:${failure.id}`, ["payment"], failure.createdAt, "floor");
+      if (failure.status === "OPEN") {
+        add(session, `payment:${failure.id}`, ["payment"], failure.createdAt, "floor", false, {
+          guestName: String(failure.guestName ?? ""),
+          amountMinor: Number(failure.billAmountMinor ?? 0),
+          pendingVerification: failure.reason === "PAYPLUS_RECONCILIATION",
+        });
+      }
     }
   }
   for (const { table, session } of clearing) {

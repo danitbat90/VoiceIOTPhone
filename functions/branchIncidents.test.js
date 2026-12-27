@@ -12,6 +12,15 @@ const collect = (record = {}, clearing = [], settings = {}) => collectBranchInci
   scope, rows: [{ session, ...record }], clearing, settings, nowMs,
 });
 
+test("payment review identifies the affected guest and amount only for open incidents in scope", () => {
+  const failure = task("review", { status: "OPEN", reason: "PAYPLUS_RECONCILIATION", guestName: "Dana", billAmountMinor: 3250 });
+  const { incidents } = collect({ failures: [
+    failure, { ...failure, id: "closed", status: "RESOLVED" }, { ...failure, id: "other", branchId: "b2" },
+  ] });
+  assert.equal(incidents.length, 1);
+  assert.deepEqual(incidents[0].payment, { guestName: "Dana", amountMinor: 3250, pendingVerification: true });
+});
+
 test("pending count is independent of overlapping categories and reminders use original timestamps", () => {
   const record = { tasks: [
     task("approval1", { primaryComponent: true, approvalPending: true, allergyFlag: true, alcoholApproval: true, status: "HELD", createdAt: old }),

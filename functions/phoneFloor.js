@@ -1062,7 +1062,8 @@ export async function createItemPaymentAccount(db, auth, data, hosted = false) {
       tableId: visit.session.tableId,
       participantAuthUid: auth.uid,
       status: "RESERVED",
-      ...(hosted ? { providerId: "payplus", payplusMode: payplusEnvironment() } : data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
+      ...(hosted ? { providerId: "payplus", payplusMode: payplusEnvironment(), payplusGenerationStarted: false }
+        : data.method === "DEMO_CARD" || !cash ? { providerId: "demo" } : {}),
       fullSelectionPriceMinor,
       billAmountMinor,
       lines: chosen,
@@ -1613,14 +1614,16 @@ async function flagHostedRecovery(db, accountId, account) {
   const sessionRef = db.collection("tableSessions").doc(account.tableSessionId);
   const failureRef = incidentRef(db, account.tableSessionId, account.participantAuthUid);
   await db.runTransaction(async tx => {
-    const [reservation, session, failure] = await Promise.all([
+    const [reservation, session, failure, participant] = await Promise.all([
       tx.get(accountRef), tx.get(sessionRef), tx.get(failureRef),
+      tx.get(sessionRef.collection("participants").doc(account.participantAuthUid)),
     ]);
     if (reservation.data()?.status !== "RESERVED" || session.data()?.status !== "OPEN"
       || (failure.data()?.status === "OPEN" && failure.data()?.accountId === accountId)) return;
     writeOpenPaymentFailure(tx, db, failure.data(), {
       restaurantId: account.restaurantId, branchId: account.branchId,
       tableSessionId: account.tableSessionId, tableLabel: session.data().tableLabel,
+      guestName: participant.data()?.displayName,
       participantAuthUid: account.participantAuthUid, accountId,
       billAmountMinor: account.billAmountMinor, outstandingMinor: session.data().outstandingMinor,
       reason: "PAYPLUS_RECONCILIATION",
@@ -1654,25 +1657,50 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
     fail("permission-denied", "Invalid payment account.");
   if ((account.payplusMode ?? "sandbox") !== payplusEnvironment()) fail("failed-precondition", "Payment environment changed. Contact your manager.");
   if (account.status === "PAID") return { paid: true };
+  if (account.status === "CANCELLED") return { released: true };
   if (account.status !== "RESERVED") fail("failed-precondition", "Account is not reserved.");
   const page = db.collection("payplusPages").doc(accountId);
-  if (data.cancelLink === true) {
-    await db.runTransaction(async tx => {
-      const current = (await tx.get(ref)).data();
-      if (current?.status === "RESERVED") tx.update(ref, { payplusCancelRequested: true, updatedAt: FieldValue.serverTimestamp() });
-    });
-    await disableHostedLink(page, api);
-    await flagHostedRecovery(db, accountId, account);
-    return { pending: true, cancelPending: true };
-  }
+  const cancelling = data.cancelLink === true;
   const claim = await db.runTransaction(async tx => {
-    const existing = await tx.get(page);
+    const [reservation, existing] = await Promise.all([tx.get(ref), tx.get(page)]);
+    const current = reservation.data();
+    if (current?.status === "PAID" || current?.status === "CANCELLED") return { state: current.status };
+    if (current?.status !== "RESERVED") fail("failed-precondition", "Account is not reserved.");
+    if (cancelling || current.payplusCancelRequested) {
+      if (!existing.exists && current.payplusGenerationStarted === false) {
+        // Only a positively identified, unsubmitted reservation is safe to release.
+        await releaseReservedAccount(tx, db, ref, current, auth.uid, "GUEST");
+        return { state: "CANCELLED" };
+      }
+      if (!current.payplusCancelRequested) {
+        tx.update(ref, { payplusCancelRequested: true, updatedAt: FieldValue.serverTimestamp() });
+      }
+    }
     if (existing.exists) return existing.data();
+    if (current.payplusGenerationStarted !== false) {
+      // A missing page on an older or interrupted account is not proof of non-payment.
+      return { state: "UNKNOWN" };
+    }
+    const restaurant = (await tx.get(db.collection("restaurants").doc(current.restaurantId))).data();
+    if (!payplusRestaurantEnabled(current.restaurantId, restaurant)) {
+      await releaseReservedAccount(tx, db, ref, current, auth.uid, "GUEST");
+      return { state: "CANCELLED" };
+    }
+    tx.update(ref, { payplusGenerationStarted: true, updatedAt: FieldValue.serverTimestamp() });
     tx.create(page, { state: "CREATING", createdAt: FieldValue.serverTimestamp() });
     return null;
   });
+  if (claim?.state === "CANCELLED") return { released: true };
+  if (claim?.state === "PAID") return { paid: true };
+  if (claim?.state === "UNKNOWN") {
+    await flagHostedRecovery(db, accountId, account);
+    return { pending: true, ...((cancelling || account.payplusCancelRequested) && { cancelPending: true }) };
+  }
+  if (cancelling) {
+    await disableHostedLink(page, api);
+    await flagHostedRecovery(db, accountId, account);
+  }
   if (!claim) {
-    if (account.payplusCancelRequested) return { pending: true, cancelPending: true };
     let link;
     try {
       link = await api.generate(accountId, billAmountMinor, data.returnPath);
@@ -1693,12 +1721,20 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
     if (current?.status === "PAID") return { paid: true };
     return { url: link.url };
   }
-  if (claim.state === "PAID") return { paid: true };
   if (!["OPEN", "CREATING"].includes(claim.state)) fail("unavailable", "Payment link is pending reconciliation.");
-  const verified = await api.verify(accountId, claim.state === "OPEN" ? claim.uid : null, billAmountMinor);
+  let verified;
+  try {
+    verified = await api.verify(accountId, claim.state === "OPEN" ? claim.uid : null, billAmountMinor);
+  } catch (error) {
+    if (!cancelling && !account.payplusCancelRequested) throw error;
+    return { pending: true, cancelPending: true };
+  }
   if (claim.state === "CREATING") {
     // An ambiguous creation may only be recovered from authenticated provider evidence.
-    if (!verified?.requestUid) return { pending: true };
+    if (!verified?.requestUid) {
+      await flagHostedRecovery(db, accountId, account);
+      return { pending: true, ...((cancelling || account.payplusCancelRequested) && { cancelPending: true }) };
+    }
     await db.runTransaction(async tx => {
       const current = (await tx.get(page)).data();
       if (current?.state === "CREATING") tx.update(page, { uid: verified.requestUid, state: "OPEN" });
@@ -1707,6 +1743,7 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
   }
   if (!verified) {
     const current = (await ref.get()).data();
+    if (current?.status === "PAID") return { paid: true };
     if (current?.payplusCancelRequested) {
       await disableHostedLink(page, api);
       return { pending: true, cancelPending: true };
@@ -1968,6 +2005,13 @@ export async function cancelItemPaymentAccount(db, actor, data) {
       role = profile.role;
       actorId = actor.uid;
     }
+    return releaseReservedAccount(tx, db, accountRef, account, actorId, role);
+  });
+}
+
+async function releaseReservedAccount(tx, db, accountRef, account, actorId, role) {
+    const accountId = accountRef.id;
+    const guest = role === "GUEST";
     const visit = await loadVisit(tx, db, account.tableSessionId);
     const failureRows = await loadSessionPaymentFailures(tx, db, account.tableSessionId);
     if (visit.session.status !== "OPEN" && guest) fail("failed-precondition", "This table session is not open.");
@@ -2003,7 +2047,6 @@ export async function cancelItemPaymentAccount(db, actor, data) {
       },
     });
     return { accountId, status: "CANCELLED" };
-  });
 }
 
 export async function cancelGuestPaymentRequest(db, actor, data) {

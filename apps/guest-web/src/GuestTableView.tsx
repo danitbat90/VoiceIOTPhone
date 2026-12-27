@@ -283,6 +283,7 @@ export function GuestTableAllocationEditor({
   participants,
   t,
   busy,
+  stale = false,
   currency = "ILS",
   locale = "en",
   onClose,
@@ -292,6 +293,7 @@ export function GuestTableAllocationEditor({
     orderId: string;
     name: string;
     allocationMode?: "ALL" | "SUBSET";
+    allocationVersion?: number;
     participantIds: string[];
     locked: boolean;
     totalMinor?: number;
@@ -299,15 +301,18 @@ export function GuestTableAllocationEditor({
   participants: GuestTableParticipant[];
   t: Messages;
   busy: boolean;
+  stale?: boolean;
   currency?: string;
   locale?: string;
   onClose: () => void;
-  onSave: (mode: "ALL" | "SUBSET", participantIds: string[]) => void;
+  onSave: (mode: "ALL" | "SUBSET", participantIds: string[], expectedVersion?: number) => void;
 }) {
   const [mode, setMode] = useState<"ALL" | "SUBSET" | "">(
     item.allocationMode === "SUBSET" || item.allocationMode === "ALL" ? item.allocationMode : "",
   );
   const [selected, setSelected] = useState<string[]>(item.allocationMode === "SUBSET" ? item.participantIds : []);
+  const [initialVersion] = useState(item.allocationVersion);
+  const changed = initialVersion !== item.allocationVersion;
   const shareIds = mode === "ALL" ? participants.map((participant) => participant.id) : mode === "SUBSET" ? selected : [];
   const shares = previewShares(item.totalMinor ?? 0, shareIds);
   const editor = useRef<HTMLDivElement>(null);
@@ -328,6 +333,7 @@ export function GuestTableAllocationEditor({
         }
       }}>
       <p>{item.name}</p>
+      {changed && <p role="alert">{t.guest.tableView.allocationChanged}</p>}
       <p className="guest-note">{t.guest.shareAskPrompt}</p>
       {item.locked ? <p className="guest-hold-badge">{t.guest.tableView.allocationLocked}</p> : (
         <>
@@ -375,7 +381,7 @@ export function GuestTableAllocationEditor({
           ) : null}
           <button
             type="button"
-            disabled={busy || !mode || (mode === "SUBSET" && selected.length < 1)}
+            disabled={busy || stale || changed || !mode || (mode === "SUBSET" && selected.length < 1)}
             onClick={() => { if (mode === "ALL" || mode === "SUBSET") onSave(mode, mode === "ALL" ? [] : selected); }}
           >
             {t.guest.tableView.saveAllocation}
@@ -394,6 +400,7 @@ export function GuestTableSharedItemCard({
   locale,
   t,
   busy,
+  stale,
   onSave,
 }: {
   item: GuestTableSharedItem;
@@ -402,7 +409,8 @@ export function GuestTableSharedItemCard({
   locale: string;
   t: Messages;
   busy: boolean;
-  onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
+  stale: boolean;
+  onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[], expectedVersion?: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const allergy = item.allergyFlag ? t.guest.tableView.allergyFlag : null;
@@ -440,11 +448,12 @@ export function GuestTableSharedItemCard({
           participants={participants}
           t={t}
           busy={busy}
+          stale={stale}
           currency={currency}
           locale={locale}
           onClose={() => setOpen(false)}
           onSave={(mode, participantIds) => {
-            onSave(item.orderId, mode, participantIds);
+            onSave(item.orderId, mode, participantIds, item.allocationVersion);
             if (!item.locked) setOpen(false);
           }}
         />
@@ -530,6 +539,7 @@ export function GuestTableSharedItems({
   locale,
   t,
   busy,
+  stale = false,
   onSave,
 }: {
   items: GuestTableSharedItem[];
@@ -538,7 +548,8 @@ export function GuestTableSharedItems({
   locale: string;
   t: Messages;
   busy: boolean;
-  onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
+  stale?: boolean;
+  onSave: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[], expectedVersion?: number) => void;
 }) {
   return (
     <section className="guest-shared" aria-label={t.guest.tableView.sharedTitle}>
@@ -552,6 +563,7 @@ export function GuestTableSharedItems({
           locale={locale}
           t={t}
           busy={busy}
+          stale={stale}
           onSave={onSave}
         />
       ))}
@@ -580,7 +592,7 @@ export function GuestTableView({
   t: Messages;
   busy: boolean;
   onRetry: () => void;
-  onSaveAllocation: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[]) => void;
+  onSaveAllocation: (orderId: string, mode: "ALL" | "SUBSET", participantIds: string[], expectedVersion?: number) => void;
   onAddDish?: () => void;
   viewerId?: string | null;
 }) {
@@ -631,6 +643,7 @@ export function GuestTableView({
             locale={locale}
             t={t}
             busy={busy}
+            stale={loading || error}
             onSave={onSaveAllocation}
           />
             </>
@@ -639,7 +652,7 @@ export function GuestTableView({
       ) : null}
       {openGuest || !onAddDish ? null : (
         <div className="guest-table-action">
-          <button type="button" onClick={onAddDish}>{t.guest.tableView.addShared}</button>
+          <button type="button" disabled={loading || error} onClick={onAddDish}>{t.guest.tableView.addShared}</button>
         </div>
       )}
     </section>

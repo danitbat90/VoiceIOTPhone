@@ -42,7 +42,11 @@ vi.mock("firebase/functions", () => ({
           { taskId: "allergy-missing", name: "Hummus", quantity: 1, status: "HELD", approvalPending: true, allergyFlag: true, hasAllergyDisclosure: true },
         ],
         accounts: [{ accountId: "reserved", status: "RESERVED", providerId: "payplus", billAmountMinor: 500, lines: [] }],
-        payments: [{ paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 }],
+        payments: [
+          { paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 },
+          { paymentId: "test", method: "PAYPLUS_CARD", recordingSource: "PAYPLUS_SANDBOX", billAmountMinor: 1000 },
+          { paymentId: "live", method: "PAYPLUS_CARD", recordingSource: "PAYPLUS_LIVE", billAmountMinor: 1000 },
+        ],
         requests: [],
         orders: [{ orderId: "order-1", status: "SUBMITTED", lines: [{ lineId: "line-1", name: "Sea bass", quantity: 1 }] }],
         participants: [{ participantId: "guest-1", displayName: "Dana" }],
@@ -101,6 +105,8 @@ describe("floor alerts", () => {
         return;
       }
       expect(host.textContent).toContain("Previous payment");
+      expect(host.textContent).toContain("PayPlus card · Test");
+      expect(host.textContent?.match(/PayPlus card · Test/g)).toHaveLength(1);
       expect(host.textContent).toContain("Record cash");
       expect(host.textContent).not.toMatch(/terminal|\btips?\b/i);
       expect(host.querySelector("[name='method']")).toBeNull();

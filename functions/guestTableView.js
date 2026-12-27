@@ -262,6 +262,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       totalMinor: lines.reduce((sum, line) => sum + lineTotalMinor(line), 0),
       quantity: lines.reduce((sum, line) => sum + Number(line.quantity ?? 0), 0),
       allocationMode: mode,
+      allocationVersion: Number(order.allocationVersion ?? 0),
       participantIds,
       participantCount: participantIds.length,
       shares,
@@ -355,6 +356,10 @@ export async function setSharedDishAllocation(db, auth, data) {
   const sessionId = String(data?.sessionId ?? "").trim();
   const orderId = String(data?.orderId ?? "").trim();
   const mode = String(data?.mode ?? "").trim();
+  const expectedVersion = data?.expectedVersion;
+  if (expectedVersion !== undefined && (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0)) {
+    fail("invalid-argument", "Invalid allocation version.");
+  }
   const requestedIds = [...new Set(asArray(data?.participantIds).map((id) => String(id ?? "").trim()).filter(Boolean))];
   if (!sessionId || sessionId.includes("/") || !orderId || orderId.includes("/")) fail("invalid-argument", "sessionId and orderId are required.");
   if (mode !== "ALL" && mode !== "SUBSET") fail("invalid-argument", "Allocation mode must be ALL or SUBSET.");
@@ -380,6 +385,9 @@ export async function setSharedDishAllocation(db, auth, data) {
     const accounts = accountsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })).filter((account) => sameVisit(account, session));
     if (allocationLocked(order, accounts)) {
       fail("failed-precondition", "Shared allocation is locked because a share has been paid.");
+    }
+    if (expectedVersion !== undefined && expectedVersion !== Number(order.allocationVersion ?? 0)) {
+      fail("failed-precondition", "The split changed. Refresh the table and review the new allocation.");
     }
     const memberIds = new Set(membersSnap.docs.map((doc) => doc.id));
     if (mode === "SUBSET" && requestedIds.some((id) => !memberIds.has(id))) {

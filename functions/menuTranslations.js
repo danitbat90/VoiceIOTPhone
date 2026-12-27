@@ -82,12 +82,13 @@ async function translateOne(text, targetLanguage, config, secrets, translate) {
   return translated;
 }
 
-async function translateField(text, config, secrets, translate, max) {
+async function translateField(text, config, secrets, translate, max, existing = {}) {
   const hebrew = cleanText(text, max);
   const localized = hebrewCache(hebrew, max);
   if (!hebrew) return localized;
   for (const language of MENU_TRANSLATION_TARGETS) {
-    localized[language] = cleanText(await translateOne(hebrew, language, config, secrets, translate), max);
+    localized[language] = cleanText(existing?.[language], max)
+      || cleanText(await translateOne(hebrew, language, config, secrets, translate), max);
   }
   return localized;
 }
@@ -121,6 +122,14 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
   const translate = deps.translateText ?? translateText;
   const secrets = translationSecrets(deps.secrets);
   const config = await translationConfig(db, restaurantId);
+  function cached(row, field, source, text, max) {
+    if (!data.missingOnly || (row[source] != null && cleanText(row[source], max) !== text)) return {};
+    return row[field];
+  }
+  function preserveOnFailure(error) {
+    if (data.missingOnly) fail("failed-precondition", "Could not complete menu translations. Existing translations were kept.");
+    if (error instanceof MenuTranslationError) throw error;
+  }
 
   if (kind === "category") {
     const ref = db.collection("menuCategories").doc(id);
@@ -128,7 +137,8 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
     if (!snap.exists || snap.data().restaurantId !== restaurantId) fail("not-found", "Category was not found.");
     const name = cleanText(snap.data().name, NAME_MAX);
     try {
-      const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX);
+      const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX,
+        cached(snap.data(), "localizedNames", "translationSourceName", name, NAME_MAX));
       await ref.set({
         localizedNames,
         translationSourceName: name,
@@ -138,7 +148,7 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
       }, { merge: true });
       return { ok: true, kind, id, localizedNames };
     } catch (error) {
-      if (error instanceof MenuTranslationError) throw error;
+      preserveOnFailure(error);
       await markTranslationError(ref, {
         localizedNames: hebrewCache(name),
         translationSourceName: name,
@@ -153,8 +163,10 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
     const name = cleanText(snap.data().name, NAME_MAX);
     const description = cleanText(snap.data().description, DESCRIPTION_MAX);
     try {
-      const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX);
-      const localizedDescriptions = await translateField(description, config, secrets, translate, DESCRIPTION_MAX);
+      const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX,
+        cached(snap.data(), "localizedNames", "translationSourceName", name, NAME_MAX));
+      const localizedDescriptions = await translateField(description, config, secrets, translate, DESCRIPTION_MAX,
+        cached(snap.data(), "localizedDescriptions", "translationSourceDescription", description, DESCRIPTION_MAX));
       await ref.set({
         localizedNames,
         localizedDescriptions,
@@ -166,7 +178,7 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
       }, { merge: true });
       return { ok: true, kind, id, localizedNames, localizedDescriptions };
     } catch (error) {
-      if (error instanceof MenuTranslationError) throw error;
+      preserveOnFailure(error);
       await markTranslationError(ref, {
         localizedNames: hebrewCache(name),
         localizedDescriptions: hebrewCache(description, DESCRIPTION_MAX),
@@ -183,14 +195,16 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
   const name = cleanText(group.name, NAME_MAX);
   const options = Array.isArray(group.options) ? group.options : [];
   try {
-    const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX);
+    const localizedNames = await translateField(name, config, secrets, translate, NAME_MAX,
+      cached(group, "localizedNames", "translationSourceName", name, NAME_MAX));
     const translatedOptions = [];
     for (const option of options) {
       const optionName = cleanText(option?.name, NAME_MAX);
       translatedOptions.push({
         ...option,
         name: optionName,
-        localizedNames: await translateField(optionName, config, secrets, translate, NAME_MAX),
+        localizedNames: await translateField(optionName, config, secrets, translate, NAME_MAX,
+          data.missingOnly ? option.localizedNames : undefined),
       });
     }
     await ref.set({
@@ -203,7 +217,7 @@ export async function cacheMenuCatalogTranslations(db, uid, data, deps = {}) {
     }, { merge: true });
     return { ok: true, kind, id, localizedNames };
   } catch (error) {
-    if (error instanceof MenuTranslationError) throw error;
+    preserveOnFailure(error);
     await markTranslationError(ref, {
       localizedNames: hebrewCache(name),
       translationSourceName: name,
