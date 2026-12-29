@@ -70,6 +70,10 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
     const stops: Array<() => void> = [];
     const byListener = new Map<string, StationTask[]>();
     const cached = new Set<string>();
+    const latest = new Map<string, StationTask>();
+    const pending = new Map<string, number>();
+    const expired = new Set<string>();
+    stops.push(() => pending.forEach((timer) => window.clearTimeout(timer)));
     let failed = false;
     let stations: Station[] = [];
     const merged = () => {
@@ -80,7 +84,37 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
           if (!seen || (task.preparationVersion ?? 0) > (seen.preparationVersion ?? 0)) tasks.set(task.id, task);
         }
       }
-      return [...tasks.values()];
+      if (!servedHistory) return [...tasks.values()];
+      // Live and served queries deliver separate snapshots. Keep the last known
+      // version during the handoff, but expire real removals such as cancellations.
+      for (const [id, task] of tasks) {
+        const previous = latest.get(id);
+        if (!previous || (task.preparationVersion ?? 0) >= (previous.preparationVersion ?? 0)) {
+          latest.set(id, task);
+          expired.delete(id);
+          window.clearTimeout(pending.get(id));
+          pending.delete(id);
+        }
+      }
+      for (const [id, task] of latest) {
+        if (expired.has(id)) {
+          if (!tasks.has(id)) {
+            expired.delete(id);
+            latest.delete(id);
+          }
+          continue;
+        }
+        if (tasks.get(id) === task || pending.has(id)) continue;
+        pending.set(id, window.setTimeout(() => {
+          pending.delete(id);
+          // Retain the version watermark while a listener still holds an older row.
+          if ([...byListener.values()].some((rows) => rows.some((row) => row.id === id))) expired.add(id);
+          else latest.delete(id);
+          if (!stopped) setFeed((current) => current?.scope === scope
+            ? { ...current, tasks: current.tasks.filter((row) => row.id !== id) } : current);
+        }, 1000));
+      }
+      return [...latest.values()].filter((task) => !expired.has(task.id));
     };
     const listeners = () => stations.length * (servedHistory ? 2 : 1);
     const fail = () => {

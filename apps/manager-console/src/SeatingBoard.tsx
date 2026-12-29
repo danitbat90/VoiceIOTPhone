@@ -33,6 +33,8 @@ import { TableEntryCard } from "./TableEntryCard";
 import { getFirebaseFunctions } from "./firebase";
 import type { PlatformLabels } from "./platformLabels";
 import { seatingLabels } from "./seatingLabels";
+import { statusLabel } from "./floorStatus";
+import type { FloorDetail } from "./FloorPanel";
 
 type AreaTab = TableArea | "UNASSIGNED";
 
@@ -99,7 +101,10 @@ function boardLabels(locale: Locale): ReturnType<typeof seatingLabels> {
   };
 }
 
+type TablePreview = Pick<FloorDetail, "orders" | "tasks" | "participants">;
+
 export interface SeatingServices {
+  loadPreview: (sessionId: string) => Promise<TablePreview>;
   load: (input: { restaurantId: string; branchId: string }) => Promise<SeatingBoardSnapshot>;
   openTable: (input: { tableId: string; guestLimit: number }) => Promise<{ sessionId: string; sessionCreated: boolean; guestLimit?: number | null }>;
   updateLimit: (input: { tableId: string; guestLimit: number }) => Promise<unknown>;
@@ -119,10 +124,42 @@ export interface SeatingServices {
   confirm: (message: string) => boolean;
 }
 
+function GuestDishes({ detail, locale }: { detail: TablePreview; locale: Locale }) {
+  const guests = new Map((detail.participants ?? []).map(person => [person.participantId, person.displayName]));
+  const dishes = new Map<string, Array<{ key: string; name: string; quantity: number; status: string }>>();
+  for (const order of detail.orders) {
+    if (order.status === "CANCELLED") continue;
+    const id = order.shared ? "" : order.guestId ?? order.orderId;
+    if (!guests.has(id)) guests.set(id, order.guestName ?? "");
+    const rows = dishes.get(id) ?? [];
+    for (const line of order.lines) {
+      const quantity = line.quantity - (line.quantityCancelled ?? 0);
+      if (quantity <= 0) continue;
+      const task = detail.tasks.find(row => row.orderId === order.orderId && row.orderComponentId === line.lineId);
+      rows.push({ key: order.orderId + "/" + line.lineId, name: line.name, quantity, status: task?.status ?? order.status });
+    }
+    dishes.set(id, rows);
+  }
+  const shared = { en: "For the table", he: "לשולחן", ar: "للطاولة", ru: "На стол", es: "Para la mesa", fr: "Pour la table" };
+  return <ul className="floor-lines seating-dishes">
+    {[...guests].map(([id, name]) => <li key={id}>
+      <strong><bdi>{id ? name || boardLabels(locale).unnamedGuest : shared[locale]}</bdi></strong>
+      <ul>{dishes.get(id)?.map(row => <li key={row.key}>
+        {row.quantity} × {row.name} · {statusLabel(row.status, locale)}
+      </li>)}</ul>
+    </li>)}
+  </ul>;
+}
+
 function defaultServices(): SeatingServices {
   const functions = () => getFirebaseFunctions();
   return {
     load: (input) => getSeatingBoard(functions(), input),
+    loadPreview: async (sessionId) => {
+      const { httpsCallable } = await import("firebase/functions");
+      const { data } = await httpsCallable<{ sessionId: string }, FloorDetail>(functions(), "getTableFloor")({ sessionId });
+      return { participants: data.participants, orders: data.orders, tasks: data.tasks };
+    },
     openTable: (input) => openTableSession(functions(), input),
     updateLimit: (input) => updateTableGuestLimit(functions(), input),
     closeSession: async (input) => {
@@ -225,6 +262,7 @@ export function SeatingBoard({
   const [area, setArea] = useState<AreaTab>("INSIDE");
   const areaChosen = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ sessionId: string; data: TablePreview | null }>();
   const [moveTarget, setMoveTarget] = useState<{ sessionId: string; id: string } | null>(null);
   const [pendingEntry, setPendingEntry] = useState<string | null>(null);
   const [guestCount, setGuestCount] = useState("");
@@ -342,6 +380,28 @@ export function SeatingBoard({
     && (table.seats == null || table.seats >= partySize)) : [];
   const destination = destinations.find((table) => table.id === moveTarget?.id && moveTarget.sessionId === selected?.session?.sessionId);
   const showWaitlist = board?.canManageWaitlist === true;
+  const previewId = onOpenBill ? selected?.session?.sessionId : undefined;
+  useEffect(() => {
+    setPreview(undefined);
+    if (!previewId) return;
+    let stopped = false;
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const data = await (servicesRef.current?.loadPreview ?? defaultServices().loadPreview)(previewId);
+        if (!stopped) setPreview({ sessionId: previewId, data });
+      } catch {
+        if (!stopped) setPreview({ sessionId: previewId, data: null });
+      } finally {
+        pending = false;
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, 5000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [previewId]);
   const selectedTableId = selected?.id;
   useEffect(() => {
     if (!selectedTableId) return;
@@ -620,7 +680,9 @@ export function SeatingBoard({
         {(table.session?.outstandingMinor ?? 0) > 0 || table.clearingOutstandingMinor > 0
           ? <small>{unpaidBill[locale]}</small> : null}
         {!editing && tableAlerts[table.id]?.length ? (
-          <span className="seating-incident-badge" aria-label={tableAlerts[table.id].map(alertLabel).join(", ")} title={tableAlerts[table.id].map(alertLabel).join(", ")}>{incidentCounts[table.id] ?? tableAlerts[table.id].length} !</span>
+          <span className="seating-incident-badge" aria-label={tableAlerts[table.id].map(alertLabel).join(", ")} title={tableAlerts[table.id].map(alertLabel).join(", ")}>{tableAlerts[table.id].map(kind => (
+            <span key={kind} data-alert={kind}>{alertLabel(kind)}</span>
+          ))}</span>
         ) : null}
       </button>
     );
@@ -831,6 +893,9 @@ export function SeatingBoard({
                 ? <div><dt>{unpaidBill[locale]}</dt><dd>{copy.clearUnpaid}</dd></div> : null}
               <div><dt>{copy.orders}</dt><dd>{selected.session?.openOrderCount ?? 0}</dd></div>
             </dl>
+            {previewId && preview?.sessionId === previewId && (preview.data
+              ? <GuestDishes detail={preview.data} locale={locale} />
+              : <p role="status">{copy.refreshStale}</p>)}
             {selected.session && onOpenBill && <button type="button" className="primary-action" onClick={() => {
               onOpenBill(selected.session!.sessionId);
               setSelectedId(null);

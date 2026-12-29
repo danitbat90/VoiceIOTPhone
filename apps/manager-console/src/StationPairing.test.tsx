@@ -19,12 +19,12 @@ describe("StationPairing", () => {
     return [...host.querySelectorAll("button")].find((node) => node.textContent === name);
   }
 
-  async function render(services: Partial<StationPairingServices>, allowCreate = false, locale = "en") {
+  async function render(services: Partial<StationPairingServices>, { allowCreate = false, locale = "en", allowReplace = false } = {}) {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
     await act(async () => {
-      root.render(<StationPairing allowCreate={allowCreate} restaurantId="restaurant-a" branchId="branch-a" locale={locale} services={{
+      root.render(<StationPairing allowCreate={allowCreate} allowReplace={allowReplace} restaurantId="restaurant-a" branchId="branch-a" locale={locale} services={{
         origin: "https://voiceiotwaiter.web.app",
         path: "/manager/",
         listStations: async () => [{ id: "grill", name: "Grill" }],
@@ -42,7 +42,7 @@ describe("StationPairing", () => {
   }
 
   it("shows Arabic station pairing labels", async () => {
-    await render({}, false, "ar");
+    await render({}, { locale: "ar" });
     expect(host.textContent).toContain("إدارة أجهزة المحطات");
     await act(async () => { button("إدارة أجهزة المحطات")?.click(); });
     await act(async () => { await Promise.resolve(); });
@@ -51,15 +51,15 @@ describe("StationPairing", () => {
 
   it("creates a branch station and selects it for pairing", async () => {
     const createStation = vi.fn(async () => ({ id: "pastry", name: "Pastry" }));
-    await render({ createStation }, true);
+    await render({ createStation }, { allowCreate: true });
     const input = host.querySelector<HTMLInputElement>("form input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, " Pastry ");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { button("Add station")?.click(); });
-    expect(createStation).toHaveBeenCalledWith({ restaurantId: "restaurant-a", branchId: "branch-a", name: "Pastry" });
-    expect(host.querySelectorAll("select")[1].value).toBe("pastry");
+    expect(createStation).toHaveBeenCalledWith({ restaurantId: "restaurant-a", branchId: "branch-a", name: "Pastry", stationType: "KITCHEN" });
+    expect(host.querySelector<HTMLSelectElement>("label:has(option[value=grill]) select")?.value).toBe("pastry");
   });
 
   it("builds a station URL without putting the secret on the query string", () => {
@@ -73,7 +73,7 @@ describe("StationPairing", () => {
     const copyText = vi.fn(async () => undefined);
     const openLink = vi.fn();
     const confirm = vi.fn(() => true);
-    await render({ createInvite, copyText, openLink, confirm, listDevices: async () => [{ id: "device-old", mode: "KITCHEN", stationId: "grill", online: true, lastSeenMs: 1 }] });
+    await render({ createInvite, copyText, openLink, confirm, listDevices: async () => [{ id: "device-old", mode: "KITCHEN", stationId: "grill", online: true, lastSeenMs: 1 }] }, { allowReplace: true });
     const station = host.querySelectorAll("select")[1] as HTMLSelectElement;
     await act(async () => {
       station.value = "grill";
@@ -97,7 +97,7 @@ describe("StationPairing", () => {
 
   it("requests an existing reusable station address and rotates it with persistent mode", async () => {
     const createInvite = vi.fn(async (input: { replace?: boolean }) => ({ secret: input.replace ? NEXT : SECRET }));
-    await render({ createInvite });
+    await render({ createInvite }, { allowReplace: true });
     const station = host.querySelectorAll("select")[1] as HTMLSelectElement;
     await act(async () => {
       station.value = "grill";

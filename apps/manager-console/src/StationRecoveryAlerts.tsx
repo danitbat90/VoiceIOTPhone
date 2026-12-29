@@ -5,10 +5,11 @@ import { managerPushLocalEnabled } from "./managerPushClient";
 import { offlineStationGroups, type StationDeviceStatus } from "./StationPairing";
 import { stationClockLocale, stationDir, stationText } from "./StationLine";
 
-export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
+export function StationRecoveryAlerts({ restaurantId, branchId, locale, onDevices }: {
   restaurantId: string;
   branchId: string;
   locale: string;
+  onDevices?: (devices: StationDeviceStatus[] | null) => void;
 }) {
   const [snapshot, setSnapshot] = useState<{ scope: string; devices: StationDeviceStatus[] }>();
   const [stale, setStale] = useState(false);
@@ -40,9 +41,10 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
         const { data } = await query({ restaurantId, branchId });
         if (!active) return;
         setSnapshot({ scope, devices: data.devices ?? [] });
+        onDevices?.(data.devices ?? []);
         setStale(false);
       } catch {
-        if (active) setStale(true);
+        if (active) { setStale(true); onDevices?.(null); }
       } finally {
         pending = false;
       }
@@ -50,7 +52,7 @@ export function StationRecoveryAlerts({ restaurantId, branchId, locale }: {
     refresh();
     const timer = window.setInterval(refresh, 6000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [restaurantId, branchId, scope, retry]);
+  }, [restaurantId, branchId, scope, retry, onDevices]);
 
   useEffect(() => {
     if (permission !== "granted" || stale || managerPushLocalEnabled()) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GuestTableBill } from "./entryFlow";
-import { dinerBillCards, paymentCoveredNames } from "./guestBillCards";
+import { dinerBillCards, dinerRowPayments, paymentCoveredNames, sharedBillSplits } from "./guestBillCards";
 
 const bill: GuestTableBill = {
   currency: "ILS",
@@ -82,6 +82,32 @@ describe("diner bill cards", () => {
     expect(dinerBillCards(later).find((card) => card.guestId === "cara")).toMatchObject({
       method: "DEMO_CARD", payerName: "Cara",
     });
+  });
+
+  it("IMP-46 retains the total split but excludes written-off shares from the diner balance", () => {
+    const next = structuredClone(bill);
+    next.orders[2].lines[0].shares![2].status = "WRITTEN_OFF";
+    expect(sharedBillSplits(next)[0]).toMatchObject({ amountMinor: 1000, splitCount: 3 });
+    const cara = dinerBillCards(next).find(card => card.guestId === "cara")!;
+    expect(cara).toMatchObject({ status: "written_off", amountMinor: 0, outstandingMinor: 0 });
+    expect(dinerRowPayments(next, cara.rows[0])).toEqual([]);
+  });
+
+  it("IMP-46 keeps partial payments on their own line and counts only the unpaid units", () => {
+    const next = structuredClone(bill);
+    const line = next.orders[0].lines[0];
+    Object.assign(line, { quantity: 2, paidQuantity: 1, availableQuantity: 1, lock: "open" });
+    const ada = dinerBillCards(next).find(card => card.guestId === "ada")!;
+    expect(ada.outstandingMinor).toBe(1800);
+    expect(dinerRowPayments(next, ada.rows[0])[0]).toMatchObject({ payerName: "Ben", method: "CASH" });
+  });
+
+  it("IMP-46 does not assign an unrelated payment to a paid share with missing coverage", () => {
+    const next = structuredClone(bill);
+    next.orders[2].lines[0].shares![2].status = "PAID";
+    const cara = dinerBillCards(next).find(card => card.guestId === "cara")!;
+    expect(cara).toMatchObject({ status: "paid", payerName: null, method: null });
+    expect(dinerRowPayments(next, cara.rows[0])).toEqual([]);
   });
 
   it("shows waiting for runner on a reserved cash share", () => {

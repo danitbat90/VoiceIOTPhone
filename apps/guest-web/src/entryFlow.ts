@@ -285,6 +285,7 @@ export interface GuestTableBill {
       name: string;
       quantity: number;
       availableQuantity?: number;
+      paidQuantity?: number;
       unitPriceMinor?: number;
       extrasMinor?: number;
       modifiers: string[];

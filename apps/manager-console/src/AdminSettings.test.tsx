@@ -83,7 +83,7 @@ describe("active restaurant settings", () => {
     ["he", "אשראי PayPlus"],
     ["ru", "Карта PayPlus"],
     ["ar", "بطاقة PayPlus"],
-  ] as const)("lets the owner hide PayPlus in %s when the environment allows it", async (locale, label) => {
+  ] as const)("lets the owner enable PayPlus in %s when the environment allows it", async (locale, label) => {
     capabilities.demoCheckout = false;
     capabilities.payplusCheckout = true;
     const restaurant = {
@@ -101,15 +101,15 @@ describe("active restaurant settings", () => {
       const payplus = host.querySelector<HTMLInputElement>('[name="payplus"]');
       const cash = host.querySelector<HTMLInputElement>('[name="cash"]');
       expect(payplus).not.toBeNull();
-      expect(payplus?.checked).toBe(true);
+      expect(payplus?.checked).toBe(false);
       expect(cash?.checked).toBe(true);
       expect(host.textContent).toContain(label);
-      payplus!.checked = false;
+      payplus!.checked = true;
       await act(async () => {
         host.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
       const patch = vi.mocked(updateRestaurantProfile).mock.lastCall?.[2];
-      expect(patch).toMatchObject({ cashPaymentsEnabled: true, payplusPaymentsEnabled: false });
+      expect(patch).toMatchObject({ cashPaymentsEnabled: true, payplusPaymentsEnabled: true });
     } finally {
       act(() => root.unmount());
     }

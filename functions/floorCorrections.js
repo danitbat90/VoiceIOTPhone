@@ -635,6 +635,28 @@ function unpaidComponents(line) {
   ].filter((entry) => entry.units > 0);
 }
 
+export function unpaidSeatBalances(visit) {
+  const balances = new Map();
+  function add(id, amount) {
+    balances.set(id, (balances.get(id) ?? 0) + amount);
+  }
+  for (const order of nonCancelled(visit.orders)) {
+    for (const line of asArray(order.lines)) {
+      if (order.shared) {
+        if (remainingUnits(line) === 0 && !line.shares?.length) continue;
+        for (const share of sharesFor(order, line, visit.participantIds)) {
+          if (share.status === "OPEN") add(share.participantId, Number(share.amountMinor ?? 0));
+        }
+      } else {
+        for (const { item, units } of unpaidComponents(line)) {
+          add(guestIdOf(order), Number(item.unitPriceMinor ?? 0) * units);
+        }
+      }
+    }
+  }
+  return balances;
+}
+
 function writeOffPersonalLine(line) {
   let amount = 0;
   for (const { item, units } of unpaidComponents(line)) {

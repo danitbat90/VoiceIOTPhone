@@ -222,6 +222,7 @@ function publicBill(session, orders) {
           name: String(line.nameSnapshot ?? ""),
           quantity,
           availableQuantity,
+          paidQuantity: Math.min(quantity, Math.max(0, Number(line.quantityPaid ?? 0))),
           unitPriceMinor: Number(line.unitPriceMinor ?? 0),
           extrasMinor: modifiers.reduce((sum, modifier) => sum + Number(modifier.unitPriceMinor ?? 0), 0),
           modifiers: modifiers.map((modifier) => String(modifier.nameSnapshot ?? "")),
@@ -355,7 +356,7 @@ export async function getGuestTableBill(db, auth, data) {
       paymentId: doc.id, method: payment.method, amountMinor: payment.billAmountMinor,
       recordingSource: payment.recordingSource ?? null,
       payerId: payment.participantAuthUid ?? null, payerName: guestNames.get(payment.participantAuthUid) ?? null,
-      coverage: asArray(account?.lines ?? payment.coverage).map((row) => {
+      coverage: asArray(account?.lines?.length ? account.lines : payment.coverage).map((row) => {
         const order = ordersById.get(row.orderId);
         const guestId = row.shareParticipantId
           || (order?.shared === true ? null : (order?.beneficiaryParticipantId || order?.participantAuthUid || null));
@@ -840,6 +841,14 @@ async function submitOrder(db, participantId, data, staff = null) {
       }
     }
     applyLimitedStock(tx, db, session.branchId, stockWrites);
+    for (const { menuItemId, nextLeft } of stockWrites) {
+      if (nextLeft !== 0) continue;
+      audit(tx, db, {
+        restaurantId: session.restaurantId, branchId: session.branchId,
+        actorId: staff?.uid ?? participantId, role: staff?.role ?? "GUEST", action: "STOCK_CHANGED",
+        detail: { menuItemId, nameSnapshot: items.get(menuItemId)?.name ?? null, status: "OUT_OF_STOCK" },
+      });
+    }
     tx.set(sessionRef, {
       ...projection,
       ...(fireStarters ? { startersFired: true } : {}),

@@ -72,6 +72,17 @@ test("untrusted cross-branch rows and timestamp-less work never raise a false la
   assert.equal(approvalReminderDue(nowMs - 179_999, 3, nowMs), false);
 });
 
+test("IMP-02 rejects an owner of another restaurant and a mismatched branch before reading incidents", async () => {
+  const db = { collection: (name) => {
+    assert.ok(name === "users" || name === "branches");
+    return { doc: () => ({ get: async () => ({ data: () => name === "users"
+      ? { active: true, role: "RESTAURANT_OWNER", restaurantIds: ["r2"] }
+      : { restaurantId: "r1" } }) }) };
+  } };
+  await assert.rejects(readBranchIncidents(db, "owner", scope), { code: "permission-denied" });
+  await assert.rejects(readBranchIncidents(db, "owner", { ...scope, restaurantId: "r2" }), { code: "permission-denied" });
+});
+
 test("callable rejects unauthenticated, wrong role, and cross-branch manager before reading incident data", async () => {
   const db = { collection: (name) => {
     assert.equal(name, "users");

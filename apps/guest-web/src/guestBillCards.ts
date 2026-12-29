@@ -105,10 +105,13 @@ export function dinerBillCards(
   return [...ids].map((guestId) => {
     const owned = rows.filter((row) => rowOwner(row) === guestId);
     const locks = owned.map((row) => dinerRowLock(bill, row));
-    const covering = [...new Set(owned.flatMap((row) => rowPayments(bill, row)))];
-    const first = covering[0] ?? null;
+    const allocations = owned.map(row => rowPayments(bill, row));
+    const covering = [...new Set(allocations.flat())];
+    const missingCoverage = owned.some((row, index) => row.lock === "paid" && allocations[index].length === 0);
+    const first = missingCoverage ? null : covering[0] ?? null;
     // The collapsed card summarizes only when every covering payment agrees.
-    const samePayer = covering.every((entry) => entry.payerId === first?.payerId && entry.payerName === first?.payerName);
+    const samePayer = covering.every((entry) => entry.payerId === first?.payerId && entry.payerName === first?.payerName
+      && isStaffRecordedCash(entry) === (first && isStaffRecordedCash(first)));
     const sameMethod = covering.every((entry) => entry.method === first?.method);
     const payment = samePayer ? first : null;
     const amountMinor = owned.reduce((sum, row) => row.lock === "written_off" ? sum
@@ -116,7 +119,8 @@ export function dinerBillCards(
     const outstandingMinor = owned.reduce((sum, row) => {
       const lock = dinerRowLock(bill, row);
       if (lock === "paid" || lock === "held" || lock === "written_off") return sum;
-      return sum + row.unitMinor * (row.line.shares?.length ? 1 : row.line.quantity);
+      const unpaidUnits = row.line.quantity - (row.line.paidQuantity ?? 0);
+      return sum + row.unitMinor * (row.line.shares?.length ? 1 : Math.max(0, unpaidUnits));
     }, 0);
     return {
       guestId,

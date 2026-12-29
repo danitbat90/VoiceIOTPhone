@@ -10,8 +10,8 @@ test("sandbox never routes another tenant or production", () => {
   assert.equal(payplusEnabled("other", env), false);
   assert.equal(payplusEnabled("r", { ...env, GAIA_ENVIRONMENT: "production" }), false);
 });
-test("owner PayPlus flag defaults on and still requires server PayPlus", () => {
-  assert.equal(payplusRestaurantEnabled("r", {}, env), true);
+test("owner PayPlus flag defaults off and still requires server PayPlus", () => {
+  assert.equal(payplusRestaurantEnabled("r", {}, env), false);
   assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: true }, env), true);
   assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: false }, env), false);
   assert.equal(payplusRestaurantEnabled("r", { payplusPaymentsEnabled: false }, { ...env, PAYPLUS_MODE: "" }), false);

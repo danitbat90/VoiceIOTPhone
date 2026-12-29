@@ -151,3 +151,32 @@ test("expired invitations cannot be previewed", { skip: !emulator }, async () =>
   await db.collection("staffInvites").doc(created.inviteId).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
   await assert.rejects(previewStaffInvite(db, { token: created.token }), { code: "failed-precondition" });
 });
+
+for (const legacy of [true, false]) {
+  test(`IMP-01 scopes changes to one restaurant for ${legacy ? "legacy" : "membership"} owners`, { skip: !emulator }, async () => {
+    const db = getFirestore();
+    const a = await seedRestaurant(db);
+    const b = await seedRestaurant(db);
+    const uid = b.owner.uid;
+    const ref = db.collection("users").doc(uid);
+    const ids = [a.restaurantId, b.restaurantId];
+    const owner = { role: "RESTAURANT_OWNER", active: true, branchId: null };
+    await ref.update(legacy ? { restaurantIds: ids } : {
+      membershipRestaurantIds: ids, restaurantIds: ids,
+      memberships: Object.fromEntries(ids.map((id) => [id, { ...owner, restaurantId: id }])),
+    });
+    const target = { restaurantId: a.restaurantId, uid };
+    const list = async (scope) => (await listRestaurantStaff(db, scope.owner, scope)).users.find((row) => row.uid === uid);
+    assert.deepEqual((await list(a)).restaurantIds, [a.restaurantId]);
+    await assert.rejects(setStaffActive(db, a.owner, { ...target, restaurantId: b.restaurantId, active: false }), { code: "permission-denied" });
+    await setStaffActive(db, a.owner, { ...target, active: false });
+    assert.equal((await list(a)).active, false);
+    assert.equal((await list(b)).active, true);
+    await setStaffActive(db, a.owner, { ...target, active: true });
+    await changeStaffRole(db, a.owner, { ...target, role: "SHIFT_MANAGER", branchId: a.branchId });
+    assert.equal((await list(a)).role, "SHIFT_MANAGER");
+    assert.equal((await list(b)).role, "RESTAURANT_OWNER");
+    assert.equal((await list(b)).active, true);
+    await assert.rejects(setStaffActive(db, b.owner, { restaurantId: b.restaurantId, uid, active: false }), { code: "failed-precondition" });
+  });
+}

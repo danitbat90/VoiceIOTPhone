@@ -18,7 +18,7 @@ import {
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
-import { applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
+import { unpaidSeatBalances, applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
 import { runnerCashIdentity } from "./runnerFloorIdentity.js";
 import { staffProfileFor } from "./staffMemberships.js";
 
@@ -442,7 +442,7 @@ export async function advancePreparationTask(db, uid, data) {
     }
     if (!device && !isFloor(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot operate this branch.");
     if (task.readyBatchId || task.servedBatchId) fail("failed-precondition", "Use the complete station card.");
-    if (alreadyReady || alreadyCooking || (runner && serving && current === "SERVED")) {
+    if (alreadyReady || alreadyCooking || (serving && current === "SERVED")) {
       return { taskId, status: current, sessionId: String(task.tableSessionId ?? ""), unchanged: true };
     }
     if (!recalling && current === "HELD") fail("failed-precondition", "This task is waiting for release.");
@@ -1036,10 +1036,12 @@ export async function getTableFloor(db, uid, data) {
     tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)),
     participantIds: participantsSnap.docs.map((doc) => doc.id),
   };
+  let balances = new Map();
   let cashItems = [];
   let cashItemsCoverAll = false;
   if (session.status === "OPEN") {
     try {
+      balances = unpaidSeatBalances(billing);
       cashItems = payableItems(billing);
       // Price a copy so the response still shows the stored order state.
       const copy = { ...billing, orders: billing.orders.map((order) => ({ ...order, lines: JSON.parse(JSON.stringify(asArray(order.lines))) })) };
@@ -1094,6 +1096,8 @@ export async function getTableFloor(db, uid, data) {
     })),
     tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)).map((task) => ({
       taskId: task.id,
+      readyBatchId: task.readyBatchId ?? null,
+      preparationVersion: task.preparationVersion ?? 0,
       approvalPending: task.primaryComponent === true && task.approvalPending === true,
       allergyFlag: task.primaryComponent === true && task.allergyFlag === true,
       hasAllergyDisclosure: task.primaryComponent === true && task.hasAllergyDisclosure === true,
@@ -1103,6 +1107,7 @@ export async function getTableFloor(db, uid, data) {
         ? asArray(task.guestAllergens).map((id) => String(id ?? "").trim().toLowerCase()).filter(Boolean)
         : [],
       orderId: task.orderId,
+      orderComponentId: task.orderComponentId ?? "",
       serviceTiming: task.serviceTiming ?? null,
       serviceOrderId: task.serviceOrderId ?? null,
       serviceCourse: task.serviceCourse ?? null,
@@ -1154,7 +1159,7 @@ export async function getTableFloor(db, uid, data) {
       participantId: doc.id,
       displayName: String(doc.data().displayName ?? ""),
       unpaidClosed: doc.data().unpaidClosed === true,
-      ...(doc.data().unpaidClosed === true ? { unpaidMinor: Number(doc.data().unpaidMinor ?? 0) } : {}),
+      ...(doc.data().unpaidClosed === true ? { unpaidMinor: Number(doc.data().unpaidMinor ?? 0) } : { unpaidBalanceMinor: balances.get(doc.id) ?? 0 }),
     })),
     remakes: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session) && task.remake === true && task.primaryComponent === true).map((task) => ({
       remakeId: task.remakeId,

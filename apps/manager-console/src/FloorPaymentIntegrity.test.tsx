@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   failure: null as unknown,
   payable: 6000,
   stuck: [] as unknown[],
+  tasks: [] as unknown[],
 }));
 
 vi.mock("firebase/functions", () => ({
@@ -28,10 +29,10 @@ vi.mock("firebase/functions", () => ({
           { orderId: "o2", lineId: "l2", shareParticipantId: "ben", participantId: "ben", name: "Salad", quantity: 1, unitMinor: 2000 },
         ],
         orders: [{ orderId: "o1", status: "SUBMITTED", lines: [{ lineId: "l1", name: "Pasta", quantity: 3, quantityCancelled: 1, notes: "" }] }],
-        tasks: [], accounts: [], requests: [],
+        tasks: api.tasks, accounts: [], requests: [],
         payments: [{ paymentId: "legacy", method: "CASH", billAmountMinor: 1500, totalCollectedMinor: 1500 }],
         participants: [
-          { participantId: "dana", displayName: "Dana" },
+          { participantId: "dana", displayName: "Dana", unpaidBalanceMinor: 4000 },
           { participantId: "ben", displayName: "Ben" },
           { participantId: "eli", displayName: "Eli", unpaidClosed: true, unpaidMinor: 700 },
         ],
@@ -48,7 +49,7 @@ describe("floor payment integrity", () => {
   let root: Root;
 
   beforeEach(() => {
-    Object.assign(api, { calls: [], failure: null, payable: 6000, stuck: [] });
+    Object.assign(api, { calls: [], failure: null, payable: 6000, stuck: [], tasks: [] });
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -85,6 +86,22 @@ describe("floor payment integrity", () => {
     node.dispatchEvent(new Event(node instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
   const calls = (name: string) => api.calls.filter((call) => call.name === name).map((call) => call.body);
+
+  it("IMP-66 serves every item of a ready card once and excludes other cards", async () => {
+    api.tasks = ["a", "b", "c"].map((taskId, index) => ({
+      taskId, status: "READY", readyBatchId: index < 2 ? "batch" : "other",
+      preparationVersion: index + 1, stationName: "Grill", quantity: 1, name: taskId,
+    }));
+    await open();
+    await act(async () => {
+      button("Mark served").click();
+      button("Mark served").click();
+    });
+    expect(calls("advancePreparationTask")).toEqual([{
+      action: "SERVED", sessionId: "s1", batchId: "batch",
+      tasks: [{ taskId: "a", version: 1 }, { taskId: "b", version: 2 }],
+    }]);
+  });
 
   it("IMP-43 records the full remainder without a selection", async () => {
     await open();
@@ -173,6 +190,14 @@ describe("floor payment integrity", () => {
     expect(calls("closeTableSession")).toEqual([{ sessionId: "old", mode: "RECOVER_EXCEPTIONAL", reason: "resolve it" }]);
   });
 
+  it("IMP-02 keeps unpaid seat closure unavailable to an owner with an outstanding bill", async () => {
+    await open("RESTAURANT_OWNER");
+    expect(host.textContent).toContain("Manager correction");
+    expect(host.textContent).toContain("Left to pay");
+    expect(host.textContent).not.toContain("Close unpaid seat");
+    expect(calls("closeUnpaidSeat")).toEqual([]);
+  });
+
   it("IMP-45 hides recovery from an owner", async () => {
     api.stuck = [{ sessionId: "old", tableLabel: "9", outstandingMinor: 3000, activeTaskCount: 1, reason: "", currency: "ILS" }];
     await open("RESTAURANT_OWNER");
@@ -188,10 +213,37 @@ describe("floor payment integrity", () => {
     expect(calls("closeTableSession")).toEqual([]);
   });
 
+  it("IMP-68 requires a fresh reason and cancels without writing", async () => {
+    await open();
+    await click(button("Comp item"));
+    expect(host.querySelector("dialog")?.textContent).toContain("Pasta");
+    await set(field<HTMLInputElement>("Reason"), "   ");
+    expect(button("Confirm").disabled).toBe(true);
+    await set(field<HTMLInputElement>("Reason"), "mistake");
+    await click(button("Cancel"));
+    expect(calls("adjustSubmittedOrderLine")).toHaveLength(0);
+    await click(button("Comp item"));
+    expect(button("Confirm").disabled).toBe(true);
+    await set(field<HTMLInputElement>("Reason"), "comp");
+    await click(button("Confirm"));
+    expect(calls("adjustSubmittedOrderLine")[0]).toMatchObject({ action: "COMP", reason: "comp" });
+  });
+
+  it("IMP-68 confirms the guest and the exact unpaid balance", async () => {
+    await open();
+    await set(field<HTMLSelectElement>("Guest"), "dana");
+    await click(button("Close unpaid seat"));
+    expect(host.querySelector("dialog")?.textContent).toMatch(/Dana.*40/);
+    expect(button("Confirm").disabled).toBe(true);
+    await set(field<HTMLInputElement>("Reason"), "left");
+    await click(button("Confirm"));
+    expect(calls("closeUnpaidSeat")[0]).toMatchObject({ participantId: "dana", expectedUnpaidMinor: 4000, reason: "left" });
+  });
+
   it("IMP-64 edits from the remaining quantity and omits an unchanged quantity", async () => {
     await open();
-    await set(field<HTMLInputElement>("Reason"), "fix");
     await click(button("Edit item"));
+    await set(field<HTMLInputElement>("Reason"), "fix");
     expect(field<HTMLInputElement>("Quantity").value).toBe("2");
     await set(field<HTMLInputElement>("Notes"), "no salt");
     await click(button("Save edit"));
@@ -203,10 +255,11 @@ describe("floor payment integrity", () => {
 
   it("IMP-64 retries an unknown correction with the same key", async () => {
     await open();
+    await click(button("Void item"));
     await set(field<HTMLInputElement>("Reason"), "fix");
     await set(field<HTMLInputElement>("Void quantity"), "1");
     api.failure = Object.assign(new Error("offline"), { code: "functions/unavailable" });
-    await click(button("Void item"));
+    await click(button("Confirm"));
     expect(button("Void item").disabled).toBe(true);
     expect(button("Edit item").disabled).toBe(true);
     api.failure = null;

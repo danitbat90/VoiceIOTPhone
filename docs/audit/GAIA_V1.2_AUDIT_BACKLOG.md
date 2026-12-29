@@ -3,6 +3,7 @@
 Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
+Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
 
 ## Conventions
 
@@ -18,7 +19,7 @@ Deferred until PayPlus activation and excluded from these totals: BLK-03 (activa
 
 ## Multi-restaurant architecture
 
-One Firebase project supports multiple independent restaurants. The initial pilot starts with one restaurant, which does not change this architecture. Restaurant-level isolation and authorization are mandatory V1 requirements across Firestore Security Rules, Cloud Functions, callables and queries. Owner and Shift Manager permissions are scoped to their authorized restaurant, and only an approved platform-level role may act across restaurants. IMP-01 (P0, IMPLEMENTED_NOT_TESTED) fixes cross-restaurant staff changes, and QA-01 adds cross-restaurant negative tests with at least two restaurants in the same project.
+One Firebase project supports multiple independent restaurants. The initial pilot starts with one restaurant, which does not change this architecture. Restaurant-level isolation and authorization are mandatory V1 requirements across Firestore Security Rules, Cloud Functions, callables and queries. Owner and Shift Manager permissions are scoped to their authorized restaurant, and only an approved platform-level role may act across restaurants. IMP-01 (P0, FOCUSED_QA_PASSED) fixes cross-restaurant staff changes, and QA-01 adds cross-restaurant negative tests with at least two restaurants in the same project.
 
 ## Payment scope for V1
 
@@ -34,12 +35,12 @@ Implementation stories include the unit or integration tests for their own chang
 
 | Story | Priority | Kind | Epic | Requirements | Title |
 |---|---|---|---|---|---|
-| IMP-01 | P0 | Implementation | Security, Access and Audit | R03, R01 | Scope staff role and access changes to the current restaurant (IMPLEMENTED_NOT_TESTED) |
-| IMP-02 | P1 | Implementation | Security, Access and Audit | R02, R61, R67 | Give the Owner the five-tab Shift Manager console |
-| IMP-03 | P1 | Implementation | Security, Access and Audit | R02, R03, R48 | Restrict Shift Manager writes and direct user-account writes (IMPLEMENTED_NOT_TESTED) |
+| IMP-01 | P0 | Implementation | Security, Access and Audit | R03, R01 | Scope staff role and access changes to the current restaurant (FOCUSED_QA_PASSED) |
+| IMP-02 | P1 | Implementation | Security, Access and Audit | R02, R61, R67 | Give the Owner the five-tab Shift Manager console (FOCUSED_QA_PASSED) |
+| IMP-03 | P1 | Implementation | Security, Access and Audit | R02, R03, R48 | Restrict Shift Manager writes and direct user-account writes (FOCUSED_QA_PASSED) |
 | QA-01 | P1 | QA-only | Security, Access and Audit | R01 | Extend tenant-isolation coverage to untested collections and App Check |
 | IMP-04 | P2 | Implementation | Security, Access and Audit | R01, R81 | Store tenant fields on payment-page and table-lock documents |
-| IMP-05 | P2 | Implementation | Security, Access and Audit | R02, R74 | Sign out staff whose access changes mid-session (IMPLEMENTED_NOT_TESTED) |
+| IMP-05 | P2 | Implementation | Security, Access and Audit | R02, R74 | Sign out staff whose access changes mid-session (FOCUSED_QA_PASSED) |
 | IMP-06 | P2 | Implementation | Security, Access and Audit | R04 | Complete audit-log attribution, labels and history paging |
 | BLK-01 | P2 | Blocked | Security, Access and Audit | R03 | Send staff invitations by email |
 | QA-02 | P2 | QA-only | Security, Access and Audit | R03, R02 | Verify the staff-account lifecycle in the browser |
@@ -55,7 +56,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-14 | P3 | Implementation | Guest Entry, Chat and Localization | R06 | Update the closed-table screen when staff open the table |
 | IMP-15 | P1 | Implementation | AI Waiter and Voice | R11 | Recover from microphone denial and drop the startup greeting |
 | IMP-16 | P1 | Implementation | AI Waiter and Voice | R11, R12 | Speak Gaia replies independently of transcript storage (FOCUSED_QA_PASSED) |
-| IMP-17 | P1 | Implementation | AI Waiter and Voice | R13, R24 | Let Gaia report the real status of sent orders (IMPLEMENTED_NOT_TESTED) |
+| IMP-17 | P1 | Implementation | AI Waiter and Voice | R13, R24 | Let Gaia report the real status of sent orders (FOCUSED_QA_PASSED) |
 | QA-05 | P1 | QA-only | AI Waiter and Voice | R11 | Verify push-to-talk and mute on supported mobile devices |
 | QA-06 | P1 | QA-only | AI Waiter and Voice | R13, R14 | Run a live-model evaluation of Gaia ordering and grounding |
 | IMP-18 | P2 | Implementation | AI Waiter and Voice | R13 | Make Gaia identify as AI and give a reason for recommendations |
@@ -72,7 +73,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-27 | P2 | Implementation | Menu and Ordering | R20, R24 | Explain why an order could not be sent |
 | QA-07 | P2 | QA-only | Menu and Ordering | R15, R18, R19, R20 | Verify menu, stock and order submission through the guest UI |
 | IMP-28 | P1 | Implementation | Drink Timing | R23, R63 | Fix linking, release and cancellation of course-timed drinks |
-| IMP-83 | P1 | Implementation | Drink Timing | R21 | Offer only drink timing options backed by an existing course |
+| IMP-83 | P1 | Implementation | Drink Timing | R21 | Offer only drink timing options backed by an existing course (FOCUSED_QA_PASSED) |
 | IMP-29 | P2 | Implementation | Drink Timing | R22 | Accept natural typed timing answers and clarify ambiguous ones |
 | QA-08 | P2 | QA-only | Drink Timing | R21, R22, R23 | Verify drink timing from guest choice to the Bar board |
 | IMP-30 | P1 | Implementation | Approvals | R25 | Hide held tasks from station devices at the data layer |
@@ -97,10 +98,10 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-43 | P0 | Implementation | Bills and Payments | R40, R74 | Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED) |
 | IMP-44 | P0 | Implementation | Bills and Payments | R40, R63 | Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED) |
 | IMP-45 | P0 | Implementation | Bills and Payments | R47, R64 | Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED) |
-| IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill (IMPLEMENTED_NOT_TESTED) |
+| IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill (FOCUSED_QA_PASSED) |
 | IMP-47 | P1 | Implementation | Bills and Payments | R40, R80 | Retire the legacy separate-bill reservation |
 | IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it |
-| IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend |
+| IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend (FOCUSED_QA_PASSED) |
 | QA-13 | P1 | QA-only | Bills and Payments | R38, R39, R40, R41, R42, R43, R45, R46, R47 | Verify the shared bill, cash and clearing flows in the browser |
 | QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments |
 | QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices |
@@ -112,8 +113,8 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-54 | P3 | Implementation | Bills and Payments | R46 | Send Gaia's goodbye for every settled payment |
 | BLK-03 | Deferred (P0 at activation) | Blocked | Bills and Payments | R81, R45 | Validate PayPlus in sandbox and release unpaid reservations safely |
 | IMP-49 | Deferred (P1 at activation) | Implementation | Bills and Payments | R81, R45, R46 | Return guests from PayPlus to their bill and receipt |
-| IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to (IMPLEMENTED_NOT_TESTED) |
-| IMP-56 | P1 | Implementation | Station Screens | R53, R61 | Bound preparation-task subscriptions to live work (FOCUSED_QA_FAILED) |
+| IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to (FOCUSED_QA_PASSED) |
+| IMP-56 | P1 | Implementation | Station Screens | R53, R61 | Bound preparation-task subscriptions to live work (FOCUSED_QA_PASSED) |
 | IMP-57 | P1 | Implementation | Station Screens | R60, R56, R08 | Keep moved guests connected and badge all moved runner jobs (FOCUSED_QA_PASSED) |
 | QA-14 | P1 | QA-only | Station Screens | R49, R51, R52 | Verify kiosk behavior, outages and timers on station tablets |
 | IMP-58 | P2 | Implementation | Station Screens | R50 | Align guest-note translation and preserve station state on language change |
@@ -127,11 +128,11 @@ Implementation stories include the unit or integration tests for their own chang
 | CLR-06 | P3 | Product clarification | Station Screens | R58 | Clarify what makes a table Need attention on Hostess |
 | IMP-64 | P0 | Implementation | Shift Manager Console | R63 | Fix quantity handling in edit and void (FOCUSED_QA_PASSED) |
 | IMP-65 | P0 | Implementation | Shift Manager Console | R64 | Close the unpaid remainder of a guest who paid earlier (FOCUSED_QA_PASSED) |
-| IMP-66 | P1 | Implementation | Shift Manager Console | R61 | Fix manager Mark served for batched cards |
+| IMP-66 | P1 | Implementation | Shift Manager Console | R61 | Fix manager Mark served for batched cards (FOCUSED_QA_PASSED) |
 | BLK-04 | P1 | Blocked | Shift Manager Console | R62 | Enable and verify Shift Manager Web Push on a real phone |
-| QA-16 | P1 | QA-only | Shift Manager Console | R61, R63, R64 | Verify the Shift Manager console and corrections in the browser |
-| IMP-67 | P2 | Implementation | Shift Manager Console | R61 | Complete the Shift Manager map, table details and station list |
-| IMP-68 | P2 | Implementation | Shift Manager Console | R63, R64 | Use a per-item reason modal for corrections and seat closure |
+| QA-16 | P1 | QA-only | Shift Manager Console | R61, R63, R64 | Verify the Shift Manager console and corrections in the browser (FOCUSED_QA_PASSED) |
+| IMP-67 | P2 | Implementation | Shift Manager Console | R61 | Complete the Shift Manager map, table details and station list (FOCUSED_QA_PASSED) |
+| IMP-68 | P2 | Implementation | Shift Manager Console | R63, R64 | Use a per-item reason modal for corrections and seat closure (FOCUSED_QA_PASSED) |
 | IMP-69 | P1 | Implementation | Owner Administration | R65 | Allow editing every field of an existing dish |
 | IMP-70 | P1 | Implementation | Owner Administration | R65, R17 | Replace free-text menu attributes with structured controls |
 | IMP-71 | P2 | Implementation | Owner Administration | R65 | Fix option-group creation, dish-creation retries and category reordering |
@@ -141,7 +142,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-75 | P2 | Implementation | Owner Administration | R69 | Generate a QR code when a table is created |
 | IMP-76 | P2 | Implementation | Owner Administration | R70 | Apply Staff screen language and gather settings on one screen |
 | QA-17 | P2 | QA-only | Owner Administration | R65, R66, R67, R68, R69, R70 | Verify owner administration end to end |
-| IMP-77 | P1 | Implementation | Reporting | R78, R18 | Report out-of-stock times and correct exception rows |
+| IMP-77 | P1 | Implementation | Reporting | R78, R18 | Report out-of-stock times and correct exception rows (FOCUSED_QA_PASSED) |
 | IMP-78 | P2 | Implementation | Reporting | R75 | Refresh the end-of-day report live and expose it to the owner |
 | QA-18 | P2 | QA-only | Reporting | R75, R76, R77, R78 | Verify the end-of-day report in the browser |
 | BLK-05 | P1 | Blocked | Cross-cutting Quality and Test Infrastructure | R01, R74 | Execute the staging acceptance journeys |
@@ -166,14 +167,16 @@ Implementation stories include the unit or integration tests for their own chang
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Legacy and membership-based accounts passed scoped role changes, deactivation, reactivation, staff listing and last-owner protection in staffAccounts.test.js. Broader isolation remains in QA-01.
 
 **Implementation notes:**
 - Multi-restaurant accounts store independent `users.memberships` entries (role, branch and active status per restaurant). Single-restaurant and existing legacy documents keep their current shape without migration.
 - `changeStaffRole` and `setStaffActive` change only the requested restaurant's membership, check the caller and target inside the transaction, and serialize on the restaurant document through `staffRevision`. Invite mutations also authorize inside their transactions.
 - `listRestaurantStaff` and staff audit entries return only the requested restaurant's data.
 - Firestore rules and Cloud Functions authorization resolve the membership for the target restaurant. The manager console switches between an account's membership contexts.
-- No tests were added or run for this change.
+- The initial implementation had no tests. See local verification above.
 
 **User Story:**
 
@@ -181,10 +184,10 @@ As a restaurant owner,
 I want changes to a shared staff member to affect only my restaurant,
 So that one restaurant cannot remove another restaurant's owner.
 
-**Current State:**
+**Baseline before implementation:**
 `functions/staffAccounts.js` `changeStaffRole` (367) and `setStaffActive` (424) rewrite or disable the whole user document and check only the current restaurant's last owner. `users.restaurantIds` is a list, and `packages/firebase-data/src/management.ts` `createUserProfile` (545) and `firestore.rules:300` allow a Platform Admin to create an owner of several restaurants. The rules comment at `firestore.rules:304` expects every affected restaurant's last owner to be checked. `listRestaurantStaff` (160) returns the account's full `restaurantIds` list. `setStaffActive` checks membership outside its transaction (432).
 
-**Gap:**
+**Original gap:**
 An owner of restaurant A can demote or deactivate a user who is also the sole owner of restaurant B, removing B's ownership without authority over B. The staff list also discloses the other restaurant IDs of that account.
 
 **Acceptance Criteria:**
@@ -220,7 +223,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The owner uses the existing five-tab layout for an authorized branch, with the floor map as home, station recovery alerts and links to station screens. The owner view waits for a matching branch. Unpaid seat closure remains unavailable to owners. The console tests, navigation guard and server permission checks passed. English and Hebrew Edge checks used simulated branch data and panels. Full browser acceptance remains in QA-16 and QA-17.
 
 **User Story:**
 
@@ -228,10 +233,10 @@ As a restaurant owner,
 I want to open the same Shift Manager console and station screens,
 So that I can supervise a shift as the specification allows.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/ManagerQueue.tsx:100` enables `shiftConsole` only for `SHIFT_MANAGER`, so an owner sees legacy tabs without the floor map or station recovery alerts.
 
-**Gap:**
+**Original gap:**
 The Owner has no access to the Tables, Menu, Approvals, Stations and Report console.
 
 **Acceptance Criteria:**
@@ -263,14 +268,16 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Firestore rules tests cover owner write denials, weekly hours, valid stock changes, extra field rejection and inherited preparation times. Station link replacement is owner-only. Corrected the stock field allowlist in firestore.rules.
 
 **Implementation notes:**
 - Direct `users` writes in `firestore.rules` are limited to Platform Admin. Owners keep the staff-account callables.
 - `weeklyHours` is removed from the Shift Manager branch allowlist. Shift Manager branch and stock writes use `shiftManagesBranch`, which follows the restaurant's membership when memberships are stored.
 - Shift Manager `menuItemBranchSettings` writes are limited to `available`, `stockStatus`, `stockLeft` and `updatedAt`. A new document must use the canonical ID and may carry only the dish's inherited preparation times with no added delay. `ManagerQueue.tsx` now sends stock-only updates for Shift Managers.
 - `createStationInvite` denies `replace: true` unless the caller is an Owner of that restaurant. `StationPairing.tsx` shows the replacement control only when `allowReplace` is set for an Owner.
-- No tests or validation commands were run. Existing expectations in `tests/firebase/firestore.rules.test.ts`, `functions/stationDevices.test.js` and `apps/manager-console/src/StationPairing.test.tsx` need updating.
+- Before the local verification, existing expectations in `tests/firebase/firestore.rules.test.ts`, `functions/stationDevices.test.js` and `apps/manager-console/src/StationPairing.test.tsx` need updating.
 - Remaining concerns: Shift Managers can still disconnect a tablet through `revokeStationDevice`, and the shared `managesBranch` helper still accepts legacy fields alongside memberships.
 
 **User Story:**
@@ -279,10 +286,10 @@ As a restaurant owner,
 I want setup changes to be limited to owners and audited callables,
 So that shift managers cannot alter configuration.
 
-**Current State:**
+**Baseline before implementation:**
 `firestore.rules:300-312` lets an owner create or toggle users directly. Line 363 lets shift managers write `weeklyHours`. Lines 512-521 allow any fields on `menuItemBranchSettings` create. `functions/stationDevices.js:22-28` lets shift managers replace station links.
 
-**Gap:**
+**Original gap:**
 These paths bypass the audited staff-account callables or exceed the Shift Manager's operational scope.
 
 **Acceptance Criteria:**
@@ -407,7 +414,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Nine component cases in App.access.test.tsx passed. The initial cached profile no longer exposes the console before server confirmation. A missing confirmation times out after 15 seconds and offers retry. Tests cover role and branch changes, deactivation, profile deletion, scoped push cleanup, membership fallback, stale callbacks and recovery. Edge checks in Hebrew and English used simulated profile updates. Real staff lifecycle acceptance remains in QA-02.
 
 **Implementation notes:**
 - The Manager Console listens to the signed-in staff member's `users` document and applies only server-confirmed snapshots. Contexts are rebuilt from `memberships`, or from the legacy fields when no memberships are stored.
@@ -415,7 +424,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Push is disabled before sign-out and reconciled whenever the effective access changes.
 - A listener error hides the console and shows a recoverable error with manual and automatic retry.
 - Modified files: `apps/manager-console/src/App.tsx`, `apps/manager-console/src/profileRouting.ts`, `apps/manager-console/src/ControlDashboard.tsx`, `packages/firebase-data/src/management.ts`.
-- Assumptions and risks: a multi-restaurant user who loses one restaurant stays signed in on another valid one. Platform Admin sessions are not watched. While offline, Firestore raises no error, so changes apply after reconnection. Recovery remounts the console and drops unsaved input. No tests or validation commands were run, and `apps/manager-console/src/navigationGuard.test.tsx` will need a mock for the new profile listener.
+- Assumptions and risks: a multi-restaurant user who loses one restaurant stays signed in on another valid one. Platform Admin sessions are not watched. While offline, Firestore raises no error, so changes apply after reconnection. Recovery remounts the console and drops unsaved input. The navigation guard fixture now supplies a confirmed profile listener.
 
 **User Story:**
 
@@ -423,10 +432,10 @@ As a restaurant owner,
 I want a deactivated or re-roled manager to lose their current screen promptly,
 So that removed access is reflected in the UI.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/App.tsx:79` loads the profile once at sign-in. Backend rules still reject later writes.
 
-**Gap:**
+**Original gap:**
 The open console keeps showing the previous role until reload.
 
 **Acceptance Criteria:**
@@ -1131,7 +1140,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The local integration run passed 66 IMP-17 cases including F4, F10, E5 and the two shared IMP-16/17 flows. Guest-web and agent policy tests passed. Live model evaluation remains in QA-06.
 
 **Implementation notes:**
 - A read-only `get_submitted_order_status` tool with no arguments is available on guest-phone typed turns and on the server-locked guest live-voice session. Recognized status questions are answered by the server before the cart-review shortcut. A plain order review uses it when the cart is empty and dishes were sent. When the model calls the tool, `enforceAgentGroundingPolicies` replaces the answer with the verified summary.
@@ -1142,7 +1153,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Modified files: `functions/guestOrderStatus.js` (new), `functions/agent/orderStatus.js` (new), `functions/agent/tools.js`, `functions/agent/provider.js`, `functions/agent/safety.js`, `functions/providers/agent/gemini.js`, `functions/providers/realtime/gemini.js`, `functions/guestExperience.js`, `functions/guestLiveCart.js`.
 - Assumptions and risks: Live voice and unrecognized typed phrasings depend on the model calling the tool. A question about one dish returns the whole list. A plain order review while the cart has items still shows the cart. An option prepared at another station does not hold back the dish's Ready or Served status. Legacy tasks without `primaryComponent` show as unverifiable. Option names use the stored kitchen language. Orders and tasks are read separately. More than 100 orders or 80 dishes makes the lookup unverifiable.
 
-**Focused QA:**
+**Historical focused QA:**
 - Result: FOCUSED_QA_FAILED on the retest of commit `7e1ebea` because the `IMP-17 F4` defect was open. Both developer fixes passed.
 - Tests: 53 (51 emulator tests in `functions/guestExperience.test.js`, 1 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 1 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests. The retest added `IMP-17 D4`–`D7`, `E5`, `F9` and `F10`.
 - Tests passed: 51 acceptance tests and both shared tests. `IMP-17 F4` and `IMP-17 F10` recorded the defect as observed behavior in that round. The earlier round also passed 12 related existing `guestExperience.test.js` tests.
@@ -1900,7 +1911,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Implemented in working tree; pending review
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Drink timing helper, order, guest and staff tests passed locally. The earlier browser run passed ordering scenarios 70 and 71. Broader acceptance remains in QA-08.
 
 **User Story:**
 
@@ -3077,7 +3090,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** 93 focused guest tests and 11 related emulator tests passed. Edge checks in English and Hebrew used a local GuestExperience fixture with simulated bills. Verified notices for two payments, per-line attribution, staff cash, written-off shares, split amount and count, and expansion and collapse. Full multi-device acceptance is tracked under QA-24.
 
 **Implementation notes:**
 - `WRITTEN_OFF` shares get their own `written_off` state. They are labelled "Written off", cannot be selected and are excluded from the diner card's total and outstanding amounts. The table view's shared-dish breakdown uses the same label.
@@ -3086,9 +3101,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - The expandable diner cards keep their existing `<details>` interaction.
 - Every payment newly seen in a refresh gets its own notice. Seen payment IDs are kept per session and viewer, so later refreshes do not repeat them.
 - Cash without a guest payer and with `STAFF_RECORDED` or no `recordingSource` is presented as recorded by staff in the notice, the payment list, the line and the receipt. Covered diners are named only when coverage identifies them.
-- `getGuestTableBill` and backend payment allocation are unchanged.
+- `getGuestTableBill` exposes paid quantities and falls back to stored payment coverage if account lines are empty. Allocation rules are unchanged.
 - Modified files: `apps/guest-web/src/guestBillSummary.ts`, `apps/guest-web/src/guestBillCards.ts`, `apps/guest-web/src/GuestDinerBill.tsx`, `apps/guest-web/src/GuestExperience.tsx`, `apps/guest-web/src/guestFlowLabels.ts`, `apps/guest-web/src/entryFlow.ts`, `apps/guest-web/src/GuestTableView.tsx`.
-- Assumptions and risks: a later refresh with new payments replaces the previous batch of notices. A paid line with no matching coverage shows no payer or method. The shared-dish total includes written-off shares so it matches the split count. A partly paid personal line shows the payer of its paid portion. No tests were added or run; only `npm run typecheck --workspace guest-web` was run.
+- New notices are retained per viewer and visit while the payment is recorded. Reversed payments disappear. A paid line lacking matching coverage displays an unavailable-details label, and a known payer without coverage is named only at payment level. Partial payments reduce the outstanding quantity. Shared totals include written-off shares to preserve the original split.
 
 **User Story:**
 
@@ -3096,10 +3111,10 @@ As a guest,
 I want each bill line to show its real payment state,
 So that I know what is still owed.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/guest-web/src/guestBillSummary.ts:29` treats `WRITTEN_OFF` shares as open. `apps/guest-web/src/guestBillCards.ts:59` and `apps/guest-web/src/GuestDinerBill.tsx:101` apply one payer and method to every line. `apps/guest-web/src/GuestExperience.tsx:1910` shows only the shared dish name. The table-wide payment notice at `apps/guest-web/src/GuestExperience.tsx:370-392,1403-1409` keeps only the first new payment found in a refresh.
 
-**Gap:**
+**Original gap:**
 Written-off shares look payable, mixed payments are misattributed, split details are missing, and a second payment in the same refresh gets no notice.
 
 **Acceptance Criteria:**
@@ -3216,7 +3231,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Missing and null flags default to OFF. Server, profile and settings tests passed. Existing explicit opt-ins are preserved. Deployment without provider secrets and existing stored opt-ins still need checking.
 
 **User Story:**
 
@@ -3224,11 +3241,11 @@ As a platform operator,
 I want PayPlus to stay off unless it is explicitly enabled,
 So that V1 can run on cash without depending on a payment provider.
 
-**Current State:**
+**Baseline before implementation:**
 Two gates exist. `functions/payments/payplus.js` `payplusEnabled` (40) requires server configuration (`PAYPLUS_MODE`, `PAYPLUS_RESTAURANT_ID`, `PAYPLUS_PAGE_UID`). `payplusRestaurantEnabled` (46) also reads `restaurants.payplusPaymentsEnabled` and treats a missing value as ON. The same default is in `packages/firebase-data/src/management.ts:134` and `apps/manager-console/src/AdminSettings.tsx:288`. New checkouts are gated in `functions/phoneOrdering.js:315` and `functions/phoneFloor.js:1040,1685`. `functions/index.js:1895-1920` binds the `PAYPLUS_API_KEY` and `PAYPLUS_SECRET_KEY` secrets to the PayPlus functions.
 
-**Gap:**
-The toggle defaults to ON wherever server PayPlus configuration exists, and deploying the functions may require the bound PayPlus secrets even when PayPlus is unused.
+**Original gap:**
+Before the fix, the toggle defaulted to ON wherever server PayPlus configuration existed, and deploying the functions may require the bound PayPlus secrets even when PayPlus is unused.
 
 **Acceptance Criteria:**
 
@@ -3753,7 +3770,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Custom Kitchen and Bar drink routing and Ready passed in phoneFloor.test.js. StationPairing and usePreparationFeed tests cover type selection and displayed routing. Tablet acceptance remains in QA-15.
 
 **Implementation notes:**
 - `upsertPreparationStation` stores `stationType` (`KITCHEN` or `BAR`) on every create and edit and rejects other values. Callers that omit it get `KITCHEN` on create and keep the current board type on edit. Both station lists return the stored type.
@@ -3763,7 +3782,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Legacy untyped stations keep their previous board: the tablet's paired mode on a tablet, and Bar when the name contains the word "bar" or "בר" on the manager boards.
 - Each station has one board type, and the feed and ticket builders drop repeated task IDs, so the combined manager view shows each item once.
 - Modified files: `functions/stationType.js` (new), `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `apps/manager-console/src/stationTickets.ts`, `apps/manager-console/src/usePreparationFeed.ts`, `apps/manager-console/src/KitchenBoard.tsx`, `apps/manager-console/src/StationConsole.tsx`, `apps/manager-console/src/StationPairing.tsx`.
-- Assumptions and risks: tasks without a `preparationStationId` keep the old item-type split. An open board keeps the old station type until reload. Seed scripts still create untyped stations. `functions/branchIncidents.js` still classifies late work by item type. Mixed items use the board's own headings. No tests were added or run; `npm run typecheck` passed. `StationPairing.test.tsx` "creates a branch station and selects it for pairing" needs updating.
+- Assumptions and risks: tasks without a `preparationStationId` keep the old item-type split. An open board keeps the old station type until reload. Seed scripts still create untyped stations. `functions/branchIncidents.js` still classifies late work by item type. Mixed items use the board's own headings. The updated StationPairing test covers the explicit station type and selection.
 
 **User Story:**
 
@@ -3771,10 +3790,10 @@ As a station worker,
 I want to see all items routed to my station,
 So that no order is silently dropped.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/stationTickets.ts` `onThisScreen` (100) hides items whose type does not match the board and hides everything on a Bar device whose station name lacks "bar" or "בר" (`apps/manager-console/src/runnerJobs.ts:210`). `functions/preparationCard.js` `resolveCard` (32) applies a similar check.
 
-**Gap:**
+**Original gap:**
 Visibility depends on station names and item types instead of the configured station.
 
 **Acceptance Criteria:**
@@ -3807,9 +3826,11 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** FOCUSED_QA_FAILED
+**Status:** FOCUSED_QA_PASSED
 
-**Focused QA:**
+**Local verification:** All three previous handoff failures now pass as ordinary assertions. The feed retains the newest version for up to one second, expires cancellations and suppresses stale history. The allergy disclosure subscription and deployed indexes still need verification.
+
+**Historical focused QA before the handoff fix:**
 - Automated: 23 new tests passed and 3 failed; 44 related existing tests passed. Browser: 1 new Playwright test on a Runner tablet passed.
 - Passed: bounded live, served-history, approval and remake queries; listener counts; 15-minute window and replacement handoff; cleanup; isolation; IMP-55 routing; settled Serve and Undo Serve.
 - Defect: `usePreparationFeed.ts` `merged` and `watch` drop a task between listeners when the removing listener delivers first, on Serve and on Undo Serve.
@@ -3824,7 +3845,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Approvals subscribes per station to `approvalPending == true`, `primaryComponent == true` and a live status. Remakes subscribe to `remake == true`, `primaryComponent == true`, `remakeCharge == null` and any status except `CANCELLED`.
 - Indexes: four `preparationTasks` composite indexes were added to `firestore.indexes.json` for the live feed, served history, pending approvals and undecided remakes. `firestore.rules` is unchanged.
 - Modified files: `apps/manager-console/src/usePreparationFeed.ts`, `apps/manager-console/src/KitchenBoard.tsx`, `apps/manager-console/src/ApprovalsBoard.tsx`, `apps/manager-console/src/preparationTasks.ts`, `firestore.indexes.json`.
-- Assumptions and risks: indexes must be deployed before the console. A task moving between the live and served listeners can be briefly absent until both snapshots arrive. The served window uses the device clock. Remakes without a stored `remakeCharge` field would not appear. The `allergyDisclosures` subscription remains unbounded. No tests were added or run; typecheck passed. `RunnersBoard.test.tsx` cases that return a single snapshot will need updating for the second listener.
+- Assumptions and risks: indexes must be deployed before the console. A handoff taking longer than one second can still briefly hide a task. The served window uses the device clock. Remakes without a stored `remakeCharge` field would not appear. The `allergyDisclosures` subscription remains unbounded. The local Runner and feed tests now cover both listeners.
 
 **User Story:**
 
@@ -3832,10 +3853,10 @@ As a station worker,
 I want my board to stay responsive after weeks of service,
 So that old tickets do not slow the shift.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/usePreparationFeed.ts` and `apps/manager-console/src/ApprovalsBoard.tsx:163` subscribe to all historical `preparationTasks`.
 
-**Gap:**
+**Original gap:**
 Reads grow without limit over time.
 
 **Acceptance Criteria:**
@@ -3882,7 +3903,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - `getBranchFloor` adds `movedFromTableId` and `movedFromTableLabel` from the visit's recorded move to open service and cash jobs that existed when the visit moved. Cash jobs on a moved visit use the visit's current table label. `buildRunnerJobs` carries these fields, and the existing localized `StationMoveBadge` renders them.
 - No index or rules changes. The lookup reuses the existing `tableSessions` restaurant, branch and status index.
 - Modified files: `functions/seating.js`, `functions/tableSession.js`, `functions/phoneFloor.js`, `apps/guest-web/src/entryFlow.ts`, `apps/guest-web/src/firebaseGuest.ts`, `apps/guest-web/src/JoinTableScreen.tsx`, `apps/manager-console/src/runnerJobs.ts`.
-- Assumptions and risks: each preview from an unseated phone reads the branch's open visits. Auto-resume does not prime audio playback. Disabling the old table's token blocks reload through that URL. An already open guest page may keep the old table label until reload. Jobs created after the move, the service and cash Done strip and `getStationServiceQueue` carry no badge. No tests were added or run; typecheck passed.
+- Assumptions and risks: each preview from an unseated phone reads the branch's open visits. Auto-resume does not prime audio playback. Disabling the old table's token blocks reload through that URL. An already open guest page may keep the old table label until reload. Jobs created after the move, the service and cash Done strip and `getStationServiceQueue` carry no badge. The initial implementation preceded the focused QA run.
 
 **User Story:**
 
@@ -4485,7 +4506,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The manager serves the selected versioned ready batch. A retry leaves one audit record and no duplicate runner work. QA-16 passed locally. Full-system regression remains open.
 
 **User Story:**
 
@@ -4493,10 +4516,10 @@ As a shift manager,
 I want Mark served to work on every ready item,
 So that I can close out stuck work.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/FloorPanel.tsx:422` calls `advancePreparationTask`, which `functions/phoneFloor.js:357` rejects for batched tasks.
 
-**Gap:**
+**Original gap:**
 Items readied from a station card cannot be marked served by the manager.
 
 **Acceptance Criteria:**
@@ -4569,7 +4592,7 @@ The external dependency is available, the acceptance criteria pass in that envir
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
 
 **User Story:**
 
@@ -4578,10 +4601,7 @@ I want rendered coverage of the manager console,
 So that shift operations are proven.
 
 **Current State:**
-Only `walking-skeleton.spec.ts:3` touches the console in e2e.
-
-**Gap:**
-Area counts, stock changes, corrections and seat closure are not exercised in a browser.
+All six Playwright cases in e2e/tests/qa-16.spec.ts passed in Edge against the local Auth, Firestore and Functions emulators and both Vite apps on e1b303ce with the working-tree changes. The cases cover two areas, guest stock, edit, void, comp and the closed seat report. The run took 1.3 minutes.
 
 **Acceptance Criteria:**
 
@@ -4616,7 +4636,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The map shows alert types, guest dishes and preparation states. The station list shows connectivity and opens individual boards. Menu stock uses Hide. QA-16 passed locally. Full-system regression remains open.
 
 **User Story:**
 
@@ -4624,10 +4646,10 @@ As a shift manager,
 I want to see alerts, guest items and every station in the console,
 So that I can run the shift from one screen.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/SeatingBoard.tsx:623` shows only a count badge. Guest items are in `apps/manager-console/src/FloorPanel.tsx` below the map. `apps/manager-console/src/ManagerQueue.tsx:540` shows raw `kitchenLate`/`barLate`, line 500 labels Hide as Archived, and `ShiftStations` (704) omits Hostess.
 
-**Gap:**
+**Original gap:**
 Badges, table details, labels and station coverage are incomplete.
 
 **Acceptance Criteria:**
@@ -4660,7 +4682,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Each correction requires its own reason. Seat closure shows the guest and unpaid balance, and the server rejects a changed balance. Cancellation sends no mutation. QA-16 passed locally. Full-system regression remains open.
 
 **User Story:**
 
@@ -4668,10 +4692,10 @@ As a shift manager,
 I want each correction to open its own reason dialog,
 So that I know which item I am changing.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/FloorPanel.tsx:333-370` renders unlabeled correction buttons and line 511 shares one reason field.
 
-**Gap:**
+**Original gap:**
 Corrections are not tied visibly to their item and share a reason.
 
 **Acceptance Criteria:**
@@ -5093,7 +5117,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Order depletion writes a stock event atomically. Manual changes use the menu triggers with retry-safe IDs. Report and CSV tests cover stock times, remake charge decisions and note-only edits. Deployed triggers and report acceptance remain in QA-18.
 
 **User Story:**
 
@@ -5101,10 +5127,10 @@ As a restaurant owner,
 I want the report to show when dishes ran out and accurate exceptions,
 So that I can review the day.
 
-**Current State:**
+**Baseline before implementation:**
 `functions/endOfDayExceptions.js:64` reads `STOCK_CHANGED` events that nothing writes. Unpriced remakes show the guest as manager (`functions/floorCorrections.js:337`), note-only edits appear as ₪0 voids, and remake rows omit the charge choice.
 
-**Gap:**
+**Original gap:**
 Out-of-stock times are always empty and some rows are misleading.
 
 **Acceptance Criteria:**

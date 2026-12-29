@@ -64,7 +64,10 @@ describe("end of day spreadsheet", () => {
       countedMinor: 3100, varianceMinor: -100, dishes: [{ name: "=SUM(A1)", quantity: 1, amountMinor: 3200 }],
       cashHistory: [{ revision: 1, managerName: "Noa", note: " @note", updatedAtMs: 0, countedMinor: 3100,
         expectedCashMinor: 3200, varianceMinor: -100 }],
-      adjustments: [{ kind: "VOID", subject: "Soup", managerName: "Noa", reason: 'wrong, "dish"', amountMinor: -1250, atMs: 0 }],
+      adjustments: [
+        { kind: "VOID", subject: "Soup", managerName: "Noa", reason: 'wrong, "dish"', amountMinor: -1250, atMs: 0 },
+        { kind: "REMAKE", subject: "Tea", managerName: "Noa", reason: "cold", amountMinor: 0, atMs: 0, charge: "ONCE" },
+      ],
       outOfStockRecorded: true, outOfStock: [{ name: "Tea", atMs: 0 }],
     });
     expect(csv).toContain("endExclusive,2026-11-25T01:00:00.000Z");
@@ -72,6 +75,7 @@ describe("end of day spreadsheet", () => {
     expect(csv).toContain("'=SUM(A1),1,32.00");
     expect(csv).toContain('Soup,Noa,"wrong, ""dish""",-12.50');
     expect(csv).toContain("Tea,1970-01-01T00:00:00.000Z");
+    expect(csv).toContain("Tea,Noa,cold,0.00,ONCE");
     expect(csv).not.toMatch(/card|refund|tabit/i);
   });
 

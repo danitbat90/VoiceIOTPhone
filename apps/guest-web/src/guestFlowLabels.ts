@@ -16,6 +16,14 @@ export function guestFlowLabels(locale: Locale) {
       `${payer} pagó ${amount} cubriendo a ${covered}.`,
       `${payer} a payé ${amount} pour ${covered}.`,
     ),
+    paymentWithoutCoverage: (payer: string, amount: string) => label(
+      `${payer} paid ${amount}.`, `${payer} שילם/ה ${amount}.`, `${payer} оплатил(а) ${amount}.`,
+      `${payer} دفع ${amount}.`, `${payer} pagó ${amount}.`, `${payer} a payé ${amount}.`,
+    ),
+    paymentDetailsUnavailable: label(
+      "Payment details unavailable", "פרטי התשלום אינם זמינים", "Данные об оплате недоступны",
+      "تفاصيل الدفع غير متاحة", "Detalles del pago no disponibles", "Détails du paiement indisponibles",
+    ),
     staffRecorded: label("Recorded by staff", "נרשם על ידי הצוות", "Зарегистрировано персоналом", "سجّلها الطاقم", "Registrado por el personal", "Enregistré par l’équipe"),
     staffCashNotice: (amount: string, covered: string) => covered
       ? label(

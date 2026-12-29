@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GuestTableBill } from "./entryFlow";
-import { billFigures, openLineSelections } from "./guestBillSummary";
+import { billFigures, billRows, openLineSelections } from "./guestBillSummary";
 import { currentTarget, remainderKey } from "./useGuestBill";
 
 const bill: GuestTableBill = {
@@ -53,6 +53,17 @@ describe("guest bill summary", () => {
     expect(openLineSelections(bill, "dana")).toEqual([{ orderId: "mine", lineId: "hummus", quantity: 1 }]);
     expect(openLineSelections(bill, null)).toEqual([]);
     expect(openLineSelections(bill, "yossi")).toEqual([]);
+  });
+
+  it("IMP-46 excludes written-off shares even when the parent line is open", () => {
+    const next = structuredClone(bill);
+    next.orders[1].lines[0].shares = [
+      { participantId: "ada", amountMinor: 200, status: "WRITTEN_OFF" },
+      { participantId: "ben", amountMinor: 200, status: "OPEN" },
+    ];
+    expect(billRows(next).find(row => row.guestId === "ada")).toMatchObject({ lock: "written_off", available: 0 });
+    expect(openLineSelections(next, "ada")).toEqual([]);
+    expect(openLineSelections(next, "ben")).toEqual([{ orderId: "shared", lineId: "fries", quantity: 1, shareParticipantId: "ben" }]);
   });
 
   it("preserves server rounding and rejects duplicate, stale, reserved or paid shares", () => {

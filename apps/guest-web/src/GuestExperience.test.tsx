@@ -1796,6 +1796,8 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={visit} services={services} viewportWidth={390} />);
     await click("Review");
     expect(host?.querySelector('[data-pay-action="remainder"]')).toBeNull();
+    const split = [...host!.querySelectorAll(".guest-pay-line")].find(row => row.querySelector("strong") && row.textContent?.includes("Split 2 ways"));
+    expect(split?.textContent).toContain(formatMenuPrice(12.01, "ILS", "en"));
     await click("Pay my share");
     expect(host?.querySelector(".guest-pay-method")?.textContent).toContain(formatMenuPrice(6.01, "ILS", "en"));
     expect(host?.querySelector(".guest-pay-method")?.textContent).not.toContain("Wine");
@@ -3140,6 +3142,71 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
     await click("Review");
     expect(host?.textContent).toContain("For the table");
+  });
+
+  it("IMP-46 keeps distinct notices across refreshes and removes reversed payments", async () => {
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 3200, grossTotalMinor: 3200, outstandingMinor: 3200, serviceChargeMinor: 0, paidMinor: 0,
+      participants: [{ id: "a", displayName: "Ada" }, { id: "b", displayName: "Ben" }, { id: "c", displayName: "Cara" }],
+      orders: [{ orderId: "ada", status: "SUBMITTED", subtotalMinor: 3200, guestId: "a", guestName: "Ada",
+        lines: [
+          { lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800, modifiers: [], lock: "open" },
+          { lineId: "tea", name: "Tea", quantity: 1, availableQuantity: 1, unitPriceMinor: 900, modifiers: [], lock: "open" },
+          { lineId: "cake", name: "Cake", quantity: 1, availableQuantity: 1, unitPriceMinor: 500, modifiers: [], lock: "open" },
+        ] }],
+      payments: [],
+    };
+    const services: GuestServices = {
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => "c", loadBill: async () => structuredClone(bill),
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, displayName: "Cara", menu }} services={services} viewportWidth={390} />);
+    const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
+    const notices = () => [...host!.querySelectorAll('.guest-note[role="status"]')].map(node => node.textContent);
+    bill.payments = [
+      { paymentId: "one", method: "DEMO_CARD", amountMinor: 1800, payerId: "b", payerName: "Ben",
+        coverage: [{ orderId: "ada", lineId: "hummus", name: "Hummus", quantity: 1, guestId: "a", amountMinor: 1800 }] },
+      { paymentId: "two", method: "CASH", amountMinor: 900, payerId: null, payerName: null, recordingSource: "STAFF_RECORDED",
+        coverage: [{ orderId: "ada", lineId: "tea", name: "Tea", quantity: 1, guestId: "a", amountMinor: 900 }] },
+    ];
+    bill.paidMinor = 2700;
+    bill.outstandingMinor = 500;
+    for (const line of bill.orders[0].lines.slice(0, 2)) {
+      line.lock = "paid";
+      line.availableQuantity = 0;
+    }
+    await refresh();
+    expect(notices()).toEqual([expect.stringMatching(/Ben paid .* covering Ada/), expect.stringMatching(/Staff recorded .* covering Ada/)]);
+    bill.payments.push({ paymentId: "three", method: "CASH", amountMinor: 500, payerId: "c", payerName: "Cara", coverage: [] });
+    bill.orders[0].lines[2].lock = "paid";
+    bill.orders[0].lines[2].availableQuantity = 0;
+    bill.paidMinor = 3200;
+    bill.outstandingMinor = 0;
+    await refresh();
+    await refresh();
+    expect(notices()).toHaveLength(3);
+    expect(notices()[2]).toContain("Cara paid");
+    await act(async () => { [...host!.querySelectorAll("button")].find(node => node.textContent?.includes("Bill"))?.click(); });
+    const card = [...host!.querySelectorAll(".guest-bill-card")].find(node => node.querySelector("summary")?.textContent?.includes("Ada"))!;
+    const summary = card.querySelector("summary")!;
+    await act(async () => summary.click());
+    const rows = [...card.querySelectorAll(".guest-pay-line")];
+    expect(rows[0].textContent).toContain("Ben");
+    expect(rows[0].textContent).toContain("Demo Card");
+    expect(rows[1].textContent).toContain("Recorded by staff");
+    expect(rows[1].textContent).not.toContain("Ben");
+    expect(rows[2].textContent).toContain("Payment details unavailable");
+    expect(rows[2].textContent).not.toContain("Cara");
+    await act(async () => summary.click());
+    expect(card.querySelector("details")?.open).toBe(false);
+    bill.payments = bill.payments.filter(payment => payment.paymentId !== "two");
+    bill.orders[0].lines[1].lock = "open";
+    bill.orders[0].lines[1].availableQuantity = 1;
+    bill.paidMinor = 2300;
+    bill.outstandingMinor = 900;
+    await refresh();
+    expect(notices()).toHaveLength(2);
+    expect(notices().join(" ")).not.toContain("Staff recorded");
   });
 
   it("shows the same expandable diner cards and notifies every table participant", async () => {

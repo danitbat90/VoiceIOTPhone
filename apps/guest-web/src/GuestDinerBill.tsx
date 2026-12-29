@@ -47,6 +47,7 @@ export function GuestDinerBill({
     vatInclusive: string;
     expandDiner: (name: string) => string;
     staffRecorded: string;
+    paymentDetailsUnavailable: string;
     writtenOff: string;
     splitCount: (count: number) => string;
   };
@@ -108,6 +109,8 @@ export function GuestDinerBill({
                           {lock === "held" && <span className="guest-status-badge">{t.guest.tableView.dishHeld}</span>}
                           {lineStatus && <span className="guest-status-badge" data-status={lock}>{lineStatus}</span>}
                           {splitSize > 0 ? <em className="guest-line-note">{labels.splitCount(splitSize)}</em> : null}
+                          {lock === "paid" && payments.length === 0 &&
+                            <em className="guest-line-note">{labels.paymentDetailsUnavailable}</em>}
                           {payments.map((payment) => (
                             <em key={payment.paymentId} className="guest-line-note">
                               {payment.staffRecorded ? labels.staffRecorded

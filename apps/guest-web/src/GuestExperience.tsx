@@ -377,8 +377,14 @@ export function GuestExperience({
     const visible = bill.payments ?? [];
     const ids = previous?.scope === paymentScope ? previous.ids : new Set<string>();
     if (previous?.scope === paymentScope) {
-      const fresh = [...new Set(visible.map((payment) => payment.paymentId).filter((id) => !ids.has(id)))];
-      if (fresh.length) setPaymentUpdate({ scope: paymentScope, ids: fresh });
+      const active = new Set(visible.map(payment => payment.paymentId));
+      const fresh = [...active].filter(id => !ids.has(id));
+      setPaymentUpdate(current => {
+        const existing = current?.scope === paymentScope ? current.ids : [];
+        const retained = existing.filter(id => active.has(id));
+        if (!fresh.length && retained.length === existing.length) return current;
+        return { scope: paymentScope, ids: [...retained, ...fresh] };
+      });
       for (const payment of visible) {
         const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
         if (payment.method === "CASH" && !ids.has(payment.paymentId) && !cashGoodbyes.current.has(receiptKey)
@@ -387,6 +393,8 @@ export function GuestExperience({
           noteOrderChange(labels.goodbye);
         }
       }
+    } else {
+      setPaymentUpdate(null);
     }
     for (const payment of visible) ids.add(payment.paymentId);
     paymentHistory.current = { scope: paymentScope, ids };
@@ -1408,7 +1416,8 @@ export function GuestExperience({
         const covered = paymentCoveredNames(payment, guestName).join(", ");
         const amount = priceMinor(payment.amountMinor);
         const notice = isStaffRecordedCash(payment) ? labels.staffCashNotice(amount, covered)
-          : covered ? labels.paymentNotice(payer, covered, amount) : labels.paymentUpdated;
+          : covered ? labels.paymentNotice(payer, covered, amount)
+            : payment.payerId || payment.payerName ? labels.paymentWithoutCoverage(payer, amount) : labels.paymentUpdated;
         return <p className="guest-note" role="status" key={id}>{notice}</p>;
       }) : null}
       {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}

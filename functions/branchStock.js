@@ -81,3 +81,33 @@ export function applyLimitedStock(tx, db, branchId, writes) {
     }, { merge: true });
   }
 }
+
+// Manual menu edits are direct Firestore writes. Use the source update time
+// for the shift boundary and a stable document ID for retried events.
+export async function recordManualStockOut(db, before, after) {
+  const current = after.data();
+  if (!current || stockStatusOf(current) !== "OUT_OF_STOCK"
+    || stockStatusOf(before.data()) === "OUT_OF_STOCK") return;
+  const { restaurantId, branchId, menuItemId } = current;
+  if (!restaurantId) return;
+  // Automatic depletion already writes an audit row in the order transaction.
+  if (menuItemId && current.stockOutAt?.isEqual(current.updatedAt)
+    && !current.stockOutAt.isEqual(before.data()?.stockOutAt)) return;
+  const item = menuItemId ? (await db.collection("menuItems").doc(menuItemId).get()).data() : current;
+  if (!item || item.restaurantId !== restaurantId) return;
+  const menu = item.menuId ? (await db.collection("menus").doc(item.menuId).get()).data() : null;
+  if (menu && menu.restaurantId !== restaurantId) return;
+  const branches = await db.collection("branches").where("restaurantId", "==", restaurantId).get();
+  const batch = db.batch();
+  const time = after.updateTime;
+  for (const branch of branches.docs) {
+    if ((branchId && branch.id !== branchId) || (item.branchId && item.branchId !== branch.id)) continue;
+    if (menu?.branchIds?.length && !menu.branchIds.includes(branch.id)) continue;
+    const id = `stock_${after.ref.parent.id}_${after.id}_${branch.id}_${time.seconds}_${time.nanoseconds}`;
+    batch.set(db.collection("auditLogs").doc(id), {
+      restaurantId, branchId: branch.id, action: "STOCK_CHANGED", createdAt: time,
+      detail: { menuItemId: menuItemId ?? after.id, nameSnapshot: item.name ?? null, status: "OUT_OF_STOCK" },
+    });
+  }
+  await batch.commit();
+}

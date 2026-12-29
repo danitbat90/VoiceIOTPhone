@@ -95,7 +95,10 @@ test("replacement ends old station access and unused invites without dropping ti
   const original = await createStationInvite(db, manager, scope);
   await redeemStationInvite(db, first, original);
   const unused = await createStationInvite(db, manager, scope);
-  const replaced = await createStationInvite(db, manager, { ...scope, replace: true });
+  await assert.rejects(createStationInvite(db, manager, { ...scope, replace: true }), { code: "permission-denied" });
+  const owner = { ...manager, uid: randomUUID() };
+  await db.collection("users").doc(owner.uid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId] });
+  const replaced = await createStationInvite(db, owner, { ...scope, replace: true });
   await assert.rejects(getStationAppearance(db, first), { code: "permission-denied" });
   await assert.rejects(redeemStationInvite(db, second, { secret: unused.secret }), { code: "failed-precondition" });
   await redeemStationInvite(db, second, replaced);
@@ -128,7 +131,10 @@ test("persistent station addresses are scoped, reusable, stable, and atomically 
   assert.equal((await listStationDevices(db, manager, scope)).devices.length, 2);
   await revokeStationDevice(db, manager, { deviceId: first.uid });
   await assert.rejects(redeemStationInvite(db, first, link), { code: "permission-denied" });
-  const replacement = await createStationInvite(db, manager, { ...scope, replace: true });
+  await assert.rejects(createStationInvite(db, manager, { ...scope, replace: true }), { code: "permission-denied" });
+  const owner = { ...manager, uid: randomUUID() };
+  await db.collection("users").doc(owner.uid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId] });
+  const replacement = await createStationInvite(db, owner, { ...scope, replace: true });
   assert.notEqual(replacement.secret, link.secret);
   await assert.rejects(getStationAppearance(db, second), { code: "permission-denied" });
   await assert.rejects(redeemStationInvite(db, third, link), { code: "failed-precondition" });

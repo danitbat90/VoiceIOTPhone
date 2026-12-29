@@ -221,8 +221,9 @@ test("exception evidence is branch scoped, reconstructs rejected extras and keep
   const logs = [
     { action: "ORDER_LINE_REJECTED", actorName: "Noa", detail: { orderId: "o", taskId: "t", reason: "not available" } },
     { action: "REMAKE_REQUESTED", detail: { remakeId: "one" } },
-    { action: "REMAKE_PRICED", detail: { remakeId: "one", chargeMinor: 0 } },
-    { action: "REMAKE_REQUESTED", detail: { remakeId: "two" } },
+    { action: "REMAKE_PRICED", detail: { remakeId: "one", charge: "ONCE", chargeMinor: 0 } },
+    { action: "REMAKE_REQUESTED", actorName: "Guest", detail: { remakeId: "two" } },
+    { action: "ORDER_ADJUSTED", detail: { impactMinor: 0, quantityBefore: 1, quantityAfter: 1 } },
     { action: "UNPAID_SEAT_CLOSED", detail: { unpaidMinor: 500 } },
     { action: "CASH_COLLECTION_REVERSED", detail: { amount: 700 } },
     { action: "STOCK_CHANGED", detail: { nameSnapshot: "Tea", status: "OUT_OF_STOCK" } },
@@ -231,6 +232,9 @@ test("exception evidence is branch scoped, reconstructs rejected extras and keep
   const result = await reportExceptions(logs, scope, lookup, () => 100);
   assert.deepEqual(result.adjustments.map((entry) => entry.amountMinor), [-3200, 0, null, -500, -700]);
   assert.equal(result.adjustments[0].subject, "Soup");
+  assert.equal(result.adjustments[1].charge, "ONCE");
+  assert.equal(result.adjustments[2].charge, "UNDECIDED");
+  assert.equal(result.adjustments[2].managerName, null);
   assert.deepEqual(result.outOfStock, [{ name: "Tea", atMs: 100 }]);
   order.branchId = "other";
   assert.equal((await reportExceptions(logs, scope, lookup, () => 100)).adjustments[0].amountMinor, null);

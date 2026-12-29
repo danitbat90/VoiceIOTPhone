@@ -170,7 +170,7 @@ function mapRestaurant(id: string, data: Record<string, unknown>): RestaurantPro
     transcriptRetentionDays: normalizeTranscriptRetentionDays(data.transcriptRetentionDays),
     timezoneConfigured: String(data.timezone ?? "").trim().length > 0,
     cashPaymentsEnabled: data.cashPaymentsEnabled !== false,
-    payplusPaymentsEnabled: data.payplusPaymentsEnabled !== false,
+    payplusPaymentsEnabled: data.payplusPaymentsEnabled === true,
     approvalReminderMinutes: Number.isInteger(Number(data.approvalReminderMinutes)) ? Number(data.approvalReminderMinutes) : 3,
     shiftHours: storedShiftHours(data.shiftHours),
     dayCutoff: storedDayCutoff(data.dayCutoff),

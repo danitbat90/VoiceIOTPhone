@@ -209,19 +209,19 @@ function PersonalApp() {
           return;
         }
         if (cancelled || generation !== authGeneration) return;
-        void reconcileManagerPushScope(route.kind === "SHIFT_QUEUE" ? { uid: user.uid, restaurantId: route.restaurantId, branchId: route.branchId } : undefined);
+        // The initial read may come from cache. Staff screens and push scope
+        // must wait for a server-confirmed profile from the live listener.
+        const watchStaff = loaded.role !== "PLATFORM_ADMIN";
+        setAccessState(watchStaff ? "retrying" : "ok");
+        if (!watchStaff) void reconcileManagerPushScope();
         showSession(loaded, account?.memberships ? available : [loaded], Boolean(account?.memberships));
-        setLiveQueue(
-          route.kind === "SHIFT_QUEUE"
-            ? { restaurantId: route.restaurantId, branchId: route.branchId }
-            : null,
-        );
-        setWatchedUid(loaded.role === "PLATFORM_ADMIN" ? null : user.uid);
+        setLiveQueue(queueFor(loaded));
+        setWatchedUid(watchStaff ? user.uid : null);
       } catch (error) {
         if (cancelled || generation !== authGeneration) return;
         setLoginError(tRef.current.manager.profileFailed);
         await disableManagerPush();
-          await signOut(getFirebaseAuth());
+        await signOut(getFirebaseAuth());
       } finally {
         if (!cancelled && generation === authGeneration) setBooting(false);
       }
@@ -237,6 +237,7 @@ function PersonalApp() {
     if (!watchedUid) return;
     let stopped = false;
     let retryTimer: number | undefined;
+    let confirmed = false;
     let stop: () => void = () => undefined;
     const retry = () => {
       setAccessState("retrying");
@@ -290,9 +291,13 @@ function PersonalApp() {
       setAccessState("ok");
       const switchable = Boolean(account?.memberships);
       const unchanged = JSON.stringify(next) === JSON.stringify(session.profile);
-      if (unchanged && JSON.stringify(available) === JSON.stringify(session.contexts)) return;
-      if (profileAccessKey(next) !== profileAccessKey(session.profile)) {
+      const accessChanged = profileAccessKey(next) !== profileAccessKey(session.profile);
+      if (!confirmed || accessChanged) {
         void reconcileManagerPushScope(pushScope(next)).catch(() => undefined);
+      }
+      confirmed = true;
+      if (unchanged && JSON.stringify(available) === JSON.stringify(session.contexts)) return;
+      if (accessChanged) {
         const keepQueue = next.role === "RESTAURANT_OWNER" && session.profile.role === "RESTAURANT_OWNER"
           && queue && profileCoversRestaurant(next, queue.restaurantId);
         setLiveQueue(keepQueue ? queue : queueFor(next));
@@ -303,8 +308,8 @@ function PersonalApp() {
       }
       showSession(unchanged ? session.profile : next, available, switchable);
     };
-    // A recovery attempt that gets no server answer returns to the error state.
-    if (listenerAttempt > 0) retryTimer = window.setTimeout(fail, 15_000);
+    // A listener that gives no server answer must not leave the screen paused indefinitely.
+    retryTimer = window.setTimeout(fail, 15_000);
     try {
       stop = subscribeUserProfile(getDb(), watchedUid, apply, fail);
       if (stopped) stop();

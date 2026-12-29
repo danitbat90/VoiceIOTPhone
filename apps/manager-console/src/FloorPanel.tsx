@@ -1,3 +1,4 @@
+import { statusLabel } from "./floorStatus";
 import { httpsCallable } from "firebase/functions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
@@ -32,13 +33,13 @@ interface StuckTable {
   currency: string;
 }
 
-interface FloorDetail {
+export interface FloorDetail {
   cashItems?: CashItem[];
   cashItemsCoverAll?: boolean;
   session: TableRow & { status: string; reservedMinor: number; sharedPayableMinor: number };
-  orders: Array<{ orderId: string; status: string; guestName?: string | null; shared?: boolean; subtotalMinor?: number; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; quantityPaid?: number; quantityReserved?: number; unitPriceMinor?: number; notes?: string; comped?: boolean }> }>;
-  tasks: Array<{ taskId: string; approvalPending?: boolean; allergyFlag?: boolean; hasAllergyDisclosure?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
-  participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean; unpaidMinor?: number }>;
+  orders: Array<{ orderId: string; status: string; guestId?: string | null; guestName?: string | null; shared?: boolean; subtotalMinor?: number; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; quantityPaid?: number; quantityReserved?: number; unitPriceMinor?: number; notes?: string; comped?: boolean }> }>;
+  tasks: Array<{ taskId: string; orderId?: string; orderComponentId?: string; readyBatchId?: string | null; preparationVersion?: number; approvalPending?: boolean; allergyFlag?: boolean; hasAllergyDisclosure?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
+  participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean; unpaidMinor?: number; unpaidBalanceMinor?: number }>;
   remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
   accounts: Array<{ accountId: string; status: string; providerId?: string | null; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
@@ -82,29 +83,6 @@ function money(minor: number, currency: string, locale: string): string {
   }
 }
 
-function statusLabel(status: string, locale: string): string {
-  const labels: Record<string, [string, string, string, string]> = {
-    SUBMITTED: ["נשלחה", "Sent", "Отправлен", "مُرسل"],
-    PENDING: ["ממתינה", "Waiting", "Ожидание", "بانتظار"],
-    HELD: ["מוחזקת", "Held", "Удержано", "معلّق"],
-    IN_PROGRESS: ["בהכנה", "Preparing", "Готовится", "قيد التحضير"],
-    READY: ["מוכנה", "Ready", "Готово", "جاهز"],
-    SERVED: ["הוגשה", "Served", "Подано", "مُقدَّم"],
-    CANCELLED: ["בוטלה", "Cancelled", "Отменено", "ملغى"],
-    RESERVED: ["ממתינה לתשלום", "Awaiting payment", "Ожидает оплаты", "بانتظار الدفع"],
-    PAID: ["שולמה", "Paid", "Оплачено", "مدفوع"],
-    CASH: ["מזומן", "Cash", "Наличные", "نقداً"],
-    PAYPLUS_CARD: ["אשראי PayPlus", "PayPlus card", "Карта PayPlus", "بطاقة PayPlus"],
-    DEMO_CARD: ["כרטיס דמו", "Demo card", "Демо-карта", "بطاقة تجريبية"],
-  };
-  const row = labels[status];
-  if (!row) return status;
-  if (locale === "he") return row[0];
-  if (locale === "ru") return row[2];
-  if (locale === "ar") return row[3];
-  return row[1];
-}
-
 function statusTone(status: string): string {
   if (status === "READY" || status === "SERVED" || status === "PAID") return "is-done";
   if (status === "CANCELLED") return "is-muted";
@@ -119,6 +97,8 @@ function alertLabel(kind: string, locale: string): string {
     quantity: ["כמות", "Quantity", "Количество", "الكمية"],
     cash: ["מזומן", "Cash", "Наличные", "نقداً"],
     late: ["איחור", "Late", "Опоздание", "تأخير"],
+    kitchenLate: ["איחור במטבח", "Kitchen late", "Задержка на кухне", "تأخير في المطبخ"],
+    barLate: ["איחור בבר", "Bar late", "Задержка в баре", "تأخير في البار"],
     remake: ["הכנה חוזרת", "Remake", "Повтор", "إعادة تحضير"],
     complaint: ["תלונה", "Complaint", "Жалоба", "شكوى"],
     payment: ["בעיית תשלום", "Payment issue", "Проблема с оплатой", "مشكلة في الدفع"],
@@ -189,10 +169,12 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
   const [correctionReason, setCorrectionReason] = useState("");
   const [seatId, setSeatId] = useState("");
-  const [editing, setEditing] = useState<{ orderId: string; lineId: string; quantity: string; initialQuantity: number; notes: string } | null>(null);
-  const [voidQty, setVoidQty] = useState<Record<string, string>>({});
+  const [dialog, setDialog] = useState<CorrectionTarget | null>(null);
+  const seat = detail?.participants?.find(person => person.participantId === seatId && !person.unpaidClosed);
+
 
   const [stale, setStale] = useState(true);
+  useEffect(() => { setDialog(null); }, [selected, stale]);
   const sequence = useRef(0);
   const lock = useRef(false);
   const refresh = useCallback(async (sessionId: string | null) => {
@@ -258,13 +240,22 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
     }
   }
 
+  function markServed(task: FloorDetail["tasks"][number]) {
+    if (!detail || detail.session.sessionId !== selected) return;
+    const batchId = task.readyBatchId;
+    const payload = batchId ? {
+      action: "SERVED", sessionId: detail.session.sessionId, batchId,
+      tasks: detail.tasks.filter(row => row.readyBatchId === batchId && row.status === "READY")
+        .map(row => ({ taskId: row.taskId, version: row.preparationVersion ?? 0 })),
+    } : { taskId: task.taskId, status: "SERVED" };
+    void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")(payload));
+  }
+
   const correctionScope = `correction:${selected ?? ""}`;
   const pendingCorrection = selected ? pendingAttempt<CorrectionRequest>(correctionScope) : null;
   function correct(request: CorrectionRequest) {
     void run(async () => {
       await sendAttempt(correctionScope, request, (body) => httpsCallable(getFirebaseFunctions(), "adjustSubmittedOrderLine")(body));
-      setEditing(null);
-      setVoidQty({});
     });
   }
 
@@ -275,6 +266,12 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
     ar ? arabic : ru ? russian : he ? hebrew : english
   );
 
+  const labels = {
+    VOID: floorCopy("ביטול פריט", "Void item", "Отменить", "إلغاء الصنف"),
+    COMP: floorCopy("על חשבון הבית", "Comp item", "За счёт заведения", "على حساب المطعم"),
+    EDIT: floorCopy("עריכת פריט", "Edit item", "Изменить", "تعديل الصنف"),
+    SEAT: floorCopy("סגירת מקום שלא שולם", "Close unpaid seat", "Закрыть неоплаченное место", "إغلاق مقعد غير مدفوع"),
+  };
   return (
     <section className="floor-board">
       {serviceRequests.length > 0 ? <section aria-label={floorCopy("בקשות שירות", "Service requests", "Запросы обслуживания", "طلبات الخدمة")}>
@@ -393,38 +390,15 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                     <ul>{order.lines.map(line => <li key={line.lineId}>{line.quantity} × {line.name} · {money(line.unitPriceMinor ?? 0, currency, locale)} · {floorCopy("שולם", "Paid", "Оплачено", "مدفوع")} {line.quantityPaid ?? 0} / {line.quantity} {line.quantityCancelled ? ` · ${floorCopy("בוטל", "Cancelled", "Отменено", "ملغى")} ${line.quantityCancelled}` : ""}</li>)}</ul>
                     {detail.session.status === "OPEN" && staffCanCorrectSentItems(role) ? order.lines.filter((line) => (line.quantityCancelled ?? 0) < line.quantity).map((line) => {
                       const remaining = line.quantity - (line.quantityCancelled ?? 0);
-                      const voidKey = `${order.orderId}/${line.lineId}`;
-                      const target = { sessionId: selected, orderId: order.orderId, lineId: line.lineId, reason: correctionReason.trim() };
-                      const blocked = busy || pendingCorrection !== null || correctionReason.trim().length < 1;
+                      const target = { sessionId: selected, orderId: order.orderId, lineId: line.lineId, name: line.name, remaining, notes: line.notes ?? "" };
                       return (
                       <span key={line.lineId} className="floor-inline-actions">
-                        <label>{floorCopy("כמות לביטול", "Void quantity", "Количество к отмене", "الكمية للإلغاء")}
-                          <input type="number" min={1} max={remaining} value={voidQty[voidKey] ?? String(remaining)}
-                            onChange={(event) => setVoidQty((current) => ({ ...current, [voidKey]: event.target.value }))} />
-                        </label>
-                        <button type="button" className="secondary-action" disabled={blocked} onClick={() => correct({
-                          ...target, action: "VOID", quantity: Number(voidQty[voidKey] ?? remaining),
-                        })}>{floorCopy("ביטול פריט", "Void item", "Отменить", "إلغاء الصنف")}</button>
-                        <button type="button" className="secondary-action" disabled={blocked || line.comped === true} onClick={() => correct({
-                          ...target, action: "COMP",
-                        })}>{floorCopy("על חשבון הבית", "Comp item", "За счёт заведения", "على حساب المطعم")}</button>
-                        <button type="button" className="secondary-action" disabled={busy || pendingCorrection !== null} onClick={() => setEditing({
-                          orderId: order.orderId, lineId: line.lineId, quantity: String(remaining), initialQuantity: remaining, notes: line.notes ?? "",
-                        })}>{floorCopy("עריכת פריט", "Edit item", "Изменить", "تعديل الصنف")}</button>
-                        {editing?.lineId === line.lineId && editing.orderId === order.orderId ? (
-                          <span className="floor-inline-actions">
-                            <label>{floorCopy("כמות", "Quantity", "Количество", "الكمية")}
-                              <input type="number" min={1} max={remaining} value={editing.quantity} onChange={(event) => setEditing({ ...editing, quantity: event.target.value })} />
-                            </label>
-                            <label>{floorCopy("הערות", "Notes", "Заметки", "ملاحظات")}
-                              <input value={editing.notes} maxLength={240} onChange={(event) => setEditing({ ...editing, notes: event.target.value })} />
-                            </label>
-                            <button type="button" className="secondary-action" disabled={blocked} onClick={() => correct({
-                              ...target, action: "EDIT", notes: editing.notes,
-                              ...(Number(editing.quantity) !== editing.initialQuantity ? { quantity: Number(editing.quantity) } : {}),
-                            })}>{floorCopy("שמירת עריכה", "Save edit", "Сохранить", "حفظ التعديل")}</button>
-                          </span>
-                        ) : null}
+                        <strong>{line.name}</strong>
+                        {(["VOID", "COMP", "EDIT"] as const).map(action => (
+                          <button key={action} type="button" className="secondary-action"
+                            disabled={busy || pendingCorrection !== null || (action === "COMP" && line.comped === true)}
+                            onClick={() => setDialog({ ...target, action, title: labels[action] })}>{labels[action]}</button>
+                        ))}
                       </span>
                       );
                     }) : null}
@@ -478,7 +452,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                       </span>
                     ) : null}
                     {task.status !== "HELD" && task.status !== "SERVED" && task.status !== "CANCELLED" ? (
-                      <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "advancePreparationTask")({ taskId: task.taskId, status: "SERVED" }))}>{floorCopy("סמן כהוגש", "Mark served", "Отметить поданным", "تعليم كمقدَّم")}</button>
+                      <button type="button" className="secondary-action" disabled={busy} onClick={() => markServed(task)}>{floorCopy("סמן כהוגש", "Mark served", "Отметить поданным", "تعليم كمقدَّم")}</button>
                     ) : null}
                   </li>
                 ))}
@@ -530,6 +504,11 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           {(detail.complaints ?? []).length > 0 || (detail.remakes ?? []).length > 0 ? (
             <section className="floor-section">
               <h4>{floorCopy("תלונות והכנה חוזרת", "Complaints and remakes", "Жалобы и повторы", "الشكاوى وإعادة التحضير")}</h4>
+              {staffCanCorrectSentItems(role) && detail.remakes?.some(remake => !remake.charge) && (
+              <label>{floorCopy("סיבה", "Reason", "Причина", "السبب")}
+                <input className="floor-reject-reason" value={correctionReason} maxLength={200} onChange={(event) => setCorrectionReason(event.target.value)} />
+              </label>
+              )}
               <ul className="floor-lines">
                 {(detail.complaints ?? []).map((complaint) => (
                   <li key={complaint.requestId}>{complaintKindLabel(complaint.kind, locale)} · {complaint.note}</li>
@@ -557,19 +536,8 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
           {detail.session.status === "OPEN" && (staffCanCorrectSentItems(role) || staffCanCloseUnpaidSeat(role)) ? (
             <section className="floor-section">
               <h4>{floorCopy("תיקון מנהל", "Manager correction", "Исправление менеджера", "تصحيح المدير")}</h4>
-              <label>{floorCopy("סיבה", "Reason", "Причина", "السبب")}
-                <input className="floor-reject-reason" value={correctionReason} maxLength={200} onChange={(event) => setCorrectionReason(event.target.value)} />
-              </label>
               {staffCanCloseUnpaidSeat(role) ? (
-                <form className="floor-pay" onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    await httpsCallable(getFirebaseFunctions(), "closeUnpaidSeat")({
-                      sessionId: selected, participantId: seatId, reason: correctionReason.trim(),
-                    });
-                    setSeatId("");
-                  });
-                }}>
+                <div className="floor-pay">
                   <label>{floorCopy("סועד", "Guest", "Гость", "ضيف")}
                     <select value={seatId} onChange={(event) => setSeatId(event.target.value)} required>
                       <option value="">{floorCopy("בחירת סועד", "Choose guest", "Выберите гостя", "اختيار الضيف")}</option>
@@ -578,8 +546,11 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                       ))}
                     </select>
                   </label>
-                  <button type="submit" className="secondary-action" disabled={busy || correctionReason.trim().length < 1 || !seatId}>{floorCopy("סגירת מקום שלא שולם", "Close unpaid seat", "Закрыть неоплаченное место", "إغلاق مقعد غير مدفوع")}</button>
-                </form>
+                  <button type="button" className="secondary-action" disabled={busy || !seat || !seat.unpaidBalanceMinor}
+                    onClick={() => seat && setDialog({ action: "SEAT", title: labels.SEAT, sessionId: selected,
+                      name: seat.displayName || seat.participantId, participantId: seat.participantId, amount: seat.unpaidBalanceMinor ?? 0
+                    })}>{labels.SEAT}</button>
+                </div>
               ) : null}
               {(detail.participants ?? []).some((person) => person.unpaidClosed) ? (
                 <ul className="floor-lines">
@@ -601,8 +572,82 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
             ) : null}
           </section>
         </fieldset>
+          {dialog && dialog.sessionId === selected && !busy && !stale && (
+            <CorrectionModal target={dialog} copy={floorCopy} price={minor => money(minor, currency, locale)}
+              cancel={() => setDialog(null)} submit={(reason, quantity, notes) => {
+                setDialog(null);
+                if (dialog.action === "SEAT") {
+                  void run(async () => {
+                    await httpsCallable(getFirebaseFunctions(), "closeUnpaidSeat")({
+                      sessionId: selected, participantId: dialog.participantId, expectedUnpaidMinor: dialog.amount, reason,
+                    });
+                    setSeatId("");
+                  });
+                  return;
+                }
+                correct({ sessionId: selected, orderId: dialog.orderId, lineId: dialog.lineId, action: dialog.action, reason,
+                  ...(dialog.action === "EDIT" ? { notes } : {}),
+                  ...(dialog.action === "VOID" || (dialog.action === "EDIT" && quantity !== dialog.remaining) ? { quantity } : {}),
+                });
+              }} />
+          )}
         </article>
       ) : null}
     </section>
+  );
+}
+
+type CorrectionTarget = { name: string; title: string; sessionId: string } & (
+  | { action: "SEAT"; participantId: string; amount: number }
+  | { action: CorrectionRequest["action"]; orderId: string; lineId: string; remaining: number; notes: string }
+);
+
+function CorrectionModal({ target, copy, price, cancel, submit }: {
+  target: CorrectionTarget;
+  copy: (hebrew: string, english: string, russian: string, arabic: string) => string;
+  price: (amount: number) => string;
+  cancel: () => void;
+  submit: (reason: string, quantity: number, notes: string) => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const [reason, setReason] = useState("");
+  const [quantity, setQuantity] = useState(target.action === "SEAT" ? "" : String(target.remaining));
+  const [notes, setNotes] = useState(target.action === "EDIT" ? target.notes : "");
+  useEffect(() => {
+    const element = modal.current;
+    element?.showModal?.();
+    return () => element?.close?.();
+  }, []);
+  const valid = reason.trim() && (target.action === "SEAT" || target.action === "COMP" ||
+    (Number.isInteger(Number(quantity)) && Number(quantity) >= 1 && Number(quantity) <= target.remaining));
+  return (
+    <dialog ref={modal} className="modal" aria-labelledby="correction-title" onCancel={cancel}>
+      <form className="floor-pay" onSubmit={event => {
+        event.preventDefault();
+        if (valid) submit(reason.trim(), Number(quantity), notes);
+      }}>
+        <h2 id="correction-title">{target.title}</h2>
+        <strong>{target.name}{target.action === "SEAT" && " · " + price(target.amount)}</strong>
+        {(target.action === "EDIT" || target.action === "VOID") && (
+          <label>{target.action === "VOID" ? copy("כמות לביטול", "Void quantity", "Количество к отмене", "الكمية للإلغاء") : copy("כמות", "Quantity", "Количество", "الكمية")}
+            <input type="number" required min={1} max={target.remaining} value={quantity} onChange={event => setQuantity(event.target.value)} />
+          </label>
+        )}
+        {target.action === "EDIT" && (
+          <label>{copy("הערות", "Notes", "Заметки", "ملاحظات")}
+            <input maxLength={240} value={notes} onChange={event => setNotes(event.target.value)} />
+          </label>
+        )}
+        <label>{copy("סיבה", "Reason", "Причина", "السبب")}
+          <input required maxLength={200} value={reason} onChange={event => setReason(event.target.value)} />
+        </label>
+        <div className="form-actions">
+          <button type="button" className="secondary-action" onClick={cancel}>{copy("ביטול", "Cancel", "Отмена", "إلغاء")}</button>
+          <button type="submit" className="primary-action" disabled={!valid}>{target.action === "EDIT"
+            ? copy("שמירת עריכה", "Save edit", "Сохранить", "حفظ التعديل")
+            : copy("אישור", "Confirm", "Подтвердить", "تأكيد")}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

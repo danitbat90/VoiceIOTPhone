@@ -3,6 +3,57 @@
 Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
+Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+
+## Local verification on e1b303ce plus fixes
+
+| Story | Local status | Evidence and remaining checks |
+|---|---|---|
+| IMP-01 | FOCUSED_QA_PASSED | Legacy and membership-based accounts passed scoped role changes, deactivation, reactivation, staff listing and last-owner protection in staffAccounts.test.js. Broader isolation remains in QA-01. |
+| IMP-03 | FOCUSED_QA_PASSED | Firestore rules tests cover owner write denials, weekly hours, valid stock changes, extra field rejection and inherited preparation times. Station link replacement is owner-only. Corrected the stock field allowlist in firestore.rules. |
+| IMP-55 | FOCUSED_QA_PASSED | Custom Kitchen and Bar drink routing and Ready passed in phoneFloor.test.js. StationPairing and usePreparationFeed tests cover type selection and displayed routing. Tablet acceptance remains in QA-15. |
+| IMP-56 | FOCUSED_QA_PASSED | All three previous handoff failures now pass as ordinary assertions. The feed retains the newest version for up to one second, expires cancellations and suppresses stale history. The allergy disclosure subscription and deployed indexes still need verification. |
+| IMP-77 | FOCUSED_QA_PASSED | Order depletion writes a stock event atomically. Manual changes use the menu triggers with retry-safe IDs. Report and CSV tests cover stock times, remake charge decisions and note-only edits. Deployed triggers and report acceptance remain in QA-18. |
+| IMP-82 | FOCUSED_QA_PASSED | Missing and null flags default to OFF. Server, profile and settings tests passed. Existing explicit opt-ins are preserved. Deployment without provider secrets and existing stored opt-ins still need checking. |
+
+The earlier IMP-55 and IMP-56 tables below describe previous runs. Four manager-console failures were corrected in the test fixtures. The three former expected failures now run as normal tests. Four rules failures led to updated tests and a fix to the stock creation rule. The 57 security tests passed on rerun.
+
+| Story | Local status | Evidence and remaining checks |
+|---|---|---|
+| IMP-17 | FOCUSED_QA_PASSED | 66 server cases including F4, F10, E5 and shared flows passed. Live-model evaluation remains open. |
+| IMP-83 | FOCUSED_QA_PASSED | Drink timing and ordering tests passed. The earlier browser ordering run is documented below. |
+
+- Typecheck passed. Unit suites passed: 88 firebase-data, 35 ai-providers, 200 guest-web, 251 manager-console, 379 Functions and 26 standalone tests. The 272 emulator-dependent skips in the offline run were covered by the local integration run.
+- The IMP-02 run used local Firestore and passed all 57 security and 660 Functions tests with zero skips. The earlier isolated E5 failure did not recur.
+- The full browser stack was blocked by unavailable local emulator ports 4400, 4500 and 8080. Separate Edge component checks used simulated data. No deployed environment was verified.
+
+## IMP-66 to IMP-68 local verification
+
+- IMP-66 The manager serves the selected versioned ready batch. A retry leaves one audit record and no duplicate runner work.
+- IMP-67 The map shows alert types, guest dishes and preparation states. The station list shows connectivity and opens individual boards. Menu stock uses Hide.
+- IMP-68 Each correction requires its own reason. Seat closure shows the guest and unpaid balance, and the server rejects a changed balance. Cancellation sends no mutation.
+
+Manager type checking and all 257 manager tests passed. Two targeted Firestore cases passed for grouped service and seat balances. All six Playwright cases in e2e/tests/qa-16.spec.ts passed in Edge against the local Auth, Firestore and Functions emulators and both Vite apps on e1b303ce with the working-tree changes. The cases cover two areas, guest stock, edit, void, comp and the closed seat report. The run took 1.3 minutes.
+
+## IMP-02 local verification
+
+The full local integration run passed all 717 checks. The browser checks below used simulated data.
+
+- 31 console, floor and navigation tests passed. Owner tests cover five tabs, default floor map, station recovery alerts, station navigation, rejection of mismatched branches and hidden unpaid seat closure. The manager layout and navigation guard tests passed.
+- Ten branch incident tests passed. Two emulator cases confirmed the owner's access to an authorized branch, rejection of another restaurant's owner and denial of unpaid seat closure without changing the balance.
+- Local Edge checks in English and Hebrew verified the tab labels, active floor view, station navigation and return to the floor. The browser fixture used simulated branch data and panel components. QA-16 passed locally. QA-17 remains open.
+
+## IMP-05 local retest
+
+- Nine component tests in apps/manager-console/src/App.access.test.tsx cover revocation, push cleanup, deleted accounts, role and branch updates, membership fallback, late callbacks, initial server confirmation and retry after failure or timeout. The tests use simulated Firestore snapshots and a mocked push endpoint.
+- Edge in Hebrew and English verified role changes, a blocked console on listener failure, manual retry and sign-out with simulated profile data and stubbed dashboard panels. No external push was sent.
+- Full staff lifecycle acceptance remains in QA-02. The account screen was tested with simulated profile events.
+
+## IMP-46 local retest
+
+- 93 tests passed across GuestExperience, guestBillCards and guestBillSummary, including a regression that previously kept only the last payment notice. Tests cover mixed payers, staff cash, missing coverage, reversals, partial payments and written-off shares.
+- 11 related Firestore emulator cases passed. A local Edge fixture rendered GuestExperience in English and Hebrew with simulated bills. Both runs checked two notices, the amount and split count, the written-off label, payment attribution and diner-card expansion and collapse.
+- This browser check did not use the full Firebase browser stack. QA-13 and QA-24 remain open for the complete flows and multiple devices.
 
 ## Test execution in this audit
 
@@ -68,7 +119,7 @@ The rest of the e2e suite was not completed after IMP-83. The first 11 tests of 
 - Defect fixed: an option cancelled before the whole dish was voided was billed again on the remake.
 - Limits: Firestore emulator and demo card checkout only. No browser check or full-system regression was run.
 
-## Pending focused QA: IMP-55 and IMP-46
+## Historical review before the local IMP-55 and IMP-46 checks
 
 | Story | Status | Tests added | Tests run |
 |---|---|---|---|
@@ -78,10 +129,10 @@ The rest of the e2e suite was not completed after IMP-83. The first 11 tests of 
 - IMP-55 change: station boards follow the routed station and its stored `stationType`, Ready uses the same grouping, and stations are created and edited with an explicit Kitchen or Bar type. Changed files: `functions/stationType.js`, `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `apps/manager-console/src/stationTickets.ts`, `apps/manager-console/src/usePreparationFeed.ts`, `apps/manager-console/src/KitchenBoard.tsx`, `apps/manager-console/src/StationConsole.tsx`, `apps/manager-console/src/StationPairing.tsx`.
 - IMP-55 gaps: `StationPairing.test.tsx` "creates a branch station and selects it for pairing" expects the old create payload and select order. Legacy untyped stations rely on a name-based fallback on manager boards. Open boards pick up a changed station type only after reload.
 - IMP-46 change: written-off shares are non-payable, each line shows its own payer and method, shared dishes show amount and split count, every new payment in a refresh gets a notice, and staff-recorded cash is identified. Changed files: `apps/guest-web/src/guestBillSummary.ts`, `apps/guest-web/src/guestBillCards.ts`, `apps/guest-web/src/GuestDinerBill.tsx`, `apps/guest-web/src/GuestExperience.tsx`, `apps/guest-web/src/guestFlowLabels.ts`, `apps/guest-web/src/entryFlow.ts`, `apps/guest-web/src/GuestTableView.tsx`.
-- IMP-46 gaps: paid lines without matching coverage show no payer or method, and a later batch of new payments replaces the previous notices.
+- IMP-46 gaps before the local retest: paid lines without matching coverage show no payer or method, and a later batch of new payments replaces the previous notices.
 - Only typecheck was run. Focused tests, the Hebrew and English browser check and full-system regression remain open for both stories.
 
-## Focused QA after IMP-56 and IMP-57
+## Historical QA before the IMP-56 handoff fix
 
 | Story | Status | New tests passed | New tests failed | Related existing passed |
 |---|---|---|---|---|
@@ -103,14 +154,14 @@ The rest of the e2e suite was not completed after IMP-83. The first 11 tests of 
 - IMP-57 untested: the existing E2E 54 was not changed, and the standard station pairing fixture failed at link creation, so the browser tests paired the tablet through a callable invite.
 - `npm run typecheck` passed for `manager-console` and `guest-web`. Full-system regression was not run.
 
-## Focused QA after IMP-16 and IMP-17
+## Historical QA before the local IMP-17 retest
 
 | Story | Status | Acceptance tests passed | Defects recorded | Shared tests passed | Related existing passed |
 |---|---|---|---|---|---|
 | IMP-16 | FOCUSED_QA_PASSED | 26 | 0 | 2 | 5 |
 | IMP-17 | IMPLEMENTED_NOT_TESTED | 51 | 1 | 2 | 0 |
 
-Retest of commit `7e1ebea`. The IMP-17 counts are from that retest, which ended FOCUSED_QA_FAILED; the later F4 developer fix has not had focused QA. The earlier round passed 12 related existing `guestExperience.test.js` tests for both stories.
+Retest of commit `7e1ebea`. The IMP-17 counts are from that retest, which ended FOCUSED_QA_FAILED; the later F4 fix passed the local retest described above. The earlier round passed 12 related existing `guestExperience.test.js` tests for both stories.
 
 - IMP-16 change: `askGuestMenuAssistant` returns an HMAC-signed `voiceTurn` bound to the guest and visit, and `speakGuestMenuReply` speaks only a verified turn, so speech works with transcript storage off. `createGuestLiveVoiceSecret` refuses when `aiConfig.enabled` is off and passes this guest's earlier typed turns to live voice. No new transcript is stored. Changed files: `functions/guestVoiceTurn.js` (new), `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `apps/guest-web/src/firebaseGuest.ts`, `apps/guest-web/src/useGuestChatVoice.ts`.
 - IMP-16 tests: 13 in `functions/guestExperience.test.js`, 5 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts` and 8 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`. Covered: speech with storage off and recorded Firestore writes across retry and error paths; tampered, expired, malformed and foreign-scope proofs; independent auth and visit checks; key rotation and missing key; the 4000-character limit; `AI_DISABLED` on a new live session in six UI languages; live context with storage on and off; memory-only client storage and reload; speech failure.
@@ -178,7 +229,7 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | ID | Classification | Existing tests | Missing or incomplete coverage | QA story |
 |---|---|---|---|---|
 | R01 | PARTIALLY_IMPLEMENTED | `tests/firebase/firestore.rules.test.ts:151,157,1151`; `functions/appCheck.test.js:10`; E2E 39, 40 (callable) | Extend tenant-isolation coverage to untested collections and App Check; Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-01, IMP-04. | QA-01, BLK-05, QA-19 |
-| R02 | PARTIALLY_IMPLEMENTED | `profileRouting.test.ts:14,31`; `shiftManagerQueue.test.tsx:123`; `firestore.rules.test.ts:436`; `e2e/tests/entry-regressions.spec.ts:3` (UI) | Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-02, IMP-03, IMP-05. | QA-02 |
+| R02 | PARTIALLY_IMPLEMENTED | `App.access.test.tsx; profileRouting.test.ts:14,31`; `shiftManagerQueue.test.tsx`; `firestore.rules.test.ts:436`; `e2e/tests/entry-regressions.spec.ts:3` (UI) | Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-02 (FOCUSED_QA_PASSED), IMP-03, IMP-05 (FOCUSED_QA_PASSED). | QA-02 |
 | R03 | PARTIALLY_IMPLEMENTED | `functions/staffAccounts.test.js:66,109,144`; `navigationGuard.test.tsx:496` | Send staff invitations by email; Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-01, IMP-03. | BLK-01, QA-02 |
 | R04 | PARTIALLY_IMPLEMENTED | `AuditHistory.test.tsx:34,54`; `auditHistory.test.ts:5`; `firestore.rules.test.ts:1064,1093`; `shiftManagerQueue.test.tsx:134` | Tests for the implementation change, listed in IMP-06. | - |
 | R05 | IMPLEMENTED_AND_VERIFIED | `functions/tableSession.test.js:658,725,794`; E2E 03, 36 (callable); `walking-skeleton.spec.ts:3` (UI) | None required. | - |
@@ -189,7 +240,7 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R10 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:143,310,1013,2538`; E2E 43 (UI, mocked assistant) | Tests for the implementation change, listed in IMP-12, IMP-13. | - |
 | R11 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1490,1539,2999`; `geminiLive.test.ts:99`; E2E 44, 45 (callable); `IMP-16` tests in `functions/guestExperience.test.js`, `firebaseGuest.voiceTurn.test.ts`, `GuestExperience.voiceTurn.test.tsx` | Verify push-to-talk and mute on supported mobile devices. Plus tests for the implementation changes in IMP-15. IMP-16 (FOCUSED_QA_PASSED) enforces AI enablement in `executeGuestLiveVoiceTool`. | QA-05 |
 | R12 | PARTIALLY_IMPLEMENTED | `functions/guestExperience.test.js:1482,1658,1700`; `functions/guestChatRows.test.js:12`; `firestore.rules.test.ts:679`; `IMP-16` tests in `functions/guestExperience.test.js` | Verify scheduled transcript cleanup in a deployed environment. Plus tests for the implementation changes in IMP-20. IMP-16 (FOCUSED_QA_PASSED) passed its transcript privacy retest. | BLK-02 |
-| R13 | PARTIALLY_IMPLEMENTED | `functions/agent/conversationEvalMatrix.test.js:161,392`; `functions/guestExperience.test.js:952,1737`; E2E 43 (UI, mocked); `IMP-17` tests in `functions/guestExperience.test.js` | Run a live-model evaluation of Gaia ordering and grounding. Plus tests for the implementation changes in IMP-11, IMP-18. Verify the IMP-17 (IMPLEMENTED_NOT_TESTED) F4 fix. | QA-06 |
+| R13 | PARTIALLY_IMPLEMENTED | `functions/agent/conversationEvalMatrix.test.js:161,392`; `functions/guestExperience.test.js:952,1737`; E2E 43 (UI, mocked); `IMP-17` tests in `functions/guestExperience.test.js` | Run a live-model evaluation of Gaia ordering and grounding. Plus tests for the implementation changes in IMP-11, IMP-18. Verify live-model behavior in QA-06. | QA-06 |
 | R14 | PARTIALLY_IMPLEMENTED | `functions/guestExperience.test.js:915`; `functions/agent/knowledgeSearch.test.js:11` | Run a live-model evaluation of Gaia ordering and grounding. Plus tests for the implementation changes in IMP-19. | QA-06 |
 | R15 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:704,2464,3021`; `guestMenuBrowse.test.ts:111`; E2E 67 (UI) | Verify menu, stock and order submission through the guest UI. Plus tests for the implementation changes in IMP-23, IMP-24. | QA-07 |
 | R16 | IMPLEMENTED_AND_VERIFIED | `GuestExperience.test.tsx:670,2506,2655,2684,2769,2841,2893,2959`; `functions/phoneOrdering.test.js:858,1086`; `functions/agent/canonicalOrder.test.js:23`; E2E 68 (UI) | None required. | - |
@@ -200,7 +251,7 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R21 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/drinkTiming.test.js`; `functions/phoneOrdering.test.js` (mixed-order drink timing); `functions/guestExperience.test.js`; `GuestExperience.test.tsx`; `StaffOrderEntry.test.tsx`; E2E 05 (callable); E2E 70, 71 (UI); E2E 56 (UI, not run in this audit) | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-83. | QA-08 |
 | R22 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:373,932,1104`; `functions/guestExperience.test.js:1566`; E2E 57 (UI, not run in this audit) | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-29. | QA-08 |
 | R23 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:873`; `functions/phoneOrdering.test.js:360`; E2E 06-08 (callable). `functions/drinkCourseLink.test.js` covers an unused module. | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-28. | QA-08 |
-| R24 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI); `IMP-17` tests in `functions/guestExperience.test.js` | Tests for the implementation change, listed in IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED). Verify the IMP-17 (IMPLEMENTED_NOT_TESTED) F4 fix. | - |
+| R24 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI); `IMP-17` tests in `functions/guestExperience.test.js` | Tests for the implementation change, listed in IMP-22, IMP-27, IMP-55 (FOCUSED_QA_PASSED). Verify live-model behavior in QA-06. | - |
 | R25 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:435`; `FloorPanel.test.tsx:176`; E2E 11, 12 (callable); E2E 60 (UI) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-30. | QA-09 |
 | R26 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:706`; `functions/alcohol.test.js:5,22`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-33. | QA-09 |
 | R27 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:593`; `GuestExperience.test.tsx:329,373`; `StaffOrderEntry.test.tsx:106`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-34. | QA-09 |
@@ -211,10 +262,10 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R32 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:50,75`; `functions/phoneOrdering.test.js:304`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-36. | QA-11 |
 | R33 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:106,166,190`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-37. | QA-11 |
 | R34 | PARTIALLY_IMPLEMENTED | `GuestServiceScreen.test.tsx:28,82`; `functions/guestExperience.test.js:867`; `tests/standalone/chatServiceIntent.test.mjs`; E2E 15, 16 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
-| R35 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:1775`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
+| R35 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:2215`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
 | R36 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable); IMP-38 tests | Verify service requests and complaints through the rendered screens. IMP-38 has focused coverage; full regression is pending. | QA-12 |
 | R37 | PARTIALLY_IMPLEMENTED | `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable); IMP-39 tests | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-41. IMP-39 has focused coverage. | QA-12 |
-| R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3063,3123`; `functions/phoneFloor.test.js:177`; E2E 50 (callable) | Verify the shared bill, cash and clearing flows in the browser; Verify table-wide payment notifications across guest devices. Plus tests for the implementation changes in IMP-24, IMP-46 (IMPLEMENTED_NOT_TESTED). | QA-13, QA-24 |
+| R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3147; guestBillSummary.test.ts; guestBillCards.test.ts`; `functions/phoneFloor.test.js:221`; E2E 50 (callable) | Verify the shared bill, cash and clearing flows in the browser; Verify table-wide payment notifications across guest devices. Plus tests for the implementation changes in IMP-24, IMP-46 (FOCUSED_QA_PASSED). | QA-13, QA-24 |
 | R39 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1571,2235`; `guestBillSummary.test.ts:58`; E2E 19 (UI) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-50. | QA-13 |
 | R40 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable); IMP-39 tests | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-43, IMP-44, IMP-47. IMP-39 has focused coverage. | QA-13 |
 | R41 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86` | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-24, IMP-82, IMP-51. | QA-13, QA-23 |
@@ -229,28 +280,28 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R50 | PARTIALLY_IMPLEMENTED | `StationConsole.test.tsx:132,165`; `KitchenBoard.test.tsx:80`; `StationLine.test.tsx:45`; `functions/stationNoteTranslations.test.js:7` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-58. | QA-15 |
 | R51 | IMPLEMENTED_TESTS_INCOMPLETE | `StationConsole.test.tsx:105,157`; `StationRecoveryAlerts.test.tsx:12`; `functions/managerPush.test.js:32`; E2E 29 (UI) | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
 | R52 | IMPLEMENTED_TESTS_INCOMPLETE | `gaiaSettings.test.ts:5`; `stationTickets.test.ts:45,79`; `functions/branchIncidents.test.js:43,85` | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
-| R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56 (FOCUSED_QA_FAILED). IMP-38 has focused coverage. | QA-15 |
-| R54 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (IMPLEMENTED_NOT_TESTED). | QA-15 |
+| R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED). IMP-38 has focused coverage. | QA-15 |
+| R54 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (FOCUSED_QA_PASSED). | QA-15 |
 | R55 | PARTIALLY_IMPLEMENTED | `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-59. | QA-15 |
 | R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57 (FOCUSED_QA_PASSED), IMP-60. IMP-38 has focused coverage. | QA-15 |
 | R57 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable) | Verify station workflows through the rendered tablets; Verify the bounded table-clearing Undo in the browser. Plus tests for the implementation changes in IMP-61. | QA-15, QA-25 |
 | R58 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:98,312,527`; `functions/seating.test.js:94`; `walking-skeleton.spec.ts:67` (UI) | Verify station workflows through the rendered tablets. | QA-15 |
 | R59 | PARTIALLY_IMPLEMENTED | `SeatingBoard.test.tsx:106,164,181,296`; `functions/seating.test.js:292,562,736` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-62. | QA-15 |
 | R60 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:397,447`; `SeatingBoard.test.tsx:251`; E2E 54, 55 (callable) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57 (FOCUSED_QA_PASSED), IMP-74. | QA-15 |
-| R61 | PARTIALLY_IMPLEMENTED | `shiftManagerQueue.test.tsx:152`; `approvalQueue.test.ts:52`; `functions/branchIncidents.test.js:24`; `walking-skeleton.spec.ts:3` (UI) | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-02, IMP-56 (FOCUSED_QA_FAILED), IMP-66, IMP-67. | QA-16 |
+| R61 | PARTIALLY_IMPLEMENTED | `shiftManagerQueue.test.tsx`; `approvalQueue.test.ts:52`; `functions/branchIncidents.test.js:24`; `walking-skeleton.spec.ts:3` (UI) | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-02 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), IMP-66 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED). | QA-16 (FOCUSED_QA_PASSED) |
 | R62 | BLOCKED | `functions/managerPush.test.js:7,19,32,56`; `tests/standalone/managerPushWorker.test.mjs:41` | Enable and verify Shift Manager Web Push on a real phone. | BLK-04 |
-| R63 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx:139`; `functions/endOfDayMath.test.js:196` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-28, IMP-44, IMP-48, IMP-64, IMP-68. | QA-16 |
-| R64 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139`; IMP-45 and IMP-65 tests in `functions/phoneFloor.test.js`, `functions/payments/allocations.test.js` and `FloorPaymentIntegrity.test.tsx` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-48, IMP-68. IMP-45 recovery authorization and IMP-65 financial-only closure have focused coverage; full regression is pending. | QA-16 |
+| R63 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx; FloorPaymentIntegrity.test.tsx; e2e/tests/qa-16.spec.ts`; `functions/endOfDayMath.test.js:196` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-28, IMP-44, IMP-48, IMP-64, IMP-68 (FOCUSED_QA_PASSED). | QA-16 (FOCUSED_QA_PASSED) |
+| R64 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx; FloorPaymentIntegrity.test.tsx; e2e/tests/qa-16.spec.ts`; IMP-45 and IMP-65 tests in `functions/phoneFloor.test.js`, `functions/payments/allocations.test.js` and `FloorPaymentIntegrity.test.tsx` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-48, IMP-68 (FOCUSED_QA_PASSED). IMP-45 recovery authorization and IMP-65 financial-only closure have focused coverage; full regression is pending. | QA-16 (FOCUSED_QA_PASSED) |
 | R65 | PARTIALLY_IMPLEMENTED | `RestaurantOperations.test.tsx:102,255`; E2E 67, 68 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-21, IMP-69, IMP-70, IMP-71. | QA-17 |
 | R66 | PARTIALLY_IMPLEMENTED | `functions/menuTranslations.test.js:78,92,112,137`; `tests/firebase/menuCatalog.rules.test.ts:61` | Verify owner administration end to end. Plus tests for the implementation changes in IMP-72. | QA-17 |
-| R67 | PARTIALLY_IMPLEMENTED | `StationPairing.test.tsx:52,71,98`; `functions/stationDevices.test.js:78`; E2E 69 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-02, IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-73, IMP-74. | QA-17 |
+| R67 | PARTIALLY_IMPLEMENTED | `StationPairing.test.tsx:52,71,98`; `functions/stationDevices.test.js:78`; E2E 69 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-02 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-73, IMP-74. | QA-17 |
 | R68 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:141,425`; `functions/tableManagement.test.js:13`; `functions/seating.test.js:798`; `firestore.rules.test.ts:1603` | Verify owner administration end to end. | QA-17 |
 | R69 | PARTIALLY_IMPLEMENTED | `TableEntryCard.test.tsx:145,231,254`; `navigationGuard.test.tsx:333`; `functions/tableSession.test.js:808`; `tests/standalone/qrExport.test.mjs` | Verify owner administration end to end. Plus tests for the implementation changes in IMP-75. | QA-17 |
 | R70 | PARTIALLY_IMPLEMENTED | `AdminSettings.test.tsx:16,55,118`; `gaiaSettings.test.ts:5`; E2E 16 (callable) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-76. | QA-17 |
 | R71 | IMPLEMENTED_TESTS_INCOMPLETE | `ThemeSettings.test.tsx:61`; `palettes.test.ts:53`; `firestore.rules.test.ts:750`; E2E 32 (UI) | Verify theme selection and restaurant switching. | QA-22 |
 | R72 | IMPLEMENTED_TESTS_INCOMPLETE | `e2e/tests/visual.spec.ts:7`; `SeatingBoard.test.tsx:572` | Verify guest journeys in Russian, Spanish and French and Hebrew RTL; Verify responsive layouts across all screens. | QA-03, QA-20 |
 | R73 | PARTIALLY_IMPLEMENTED | `e2e/tests/accessibility.spec.ts:7`; `GuestExperience.test.tsx:175,190`; `SeatingBoard.test.tsx:296` | Extend accessibility verification to all screens. Plus tests for the implementation changes in IMP-79. | QA-21 |
-| R74 | PARTIALLY_IMPLEMENTED | `RestaurantOperations.test.tsx:83`; `GuestExperience.test.tsx:824`; E2E 29, 42 (UI); E2E 37 (callable) | Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-05, IMP-43, IMP-80. | BLK-05, QA-19 |
+| R74 | PARTIALLY_IMPLEMENTED | `App.access.test.tsx; RestaurantOperations.test.tsx:83`; `GuestExperience.test.tsx:824`; E2E 29, 42 (UI); E2E 37 (callable) | Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-05 (FOCUSED_QA_PASSED), IMP-43, IMP-80. | BLK-05, QA-19 |
 | R75 | PARTIALLY_IMPLEMENTED | `functions/endOfDayMath.test.js:15,79,103`; `EndOfDayReport.test.tsx:72`; `endOfDayCsv.test.ts:78`; E2E 38 (callable) | Verify the end-of-day report in the browser. Plus tests for the implementation changes in IMP-78. | QA-18 |
 | R76 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/endOfDayMath.test.js:9,112,137,160`; E2E 38 (callable) | Verify the end-of-day report in the browser. | QA-18 |
 | R77 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/endOfDayReport.test.js:66`; `EndOfDayReport.test.tsx:72`; E2E 38 (callable) | Verify the end-of-day report in the browser. | QA-18 |
@@ -538,16 +589,16 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 
 - **Requirements:** R61, R63, R64
 - **Implementation under test:** `e2e/tests/`; `apps/manager-console/src/ManagerQueue.tsx`; `apps/manager-console/src/FloorPanel.tsx`
-- **Existing coverage:** Only `walking-skeleton.spec.ts:3` touches the console in e2e.
-- **Uncovered scenarios:** Area counts, stock changes, corrections and seat closure are not exercised in a browser.
+- **Existing coverage:** All six Playwright cases in e2e/tests/qa-16.spec.ts passed in Edge against the local Auth, Firestore and Functions emulators and both Vite apps on e1b303ce with the working-tree changes. The cases cover two areas, guest stock, edit, void, comp and the closed seat report. The run took 1.3 minutes.
+- **Remaining scope:** The six named scenarios passed locally. Broader regression and deployment verification remain open.
 - **Required test type:** New UI e2e tests.
-- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Evidence:** Six local passes on the updated ZIP baseline. Commit and deployment verification remain pending.
 - **Expected results:**
   - Given incidents in two areas, when the console loads, then area and Approvals counts match.
   - Given the Menu tab, when stock is changed, then the guest menu reflects it.
   - Given an edit, void or comp, when confirmed with a reason, then bill, station and audit log agree.
   - Given an unpaid seat is closed, when the report opens, then the closed seat is listed.
-- **Dependencies:** IMP-65, IMP-66, IMP-67, IMP-64, IMP-68
+- **Dependencies:** IMP-65, IMP-66 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED), IMP-64, IMP-68 (FOCUSED_QA_PASSED)
 
 ### QA-17 – Verify owner administration end to end
 

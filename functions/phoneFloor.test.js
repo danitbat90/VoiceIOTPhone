@@ -172,6 +172,28 @@ emulatorTest("owner creates a custom station once and can route a dish to it", a
   assert.equal(tasks.docs[0].data().preparationStationId, station.stationId);
 });
 
+for (const stationType of ["BAR", "KITCHEN"]) {
+  emulatorTest(`IMP-55 routes a drink to a custom ${stationType} station and permits Ready there`, async () => {
+    const db = getFirestore();
+    const table = await place(db);
+    const { restaurantId, branchId } = table;
+    const station = await upsertPreparationStation(db, table.ownerUid, { restaurantId, branchId, name: "Coffee", stationType });
+    assert.equal(station.stationType, stationType);
+    await db.collection("menuItems").doc(table.itemId).update({ name: "Tea", courseType: "drink" });
+    await setMenuItemPreparationStation(db, table.ownerUid, { menuItemId: table.itemId, stationId: station.stationId });
+    await send(db, table);
+    const tasks = await db.collection("preparationTasks").where("tableSessionId", "==", table.sessionId).get();
+    assert.equal(tasks.size, 1);
+    const task = tasks.docs[0];
+    assert.equal(task.data().isDrink, true);
+    assert.equal(task.data().preparationStationId, station.stationId);
+    const device = db.collection("stationDevices").doc(table.kitchenUid);
+    await device.update({ stationId: station.stationId, mode: stationType });
+    await advancePreparationTask(db, table.kitchenUid, { taskId: task.id, status: "READY" });
+    assert.equal((await task.ref.get()).data().status, "READY");
+  });
+}
+
 async function send(db, place, quantity = 1) {
   await saveGuestDraftCart(db, place.guest, {
     sessionId: place.sessionId,
@@ -231,6 +253,7 @@ emulatorTest("two guests see the same bill and a covering payment names the paye
   const afterBen = await getGuestTableBill(db, ben, { sessionId: table.sessionId });
   assert.equal(afterAda.payments.length, 1);
   assert.deepEqual(afterAda.payments, afterBen.payments);
+  assert.equal(afterAda.orders[0].lines[0].paidQuantity, 1);
   assert.equal(afterAda.payments[0].payerName, "Ben");
   assert.equal(afterAda.payments[0].method, "DEMO_CARD");
   assert.equal(afterAda.payments[0].coverage[0].guestId, table.guest.uid);
@@ -456,6 +479,7 @@ emulatorTest("a platform admin can view every station and run kitchen and floor 
 for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "backfills scheduled receipt" : "settles without browser"), async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   const submitted = await send(db, table);
   const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted"),
@@ -515,6 +539,7 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
 emulatorTest("PayPlus cancellation before generation releases once and allows cash even with a stale checkout retry", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   await send(db, table);
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("before-link") };
   const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
@@ -543,6 +568,7 @@ emulatorTest("PayPlus cancellation before generation releases once and allows ca
 emulatorTest("PayPlus rejects stale generation after owner opt-out and never assumes a legacy missing page is unpaid", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   await send(db, table);
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("owner-opt-out") };
   const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
@@ -568,6 +594,7 @@ emulatorTest("PayPlus rejects stale generation after owner opt-out and never ass
 emulatorTest("an interrupted PayPlus generation is not retried or released without provider evidence", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   await send(db, table);
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("interrupted") };
   const values = { PAYPLUS_MODE: "sandbox", PAYPLUS_PAGE_UID: "test", PAYPLUS_RESTAURANT_ID: table.restaurantId, GAIA_ENVIRONMENT: "test" };
@@ -596,6 +623,7 @@ emulatorTest("an interrupted PayPlus generation is not retried or released witho
 emulatorTest("PayPlus cancellation disables the existing link and preserves the reservation until provider evidence", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   const submitted = await send(db, table);
   const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted-cancel"),
@@ -644,8 +672,9 @@ emulatorTest("owner PayPlus off hides guest checkout, rejects a new reservation,
   const restaurantRef = db.collection("restaurants").doc(table.restaurantId);
   try {
     const missing = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
-    assert.equal(missing.checkout.providerId, "payplus");
-    assert.equal(missing.checkout.mode, "hosted");
+    assert.notEqual(missing.checkout.providerId, "payplus");
+    assert.notEqual(missing.checkout.mode, "hosted");
+    await assert.rejects(hostedCheckout(db, table.guest, input, api), { code: "failed-precondition" });
     assert.equal(missing.cashEnabled, true);
     await restaurantRef.update({ payplusPaymentsEnabled: false });
     const hidden = await getGuestTableBill(db, table.guest, { sessionId: table.sessionId });
@@ -681,6 +710,7 @@ emulatorTest("owner PayPlus off hides guest checkout, rejects a new reservation,
 emulatorTest("PayPlus sandbox reserves once, verifies and records one simulated receipt", async () => {
   const db = getFirestore();
   const table = await place(db);
+  await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
   const submitted = await send(db, table);
   const lineId = (await db.collection("orders").doc(submitted.orderId).get()).data().lines[0].lineId;
   const input = { sessionId: table.sessionId, billAmountMinor: 10000, idempotencyKey: key("hosted"),
@@ -849,8 +879,19 @@ emulatorTest("whole cards have exact cross-device history, retry boundaries and 
   const fresh = await act(kitchenUid, await card("READY"));
   await assert.rejects(act(managerUid, undo), /changed/);
   const serve = await card("SERVED", fresh.batchId);
-  const served = await act(runner, serve);
-  assert.equal((await act(managerUid, serve)).batchId, served.batchId);
+  const floor = await getTableFloor(db, managerUid, { sessionId });
+  const batch = floor.tasks.filter(task => task.readyBatchId === fresh.batchId);
+  assert.equal(batch.length, 2);
+  const managerCard = { action: "SERVED", sessionId, batchId: fresh.batchId,
+    tasks: batch.map(task => ({ taskId: task.taskId, version: task.preparationVersion })) };
+  const served = await act(managerUid, managerCard);
+  assert.equal(served.unchanged, false);
+  assert.deepEqual(await act(managerUid, managerCard), { batchId: served.batchId, unchanged: true });
+  assert.equal((await act(runner, serve)).batchId, served.batchId);
+  const entries = await db.collection("auditLogs").where("restaurantId", "==", restaurantId)
+    .where("action", "==", "PREPARATION_CARD_SERVED").get();
+  assert.equal(entries.size, 1);
+  assert.equal((await next.get()).data().status, "READY");
   assert.deepEqual((await read()).map((row) => row.servedBatchId), [served.batchId, served.batchId]);
   await act(managerUid, await card("UNDO_SERVED", served.batchId));
   await assert.rejects(act(runner, serve), /changed/);
@@ -1723,6 +1764,21 @@ emulatorTest("only a manager or owner can void, edit or comp a sent line with a 
   assert.equal(comp.data().detail.reason, "guest complaint");
 });
 
+emulatorTest("IMP-02 allows the owner to read their branch but denies foreign owners and unpaid seat closure", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const other = await place(db);
+  await send(db, table);
+  const scope = { restaurantId: table.restaurantId, branchId: table.branchId };
+  const floor = await getBranchFloor(db, table.ownerUid, scope);
+  assert.ok(floor.tables.some(row => row.sessionId === table.sessionId && row.outstandingMinor > 0));
+  await assert.rejects(getBranchFloor(db, other.ownerUid, scope), { code: "permission-denied" });
+  await assert.rejects(closeUnpaidSeat(db, table.ownerUid, {
+    sessionId: table.sessionId, participantId: table.guest.uid, reason: "left",
+  }), { code: "permission-denied" });
+  assert.equal((await getGuestTableBill(db, table.guest, { sessionId: table.sessionId })).outstandingMinor, 10000);
+});
+
 emulatorTest("reserved or held sent items stay locked against void and unpaid seat close", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 40 });
@@ -2251,6 +2307,11 @@ emulatorTest("IMP-65 closing a seat writes off only the unpaid remainder once", 
   const otherOrder = await v.order(other.orderId);
   const payments = await v.payments();
   await assert.rejects(v.closeSeat(v.guest, v.ownerUid), { code: "permission-denied" });
+  const preview = await getTableFloor(db, v.managerUid, { sessionId: v.sessionId });
+  assert.equal(preview.participants.find(p => p.participantId === v.guest.uid).unpaidBalanceMinor, 3000);
+  await assert.rejects(closeUnpaidSeat(db, v.managerUid, {
+    sessionId: v.sessionId, participantId: v.guest.uid, reason: "guest left", expectedUnpaidMinor: 2000,
+  }));
   const [closed, replay] = await Promise.all([v.closeSeat(), v.closeSeat()]);
   assert.equal(closed.unpaidMinor, 3000);
   assert.equal(replay.unpaidMinor, 3000);

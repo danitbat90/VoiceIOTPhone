@@ -1,3 +1,4 @@
+import { recordManualStockOut } from "./branchStock.js";
 import { handleStationNoteChange } from "./stationNoteTranslations.js";
 import { cleanGuestChatThreads } from "./guestChatRetention.js";
 import { manageTable } from "./tableManagement.js";
@@ -711,6 +712,9 @@ function menuCatalogInvalidationTrigger(collectionName, document) {
     async (event) => {
       if (!event.data) return;
       try {
+        if (collectionName === "menuItems" || collectionName === "menuItemBranchSettings") {
+          await recordManualStockOut(db, event.data.before, event.data.after);
+        }
         await handleMenuCatalogDocumentChange(db, collectionName, event.data.before, event.data.after);
       } catch (error) {
         logger.error("Menu catalog cache invalidation failed.", {

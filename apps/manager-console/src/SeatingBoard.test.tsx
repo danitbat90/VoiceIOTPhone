@@ -73,7 +73,7 @@ describe("SeatingBoard", () => {
     snapshot: SeatingBoardSnapshot,
     services: Partial<SeatingServices> = {},
     locale: "en" | "he" | "ar" = "en",
-    tableActions: Pick<React.ComponentProps<typeof SeatingBoard>, "onSaveTable" | "onDeleteTable"> = {},
+    tableActions: Pick<React.ComponentProps<typeof SeatingBoard>, "onSaveTable" | "onDeleteTable" | "onOpenBill" | "tableAlerts" | "alertLabel"> = {},
   ) {
     host = document.createElement("div");
     document.body.appendChild(host);
@@ -94,6 +94,36 @@ describe("SeatingBoard", () => {
       );
     });
   }
+
+  it("IMP-67 shows each alert on the map and previews the selected guests and their dishes", async () => {
+    const snapshot = board();
+    Object.assign(snapshot.tables[0], { posX: 30, posY: 40, seatingStatus: "SEATED", session: {
+      sessionId: "visit", guestLimit: 2, seatedGuestCount: 2, participantCount: 2, participants: [],
+      openedAt: null, currency: "ILS", grossTotalMinor: 4000, paidMinor: 0, outstandingMinor: 4000,
+      openOrderCount: 1, activeTaskCount: 2,
+    } });
+    const onOpenBill = vi.fn();
+    const loadPreview = vi.fn(async () => ({
+      participants: [{ participantId: "a", displayName: "Dana" }, { participantId: "b", displayName: "Ben" }],
+      orders: [{ orderId: "order", guestId: "a", status: "SUBMITTED",
+        lines: [{ lineId: "s", name: "Soup", quantity: 1 }, { lineId: "t", name: "Tea", quantity: 1 }] }],
+      tasks: [{ taskId: "first", orderId: "order", orderComponentId: "s", name: "Soup", quantity: 1, stationName: "Kitchen", status: "READY" },
+        { taskId: "second", orderId: "order", orderComponentId: "t", name: "Tea", quantity: 1, stationName: "Bar", status: "IN_PROGRESS" }],
+    }));
+    await render(profile("SHIFT_MANAGER"), snapshot, { loadPreview }, "en", {
+      onOpenBill, tableAlerts: { "table-4": ["Allergy", "Kitchen late"] },
+    });
+    const tile = host.querySelector<HTMLButtonElement>(".seating-table")!;
+    expect(tile.textContent).toContain("Allergy");
+    expect(tile.textContent).toContain("Kitchen late");
+    expect(loadPreview).not.toHaveBeenCalled();
+    await act(async () => tile.click());
+    expect(loadPreview).toHaveBeenCalledWith("visit");
+    const details = host.querySelector(".seating-dishes")?.textContent;
+    for (const value of ["Dana", "Ben", "Soup · Ready", "Tea · Preparing"]) expect(details).toContain(value);
+    await act(async () => buttonWithin(host, "Bill and orders")!.click());
+    expect(onOpenBill).toHaveBeenCalledWith("visit");
+  });
 
   it("uses a grid when floor coordinates are missing and a map when every table has them", () => {
     expect(areaUsesFloorMap([{ posX: null, posY: null }])).toBe(false);

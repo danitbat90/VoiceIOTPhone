@@ -1115,6 +1115,10 @@ button.station-job[aria-busy="true"] { cursor: progress; }
 .incident-list { list-style: none; padding: 0; display: grid; gap: 0.4rem; }
 .incident-list .secondary-action { width: 100%; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; text-align: start; }
 .incident-reminder, .area-incident-badge { color: var(--color-status-error); font-weight: 700; }
+.seating-incident-badge { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.2rem; }
+.seating-incident-badge > span { white-space: nowrap; }
+.seating-map .seating-table:has(.seating-incident-badge) { z-index: 1; }
+.seating-map .seating-incident-badge { position: absolute; inset-block-start: 100%; max-inline-size: 12rem; }
 .seating-incident-badge { font-weight: 700; color: var(--color-status-error); background: var(--color-surface); border: 1px solid currentColor; border-radius: 999px; padding: 0.1rem 0.35rem; }
 .floor-alert {
   padding: 0.15rem 0.45rem;

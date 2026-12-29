@@ -439,8 +439,10 @@ describe("multi-restaurant isolation", () => {
       orderingEnabled: false,
       kitchenStatus: "PAUSED",
       estimatedWaitMinutes: 15,
-      weeklyHours: { sun: [], mon: [], tue: [], wed: [], thu: [], fri: [], sat: [] },
       updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(manager, "branches/branch-a"), {
+      weeklyHours: { sun: [], mon: [], tue: [], wed: [], thu: [], fri: [], sat: [] },
     }));
     await assertFails(updateDoc(doc(manager, "branches/branch-a"), { name: "Renamed" }));
     await assertFails(updateDoc(doc(manager, "branches/branch-b"), { kitchenStatus: "OPEN" }));
@@ -448,13 +450,13 @@ describe("multi-restaurant isolation", () => {
 
   test("branch menu availability can be managed only inside the caller branch", async () => {
     const manager = environment.authenticatedContext("manager-a").firestore();
-    await assertSucceeds(setDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
+    await assertFails(setDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
       restaurantId: "restaurant-a",
       branchId: "branch-a",
       menuItemId: "item-a",
       available: false,
-      preparationTimeMin: 7,
-      preparationTimeMax: 12,
+      preparationTimeMin: 5,
+      preparationTimeMax: 10,
       additionalDelayMinutes: 5,
       updatedAt: serverTimestamp(),
     }));
@@ -463,9 +465,9 @@ describe("multi-restaurant isolation", () => {
       branchId: "branch-b",
       menuItemId: "item-a",
       available: false,
-      preparationTimeMin: 7,
-      preparationTimeMax: 12,
-      additionalDelayMinutes: 5,
+      preparationTimeMin: 5,
+      preparationTimeMax: 10,
+      additionalDelayMinutes: 0,
       updatedAt: serverTimestamp(),
     }));
   });
@@ -492,6 +494,11 @@ describe("multi-restaurant isolation", () => {
     await assertFails(updateDoc(doc(manager, "menuItems/item-a"), {
       stockStatus: "OUT_OF_STOCK", available: false, updatedAt: new Date(),
     }));
+    await assertFails(setDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
+      restaurantId: "restaurant-a", branchId: "branch-a", menuItemId: "item-a",
+      available: true, stockStatus: "LIMITED", stockLeft: 2, updatedAt: serverTimestamp(),
+      preparationTimeMin: 5, preparationTimeMax: 10, additionalDelayMinutes: 0, unexpected: true,
+    }));
     await assertSucceeds(setDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
       restaurantId: "restaurant-a",
       branchId: "branch-a",
@@ -499,18 +506,18 @@ describe("multi-restaurant isolation", () => {
       available: true,
       stockStatus: "LIMITED",
       stockLeft: 2,
-      preparationTimeMin: 7,
-      preparationTimeMax: 12,
+      preparationTimeMin: 5,
+      preparationTimeMax: 10,
       additionalDelayMinutes: 0,
       updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
+      preparationTimeMin: 4, updatedAt: serverTimestamp(),
     }));
     await assertSucceeds(updateDoc(doc(manager, "menuItemBranchSettings/branch-a_item-a"), {
       available: false,
       stockStatus: "OUT_OF_STOCK",
       stockLeft: null,
-      preparationTimeMin: 7,
-      preparationTimeMax: 12,
-      additionalDelayMinutes: 0,
       updatedAt: serverTimestamp(),
     }));
     await assertFails(setDoc(doc(manager, "menuItemBranchSettings/branch-b_item-a"), {
@@ -519,8 +526,8 @@ describe("multi-restaurant isolation", () => {
       menuItemId: "item-a",
       available: true,
       stockStatus: "AVAILABLE",
-      preparationTimeMin: 7,
-      preparationTimeMax: 12,
+      preparationTimeMin: 5,
+      preparationTimeMax: 10,
       additionalDelayMinutes: 0,
       updatedAt: serverTimestamp(),
     }));
@@ -1648,7 +1655,7 @@ function branchStaffProfile(role: string, restaurantId: string, branchId: string
 }
 
 describe("branch staff provisioning", () => {
-  test("only shift managers can be provisioned and listed on the owner's branch", async () => {
+  test("owners can list their shift managers but only admins can write profiles directly", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const admin = environment.authenticatedContext("admin").firestore();
     for (const role of ["HOSTESS", "WAITER", "KITCHEN_EMPLOYEE", "RUNNER"]) {
@@ -1657,7 +1664,8 @@ describe("branch staff provisioning", () => {
         await assertFails(updateDoc(doc(db, "users/manager-a"), { role, updatedAt: serverTimestamp() }));
       }
     }
-    await assertSucceeds(setDoc(doc(owner, "users/manager-new"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
+    await assertFails(setDoc(doc(owner, "users/manager-new"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
+    await assertSucceeds(setDoc(doc(admin, "users/manager-new"), branchStaffProfile("SHIFT_MANAGER", "restaurant-a", "branch-a")));
     const listed = await assertSucceeds(getDocs(query(
       collection(owner, "users"),
       where("restaurantId", "==", "restaurant-a"),
@@ -1666,7 +1674,8 @@ describe("branch staff provisioning", () => {
     const roles = listed.docs.map((row) => row.data().role).sort();
     expect(roles).toEqual(["SHIFT_MANAGER", "SHIFT_MANAGER"]);
     await assertFails(getDocs(query(collection(owner, "users"), where("restaurantId", "==", "restaurant-b"), where("role", "==", "SHIFT_MANAGER"))));
-    await assertSucceeds(updateDoc(doc(owner, "users/manager-new"), { active: false, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(owner, "users/manager-new"), { active: false, updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(admin, "users/manager-new"), { active: false, updatedAt: serverTimestamp() }));
     const disabled = environment.authenticatedContext("manager-new").firestore();
     await assertFails(getDoc(doc(disabled, "tables/table-a")));
     await assertFails(updateDoc(doc(owner, "users/manager-new"), { role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], updatedAt: serverTimestamp() }));

@@ -163,7 +163,7 @@ describe("IMP-56 Ready to Served", () => {
   });
 
   // Firestore dispatches each listener in its own timer, so this intermediate state can be rendered.
-  it.fails("KNOWN DEFECT keeps the task visible when the live removal arrives before served history", async () => {
+  it("keeps the task visible when the live removal arrives before served history", async () => {
     await mount(<Probe />);
     const ready = task("a");
     await emit(liveOf(), [ready]);
@@ -171,6 +171,16 @@ describe("IMP-56 Ready to Served", () => {
     const done = served(ready);
     await emit(liveOf(), [done]);
     expect(feed.tasks.map((row) => row.id)).toEqual(["a"]);
+  });
+
+  it("expires a cancelled task that never appears in served history", async () => {
+    vi.useFakeTimers();
+    await mount(<Probe />);
+    await emit(liveOf(), [task("a")]);
+    await emit(servedOf()[0], []);
+    await emit(liveOf(), [task("a", { status: "CANCELLED" })]);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    expect(view()).toEqual([]);
   });
 
   it("does not let an older overlapping snapshot overwrite newer state in either arrival order", async () => {
@@ -184,8 +194,7 @@ describe("IMP-56 Ready to Served", () => {
     expect(view()).toEqual(["a:READY:v3"]);
   });
 
-  // The merge keeps no version watermark once the newer listener has dropped the task.
-  it.fails("KNOWN DEFECT does not restore an older served version after the newer live version has left", async () => {
+  it("does not restore an older served version after the newer live version has left", async () => {
     await mount(<Probe />);
     const first = served(task("a"), 2);
     const back = undone(first, 3);
@@ -194,7 +203,24 @@ describe("IMP-56 Ready to Served", () => {
     expect(view()).toEqual(["a:READY:v3"]);
     // Served again at v4. The live listener drops it while history still holds v2.
     await emit(liveOf(), [served(back, 4)]);
-    expect(view()).not.toContain("a:SERVED:v2");
+    expect(view()).toEqual(["a:READY:v3"]);
+    await emit(servedOf()[0], [served(back, 4)]);
+    expect(view()).toEqual(["a:SERVED:v4"]);
+  });
+
+  it("does not revive stale history after the handoff expires", async () => {
+    vi.useFakeTimers();
+    await mount(<Probe />);
+    const old = served(task("a"));
+    const newer = undone(old);
+    await emit(servedOf()[0], [old]);
+    await emit(liveOf(), [newer]);
+    await emit(liveOf(), [served(newer)]);
+    await act(async () => { vi.advanceTimersByTime(1000); });
+    await emit(servedOf()[0], [old]);
+    expect(view()).toEqual([]);
+    await emit(servedOf()[0], [served(newer)]);
+    expect(view()).toEqual(["a:SERVED:v4"]);
   });
 
   it("renders the served task in the Runner Done window and never duplicates the card", async () => {
@@ -243,7 +269,7 @@ describe("IMP-56 Undo Serve", () => {
     expect(view()).toEqual(["a:READY:v3"]);
   });
 
-  it.fails("KNOWN DEFECT keeps the task visible when served history drops it before the live listener adds it", async () => {
+  it("keeps the task visible when served history drops it before the live listener adds it", async () => {
     await mount(<Probe />);
     const done = served(task("a"));
     await emit(liveOf(), [done]);

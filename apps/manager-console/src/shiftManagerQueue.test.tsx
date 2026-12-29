@@ -7,6 +7,7 @@ import { ManagerQueue } from "./ManagerQueue";
 import { NavigationGuardProvider } from "./navigationGuard";
 
 const calls: string[] = [];
+let branchAvailable = true;
 
 vi.mock("./firebase", () => ({
   getDb: () => ({}),
@@ -16,6 +17,10 @@ vi.mock("./firebase", () => ({
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async (data?: { stationId?: string; status?: string }) => {
     calls.push(name);
+    if (name === "listStationDevices") return { data: { devices: [
+      { id: "k", stationId: "station-1", mode: "KITCHEN", online: true, lastSeenMs: 1 },
+      { id: "h", stationId: null, mode: "HOSTESS", online: false, lastSeenMs: 1 },
+    ] } };
     if (name === "listPreparationStations") {
       return { data: { stations: [{ id: "station-1", name: "Grill", status: data?.status === "PAUSED" ? "PAUSED" : "ACTIVE" }] } };
     }
@@ -58,9 +63,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
         orderId: "order-a", taskId: "task-a", reason: "ID required", at: 12345,
       }] };
     },
-    subscribeBranchResources: (_db: unknown, _restaurantId: string, _branchId: string, onChange: (data: { branch: { id: string; orderingEnabled: boolean; kitchenStatus: string; estimatedWaitMinutes: number }; tables: [] }) => void) => {
+    subscribeBranchResources: (_db: unknown, _restaurantId: string, _branchId: string, onChange: (data: { branch: { id: string; orderingEnabled: boolean; kitchenStatus: string; estimatedWaitMinutes: number } | null; tables: [] }) => void, _fail: unknown, onLive: (live: boolean) => void) => {
+      onLive(true);
       onChange({
-        branch: { id: "branch-a", orderingEnabled: true, kitchenStatus: "OPEN", estimatedWaitMinutes: 0 },
+        branch: branchAvailable ? { id: "branch-a", orderingEnabled: true, kitchenStatus: "OPEN", estimatedWaitMinutes: 0 } : null,
         tables: [],
       });
       return () => undefined;
@@ -93,6 +99,7 @@ describe("shift manager console", () => {
 
   beforeEach(() => {
     calls.length = 0;
+    branchAvailable = true;
     localStorage.clear();
     localStorage.setItem("voice-iot-locale", "en");
     host = document.createElement("div");
@@ -129,6 +136,37 @@ describe("shift manager console", () => {
       expect(host.querySelector(".queue-view")).toBeNull();
     }
     expect(calls).toEqual([]);
+  });
+
+  it("IMP-02 does not show a branch console for a mismatched restaurant and branch", async () => {
+    branchAvailable = false;
+    await render({ ...manager, role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], restaurantId: null, branchId: null });
+    expect(host.querySelector(".queue-view")).toBeNull();
+    expect(host.querySelector("[role=alert]")).not.toBeNull();
+    expect(calls).not.toContain("listStationDevices");
+  });
+
+  it("IMP-02 opens the five-tab owner console on the floor map with recovery alerts", async () => {
+    await render({ ...manager, role: "RESTAURANT_OWNER", restaurantIds: ["restaurant-a"], restaurantId: null, branchId: null });
+    expect([...host.querySelectorAll(".tabs-shift .tab")].map(button => button.textContent))
+      .toEqual(["Tables", "Menu", "Approvals", "Stations", "Report"]);
+    expect(host.querySelector(".tab.is-active")?.textContent).toBe("Tables");
+    expect(host.textContent).toContain("Seating panel");
+    expect(host.textContent).toContain("Floor panel");
+    expect(host.querySelector(".station-recovery")).not.toBeNull();
+    expect(calls).toContain("listStationDevices");
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find(node => node.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+    };
+    await click("Stations");
+    expect(host.textContent).toContain("Grill");
+    await click("Open kitchen");
+    expect(host.textContent).toContain("kitchen panel");
+    await click("Back to stations");
+    await click("Report");
+    expect(host.textContent).toContain("Report panel");
   });
 
   it("loads named decision history on demand for the current branch", async () => {
@@ -174,6 +212,23 @@ describe("shift manager console", () => {
     const pause = [...host.querySelectorAll("button")].find((button) => button.textContent === "Pause");
     await act(async () => { pause?.click(); await Promise.resolve(); await Promise.resolve(); });
     expect(calls).toContain("setPreparationStationStatus");
+  });
+
+  it("IMP-67 shows connection status and opens the hostess and custom stations", async () => {
+    await render();
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find(node => node.textContent === label);
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+    };
+    await click("Stations");
+    expect(host.querySelector(".shift-station-list")?.textContent).toContain("GrillOnline");
+    expect(host.querySelector(".shift-stations")?.textContent).toContain("Open hostessOffline");
+    await click("Open hostess");
+    expect(host.textContent).toContain("Seating panel");
+    await click("Back to stations");
+    await click("Grill");
+    expect(host.textContent).toContain("kitchen panel");
   });
 
   it("keeps Hebrew RTL on the console", async () => {

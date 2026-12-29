@@ -586,9 +586,9 @@ service cloud.firestore {
         && request.resource.data.menuItemId is string
         && request.resource.data.menuItemId.size() > 0
         && settingId == request.resource.data.branchId + '_' + request.resource.data.menuItemId
-        && request.resource.data.keys().difference(branchStockFields().toSet()).hasOnly([
+        && request.resource.data.keys().hasOnly(branchStockFields().concat([
           'restaurantId', 'branchId', 'menuItemId', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes'
-        ])
+        ]))
         && validShiftStock(request.resource.data)
         && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
           == request.resource.data.restaurantId

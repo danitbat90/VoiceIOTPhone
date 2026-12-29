@@ -144,12 +144,16 @@ describe("floor alerts", () => {
     expect(host.textContent).toContain("Void item");
     expect(host.textContent).toContain("Comp item");
     expect(host.textContent).toContain("Edit item");
-    expect(host.textContent).toContain("Void quantity");
+    expect(host.textContent).not.toContain("Void quantity");
     expect(host.textContent).toContain("Charge once");
     expect(host.textContent).toContain("Close unpaid seat");
     expect(host.textContent).toContain("cold");
     const voidButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Void item");
-    expect(voidButton?.disabled).toBe(true);
+    expect(voidButton?.disabled).toBe(false);
+    await act(async () => { voidButton?.click(); });
+    const dialog = host.querySelector("dialog");
+    expect(dialog?.textContent).toContain("Void quantity");
+    expect(dialog?.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(true);
   });
 
   it("shows an Arabic floor-unavailable fallback instead of English", async () => {

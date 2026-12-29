@@ -285,7 +285,7 @@ export function AdminSettings({ restaurant, locale, dir, branches = [] }: { rest
           <ImageUploadFields name="logoUrl" current={restaurant.logoUrl} locale={locale} disabled={busy} />
         </fieldset>
         {demoCheckout ? <label className="checkbox-field"><input name="gaiaPayments" type="checkbox" defaultChecked={restaurant.paymentProviderId === "demo"} />{copy.gaia}</label> : null}
-        {payplusCheckout ? <label className="checkbox-field"><input name="payplus" type="checkbox" defaultChecked={restaurant.payplusPaymentsEnabled !== false} />{copy.payplus}</label> : null}
+        {payplusCheckout ? <label className="checkbox-field"><input name="payplus" type="checkbox" defaultChecked={restaurant.payplusPaymentsEnabled === true} />{copy.payplus}</label> : null}
         <label className="checkbox-field"><input name="cash" type="checkbox" defaultChecked={restaurant.cashPaymentsEnabled} />{copy.cash}</label>
         <label className="checkbox-field"><input name="voice" type="checkbox" defaultChecked={restaurant.voiceEnabled !== false} />{copy.voice}</label>
         <label className="checkbox-field"><input name="storeTranscripts" type="checkbox" defaultChecked={restaurant.storeTranscripts !== false} />{copy.storeTranscripts}</label>

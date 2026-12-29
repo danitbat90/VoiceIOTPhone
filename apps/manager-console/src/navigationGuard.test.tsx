@@ -98,6 +98,8 @@ vi.mock("./firebase", () => ({
 
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => {
+    if (name === "listPreparationStations" || name === "listKitchenStations") return async () => ({ data: { stations: [] } });
+    if (name === "listStationDevices") return async () => ({ data: { devices: [] } });
     if (name === "createStaffInvite") return (input: unknown) => harness.createStaffInvite(input);
     if (name === "listStaffInvites") return (input: unknown) => harness.listStaffInvites(input);
     if (name === "listRestaurantStaff") return async (input: unknown) => {
@@ -146,6 +148,10 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
   return {
     ...actual,
     getUserProfile: async () => harness.owner,
+    subscribeUserProfile: (_db: unknown, uid: string, onChange: (profile: UserProfile | null) => void) => {
+      onChange(uid === harness.owner.uid ? harness.owner : null);
+      return () => undefined;
+    },
     getSeatingBoard: async (_functions: unknown, input: { restaurantId: string; branchId: string }) => {
       harness.loads.push({ restaurantId: input.restaurantId, branchId: input.branchId });
       return {
@@ -570,7 +576,7 @@ describe("floor plan navigation guard", () => {
       <I18nProvider>
         <ThemeProvider>
           <NavigationGuardProvider>
-            <ManagerQueue profile={harness.owner} restaurantId="restaurant-a" branchId="branch-a" initialTab="entry" onBack={onBack} />
+            <ManagerQueue profile={harness.owner} restaurantId="restaurant-a" branchId="branch-a" onBack={onBack} />
           </NavigationGuardProvider>
         </ThemeProvider>
       </I18nProvider>,
@@ -579,23 +585,22 @@ describe("floor plan navigation guard", () => {
     await click(buttonNamed(host, "Tables"));
     expect(host.querySelector(".navigation-guard")).toBeNull();
 
-    for (const label of ["Floor", "Conversations", "Operations"]) {
+    for (const label of ["Seating", "Conversations", "Approvals", "Menu", "Stations", "Report"]) {
       await click(buttonNamed(host, label));
       expect(host.querySelector(".navigation-guard")).not.toBeNull();
       await click(host.querySelector(".navigation-guard-stay"));
       expect(host.querySelector(".tabs .tab.is-active")?.textContent).toBe("Tables");
       expect(host.querySelector(".seating-unsaved")).not.toBeNull();
       expect(host.querySelector(".seating-areas [aria-selected='true']")?.textContent).toBe("Patio");
-      expect(host.textContent).not.toContain("Floor panel");
+      expect(host.textContent).toContain("Floor panel");
       expect(host.textContent).not.toContain("Conversations panel");
       expect(host.textContent).not.toContain("Branch status");
     }
 
-    await click(buttonNamed(host, "Kitchen"));
+    await click(buttonNamed(host, "Stations"));
     await click(host.querySelector(".navigation-guard-discard"));
     expect(host.querySelector(".navigation-guard")).toBeNull();
-    expect(host.querySelector(".tabs .tab.is-active")?.textContent).toBe("Kitchen");
-    expect(host.textContent).toContain("Kitchen panel");
+    expect(host.querySelector(".tabs .tab.is-active")?.textContent).toBe("Stations");
     expect(host.querySelector(".seating-board")).toBeNull();
 
     await click(buttonNamed(host, "Tables"));

@@ -107,8 +107,8 @@ describe("restaurant payment provider defaults", () => {
   });
 
   it.each([
-    ["missing", undefined, true],
-    ["null", null, true],
+    ["missing", undefined, false],
+    ["null", null, false],
     ["true", true, true],
     ["false", false, false],
   ] as const)("loads PayPlus flag %s as %s without writing", async (_label, payplusPaymentsEnabled, expected) => {

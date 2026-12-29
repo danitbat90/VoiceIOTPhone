@@ -31,7 +31,9 @@ function rejectedAmount(task, order) {
 
 export async function reportExceptions(logs, scope, lookup, millisOf) {
   const events = logs.filter((row) => !synthetic(row) && !synthetic(row.detail ?? {}));
-  const exceptions = events.filter((row) => kinds.has(row.action));
+  const exceptions = events.filter((row) => kinds.has(row.action)
+    && !(row.action === "ORDER_ADJUSTED" && row.detail?.impactMinor === 0
+      && row.detail.quantityBefore === row.detail.quantityAfter));
   const scopedRows = async (collection, ids) => new Map((await lookup(collection, ids))
     .filter((row) => row.restaurantId === scope.restaurantId && row.branchId === scope.branchId && !synthetic(row))
     .map((row) => [row.id, row]));
@@ -62,7 +64,8 @@ export async function reportExceptions(logs, scope, lookup, millisOf) {
     const task = linked?.orderId === detail.orderId ? linked : null;
     adjustments.push({
       kind, atMs: millisOf(row.createdAt),
-      managerName: row.actorName || names.get(row.actorId) || row.actorId || null,
+      managerName: row.action === "REMAKE_REQUESTED" ? null : row.actorName || names.get(row.actorId) || row.actorId || null,
+      ...(kind === "REMAKE" ? { charge: row.action === "REMAKE_REQUESTED" ? "UNDECIDED" : detail.charge ?? null } : {}),
       reason: detail.reason || task?.rejectedReason || null,
       amountMinor: impact(kind, detail) ?? (kind === "REJECTED" ? rejectedAmount(task, orders.get(detail.orderId)) : null),
       subject: detail.nameSnapshot || detail.dishName || detail.guestName || task?.nameSnapshot || detail.orderId
@@ -72,5 +75,5 @@ export async function reportExceptions(logs, scope, lookup, millisOf) {
   const stock = events.filter((row) => row.action === "STOCK_CHANGED");
   const outOfStock = stock.filter((row) => row.detail?.status === "OUT_OF_STOCK")
     .map((row) => ({ name: row.detail.nameSnapshot || row.detail.menuItemId || null, atMs: millisOf(row.createdAt) }));
-  return { adjustments, outOfStock, outOfStockRecorded: stock.length > 0 };
+  return { adjustments, outOfStock, outOfStockRecorded: true };
 }

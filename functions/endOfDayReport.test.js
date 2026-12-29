@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Timestamp, getFirestore } from "firebase-admin/firestore";
+import { recordManualStockOut } from "./branchStock.js";
 import { getEndOfDayReport, recordEndOfDayCashCount } from "./endOfDayReport.js";
 import { advancePreparationTask, approveGuestOrderLine, closeTableSession, recordStaffPayment } from "./phoneFloor.js";
 import { saveGuestDraftCart, submitGuestOrder, submitStaffOrder } from "./phoneOrdering.js";
@@ -109,7 +110,7 @@ emulatorTest("the end-of-day report sums this branch and records the cash count"
   assert.equal(report.dishes[0].quantity, 1);
   assert.equal(report.timeZone, "UTC");
   assert.equal(report.shiftHoursConfigured, false);
-  assert.equal(report.outOfStockRecorded, false);
+  assert.equal(report.outOfStockRecorded, true);
   assert.deepEqual(report.adjustments, []);
 
   const empty = await getEndOfDayReport(db, table.ownerUid, { restaurantId: table.restaurantId, branchId: table.branchId, date: "2020-01-01", shift: "ALL" });
@@ -276,4 +277,31 @@ emulatorTest("mixed demo/cash and reversed visits, exceptional closure and void 
   assert.ok(report.adjustments.every((row) => row.managerName === "Noa"));
   assert.equal(report.adjustments.find((row) => row.kind === "TABLE").reason, "guest left");
   assert.deepEqual(report.adjustments.map((row) => row.amountMinor).sort(), [-123, -700]);
+});
+
+emulatorTest("IMP-77 records automatic and manual stock-outs once in the correct branch and shift", async () => {
+  const db = getFirestore();
+  const table = await place(db);
+  const { restaurantId, branchId, itemId, sessionId, guest, managerUid } = table;
+  const setting = db.collection("menuItemBranchSettings").doc(`${branchId}_${itemId}`);
+  await setting.set({ restaurantId, branchId, menuItemId: itemId, stockStatus: "LIMITED", stockLeft: 1, available: true });
+  const before = await setting.get();
+  await saveGuestDraftCart(db, guest, {
+    sessionId, lines: [{ lineId: id("line"), menuItemId: itemId, quantity: 1, modifierOptionIds: [], notes: "" }],
+  });
+  await submitGuestOrder(db, guest, { sessionId, idempotencyKey: key("submit") });
+  const depleted = await setting.get();
+  await recordManualStockOut(db, before, depleted);
+  await setting.update({ stockStatus: "AVAILABLE", available: true });
+  const restocked = await setting.get();
+  await setting.update({ stockStatus: "OUT_OF_STOCK", available: false });
+  const manual = await setting.get();
+  await recordManualStockOut(db, restocked, manual);
+  await recordManualStockOut(db, restocked, manual);
+  const date = new Date().toISOString().slice(0, 10);
+  const report = await getEndOfDayReport(db, managerUid, { restaurantId, branchId, date, shift: "ALL" });
+  assert.deepEqual(report.outOfStock, [
+    { name: "Sea bass", atMs: depleted.data().stockOutAt.toMillis() },
+    { name: "Sea bass", atMs: manual.updateTime.toMillis() },
+  ]);
 });

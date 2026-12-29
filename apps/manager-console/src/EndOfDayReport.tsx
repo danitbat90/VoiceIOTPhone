@@ -31,6 +31,7 @@ const COPY = {
     guests: "Guests",
     average: "Per guest",
     adjustments: "Adjustments and exceptions",
+    charges: {"UNDECIDED": "Undecided", "NONE": "No charge", "ONCE": "Charge once", "TWICE": "Charge twice"},
     coverage: "Only recorded events are available. Missing amounts and reasons are unknown.",
     dishes: "Top dishes",
     dishesEmpty: "No dishes in this period.",
@@ -70,6 +71,7 @@ const COPY = {
     guests: "אורחים",
     average: "לאורח",
     adjustments: "התאמות וחריגים",
+    charges: {"UNDECIDED": "טרם הוחלט", "NONE": "ללא חיוב", "ONCE": "חיוב פעם אחת", "TWICE": "חיוב פעמיים"},
     coverage: "רק אירועים שתועדו זמינים. סכומים וסיבות חסרים אינם ידועים.",
     dishes: "מנות מובילות",
     dishesEmpty: "אין מנות בתקופה הזו.",
@@ -109,6 +111,7 @@ const COPY = {
     guests: "Гости",
     average: "На гостя",
     adjustments: "Корректировки и исключения",
+    charges: {"UNDECIDED": "Не решено", "NONE": "Без оплаты", "ONCE": "Один раз", "TWICE": "Дважды"},
     coverage: "Доступны только записанные события. Пропущенные суммы и причины неизвестны.",
     dishes: "Популярные блюда",
     dishesEmpty: "В этом периоде нет блюд.",
@@ -148,6 +151,7 @@ const COPY = {
     guests: "الضيوف",
     average: "لكل ضيف",
     adjustments: "التعديلات والاستثناءات",
+    charges: {"UNDECIDED": "لم يُحسم", "NONE": "دون رسوم", "ONCE": "مرة واحدة", "TWICE": "مرتين"},
     coverage: "تتوفر الأحداث المسجّلة فقط. المبالغ والأسباب الناقصة غير معروفة.",
     dishes: "الأطباق الأكثر طلباً",
     dishesEmpty: "لا توجد أطباق في هذه الفترة.",
@@ -296,8 +300,10 @@ function BranchReport({ restaurantId, branchId, locale }: Props) {
             <ul className="report-list">
               {report.adjustments?.map((entry, index) => <li key={index}>
                 <span>{copy.kinds[entry.kind]} · {entry.subject && <><bdi>{entry.subject}</bdi> · </>}{timestamp(entry.atMs)}<br />
-                  <bdi>{entry.managerName || copy.unavailable}</bdi> · <bdi>{entry.reason || copy.unavailable}</bdi></span>
-                <strong dir="ltr">{entry.amountMinor === null ? copy.unavailable : shekels(entry.amountMinor)}</strong>
+                  {entry.charge && <>{copy.charges[entry.charge]} · </>}
+                  {entry.charge !== "UNDECIDED" && <><bdi>{entry.managerName || copy.unavailable}</bdi> · </>}
+                  <bdi>{entry.reason || copy.unavailable}</bdi></span>
+                <strong dir="ltr">{entry.charge === "UNDECIDED" ? "—" : entry.amountMinor === null ? copy.unavailable : shekels(entry.amountMinor)}</strong>
               </li>)}
             </ul>
           </details>

@@ -10,6 +10,7 @@ export interface CashRevision {
 
 export interface Adjustment {
   kind: "VOID" | "COMP" | "REMAKE" | "SEAT" | "TABLE" | "REVERSAL" | "REJECTED";
+  charge?: "UNDECIDED" | "NONE" | "ONCE" | "TWICE" | null;
   managerName: string | null;
   reason: string | null;
   subject: string | null;
@@ -94,9 +95,9 @@ export function endOfDayCsv(report: EndOfDayNumbers): string {
     ...(report.cashHistory ?? []).map((row) => [row.revision, instant(row.updatedAtMs), literal(row.managerName),
       shekels(row.expectedCashMinor), shekels(row.countedMinor), shekels(row.varianceMinor), literal(row.note)]),
     [],
-    ["exception", "recordedAt", "subject", "manager", "reason", "impact"],
+    ["exception", "recordedAt", "subject", "manager", "reason", "impact", "charge"],
     ...(report.adjustments ?? []).map((row) => [row.kind, instant(row.atMs), literal(row.subject),
-      literal(row.managerName), literal(row.reason), row.amountMinor === null ? "unavailable" : shekels(row.amountMinor)]),
+      literal(row.managerName), literal(row.reason), row.amountMinor === null ? "unavailable" : shekels(row.amountMinor), row.charge ?? ""]),
     [],
     ["outOfStock", report.outOfStockRecorded ? "recordedAt" : "unavailable"],
     ...(report.outOfStock ?? []).map((row) => [literal(row.name), instant(row.atMs)]),
