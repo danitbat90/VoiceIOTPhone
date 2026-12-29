@@ -52,7 +52,8 @@ export function FloorCashForm({ sessionId, items, coversAll, payableMinor, parti
   const chosen = mode === "REMAINDER" ? [] : items.map((item) => ({ item, quantity: quantityOf(item) })).filter((row) => row.quantity > 0);
   const selectionMinor = chosen.reduce((sum, row) => sum + row.item.unitMinor * row.quantity, 0);
   const everything = coversAll && chosen.length === items.length && chosen.every((row) => row.quantity === row.item.quantity);
-  const amount = mode === "REMAINDER" ? payableMinor : !chosen.length ? 0 : everything ? payableMinor : Math.min(selectionMinor, payableMinor);
+  const overBalance = mode !== "REMAINDER" && !everything && selectionMinor > payableMinor;
+  const amount = mode === "REMAINDER" ? payableMinor : !chosen.length || overBalance ? 0 : everything ? payableMinor : selectionMinor;
 
   function submit(request: CashRequest) {
     void run(async () => {
@@ -128,6 +129,7 @@ export function FloorCashForm({ sessionId, items, coversAll, payableMinor, parti
           })}
         </ul>
       ) : null}
+      {overBalance ? <p role="alert">{copy("הבחירה גבוהה מהיתרה. רשמו את כל היתרה.", "This selection is above the remaining bill. Record the full remainder instead.", "Выбор превышает остаток. Запишите весь остаток.", "الاختيار يتجاوز المتبقي. سجّلوا كامل المتبقي.")}</p> : null}
       <output>{copy("סכום לחשבון", "Bill amount", "Сумма счёта", "مبلغ الحساب")} {price(Math.max(0, amount))}</output>
       <button type="submit" className="primary-action" disabled={busy || amount <= 0}>{copy("רישום מזומן", "Record cash", "Записать наличные", "تسجيل نقد")}</button>
     </form>

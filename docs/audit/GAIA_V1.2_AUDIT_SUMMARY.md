@@ -68,20 +68,20 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 - **IMP-01 Scope staff role and access changes to the current restaurant (IMPLEMENTED_NOT_TESTED).** On the audited commit, an owner of restaurant A could demote or deactivate a user who is also the sole owner of restaurant B, and the staff list disclosed the other restaurant IDs of that account. The working tree now scopes staff changes and the staff list to one restaurant. This change has not been tested.
 - **IMP-38 Preserve allergy details and render remakes as their own cards.** Remakes lose free-text allergy context and render incorrectly.
 - **IMP-39 Fix twice-charged remake lines.** The new remake line inherits stale payment state on its modifiers.
-- **IMP-43 Allocate manual cash payments to items and make retries idempotent (IMPLEMENTED_NOT_TESTED).** On the audited commit, partial manual cash left items payable and a retry could record cash twice. The working tree allocates manual cash and reuses the key on retry. This change has not been tested.
-- **IMP-44 Allow payment of a partially voided shared dish (IMPLEMENTED_NOT_TESTED).** On the audited commit, a partially voided shared line could never be paid. The working tree charges shares of the remaining quantity. This change has not been tested.
-- **IMP-45 Remove the unrecoverable whole-table closure with a balance (IMPLEMENTED_NOT_TESTED).** On the audited commit, a table closed this way could never be cleared and active tasks were left behind. The working tree rejects this closure and adds a recovery path for tables already stuck. This change has not been tested.
+- **IMP-43 Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED).** On the audited commit, partial manual cash left items payable and a retry could record cash twice. Manual cash is now allocated and a retry reuses the key. Focused tests pass; full-system regression is pending.
+- **IMP-44 Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED).** On the audited commit, a partially voided shared line could never be paid. Shares are now charged on the remaining quantity. Focused tests pass; full-system regression is pending.
+- **IMP-45 Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED).** On the audited commit, a table closed this way could never be cleared and active tasks were left behind. This closure is now rejected and tables already stuck can be recovered. Focused tests pass; full-system regression and a decision on Platform Admin access are pending.
 - **IMP-55 Show every item on the station it is routed to.** Visibility depends on station names and item types instead of the configured station.
-- **IMP-64 Fix quantity handling in edit and void (IMPLEMENTED_NOT_TESTED).** On the audited commit, station quantities diverged from the bill and repeated edits reduced again. The working tree aligns these quantities and makes corrections idempotent. This change has not been tested.
-- **IMP-65 Close the unpaid remainder of a guest who paid earlier (IMPLEMENTED_NOT_TESTED).** On the audited commit, closure failed after an earlier payment and closed guests could add new debt. The working tree writes off only the unpaid remainder and blocks new debt for closed seats. This change has not been tested.
+- **IMP-64 Fix quantity handling in edit and void (FOCUSED_QA_PASSED).** On the audited commit, station quantities diverged from the bill and repeated edits reduced again. These quantities are now aligned and corrections are idempotent. Focused tests pass; full-system regression is pending.
+- **IMP-65 Close the unpaid remainder of a guest who paid earlier (FOCUSED_QA_PASSED).** On the audited commit, closure failed after an earlier payment and closed guests could add new debt. Closure now writes off only the unpaid remainder and blocks new debt for closed seats. Focused tests pass; full-system regression and a decision on preparation tasks are pending.
 - **Limited end-to-end evidence.** Most e2e tests call backend functions directly, CI skips the emulator-backed backend tests, and no physical-device or staging results exist.
 
 ## Recommended execution order
 
-1. **Already implemented in the working tree, pending review:** IMP-83, IMP-01 (IMPLEMENTED_NOT_TESTED), IMP-03 (IMPLEMENTED_NOT_TESTED), IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (IMPLEMENTED_NOT_TESTED), IMP-44 (IMPLEMENTED_NOT_TESTED), IMP-65 (IMPLEMENTED_NOT_TESTED), IMP-45 (IMPLEMENTED_NOT_TESTED), IMP-64 (IMPLEMENTED_NOT_TESTED).
+1. **Already implemented in the working tree, pending review:** IMP-83, IMP-01 (IMPLEMENTED_NOT_TESTED), IMP-03 (IMPLEMENTED_NOT_TESTED), IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED).
 2. **Resolve product clarifications in parallel with the first fixes:** CLR-01, CLR-03, CLR-04, CLR-05, CLR-06, CLR-07.
 3. **Secure cross-restaurant isolation:** verify IMP-01, QA-01.
-4. **Fix P0 payment integrity and balance correctness:** verify IMP-43, verify IMP-44, verify IMP-65, verify IMP-45, verify IMP-64.
+4. **Fix P0 payment integrity and balance correctness:** complete full-system regression and the Definition of Done for IMP-43, IMP-44, IMP-65, IMP-45 and IMP-64, and decide Platform Admin recovery access and preparation-task handling after seat closure.
 5. **Fix P0 allergy and remake correctness:** IMP-38, IMP-39.
 6. **Fix P0 station routing and order visibility:** IMP-55.
 7. **Bring the full test suite into CI:** QA-19.
@@ -102,11 +102,25 @@ Within each phase, follow the dependencies listed on each story. V1 is completed
 - Live AI behavior, real devices, PayPlus and Web Push were not exercised.
 - IMP-03 is IMPLEMENTED_NOT_TESTED in the working tree. It blocks direct Owner writes to `users`, removes `weeklyHours` from Shift Manager branch writes, limits Shift Manager `menuItemBranchSettings` writes to stock fields and restricts station-link replacement to the Owner. No tests or validation commands were run, and several existing tests still expect the previous behavior. Shift Managers can still disconnect station tablets.
 - IMP-05 is IMPLEMENTED_NOT_TESTED in the working tree. The Manager Console watches the staff profile, re-routes or signs out when membership, role or active status changes, cleans up push, and pauses behind a recoverable error if the listener fails. Modified files: `apps/manager-console/src/App.tsx`, `apps/manager-console/src/profileRouting.ts`, `apps/manager-console/src/ControlDashboard.tsx` and `packages/firebase-data/src/management.ts`. No tests or validation commands were run. Platform Admin sessions are not watched, and offline changes apply after reconnection.
-- IMP-43 is IMPLEMENTED_NOT_TESTED in the working tree. Manual cash is allocated to guests, items or the full remainder, unallocated partial amounts are rejected, and an unresolved attempt is retried with the same key. Modified files: `functions/phoneFloor.js`, `apps/manager-console/src/FloorPanel.tsx`, `apps/manager-console/src/FloorCashForm.tsx` and `apps/manager-console/src/floorRetry.ts`. No tests or validation commands were run. Existing tests that record unallocated partial cash will need updating.
-- IMP-44 is IMPLEMENTED_NOT_TESTED in the working tree. Shares of a partially voided shared dish cover the remaining quantity and can be paid, and reserved or paid shares still cannot be voided. Modified files: `functions/payments/allocations.js` and `functions/floorCorrections.js`. No tests or validation commands were run.
-- IMP-65 is IMPLEMENTED_NOT_TESTED in the working tree. Closing a seat writes off only its unpaid remainder, closed seats cannot take on new debt, and Owners are denied. Modified files: `functions/floorCorrections.js`, `functions/phoneOrdering.js`, `functions/payments/allocations.js`, `functions/guestTableView.js`, `functions/phoneFloor.js` and `apps/manager-console/src/FloorPanel.tsx`. No tests or validation commands were run. Service charges are recomputed on the remaining bill.
-- IMP-45 is IMPLEMENTED_NOT_TESTED in the working tree and depends on IMP-65. Exceptional whole-table closure is removed, and a Shift Manager can resolve a previously stuck table with a reason while keeping its history. Modified files: `functions/phoneFloor.js`, `functions/floorCorrections.js`, `functions/seating.js`, `functions/endOfDayExceptions.js`, `apps/manager-console/src/FloorPanel.tsx` and `apps/manager-console/src/AuditHistory.tsx`. No tests or validation commands were run. Existing tests that use `EXCEPTIONAL` closure will need updating.
-- IMP-64 is IMPLEMENTED_NOT_TESTED in the working tree. Edits and partial voids keep bill and station quantities aligned, corrections are idempotent, and legacy cancellation requires a reason. Modified files: `functions/floorCorrections.js`, `functions/phoneFloor.js` and `apps/manager-console/src/FloorPanel.tsx`. No tests or validation commands were run. Existing tests that omit the correction key or the cancellation reason will need updating.
+
+## Focused QA: payment integrity stories
+
+FOCUSED_QA_PASSED means the focused tests for the story pass. No story is fully verified.
+
+| Story | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|
+| IMP-43 | Implemented; over-balance selection fixed during QA | 13 | 13 new, 14 existing | 0 (1 before the fix) | None | Firestore emulator; jsdom with mocked callables |
+| IMP-44 | Implemented | 10 | 10 new, 3 existing | 0 | None | Firestore emulator; guest UI not exercised |
+| IMP-65 | Implemented | 8 | 8 new, 3 existing | 0 | None of the listed criteria. Preparation-task state after closure is unspecified | Firestore emulator; one race per run; jsdom |
+| IMP-45 | Implemented | 5 | 5 new, 6 existing | 0 | None of the listed criteria. Platform Admin recovery access needs a product decision | Fixture-created stuck tables; Firestore emulator; jsdom |
+| IMP-64 | Implemented | 6 | 6 new, 4 existing | 0 | None | Firestore emulator; jsdom with mocked callables |
+
+- **Integration scenarios:** A (partial void, partial cash and final settlement), B (paid round then seat closure), C (seat closure then recovery), D (edit then partial void) and E (lost-response retry) passed.
+- **Fixes from QA:** `functions/phoneFloor.js` rejects a partial manual cash selection above the remaining balance and checks held items before rejecting option selections. `apps/manager-console/src/FloorCashForm.tsx` blocks the same over-balance selection.
+- **Open decisions:** whether Platform Admins may close seats and recover tables, and what should happen to unfinished preparation tasks of written-off items.
+- **Remaining risks:** guest payment paths still cap a selection at the remaining balance; unresolved console attempts are kept only in the same tab; a full void still cancels served tasks.
+
+**Full-system regression testing:** not run. The full unit, integration, security and e2e suites and the Hebrew and English browser check remain open.
 
 ## Changes in this revision
 

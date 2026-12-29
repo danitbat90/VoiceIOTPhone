@@ -53,6 +53,13 @@ function canCloseSeat(callerProfile, restaurantId, branchId) {
     || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
 }
 
+/** Exceptional recovery is reserved for the active shift manager of the owning restaurant and branch. */
+export function canRecoverExceptionalClosure(callerProfile, restaurantId, branchId) {
+  const profile = staffProfileFor(callerProfile, restaurantId);
+  return callerProfile?.active === true && profile?.active === true && profile.role === "SHIFT_MANAGER"
+    && Boolean(restaurantId) && Boolean(branchId) && sameBranch(profile, restaurantId, branchId);
+}
+
 function requireReason(value) {
   const reason = String(value ?? "").trim();
   if (!reason || reason.length > REASON_MAX) fail("invalid-argument", "A reason is required.");
@@ -605,7 +612,11 @@ function saveOrderLines(tx, order) {
   tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
 }
 
-/** Writes off only this guest's unpaid units and shares. Paid and other guests' allocations stay as they are. */
+/**
+ * Writes off only this guest's unpaid units and shares. Paid and other guests' allocations stay as they are.
+ * This is a financial change only: preparation tasks are read for holds and are never written here.
+ * Stopping preparation is the separate, explicit VOID or task cancellation workflow.
+ */
 function writeOffGuest(tx, visit, participantId, { keepOrderStatus = false } = {}) {
   const reserved = () => fail("failed-precondition", "Resolve outstanding holds and reservations before closing.");
   if (visit.accounts.some((account) => account.status === "RESERVED" && account.participantAuthUid === participantId)
@@ -658,6 +669,7 @@ function recordSeatClosure(tx, db, visit, person, { uid, profile, reason, unpaid
   });
 }
 
+/** Financial closure of one guest's unpaid balance. Preparation tasks keep their current state. */
 export async function closeUnpaidSeat(db, uid, data) {
   const sessionId = requireId(data?.sessionId, "sessionId");
   const participantId = requireId(data?.participantId, "participantId");
@@ -703,7 +715,8 @@ export async function recoverExceptionalClosure(db, uid, data) {
     const { restaurantId, branchId } = session;
     const caller = callerSnap.data();
     const profile = staffProfileFor(caller, restaurantId);
-    if (caller?.active !== true || !profile || !canCloseSeat(profile, restaurantId, branchId)) {
+    // Checked before the replay below, so an unauthorized caller never receives a success.
+    if (!canRecoverExceptionalClosure(caller, restaurantId, branchId)) {
       fail("permission-denied", "Only a shift manager can resolve this table.");
     }
     if (session.exceptionalRecovery) {

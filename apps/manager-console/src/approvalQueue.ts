@@ -106,3 +106,7 @@ export function staffCanCorrectSentItems(role: string): boolean {
 export function staffCanCloseUnpaidSeat(role: string): boolean {
   return role === "SHIFT_MANAGER" || role === "PLATFORM_ADMIN";
 }
+
+export function staffCanRecoverExceptionalClosure(role: string): boolean {
+  return role === "SHIFT_MANAGER";
+}

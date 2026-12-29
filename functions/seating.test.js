@@ -297,8 +297,14 @@ emulatorTest("clearing does not settle an unpaid balance", async () => {
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 2 });
   await db.collection("tableSessions").doc(opened.sessionId).update({ outstandingMinor: 1800 });
-  const closed = await closeTableSession(db, manager, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" });
-  assert.equal(closed.outstandingMinor, 1800);
+  await assertRejects(closeTableSession(db, manager, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "failed-precondition");
+  // A visit left behind by the retired exceptional closure.
+  await db.collection("tableSessions").doc(opened.sessionId).update({
+    status: "CLOSED", closureType: "EXCEPTIONAL", exceptionalReason: "guest left", closedByUid: manager, outstandingAtCloseMinor: 1800,
+  });
+  await db.collection("tables").doc(row.tableId).update({
+    seatingStatus: "NEEDS_CLEARING", clearingSessionId: opened.sessionId, clearingOutstandingMinor: 1800, activeTableSessionId: null,
+  });
   const input = { tableId: row.tableId, clearingSessionId: opened.sessionId };
   await assertRejects(performClearTable(db, manager, input), "failed-precondition");
   const still = (await db.collection("tableSessions").doc(opened.sessionId).get()).data();
@@ -654,8 +660,8 @@ emulatorTest("hostess and waiter cannot exceptionally close a table", async () =
   await station(db, hostess, row);
   await staff(db, waiter, { role: "WAITER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 2 });
-  await assertRejects(closeTableSession(db, hostess, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "permission-denied");
-  await assertRejects(closeTableSession(db, waiter, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "permission-denied");
+  await assertRejects(closeTableSession(db, hostess, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "failed-precondition");
+  await assertRejects(closeTableSession(db, waiter, { sessionId: opened.sessionId, mode: "EXCEPTIONAL", reason: "guest left" }), "failed-precondition");
   const session = (await db.collection("tableSessions").doc(opened.sessionId).get()).data();
   assert.equal(session.status, "OPEN");
   assert.equal((await db.collection("tableSessions").where("tableId", "==", row.tableId).where("status", "==", "OPEN").get()).size, 1);

@@ -17,7 +17,7 @@ import {
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
-import { applyWriteOff, recoverExceptionalClosure } from "./floorCorrections.js";
+import { applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
 import { runnerCashIdentity } from "./runnerFloorIdentity.js";
 import { staffProfileFor } from "./staffMemberships.js";
 
@@ -203,11 +203,15 @@ function hasOpenCharges(visit) {
 }
 
 function settleSelection(tx, visit, selections, amount) {
-  if (selections.some((selection) => selection?.optionId)) fail("invalid-argument", "Select the whole dish, including its options.");
   const payable = Number(visit.session.sharedPayableMinor ?? 0);
   const { chosen, fullSelectionPriceMinor } = claimSelection(visit, selections, "quantityPaid");
+  if (selections.some((selection) => selection?.optionId)) fail("invalid-argument", "Select the whole dish, including its options.");
   // Settling every remaining unit also settles the rest of the bill, such as a service charge.
-  const expected = hasOpenCharges(visit) ? Math.min(fullSelectionPriceMinor, payable) : payable;
+  const partial = hasOpenCharges(visit);
+  if (partial && fullSelectionPriceMinor > payable) {
+    fail("failed-precondition", "This selection is above the remaining bill. Record the full remainder instead.");
+  }
+  const expected = partial ? fullSelectionPriceMinor : payable;
   if (fullSelectionPriceMinor <= 0 || expected <= 0 || amount !== expected) {
     fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
   }
@@ -863,9 +867,8 @@ export async function getBranchFloor(db, uid, data) {
       paymentFailures,
     };
   }));
-  const canRecover = isPlatformAdmin(profile) || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
   return {
-    stuckTables: canRecover ? await stuckTables(db, restaurantId, branchId) : [],
+    stuckTables: canRecoverExceptionalClosure(profile, restaurantId, branchId) ? await stuckTables(db, restaurantId, branchId) : [],
     serviceRequests: sessionRows.flatMap((row) => row.serviceRequests),
     doneServiceRequests: sessionRows.flatMap((row) => row.doneServiceRequests),
     cashRequests: sessionRows.flatMap((row) => row.cashRequests),

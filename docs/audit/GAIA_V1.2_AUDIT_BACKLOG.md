@@ -10,6 +10,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 - `QA-nn`: QA-only stories that add verification without changing product behavior.
 - `BLK-nn`: stories blocked on an external dependency.
 - `CLR-nn`: product clarification items.
+- `FOCUSED_QA_PASSED`: the story's focused tests pass. Full-system regression and the rest of the Definition of Done are still open, so the story is not fully verified.
 
 Mandatory V1 totals: 117 stories. Implementation 82, QA-only 25, blocked 4, clarification 6. P0 9, P1 34, P2 64, P3 10.
 
@@ -93,9 +94,9 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-41 | P1 | Implementation | Service Requests, Complaints and Remakes | R37 | Show the remake price and keep undecided remakes resolvable |
 | IMP-42 | P2 | Implementation | Service Requests, Complaints and Remakes | R34, R35 | Align the service sheet and complaint routing |
 | QA-12 | P2 | QA-only | Service Requests, Complaints and Remakes | R34, R35, R36, R37 | Verify service requests and complaints through the rendered screens |
-| IMP-43 | P0 | Implementation | Bills and Payments | R40, R74 | Allocate manual cash payments to items and make retries idempotent (IMPLEMENTED_NOT_TESTED) |
-| IMP-44 | P0 | Implementation | Bills and Payments | R40, R63 | Allow payment of a partially voided shared dish (IMPLEMENTED_NOT_TESTED) |
-| IMP-45 | P0 | Implementation | Bills and Payments | R47, R64 | Remove the unrecoverable whole-table closure with a balance (IMPLEMENTED_NOT_TESTED) |
+| IMP-43 | P0 | Implementation | Bills and Payments | R40, R74 | Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED) |
+| IMP-44 | P0 | Implementation | Bills and Payments | R40, R63 | Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED) |
+| IMP-45 | P0 | Implementation | Bills and Payments | R47, R64 | Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED) |
 | IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill |
 | IMP-47 | P1 | Implementation | Bills and Payments | R40, R80 | Retire the legacy separate-bill reservation |
 | IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it |
@@ -124,8 +125,8 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-25 | P2 | QA-only | Station Screens | R57 | Verify the bounded table-clearing Undo in the browser |
 | IMP-63 | P3 | Implementation | Station Screens | R48 | Retire one-time station pairing |
 | CLR-06 | P3 | Product clarification | Station Screens | R58 | Clarify what makes a table Need attention on Hostess |
-| IMP-64 | P0 | Implementation | Shift Manager Console | R63 | Fix quantity handling in edit and void (IMPLEMENTED_NOT_TESTED) |
-| IMP-65 | P0 | Implementation | Shift Manager Console | R64 | Close the unpaid remainder of a guest who paid earlier (IMPLEMENTED_NOT_TESTED) |
+| IMP-64 | P0 | Implementation | Shift Manager Console | R63 | Fix quantity handling in edit and void (FOCUSED_QA_PASSED) |
+| IMP-65 | P0 | Implementation | Shift Manager Console | R64 | Close the unpaid remainder of a guest who paid earlier (FOCUSED_QA_PASSED) |
 | IMP-66 | P1 | Implementation | Shift Manager Console | R61 | Fix manager Mark served for batched cards |
 | BLK-04 | P1 | Blocked | Shift Manager Console | R62 | Enable and verify Shift Manager Web Push on a real phone |
 | QA-16 | P1 | QA-only | Shift Manager Console | R61, R63, R64 | Verify the Shift Manager console and corrections in the browser |
@@ -2805,7 +2806,17 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented. Focused QA fixed `settleSelection` so a partial selection above the remaining balance is rejected, aligned `FloorCashForm`, and restored the held-item rejection for option selections.
+- Tests added: 13 (7 emulator tests in `functions/phoneFloor.test.js`, 6 component tests in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`). Two existing tests now seed historical unallocated payments with a fixture.
+- Tests passed: 13 new and 14 related existing tests.
+- Tests failed: 0 after the fix. The historical unallocated payment test failed before the fix.
+- Acceptance criteria not covered: none of the four listed criteria.
+- Environment limitations: Firestore emulator only, with backend functions called directly. The console was exercised in jsdom with mocked callables.
+- Remaining risk: guest item accounts, guest cash requests and demo checkout still cap a selection at the remaining balance, which is existing tested behavior outside manual cash.
+- Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
 **Implementation notes:**
 - `recordStaffPayment` accepts `participantIds` or `selections` for manual cash and marks exactly those units or shares paid through `claimSelection`. The submitted amount must equal the server-computed amount.
@@ -2813,7 +2824,7 @@ The listed tests exist and pass on the current build, or the manual results are 
 - The idempotency record stores a fingerprint of the manual payment, so reusing a key for a different payment is rejected. The console keeps an unresolved attempt and its key in session storage and offers only a retry of that same payment until the server answers definitively.
 - `getTableFloor` returns the payable `cashItems`. The cash form offers Full remainder, Guests and Items. Historical payments without coverage are still read and shown.
 - Modified files: `functions/phoneFloor.js`, `apps/manager-console/src/FloorPanel.tsx`, `apps/manager-console/src/FloorCashForm.tsx`, `apps/manager-console/src/floorRetry.ts`.
-- Assumptions and risks: a selection is charged at its item price, capped at the remaining balance, as guest checkout does. Selecting every remaining charge collects the whole remaining balance, including any service charge. On a visit with an earlier unallocated payment, the cap can mark items paid for less than their price. The unresolved attempt survives a reload in the same tab only. Existing tests that record unallocated partial cash will need updating. No tests or validation commands were run.
+- Assumptions and risks: a partial selection is charged at its item price and is rejected when that price exceeds the remaining balance. Selecting every remaining charge collects the whole remaining balance, including any service charge. The unresolved attempt survives a reload in the same tab only.
 
 **User Story:**
 
@@ -2856,14 +2867,23 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented. No production change was needed.
+- Tests added: 10 (8 unit tests in `functions/payments/allocations.test.js`, 2 emulator tests in `functions/phoneFloor.test.js`).
+- Tests passed: 10 new and 3 related existing tests.
+- Tests failed: 0.
+- Acceptance criteria not covered: none of the three listed criteria.
+- Environment limitations: Firestore emulator only, with backend functions called directly. The guest UI was not exercised.
+- Full-system regression: not run. The Definition of Done suites remain open.
 
 **Implementation notes:**
 - `claimShares` accepts a shared line while at least one unit remains. A whole-line claim must match the remaining quantity, which `openRemainderSelections` already sends.
 - `sharesFor` splits the remaining amount of the dish and its modifiers and recomputes a split whose shares are all open. `claimShares` rejects a split that does not sum to the remaining amount.
 - `cancelUnpaid` drops an all-open split. The existing `lockedMoney` guard still rejects voids of reserved or paid shares. `projectSession` already bills the remaining quantity and was not changed.
 - Modified files: `functions/payments/allocations.js`, `functions/floorCorrections.js`.
-- Assumptions and risks: a client that sends the original quantity for a whole partially voided shared line is now told to refresh. Existing tests that expect a partially cancelled shared line to be rejected will need updating. No tests or validation commands were run.
+- Assumptions and risks: a client that sends the original quantity for a whole partially voided shared line is now told to refresh.
 
 **User Story:**
 
@@ -2905,7 +2925,16 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented. No production change was needed.
+- Tests added: 5 (3 emulator tests in `functions/phoneFloor.test.js`, 2 component tests in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`). Existing tests in `functions/phoneFloor.test.js`, `functions/seating.test.js` and `functions/guestExperience.test.js` were updated for the rejected `EXCEPTIONAL` mode.
+- Tests passed: 5 new and 6 related existing tests.
+- Tests failed: 0.
+- Acceptance criteria not covered: none of the three listed criteria. Platform Admin access to recovery is unresolved: the code allows an active Platform Admin and the test records that behavior, but the specification names only the shift manager for closing an unpaid guest. A product decision is needed.
+- Environment limitations: stuck tables were created with a fixture that mirrors the earlier closure. Firestore emulator only, and the console was exercised in jsdom with mocked callables.
+- Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
 **Implementation notes:**
 - The console no longer offers closure with a balance and points to Close unpaid seat. `closeTableSession` rejects `EXCEPTIONAL` and keeps the `NORMAL` path.
@@ -2913,7 +2942,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Recovery reuses the IMP-65 seat write-off for each guest, records any unassigned items and the remaining adjustment, and closes open tasks while storing their previous status. The original closure type, reason and balance at closure are kept, and `exceptionalRecovery` records the prior totals.
 - `performClearTable` accepts a recovered exceptional closure. The end-of-day report does not count recovery seat write-offs again after the original exceptional closure.
 - Modified files: `functions/phoneFloor.js`, `functions/floorCorrections.js`, `functions/seating.js`, `functions/endOfDayExceptions.js`, `apps/manager-console/src/FloorPanel.tsx`, `apps/manager-console/src/AuditHistory.tsx`.
-- Assumptions and risks: recovery uses the same roles as Close unpaid seat, so Platform Admins are also allowed. Open tasks are cancelled explicitly and the console says so before resolving. The recovered session's gross total is set to the amount paid, with the difference stored as `exceptionalRecovery.adjustmentMinor`. Existing tests that use `EXCEPTIONAL` closure will need updating. No tests or validation commands were run.
+- Assumptions and risks: recovery uses the same roles as Close unpaid seat, so Platform Admins are also allowed. Open tasks are cancelled explicitly and the console says so before resolving. The recovered session's gross total is set to the amount paid, with the difference stored as `exceptionalRecovery.adjustmentMinor`.
 
 **User Story:**
 
@@ -4186,7 +4215,17 @@ The product owner's decision is recorded in the product documentation and any fo
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented. No production change was needed.
+- Tests added: 6 (4 emulator tests in `functions/phoneFloor.test.js`, 2 component tests in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`). Four existing tests now pass a correction key or a cancellation reason.
+- Tests passed: 6 new and 4 related existing tests.
+- Tests failed: 0.
+- Acceptance criteria not covered: none of the five listed criteria.
+- Environment limitations: Firestore emulator only, and the console was exercised in jsdom with mocked callables.
+- Remaining risk: a full void still moves served tasks to `CANCELLED`, as before. No finished task is reopened or recreated.
+- Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
 **Implementation notes:**
 - `EDIT` now takes the quantity that stays on the bill. The console prefills that quantity and omits it when only the note changes.
@@ -4194,7 +4233,7 @@ The product owner's decision is recorded in the product documentation and any fo
 - `adjustSubmittedOrderLine` requires an idempotency key and replays a repeated request. The console keeps an unresolved correction and retries it with the same key.
 - The legacy `advancePreparationTask` cancellation requires a reason and stores it in the audit. Correction audits keep their existing fields and add `quantityBefore` and `quantityAfter`.
 - Modified files: `functions/floorCorrections.js`, `functions/phoneFloor.js`, `apps/manager-console/src/FloorPanel.tsx`. The console reuses `apps/manager-console/src/floorRetry.ts` from IMP-43.
-- Assumptions and risks: an edit cannot reduce a line to zero, which remains the job of Void. Comp still leaves station tasks unchanged. Existing tests that call corrections without a key or cancel a task without a reason will need updating. No tests or validation commands were run.
+- Assumptions and risks: an edit cannot reduce a line to zero, which remains the job of Void. Comp still leaves station tasks unchanged.
 
 **User Story:**
 
@@ -4238,7 +4277,16 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented. No production change was needed.
+- Tests added: 8 (1 unit test in `functions/payments/allocations.test.js`, 6 emulator tests in `functions/phoneFloor.test.js`, 1 component test in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`).
+- Tests passed: 8 new and 3 related existing tests.
+- Tests failed: 0.
+- Acceptance criteria not covered: none of the four listed criteria. The intended state of preparation tasks for written-off items is unspecified. The test records that tasks are left unchanged, so unfinished items stay on station boards. A product decision is needed.
+- Environment limitations: Firestore emulator only. The concurrent order and closure race was run once per test execution. The console was exercised in jsdom with mocked callables.
+- Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
 **Implementation notes:**
 - `closeUnpaidSeat` writes off only the guest's unpaid units and open shares. Paid units, paid shares and payment records are kept. Reserved or held items of that guest still block closure.
@@ -4246,7 +4294,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - `submitOrder` rejects new orders from a closed seat. New shared orders exclude closed seats through `excludedParticipantIds` or reject a subset that names one. Changing a shared split, a twice-charged remake and a cash reversal cannot reopen a closed seat's debt.
 - The console lists closed seats and their written-off amounts.
 - Modified files: `functions/floorCorrections.js`, `functions/phoneOrdering.js`, `functions/payments/allocations.js`, `functions/guestTableView.js`, `functions/phoneFloor.js`, `apps/manager-console/src/FloorPanel.tsx`.
-- Assumptions and risks: the written-off amount is the item price. A branch service charge is recomputed on the remaining bill, and a visit with an earlier unallocated payment can still be refused if the write-off would drop the bill below money taken. Platform Admins keep their existing access. Station tasks of written-off items are left as they were. No tests or validation commands were run.
+- Assumptions and risks: the written-off amount is the item price. A branch service charge is recomputed on the remaining bill, and a visit with an earlier unallocated payment can still be refused if the write-off would drop the bill below money taken. Platform Admins keep their existing access. Station tasks of written-off items are left as they were.
 
 **User Story:**
 

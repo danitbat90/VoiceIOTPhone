@@ -1677,7 +1677,7 @@ emulatorTest("closed-visit leftover allergy and cart text is swept, and a new vi
   await db.collection("allergyDisclosures").doc("task-visit-a").set({
     restaurantId: place.restaurantId, branchId: place.branchId, tableSessionId: first.session.id, allergyText: "sesame oil",
   });
-  await closeTableSession(db, `seat-${place.tableId}`, { sessionId: first.session.id, mode: "EXCEPTIONAL", reason: "guest left" });
+  await closeTableSession(db, `seat-${place.tableId}`, { sessionId: first.session.id, mode: "NORMAL" });
   await db.collection("privacyMaintenance").doc("closedVisit-draftCarts").set({ lastPath: null });
   await db.collection("privacyMaintenance").doc("closedVisit-allergyDisclosures").set({ lastPath: null });
   for (let attempt = 0; attempt < 20; attempt += 1) {

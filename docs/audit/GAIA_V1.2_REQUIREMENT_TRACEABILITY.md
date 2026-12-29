@@ -59,14 +59,14 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39, IMP-41, QA-12 |
 | R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46, QA-13, QA-24 |
 | R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 |
-| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39, IMP-43 (IMPLEMENTED_NOT_TESTED), IMP-44 (IMPLEMENTED_NOT_TESTED), IMP-47, QA-13 |
+| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39, IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13 |
 | R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24, IMP-82, QA-13, QA-23, IMP-51 |
 | R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40, QA-13, QA-23 |
 | R43 | Runners — cash correction | PARTIALLY_IMPLEMENTED | QA-13, IMP-52 |
 | R44 | Guest — Demo Card checkout | IMPLEMENTED_AND_VERIFIED | - |
 | R45 | Guest and Shift Manager — payment recovery | PARTIALLY_IMPLEMENTED | QA-13, IMP-53, BLK-03 (deferred), IMP-49 (deferred), QA-19 |
 | R46 | Guest — Receipt and goodbye | PARTIALLY_IMPLEMENTED | QA-13, CLR-05, IMP-54, IMP-49 (deferred) |
-| R47 | Hostess, Runners and Guest — paid-to-clear lifecycle | PARTIALLY_IMPLEMENTED | IMP-09, IMP-45 (IMPLEMENTED_NOT_TESTED), IMP-48, QA-13, CLR-05, IMP-74 |
+| R47 | Hostess, Runners and Guest — paid-to-clear lifecycle | PARTIALLY_IMPLEMENTED | IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74 |
 | R48 | Station workers and managers — station access | PARTIALLY_IMPLEMENTED | IMP-03 (IMPLEMENTED_NOT_TESTED), QA-15, IMP-63 |
 | R49 | Station workers — kiosk operation | IMPLEMENTED_TESTS_MISSING | QA-14 |
 | R50 | Station workers — station language | PARTIALLY_IMPLEMENTED | IMP-58, QA-15 |
@@ -82,8 +82,8 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R60 | Hostess — Move table | PARTIALLY_IMPLEMENTED | IMP-57, QA-15, IMP-74 |
 | R61 | Shift Manager and Owner — live console | PARTIALLY_IMPLEMENTED | IMP-02, IMP-56, IMP-66, QA-16, IMP-67 |
 | R62 | Shift Manager — phone notifications | BLOCKED | BLK-04 |
-| R63 | Shift Manager and Owner — Edit, void and comp | PARTIALLY_IMPLEMENTED | IMP-28, IMP-44 (IMPLEMENTED_NOT_TESTED), IMP-48, IMP-64 (IMPLEMENTED_NOT_TESTED), QA-16, IMP-68 |
-| R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (IMPLEMENTED_NOT_TESTED), IMP-48, IMP-65 (IMPLEMENTED_NOT_TESTED), QA-16, IMP-68 |
+| R63 | Shift Manager and Owner — Edit, void and comp | PARTIALLY_IMPLEMENTED | IMP-28, IMP-44 (FOCUSED_QA_PASSED), IMP-48, IMP-64 (FOCUSED_QA_PASSED), QA-16, IMP-68 |
+| R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68 |
 | R65 | Owner — Menu and items | PARTIALLY_IMPLEMENTED | IMP-21, IMP-69, IMP-70, IMP-71, QA-17 |
 | R66 | Owner and Guest — menu translation | PARTIALLY_IMPLEMENTED | IMP-72, QA-17 |
 | R67 | Owner — Stations and routing | PARTIALLY_IMPLEMENTED | IMP-02, IMP-55, IMP-73, IMP-74, QA-17 |
@@ -93,7 +93,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R71 | All roles — preset themes | IMPLEMENTED_TESTS_INCOMPLETE | QA-22 |
 | R72 | All roles — responsive screen layouts | IMPLEMENTED_TESTS_INCOMPLETE | QA-03, QA-20 |
 | R73 | All roles — accessibility and interaction | PARTIALLY_IMPLEMENTED | IMP-79, QA-21 |
-| R74 | All roles — recovery and live consistency | PARTIALLY_IMPLEMENTED | IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (IMPLEMENTED_NOT_TESTED), BLK-05, QA-19, IMP-80 |
+| R74 | All roles — recovery and live consistency | PARTIALLY_IMPLEMENTED | IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (FOCUSED_QA_PASSED), BLK-05, QA-19, IMP-80 |
 | R75 | Owner and Shift Manager — End-of-day report | PARTIALLY_IMPLEMENTED | IMP-78, QA-18 |
 | R76 | Owner and Shift Manager — sales and VAT | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
 | R77 | Shift Manager — cash reconciliation | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
@@ -536,11 +536,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Payment and splitting) (pages 4–5, 9–10, 30–34)
 - **Expected behavior:** Server-owned allocations and idempotency protect each payable quantity/share and remaining balance; pending cash is locked against competing checkout; simultaneous guests cannot overpay; new orders do not change existing reservations. Cancel explicitly releases only the caller's pending reservation; failure creates no payment; concurrent losers refresh; collection and cancellation cannot both succeed.
-- **Actual implementation:** Server-side claims and idempotency prevent double payment. IMP-43 (IMPLEMENTED_NOT_TESTED) allocates manual cash to selected guests, items or the full remainder and rejects unallocated partial amounts. IMP-44 (IMPLEMENTED_NOT_TESTED) lets guests pay shares of the remaining quantity of a partially voided shared line. A legacy separate-bill hold remains.
+- **Actual implementation:** Server-side claims and idempotency prevent double payment. IMP-43 (FOCUSED_QA_PASSED) allocates manual cash to selected guests, items or the full remainder and rejects unallocated partial amounts. IMP-44 (FOCUSED_QA_PASSED) lets guests pay shares of the remaining quantity of a partially voided shared line. A legacy separate-bill hold remains.
 - **Source:** `functions/phoneFloor.js` `claimSelection` (1546), `createItemPaymentAccount` (1015), `cancelItemPaymentAccount` (1986), `settleRemainder` (138); `functions/payments/allocations.js` `claimShares` (60); `FloorPanel.tsx:466`; `GuestExperience.tsx:1961`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-43 and IMP-44; retire the separate-bill hold. Stories: IMP-39, IMP-43 (IMPLEMENTED_NOT_TESTED), IMP-44 (IMPLEMENTED_NOT_TESTED), IMP-47, QA-13.
+- **Remaining work:** Run full-system regression for IMP-43 and IMP-44; retire the separate-bill hold. Stories: IMP-39, IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R41 – Owner and Guest — payment configuration
@@ -613,11 +613,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 3, 5, Hostess (pages 1–3, 5, 7–9, 31, 36, 42, 44, 57)
 - **Expected behavior:** Fully settled table automatically becomes Needs clearing on Hostess and Runners; no new party joins the completed visit; only authorized staff clearing returns it to Free; preserve old bill/history; next party requires a new staff open. Prevent clearing with unpaid balances or unresolved payment locks; stale clearing actions cannot clear a new visit; show unpaid warning and manager escalation.
-- **Actual implementation:** A fully paid and served visit becomes Needs clearing. Corrections that zero the bill do not trigger this. IMP-45 (IMPLEMENTED_NOT_TESTED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared.
+- **Actual implementation:** A fully paid and served visit becomes Needs clearing. Corrections that zero the bill do not trigger this. IMP-45 (FOCUSED_QA_PASSED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared.
 - **Source:** `functions/phoneFloor.js` `finishSettledVisit` (190), `closeTableSession` (2139); `functions/seating.js` `performClearTable` (150); `functions/floorCorrections.js` `writeProjection` (149); `SeatingBoard.tsx:941`
 - **Existing automated tests:** `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-45; trigger clearing after settling corrections. Stories: IMP-09, IMP-45 (IMPLEMENTED_NOT_TESTED), IMP-48, QA-13, CLR-05, IMP-74.
+- **Remaining work:** Run full-system regression for IMP-45 and decide Platform Admin recovery access; trigger clearing after settling corrections. Stories: IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R48 – Station workers and managers — station access
@@ -795,22 +795,22 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Edits, voids, comps and refunds), Shift manager (pages 5–6, 8–10, 45–47, 55, 61)
 - **Expected behavior:** Only authorized management edits submitted items, voids quantities or comps an item to zero; require reason; update affected modifiers, totals, preparation, pickup and financial impact; preserve original item history and audit. Reject empty reason, invalid quantity, unauthorized changes and adjustments conflicting with settled or reserved money; prevent duplicate adjustment.
-- **Actual implementation:** Edit, void and comp require a reason and are audited. IMP-64 (IMPLEMENTED_NOT_TESTED) keeps bill, dish and option task quantities aligned, applies a retried correction once and requires a reason for legacy cancellation. IMP-44 (IMPLEMENTED_NOT_TESTED) keeps the remaining shares of a partially voided shared dish payable.
+- **Actual implementation:** Edit, void and comp require a reason and are audited. IMP-64 (FOCUSED_QA_PASSED) keeps bill, dish and option task quantities aligned, applies a retried correction once and requires a reason for legacy cancellation. IMP-44 (FOCUSED_QA_PASSED) keeps the remaining shares of a partially voided shared dish payable.
 - **Source:** `functions/floorCorrections.js` `adjustSubmittedOrderLine` (195), `cancelOpenTasks` (174); `FloorPanel.tsx:333-370,511`; `functions/phoneFloor.js:388-435`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx:139`; `functions/endOfDayMath.test.js:196`
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-44 and IMP-64; complete before/after audit and use a per-item reason modal. Stories: IMP-28, IMP-44 (IMPLEMENTED_NOT_TESTED), IMP-48, IMP-64 (IMPLEMENTED_NOT_TESTED), QA-16, IMP-68.
+- **Remaining work:** Run full-system regression for IMP-44 and IMP-64; complete before/after audit and use a per-item reason modal. Stories: IMP-28, IMP-44 (FOCUSED_QA_PASSED), IMP-48, IMP-64 (FOCUSED_QA_PASSED), QA-16, IMP-68.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R64 – Shift Manager — Close unpaid seat
 
 - **Specification section:** 4 (Payment and splitting), Shift manager (pages 5–6, 8–10, 45–47, 55, 61)
 - **Expected behavior:** Only Shift Manager may close an unpaid guest with a mandatory reason; preserve individual unpaid amount and audit attribution; distinguish exceptional closure from collected sales; other guests and their obligations remain intact; report closed seats. Reject unauthorized or reasonless closure and unresolved locks; do not substitute whole-table closure or invent payment; prevent accidental clearing of unrelated debt.
-- **Actual implementation:** Only a Shift Manager can close an unpaid seat. IMP-65 (IMPLEMENTED_NOT_TESTED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. IMP-45 (IMPLEMENTED_NOT_TESTED) removes whole-table closure with a balance.
+- **Actual implementation:** A branch Shift Manager or an active Platform Admin can close an unpaid seat. Owners are denied. IMP-65 (FOCUSED_QA_PASSED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. IMP-45 (FOCUSED_QA_PASSED) removes whole-table closure with a balance.
 - **Source:** `functions/floorCorrections.js` `canCloseSeat` (47), `closeUnpaidSeat` (560); `FloorPanel.tsx:514-530`; `functions/phoneOrdering.js:509`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139`
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-65 and IMP-45. Stories: IMP-45 (IMPLEMENTED_NOT_TESTED), IMP-48, IMP-65 (IMPLEMENTED_NOT_TESTED), QA-16, IMP-68.
+- **Remaining work:** Run full-system regression for IMP-65 and IMP-45; decide Platform Admin access and the state of preparation tasks after seat closure. Stories: IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R65 – Owner — Menu and items
@@ -916,11 +916,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 2, 5, Screens (pages 2–5, 7, 14–17, 19, 24–25, 29–36, 38–47, 52–53)
 - **Expected behavior:** Every data-dependent screen distinguishes loading, empty, failed, offline, pending and completed states; reconnect or retry retrieves authoritative state; preserve valid user input; retain guest/session scope; cross-screen changes synchronize without duplicate orders, payment, service, station or history events. Disable financially or operationally unsafe stale actions; reconcile uncertain submission before retry; explain unavailable services; cleanly exit closed, disabled and revoked contexts.
-- **Actual implementation:** Most operational screens handle offline and retry. The dashboard shell lacks recovery states. IMP-43 (IMPLEMENTED_NOT_TESTED) reuses the same idempotency key and payload when an unresolved manual cash payment is retried. IMP-05 (IMPLEMENTED_NOT_TESTED) exits revoked staff contexts and adds a recoverable error for the profile listener.
+- **Actual implementation:** Most operational screens handle offline and retry. The dashboard shell lacks recovery states. IMP-43 (FOCUSED_QA_PASSED) reuses the same idempotency key and payload when an unresolved manual cash payment is retried. IMP-05 (IMPLEMENTED_NOT_TESTED) exits revoked staff contexts and adds a recoverable error for the profile listener.
 - **Source:** `ControlDashboard.tsx:96-125,200`; `RestaurantOperations.tsx:210-254`; `ManagerQueue.tsx:146-197`; `EndOfDayReport.tsx:210,279`; `retryKey.ts`; `FloorPanel.tsx:471`
 - **Existing automated tests:** `RestaurantOperations.test.tsx:83`; `GuestExperience.test.tsx:824`; E2E 29, 42 (UI); E2E 37 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-05 and IMP-43; add dashboard and report recovery states. Stories: IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (IMPLEMENTED_NOT_TESTED), BLK-05, QA-19, IMP-80.
+- **Remaining work:** Verify IMP-05 and run full-system regression for IMP-43; add dashboard and report recovery states. Stories: IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (FOCUSED_QA_PASSED), BLK-05, QA-19, IMP-80.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R75 – Owner and Shift Manager — End-of-day report
@@ -1008,6 +1008,22 @@ One Firebase project supports multiple independent restaurants. The initial pilo
 ### R79 – All roles — excluded capabilities
 
 Not audited as a requirement. It records capabilities outside V1. PayPlus is tracked separately as the optional R81 capability and is preserved behind its feature toggle.
+
+## Focused QA: payment integrity stories
+
+FOCUSED_QA_PASSED means the focused tests for the story pass. No story is fully verified, and the requirement classifications above are unchanged.
+
+| Story | Requirements | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|---|
+| IMP-43 | R40, R74 | Implemented; over-balance selection fixed during QA | 13 | 13 new, 14 existing | 0 (1 before the fix) | None | Firestore emulator; jsdom with mocked callables |
+| IMP-44 | R40, R63 | Implemented | 10 | 10 new, 3 existing | 0 | None | Firestore emulator; guest UI not exercised |
+| IMP-65 | R64 | Implemented | 8 | 8 new, 3 existing | 0 | None of the listed criteria. Preparation-task state after closure is unspecified | Firestore emulator; one race per run; jsdom |
+| IMP-45 | R47, R64 | Implemented | 5 | 5 new, 6 existing | 0 | None of the listed criteria. Platform Admin recovery access needs a product decision | Fixture-created stuck tables; Firestore emulator; jsdom |
+| IMP-64 | R63 | Implemented | 6 | 6 new, 4 existing | 0 | None | Firestore emulator; jsdom with mocked callables |
+
+The five cross-story integration scenarios in `functions/phoneFloor.test.js` (`Integration A` to `Integration E`) passed.
+
+**Full-system regression testing:** not run. The full unit, integration, security and e2e suites and the Hebrew and English browser check remain open.
 
 ## Data model mapping (specification section 7)
 

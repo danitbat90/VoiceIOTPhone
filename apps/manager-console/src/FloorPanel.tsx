@@ -1,7 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { allergenList, unverifiedAllergy } from "./allergenNames";
-import { staffCanCloseUnpaidSeat, staffCanCorrectSentItems, staffCanDecideApproval } from "./approvalQueue";
+import { staffCanCloseUnpaidSeat, staffCanCorrectSentItems, staffCanDecideApproval, staffCanRecoverExceptionalClosure } from "./approvalQueue";
 import { getFirebaseFunctions } from "./firebase";
 import { FloorCashForm, type CashItem } from "./FloorCashForm";
 import { pendingAttempt, sendAttempt } from "./floorRetry";
@@ -298,7 +298,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
         </button>
       </header>
       {error ? <p className="login-error" role="alert">{error}</p> : null}
-      {stuck.length > 0 && staffCanCloseUnpaidSeat(role) ? (
+      {stuck.length > 0 && staffCanRecoverExceptionalClosure(role) ? (
         <section className="floor-section" aria-label={floorCopy("שולחנות תקועים", "Stuck tables", "Заблокированные столы", "طاولات عالقة")}>
           <h4>{floorCopy("שולחנות תקועים", "Stuck tables", "Заблокированные столы", "طاولات عالقة")}</h4>
           <ul className="floor-lines">
