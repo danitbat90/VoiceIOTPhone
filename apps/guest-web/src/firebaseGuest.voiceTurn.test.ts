@@ -5,6 +5,7 @@ import { createGuestServices } from "./firebaseGuest";
 type ProviderOptions = {
   getClientSecret: () => Promise<unknown>;
   executeTool: (input: { sessionId: string; name: string; args: Record<string, unknown> }) => Promise<unknown>;
+  answerOrderStatus: (question: string) => Promise<{ reply: string; audio: ArrayBuffer | null }>;
 };
 
 const wire = vi.hoisted(() => ({
@@ -145,14 +146,26 @@ describe("IMP-16 client voice turns", () => {
     expect(onError).toHaveBeenCalled();
   });
 
-  it("IMP-17 F7 forwards the live order status tool call unchanged", async () => {
+  it("IMP-17 F7 answers live order status through typed chat and speaks only the signed reply", async () => {
     const services = createGuestServices();
     serve(() => turn("one"));
-    const onOrderChanged = vi.fn();
-    await services.startVoice!("s1", "en", { onOrderChanged });
-    const result = await (wire.provider as ProviderOptions).executeTool({ sessionId: "s1", name: "get_submitted_order_status", args: {} });
-    expect(result).toEqual({ verified: true, items: [] });
-    expect(last("executeGuestLiveVoiceTool")).toMatchObject({ sessionId: "s1", name: "get_submitted_order_status", args: {}, language: "en" });
-    expect(onOrderChanged).not.toHaveBeenCalled();
+    await services.startVoice!("s1", "en", handlers);
+    wire.calls = [];
+    wire.reply = (name) => name === "askGuestMenuAssistant"
+      ? { reply: "r-one", groundingStatus: "GROUNDED", voiceTurn: turn("one") }
+      : { mimeType: "audio/wav", audio: "UklGRg==" };
+    const provider = wire.provider as ProviderOptions;
+    const result = await provider.answerOrderStatus("Where is my order?");
+    expect(result.reply).toBe("r-one");
+    expect(result.audio?.byteLength).toBe(4);
+    expect(wire.calls).toEqual([
+      { name: "askGuestMenuAssistant", data: { sessionId: "s1", message: "Where is my order?", language: "en" } },
+      { name: "speakGuestMenuReply", data: { sessionId: "s1", voiceTurn: turn("one") } },
+    ]);
+
+    wire.calls = [];
+    serve(() => undefined);
+    expect(await provider.answerOrderStatus("Where is my order?")).toEqual({ reply: "", audio: null });
+    expect(wire.calls.map((call) => call.name)).toEqual(["askGuestMenuAssistant"]);
   });
 });

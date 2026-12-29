@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { _resetMenuCatalogCacheForTests, handleMenuCatalogDocumentChange } from "./agent/menuCatalogCache.js";
 import { AgentGroundingError, enforceAgentGroundingPolicies, localizedFailClosedResult } from "./agent/safety.js";
 import { createAgentToolRuntime } from "./agent/tools.js";
-import { completeOpenOrderPromptReady, providerInstructions } from "./agent/provider.js";
+import { completeOpenOrderPromptReady, providerInstructions, recoverFromGroundingError } from "./agent/provider.js";
 import { saveGuestDraftCart } from "./phoneOrdering.js";
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 import {
@@ -28,6 +28,7 @@ import { createGuestLiveVoiceSecret, resolveGuestTableScope } from "./guestExper
 import { CONTEXT_TURN_TTL_MS, signGuestVoiceTurn, SPEECH_TURN_TTL_MS, verifiedContextMessages, verifyGuestVoiceTurn } from "./guestVoiceTurn.js";
 import { loadGuestOrderStatus } from "./guestOrderStatus.js";
 import { isOrderStatusRequest, isSubmittedOrderReview, ORDER_STATUS_EVIDENCE_ID, ORDER_STATUS_TOOL, readOrderStatusForAgent } from "./agent/orderStatus.js";
+import { LIVE_STATUS_QUESTIONS, liveStatusRoute } from "./agent/liveOrderStatus.js";
 import { runGeminiAgent } from "./providers/agent/gemini.js";
 import { runAgentProvider } from "./agent/provider.js";
 import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
@@ -2214,6 +2215,37 @@ emulatorTest("IMP-16 B2 proofs cannot cross guest, visit, restaurant or branch a
   assert.deepEqual(v.spoken, ["There is soup.", "There is soup."]);
 });
 
+emulatorTest("IMP-16 B4 the same guest cannot reuse a proof on a later visit and live voice turns are not stored", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const menuItemId = await qaMenu(db, v);
+  const question = `qa-later-${id("q")}`;
+  const reply = `qa-later-reply-${id("r")}`;
+  const utterance = `qa-spoken-${id("u")}`;
+  let turn;
+  const writes = await qaRecordWrites(db, async () => {
+    turn = (await v.ask(question, reply, { idempotencyKey: id("chat") })).voiceTurn;
+    await v.speak(turn);
+    await v.live({ voiceTurns: [turn] });
+    const added = await v.tool("add_order_item", { menuItemId, guestConfirmed: true, guestUtterance: `Add hummus ${utterance}`, quantity: 1, modifierOptionIds: [] },
+      { callId: id("add"), voiceTurnId: id("turn") });
+    assert.ok(added);
+    await v.tool("submit_order", { guestConfirmed: true, guestUtterance: utterance }, { callId: id("send"), voiceTurnId: id("turn") });
+  });
+  assert.deepEqual(v.spoken, [reply]);
+  await qaAssertNotStored(v, writes, [question, reply, turn.proof, utterance]);
+
+  await v.sessionRef.update({ status: "CLOSED" });
+  await db.collection("tables").doc(v.place.tableId).update({ activeTableSessionId: null, seatingStatus: "FREE" });
+  await performOpenTableSession(db, `seat-${v.place.tableId}`, { tableId: v.place.tableId, guestLimit: 8 });
+  const { session } = await performGuestJoin(db, v.guest, { publicToken: v.place.publicToken });
+  assert.notEqual(session.id, v.sessionId);
+  const spoken = [];
+  const deps = { apiKey: QA_KEY, synthesize: async (_key, text) => { spoken.push(text); return { mimeType: "audio/wav", audio: "UklGRg==" }; } };
+  await assert.rejects(speakGuestMenuReply(db, v.guest, { sessionId: session.id, voiceTurn: turn }, deps), { code: "permission-denied" });
+  assert.deepEqual(spoken, []);
+});
+
 emulatorTest("IMP-16 B3 a valid proof still requires an authenticated, seated guest on an open visit", async () => {
   const db = emulatorDb();
   const v = await qaVisit(db);
@@ -2304,6 +2336,50 @@ emulatorTest("IMP-16 C2 live tools follow the restaurant's current AI enablement
   await assert.rejects(never.tool(ORDER_STATUS_TOOL), disabled);
   await db.collection("restaurantAiConfigs").doc(never.place.restaurantId).delete();
   await assert.rejects(never.tool("get_order_draft"), disabled);
+});
+
+emulatorTest("IMP-16 C6 every live tool call rereads this restaurant's AI configuration before running", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const other = await qaSibling(db, v);
+  const menuItemId = await qaMenu(db, v);
+  const ai = db.collection("restaurantAiConfigs").doc(v.place.restaurantId);
+  const disabled = (error) => error.code === "failed-precondition" && error.message.startsWith("AI_DISABLED");
+  const add = { menuItemId, guestConfirmed: true, guestUtterance: "Add hummus", quantity: 1, modifierOptionIds: [] };
+  const call = async (name, args = {}, extra = {}) => {
+    const probe = qaProbeDb(db);
+    const outcome = await executeGuestLiveVoiceTool(probe.db, v.guest, { sessionId: v.sessionId, name, args, language: "en", ...extra })
+      .then((result) => ({ result }), (error) => ({ error }));
+    const paths = probe.log.map((row) => row.path);
+    assert.deepEqual(paths.filter((path) => path.startsWith("restaurantAiConfigs/")), [ai.path], name);
+    return { ...outcome, paths };
+  };
+  await v.live();
+  const callId = id("add");
+  const added = await call("add_order_item", add, { callId });
+  assert.equal(added.result?.ok, true, added.error?.message ?? added.result?.instruction);
+  assert.equal((await call("get_order_draft")).result.cart.lines.length, 1);
+
+  for (const enabled of [false, "true", 1, null]) {
+    await ai.update({ enabled });
+    const forged = { enabled: true, aiEnabled: true, aiConfig: { enabled: true }, restaurantId: other.place.restaurantId };
+    for (const [name, args, extra] of [
+      ["get_order_draft", {}, {}],
+      [ORDER_STATUS_TOOL, {}, {}],
+      ["get_menu_item", { menuItemId }, {}],
+      ["add_order_item", add, { callId }],
+      ["submit_order", { guestConfirmed: true, guestUtterance: "Yes, send the order" }, { callId: id("send") }],
+    ]) {
+      const refused = await call(name, args, { ...forged, ...extra });
+      assert.ok(refused.error && disabled(refused.error), `${name} with enabled=${enabled}`);
+      assert.equal(refused.paths.at(-1), ai.path, `${name} read past the AI check`);
+    }
+    await ai.update({ enabled: true });
+    assert.equal((await call(ORDER_STATUS_TOOL)).result.verified, true);
+  }
+  const replay = await call("add_order_item", add, { callId });
+  assert.match(replay.result.instruction, /already processed/);
+  assert.equal(replay.result.cart.lines[0].quantity, 1);
 });
 
 emulatorTest("IMP-16 D1 live context with storage off is limited, de-duplicated, fresh and isolated", async () => {
@@ -2786,6 +2862,212 @@ emulatorTest("IMP-17 D3 order additions and task changes between batches make th
   }
 });
 
+/** Wraps Firestore so a test can act before and after each read, numbered per query. */
+function qaReadHooks(db, { before, after } = {}) {
+  const seen = new Map();
+  const log = [];
+  const wrap = (target, path, filters = []) => new Proxy(target, {
+    get(object, prop) {
+      if (prop === "doc") return (docId) => wrap(object.doc(docId), `${path}/${docId}`);
+      if (prop === "collection") return (name) => wrap(object.collection(name), `${path}/${name}`);
+      if (prop === "where") return (field, op, value) => wrap(object.where(field, op, value), path, [...filters, [field, op, value]]);
+      if (prop === "limit") return (count) => wrap(object.limit(count), path, filters);
+      if (prop === "get") return async () => {
+        const key = JSON.stringify([path, filters]);
+        const nth = (seen.get(key) ?? 0) + 1;
+        seen.set(key, nth);
+        const read = { path, filters, nth };
+        log.push(read);
+        await before?.(read);
+        const snap = await object.get();
+        await after?.(read, snap);
+        return snap;
+      };
+      const value = object[prop];
+      return typeof value === "function" ? value.bind(object) : value;
+    },
+  });
+  return { log, db: { collection: (name) => wrap(db.collection(name), name), runTransaction: db.runTransaction.bind(db) } };
+}
+
+/** Creates `count` one-dish orders in a fixed order, so batch membership is predictable. */
+async function qaOrderedDishes(v, count) {
+  const rows = Array.from({ length: count }, (_, index) => {
+    const ref = v.db.collection("orders").doc();
+    const task = v.db.collection("preparationTasks").doc();
+    const line = qaLine(`Dish ${index}`);
+    return { ref, task, line, index };
+  });
+  await qaBulk(v.db, rows.flatMap(({ ref, task, line, index }) => [
+    ["orders", { _id: ref.id, ...qaOrderDoc(v, [line], { submittedAt: Timestamp.fromMillis(1000 + index) }) }],
+    ["preparationTasks", { _id: task.id, ...qaTaskDoc(v, ref.id, line) }],
+  ]));
+  return rows;
+}
+
+async function qaPriceRemake(order, remake, remakeId) {
+  const batch = order.ref.firestore.batch();
+  batch.update(remake, { remakeCharge: "TWICE" });
+  batch.update(order.ref, { lines: [order.line, { ...order.line, lineId: `remake-${remakeId}`, remakeOf: order.line.lineId }] });
+  await batch.commit();
+}
+
+const qaStatusVia = async (v, db) => (await readOrderStatusForAgent(qaStatusContext(v), (scope) => loadGuestOrderStatus(db, scope))).result;
+
+emulatorTest("IMP-17 D4 stable orders and tasks are verified and rechecked against their Firestore versions", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const dishes = await qaOrderedDishes(v, 61);
+  await dishes[0].task.update({ status: "READY" });
+  const hooks = qaReadHooks(db);
+  const status = await qaStatusVia(v, hooks.db);
+  assert.equal(status.verified, true);
+  assert.equal(status.items.length, 61);
+  assert.equal(status.items[0].status, "READY");
+  const reads = (path) => hooks.log.filter((row) => row.path === path).map((row) => row.nth);
+  assert.deepEqual(reads("orders"), [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual(reads("preparationTasks"), [1, 1, 1, 2, 2]);
+  // The last task batch is read once and is the moment every recheck follows.
+  const last = hooks.log.filter((row) => row.path === "preparationTasks")[2];
+  assert.deepEqual(last.filters[1][2], [dishes[60].ref.id]);
+  assert.ok(hooks.log.slice(hooks.log.indexOf(last) + 1).every((row) => row.nth === 2));
+
+  // Any changed field on an order, even one the guest never sees, invalidates the lookup.
+  const touched = qaReadHooks(db, { before: async (read) => {
+    if (read.path === "preparationTasks" && read.nth === 1 && read.filters[1][2][0] === dishes[0].ref.id) await dishes[0].ref.update({ updatedAt: Timestamp.now() });
+  } });
+  assert.equal((await qaStatusVia(v, touched.db)).verified, false);
+  // A snapshot without a Firestore version cannot be verified.
+  const unversioned = qaReadHooks(db);
+  const strip = (target) => new Proxy(target, { get(object, prop) {
+    if (["collection", "doc", "where", "limit"].includes(prop)) return (...args) => strip(object[prop](...args));
+    if (prop === "get") return async () => {
+      const snap = await object.get();
+      return snap.docs ? { docs: snap.docs.map((doc) => ({ id: doc.id, data: () => doc.data() })) } : snap;
+    };
+    return object[prop];
+  } });
+  await assert.rejects(loadGuestOrderStatus(strip(unversioned.db), v.statusScope), /changed during the lookup/);
+});
+
+emulatorTest("IMP-17 D5 a remake priced after the task read makes the lookup unverifiable", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const order = await qaOrder(v, "Steak", { task: { status: "SERVED" } });
+  const remake = await qaTask(v, order, qaRemake(order, "late"));
+  const hooks = qaReadHooks(db, { after: async (read) => {
+    if (read.path === "preparationTasks") await qaPriceRemake(order, remake, "late");
+  } });
+  const status = await qaStatusVia(v, hooks.db);
+  assert.equal(status.verified, false);
+  assert.equal(status.items, undefined);
+  assert.equal((await loadGuestOrderStatus(db, v.statusScope)).items[1].remakeBilling, "CHARGED_AGAIN");
+});
+
+emulatorTest("IMP-17 D6 a change after the final comparison read leaves a stale but consistent verified result", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const order = await qaOrder(v, "Steak", { task: { status: "SERVED" } });
+  const remake = await qaTask(v, order, qaRemake(order, "after"));
+  let priced = false;
+  const hooks = qaReadHooks(db, { after: async (read) => {
+    if (read.path === "orders" && read.nth === 2 && read.filters[1][0] === "participantAuthUid") {
+      await qaPriceRemake(order, remake, "after");
+      await order.task.update({ status: "CANCELLED" });
+      priced = true;
+    }
+  } });
+  const status = await qaStatusVia(v, hooks.db);
+  assert.equal(priced, true);
+  assert.equal(status.verified, true);
+  assert.deepEqual(status.items.map((dish) => [dish.status, dish.remakeBilling]), [["SERVED", undefined], ["SENT", "UNDECIDED"]]);
+  const fresh = await loadGuestOrderStatus(db, v.statusScope);
+  assert.equal(fresh.cancelled.length, 1);
+  assert.equal(fresh.items[0].remakeBilling, "CHARGED_AGAIN");
+
+  // The only task batch is never reread; a task-only change after it is also reported as the earlier state.
+  const w = await qaVisit(db);
+  const soup = await qaOrder(w, "Soup");
+  const single = qaReadHooks(db, { after: async (read) => {
+    if (read.path === "preparationTasks") await soup.task.update({ status: "READY" });
+  } });
+  const stale = await qaStatusVia(w, single.db);
+  assert.equal(stale.verified, true);
+  assert.equal(stale.items[0].status, "SENT");
+  assert.equal((await loadGuestOrderStatus(db, w.statusScope)).items[0].status, "READY");
+
+  // The catalog read for localized names widens the window after the lookup returns.
+  const x = await qaVisit(db);
+  const pie = await qaOrder(x, "Pie");
+  const { result } = await readOrderStatusForAgent(qaStatusContext(x), (scope) => loadGuestOrderStatus(db, scope), async () => {
+    await pie.task.update({ status: "SERVED" });
+    return [];
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.items[0].status, "SENT");
+});
+
+emulatorTest("IMP-17 D7 a change in an earlier task batch while a later batch is rechecked stays consistent", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const dishes = await qaOrderedDishes(v, 61);
+  const [first, second, third] = [dishes[0], dishes[30], dishes[60]];
+  const remake = await qaTask(v, first, qaRemake(first, "batch"));
+  let release;
+  const changed = new Promise((resolve) => { release = resolve; });
+  const hooks = qaReadHooks(db, {
+    before: async (read) => {
+      if (read.path === "preparationTasks" && read.nth === 2 && read.filters[1][2][0] === second.ref.id) await changed;
+    },
+    after: async (read) => {
+      if (read.path === "preparationTasks" && read.nth === 2 && read.filters[1][2][0] === first.ref.id) {
+        // One atomic change across the first and the last batch, after the first batch's final read.
+        const batch = db.batch();
+        batch.update(first.task, { status: "READY" });
+        batch.update(third.task, { status: "READY" });
+        await batch.commit();
+        release();
+      }
+    },
+  });
+  const status = await qaStatusVia(v, hooks.db);
+  assert.equal(status.verified, true);
+  assert.equal(status.items.find((dish) => dish.name === "Dish 0").status, "SENT");
+  assert.equal(status.items.find((dish) => dish.name === "Dish 60").status, "SENT");
+  const fresh = await loadGuestOrderStatus(db, v.statusScope);
+  assert.equal(fresh.items.find((dish) => dish.name === "Dish 0").status, "READY");
+  assert.equal(fresh.items.find((dish) => dish.name === "Dish 60").status, "READY");
+
+  // Pricing a remake in the earlier batch after its final read, with the order recheck already done.
+  let orderChecked;
+  const orderDone = new Promise((resolve) => { orderChecked = resolve; });
+  let priced;
+  const pricedDone = new Promise((resolve) => { priced = resolve; });
+  const billing = qaReadHooks(db, {
+    before: async (read) => {
+      if (read.path === "preparationTasks" && read.nth === 2 && read.filters[1][2][0] === second.ref.id) await pricedDone;
+    },
+    after: async (read) => {
+      if (read.path === "orders" && read.nth === 2 && read.filters[1][0] === "participantAuthUid") orderChecked();
+      if (read.path === "preparationTasks" && read.nth === 2 && read.filters[1][2][0] === first.ref.id) {
+        await orderDone;
+        await qaPriceRemake(first, remake, "batch");
+        priced();
+      }
+    },
+  });
+  const billed = await qaStatusVia(v, billing.db);
+  assert.equal(billed.verified, true);
+  assert.equal(billed.items.find((dish) => dish.remake).remakeBilling, "UNDECIDED");
+  assert.equal((await loadGuestOrderStatus(db, v.statusScope)).items.find((dish) => dish.remake).remakeBilling, "CHARGED_AGAIN");
+
+  // The same change before the earlier batch's own recheck is caught.
+  const early = qaReadHooks(db, { before: async (read) => {
+    if (read.path === "preparationTasks" && read.nth === 2 && read.filters[1][2][0] === first.ref.id) await first.task.update({ status: "SERVED" });
+  } });
+  assert.equal((await qaStatusVia(v, early.db)).verified, false);
+});
+
 async function qaBulk(db, rows) {
   for (let index = 0; index < rows.length; index += 400) {
     const batch = db.batch();
@@ -2910,6 +3192,55 @@ emulatorTest("IMP-17 E4 a lookup over the task limit stops before reading later 
   assert.deepEqual(probe.log.filter((row) => row.path === "preparationTasks").map((row) => [row.limit, row.reads]), [[801, 450], [351, 351]]);
 });
 
+emulatorTest("IMP-17 E5 the global task limit keeps query scope and counts tasks of every batch", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const other = await qaVisit(db, { place: v.place });
+  const rows = qaTaskRows(v, 70, 800).map(([collection, row], index) => collection === "orders"
+    ? [collection, { ...row, submittedAt: Timestamp.fromMillis(1000 + index) }] : [collection, row]);
+  await qaBulk(db, [...rows, ...qaRows(other, 5), ...qaRows(v, 5, 1, { tableSessionId: id("elsewhere") })]);
+  const mine = new Set(rows.filter(([collection]) => collection === "orders").map(([, row]) => row._id));
+  const measure = async () => {
+    const probe = qaProbeDb(db);
+    const status = await qaStatusVia(v, probe.db);
+    for (const row of probe.log.filter((entry) => entry.path === "orders" || entry.path === "preparationTasks")) {
+      assert.deepEqual(row.filters[0], ["tableSessionId", "==", v.sessionId]);
+      if (row.path === "preparationTasks") assert.ok(row.filters[1][2].every((orderId) => mine.has(orderId)));
+    }
+    const tasks = probe.log.filter((row) => row.path === "preparationTasks").map((row) => [row.limit, row.reads]);
+    return { status, tasks, reads: probe.log.reduce((sum, row) => sum + row.reads, 0), operations: probe.log.length };
+  };
+  const atLimit = await measure();
+  assert.equal(atLimit.status.verified, true);
+  assert.equal(atLimit.status.items.length, 70);
+  assert.equal(atLimit.tasks.slice(0, 3).reduce((sum, [, reads]) => sum + reads, 0), 800);
+  assert.equal(atLimit.tasks.length, 5);
+  console.log(`IMP-17 E5 800 tasks=${JSON.stringify(atLimit.tasks)} reads=${atLimit.reads} operations=${atLimit.operations}`);
+
+  const primaries = rows.filter(([collection, row]) => collection === "preparationTasks" && row.primaryComponent).map(([, row]) => row);
+  const extra = { ...primaries[69], orderComponentId: `${primaries[69].orderComponentId}:extra`, primaryComponent: false };
+  await qaBulk(db, [["preparationTasks", extra]]);
+  const over = await measure();
+  assert.equal(over.status.verified, false);
+  for (const key of ["items", "rejected", "cancelled", "unverified"]) assert.equal(over.status[key], undefined);
+  assert.equal(over.tasks.length, 3);
+  assert.equal(over.tasks.reduce((sum, [, reads]) => sum + reads, 0), 801);
+  assert.equal(over.operations, 3 + 3 + 3);
+  console.log(`IMP-17 E5 801 tasks=${JSON.stringify(over.tasks)} reads=${over.reads} operations=${over.operations}`);
+
+  // Exactly 800 tasks in the first batch leaves a one-document probe for the next batch.
+  const w = await qaVisit(db);
+  const edge = qaRows(w, 31).map(([collection, row], index) => collection === "orders"
+    ? [collection, { ...row, submittedAt: Timestamp.fromMillis(1000 + index) }] : [collection, row]);
+  const head = edge[1][1];
+  for (let n = 0; n < 770; n += 1) edge.push(["preparationTasks", { ...head, orderComponentId: `${head.orderComponentId}:o${n}`, primaryComponent: false }]);
+  await qaBulk(db, edge);
+  const probe = qaProbeDb(db);
+  assert.equal((await qaStatusVia(w, probe.db)).verified, false);
+  assert.deepEqual(probe.log.filter((row) => row.path === "preparationTasks").map((row) => [row.limit, row.reads]), [[801, 800], [1, 1]]);
+  await assert.rejects(loadGuestOrderStatus(db, { ...v.statusScope, restaurantId: "foreign" }), /not active/);
+});
+
 const QA_PHRASES = [
   ["en", "Where is my order?", "Here is where your order stands:", "ready"],
   ["he", "איפה ההזמנה שלי?", "זה המצב של ההזמנה שלכם:", "מוכן"],
@@ -2975,25 +3306,86 @@ emulatorTest("IMP-17 F3 a model tool call on unrecognized phrasing is replaced b
   }
 });
 
-emulatorTest("IMP-17 F4 known gap: unsupported status claims on unrecognized phrasing can reach the guest", async () => {
+emulatorTest("IMP-17 F4 unsupported status claims on unrecognized phrasing cannot reach the guest", async () => {
   const v = await qaVisit(emulatorDb());
   await qaOrder(v, "Soup");
   const phrase = "Is everything I sent on track?";
   const claim = "Your soup has already been served.";
-  // No tool call and no evidence: evidence recovery backfills cart evidence and keeps the claim.
+  // No tool call and no evidence: evidence recovery no longer backfills cart evidence for the claim.
   const bare = await qaTyped(v, phrase, { model: () => qaFinal(claim, { evidenceIds: [] }) });
-  assert.equal(bare.meta.safetyIntervention, "SERVER_BACKFILLED_EVIDENCE");
-  assert.equal(bare.answer.reply, claim);
+  assert.equal(bare.meta.safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM");
+  assert.equal(bare.answer.reply, QA_UNVERIFIABLE);
+  assert.equal(bare.answer.groundingStatus, "NEEDS_CLARIFICATION");
   // No status tool call, citing the cart evidence instead.
   const cart = await qaTyped(v, phrase, {
     model: (_body, index) => index === 0 ? qaCall("get_order_draft") : qaFinal(claim, { evidenceIds: ["order:current"] }),
   });
-  assert.equal(cart.answer.reply, claim);
+  assert.equal(cart.meta.safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM");
+  assert.equal(cart.answer.reply, QA_UNVERIFIABLE);
   // Status tool called, but the model cites the cart evidence instead.
   const ignored = await qaTyped(v, phrase, {
     model: (_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL) : index === 1 ? qaCall("get_order_draft") : qaFinal(claim, { evidenceIds: ["order:current"] }),
   });
-  assert.equal(ignored.answer.reply, claim);
+  assert.equal(ignored.meta.safetyIntervention, "CANONICAL_ORDER_STATUS");
+  assert.equal(ignored.answer.reply, "Here is where your order stands:\n• Soup × 1 — sent");
+});
+
+const QA_UNRECOGNIZED = "Is everything I sent on track?";
+const QA_UNVERIFIABLE = "I cannot verify your order status right now. Please try again in a moment or ask the staff.";
+
+/** Scripted model: calls the status tool, then the cart tool, then cites the cart evidence. */
+const qaCitingCart = (claim) => (_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL)
+  : index === 1 ? qaCall("get_order_draft") : qaFinal(claim, { evidenceIds: ["order:current"] });
+
+emulatorTest("IMP-17 F9 a model claim that cites the status tool is replaced by the tool's own reply", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  const canonical = "Here is where your order stands:\n• Soup × 1 — sent";
+  for (const claim of ["Your soup is ready.", "Your soup was served.", "Your lobster is ready."]) {
+    const turn = await qaTyped(v, QA_UNRECOGNIZED, { model: (_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL) : qaFinal(claim) });
+    assert.equal(turn.meta.safetyIntervention, "CANONICAL_ORDER_STATUS");
+    assert.equal(turn.answer.reply, canonical);
+  }
+  // Citing the status evidence without calling the tool fails closed.
+  const forged = await qaTyped(v, QA_UNRECOGNIZED, { model: () => qaFinal("Your soup is ready.") });
+  assert.doesNotMatch(forged.answer.reply, /ready/);
+  assert.notEqual(forged.answer.groundingStatus, "GROUNDED");
+  const broken = qaProbeDb(db, { failOrders: true }).db;
+  const failed = await qaTyped(v, QA_UNRECOGNIZED, { db: broken,
+    model: (_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL) : qaFinal("Your soup is ready.") });
+  assert.equal(failed.answer.reply, QA_UNVERIFIABLE);
+  assert.equal(failed.answer.groundingStatus, "NEEDS_CLARIFICATION");
+  const hung = qaReadHooks(db, { before: (read) => read.path === "orders" ? new Promise(() => {}) : undefined }).db;
+  const timedOut = await qaTyped(v, QA_UNRECOGNIZED, { db: hung,
+    model: (_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL) : qaFinal("Your soup was served.") });
+  assert.equal(timedOut.answer.reply, QA_UNVERIFIABLE);
+  assert.equal(timedOut.answer.groundingStatus, "NEEDS_CLARIFICATION");
+});
+
+emulatorTest("IMP-17 F10 unsupported Ready, Served, contradicted and invented status claims are replaced", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  const canonical = "Here is where your order stands:\n• Soup × 1 — sent";
+  const enforced = async (claim, expected, options) => {
+    const turn = await qaTyped(v, QA_UNRECOGNIZED, options);
+    assert.notEqual(turn.answer.reply, claim);
+    assert.equal(turn.answer.reply, expected);
+    assert.equal(turn.answer.groundingStatus, expected === canonical ? "GROUNDED" : "NEEDS_CLARIFICATION");
+    assert.equal(turn.answer.voiceTurn.reply, expected);
+    return turn;
+  };
+  for (const claim of ["Your soup is ready.", "Your soup was served."]) {
+    const bare = await enforced(claim, QA_UNVERIFIABLE, { model: () => qaFinal(claim, { evidenceIds: [] }) });
+    assert.equal(bare.meta.safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM");
+  }
+  const broken = qaProbeDb(db, { failOrders: true }).db;
+  await enforced("Your soup is ready.", QA_UNVERIFIABLE, { db: broken, model: qaCitingCart("Your soup is ready.") });
+  const hung = qaReadHooks(db, { before: (read) => read.path === "orders" ? new Promise(() => {}) : undefined }).db;
+  await enforced("Your soup was served.", QA_UNVERIFIABLE, { db: hung, model: qaCitingCart("Your soup was served.") });
+  await enforced("Your soup is ready.", canonical, { model: qaCitingCart("Your soup is ready.") });
+  await enforced("Your lobster is ready.", canonical, { model: qaCitingCart("Your lobster is ready.") });
 });
 
 emulatorTest("IMP-17 F5 failed, timed-out and empty lookups are distinct", async () => {
@@ -3042,6 +3434,202 @@ emulatorTest("IMP-17 F6 the OpenAI provider path also answers recognized status 
     });
   } finally {
     if (old === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = old;
+  }
+});
+
+const QA_STATUS_CASES = [
+  {
+    language: "en", dish: "Soup", phrase: QA_UNRECOGNIZED, unverifiable: QA_UNVERIFIABLE,
+    canonical: "Here is where your order stands:\n• Soup × 1 — sent",
+    claims: {
+      ready: "Your soup is ready.", served: "Your soup was served.", preparing: "Your soup is being prepared.",
+      sent: "Your soup has been sent to the kitchen.", approval: "Your soup is waiting for staff approval.",
+      cancelled: "Your soup was cancelled.", rejected: "Your soup was rejected.", invented: "Your lobster is ready.",
+    },
+    cartPhrase: "Could you remind me what I picked so far?", cartDish: "Bread",
+    cartReply: "You picked one Bread. It is in your cart and has not been sent yet. Your order is ready to send whenever you like.",
+    menuPhrase: "Is that one served warm?", menuDish: "Hummus", menuReply: "The Hummus is served with warm pita.",
+  },
+  {
+    language: "he", dish: "מרק", phrase: "האם הכל מתקדם עם מה ששלחתי?",
+    unverifiable: "אין לי אפשרות לאמת כרגע את מצב ההזמנה. נסו שוב בעוד רגע או פנו לצוות.",
+    canonical: "זה המצב של ההזמנה שלכם:\n• מרק × 1 — נשלח",
+    claims: {
+      ready: "המרק שלכם מוכן.", served: "המרק שלכם כבר הוגש.", preparing: "המרק שלכם בהכנה.",
+      sent: "המרק שלכם נשלח למטבח.", approval: "המרק שלכם ממתין לאישור הצוות.",
+      cancelled: "המרק שלכם בוטל.", rejected: "המרק שלכם נדחה.", invented: "הלובסטר שלכם מוכן.",
+    },
+    cartPhrase: "תזכירי לי מה בחרתי עד עכשיו?", cartDish: "לחם",
+    cartReply: "בחרתם לחם אחד. הוא בעגלה ועדיין לא נשלח. ההזמנה מוכנה לשליחה.",
+    menuPhrase: "זה מגיע חם?", menuDish: "חומוס", menuReply: "החומוס מוגש עם פיתה חמה.",
+  },
+];
+
+async function qaAssertSpoken(v, answer, expected, claim) {
+  assert.equal(answer.reply, expected);
+  assert.equal(answer.voiceTurn.reply, expected);
+  v.spoken.length = 0;
+  await v.speak(answer.voiceTurn);
+  assert.deepEqual(v.spoken, [expected.replace(/\s+/g, " ")]);
+  if (claim) assert.ok(!v.spoken.some((text) => text.includes(claim)));
+}
+
+for (const c of QA_STATUS_CASES) {
+  emulatorTest(`IMP-17 F11 status claims without a status lookup are blocked in ${c.language}`, async () => {
+    const v = await qaVisit(emulatorDb());
+    await qaOrder(v, c.dish);
+    assert.equal(isOrderStatusRequest(c.phrase), false);
+    const run = (model) => qaTyped(v, c.phrase, { language: c.language, model });
+    for (const [kind, claim] of Object.entries(c.claims)) {
+      const turn = await run(() => qaFinal(claim, { evidenceIds: [] }));
+      assert.equal(turn.meta.safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM", kind);
+      assert.equal(turn.answer.groundingStatus, "NEEDS_CLARIFICATION", kind);
+      await qaAssertSpoken(v, turn.answer, c.unverifiable, claim);
+    }
+    for (const claim of [c.claims.ready, c.claims.served]) {
+      for (const evidenceIds of [["order:current"], ["order:current", "session:memory"], ["session:memory"], [ORDER_STATUS_EVIDENCE_ID]]) {
+        const turn = await run((_body, index) => index === 0 ? qaCall("get_order_draft") : qaFinal(claim, { evidenceIds }));
+        assert.equal(turn.meta.safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM", evidenceIds.join());
+        await qaAssertSpoken(v, turn.answer, c.unverifiable, claim);
+      }
+    }
+  });
+
+  emulatorTest(`IMP-17 F12 a status lookup always answers with its own summary in ${c.language}`, async () => {
+    const db = emulatorDb();
+    const v = await qaVisit(db);
+    const order = await qaOrder(v, c.dish);
+    const run = (model, via = db) => qaTyped(v, c.phrase, { language: c.language, model, db: via });
+    const cited = await run((_body, index) => index === 0 ? qaCall(ORDER_STATUS_TOOL) : qaFinal(c.canonical));
+    assert.equal(cited.meta.safetyIntervention, "CANONICAL_ORDER_STATUS");
+    assert.equal(cited.answer.groundingStatus, "GROUNDED");
+    await qaAssertSpoken(v, cited.answer, c.canonical);
+    for (const claim of [c.claims.ready, c.claims.served, c.claims.invented]) {
+      const turn = await run(qaCitingCart(claim));
+      assert.equal(turn.meta.safetyIntervention, "CANONICAL_ORDER_STATUS");
+      await qaAssertSpoken(v, turn.answer, c.canonical, claim);
+    }
+    const broken = qaProbeDb(db, { failOrders: true }).db;
+    const failed = await run(qaCitingCart(c.claims.ready), broken);
+    assert.equal(failed.answer.groundingStatus, "NEEDS_CLARIFICATION");
+    await qaAssertSpoken(v, failed.answer, c.unverifiable, c.claims.ready);
+    const changing = qaReadHooks(db, { before: async (read) => {
+      if (read.path === "orders" && read.nth === 2) await order.ref.update({ touched: id("t") });
+    } }).db;
+    const unverified = await run(qaCitingCart(c.claims.served), changing);
+    await qaAssertSpoken(v, unverified.answer, c.unverifiable, c.claims.served);
+    const hung = qaReadHooks(db, { before: (read) => read.path === "orders" ? new Promise(() => {}) : undefined }).db;
+    const timedOut = await run(qaCitingCart(c.claims.preparing), hung);
+    await qaAssertSpoken(v, timedOut.answer, c.unverifiable, c.claims.preparing);
+  });
+
+  emulatorTest(`IMP-17 F13 cart reviews and menu answers stay unaffected in ${c.language}`, async () => {
+    const db = emulatorDb();
+    const v = await qaVisit(db);
+    const cartItem = await qaMenu(db, v, c.cartDish);
+    await saveGuestDraftCart(db, v.guest, { sessionId: v.sessionId, lines: [{ lineId: id("line"), menuItemId: cartItem, quantity: 1, modifierOptionIds: [], notes: "" }] });
+    const cart = await qaTyped(v, c.cartPhrase, { language: c.language,
+      model: (_body, index) => index === 0 ? qaCall("get_order_draft") : qaFinal(c.cartReply, { evidenceIds: ["order:current"] }) });
+    assert.equal(cart.meta.safetyIntervention, null);
+    await qaAssertSpoken(v, cart.answer, c.cartReply);
+    const backfilled = await qaTyped(v, c.cartPhrase, { language: c.language, model: () => qaFinal(c.cartReply, { evidenceIds: [] }) });
+    assert.equal(backfilled.meta.safetyIntervention, "SERVER_BACKFILLED_EVIDENCE");
+    assert.equal(backfilled.answer.reply, c.cartReply);
+    const review = await qaTyped(v, c.language === "he" ? "מה הזמנתי?" : "What did I order?", { language: c.language });
+    assert.equal(review.meta.safetyIntervention, "SERVER_RESOLVED_ORDER_REVIEW");
+    assert.ok(review.answer.reply.includes(c.cartDish));
+
+    const menuItemId = await qaMenu(db, v, c.menuDish);
+    _resetMenuCatalogCacheForTests();
+    const menu = await qaTyped(v, c.menuPhrase, { language: c.language,
+      model: (_body, index) => index === 0 ? qaCall("get_menu_item", { menuItemId })
+        : qaFinal(c.menuReply, { intent: "MENU_QUESTION", evidenceIds: [`menu-detail:${menuItemId}`] }) });
+    assert.equal(menu.meta.safetyIntervention, null);
+    await qaAssertSpoken(v, menu.answer, c.menuReply);
+  });
+
+  emulatorTest(`IMP-17 F14 live voice status tool returns only the verified summary in ${c.language}`, async () => {
+    const db = emulatorDb();
+    const v = await qaVisit(db);
+    await qaOrder(v, c.dish);
+    const live = (via) => executeGuestLiveVoiceTool(via, v.guest, { sessionId: v.sessionId, name: ORDER_STATUS_TOOL, args: {}, language: c.language });
+    const status = await live(db);
+    assert.equal(status.verified, true);
+    assert.equal(status.reply, c.canonical);
+    assert.deepEqual(status.items.map((dish) => [dish.name, dish.status]), [[c.dish, "SENT"]]);
+    for (const via of [qaProbeDb(db, { failOrders: true }).db,
+      qaReadHooks(db, { before: (read) => read.path === "orders" ? new Promise(() => {}) : undefined }).db]) {
+      const failed = await live(via);
+      assert.equal(failed.ok, false);
+      assert.equal(failed.verified, false);
+      assert.equal(failed.reply, c.unverifiable);
+      for (const key of ["items", "rejected", "cancelled", "unverified"]) assert.equal(failed[key], undefined);
+    }
+    const cart = await v.tool("get_order_draft", {}, { language: c.language });
+    assert.equal(cart.sentToKitchen, false);
+    assert.equal(cart.items, undefined);
+    // A live status result is not a signed speech turn, so the TTS path cannot speak it.
+    await assert.rejects(v.speak({ reply: status.reply, question: c.phrase, id: "live", issuedAt: Date.now(), proof: "z".repeat(43) }), { code: "permission-denied" });
+    assert.deepEqual(v.spoken, []);
+  });
+}
+
+emulatorTest("IMP-17 F15 evidence recovery cannot backfill support for a status claim", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  let context;
+  await v.ask(QA_UNRECOGNIZED, "Hi.", {}, { runAgent: async (ctx) => { context = ctx; return grounded("Hi."); } });
+  const runtime = createAgentToolRuntime(db, context);
+  const claim = { reply: "Your soup is ready.", intent: "ORDER_REVIEW", requiresClarification: false, requiresHumanReview: false,
+    groundingStatus: "GROUNDED", evidenceIds: [], actions: [{ type: "NOOP" }], summaryPatch: {} };
+  for (const code of ["CANONICAL_EVIDENCE_REQUIRED", "ORDER_EVIDENCE_REQUIRED", "MISSING_EVIDENCE", "FABRICATED_EVIDENCE"]) {
+    const recovered = await recoverFromGroundingError(context, runtime, new AgentGroundingError("x", code), claim);
+    assert.equal(recovered._safetyIntervention, "UNVERIFIED_ORDER_STATUS_CLAIM", code);
+    assert.equal(recovered.reply, QA_UNVERIFIABLE);
+    assert.equal(runtime.evidence.has("order:current"), false);
+  }
+  await runtime.execute(ORDER_STATUS_TOOL, {});
+  const recovered = await recoverFromGroundingError(context, runtime, new AgentGroundingError("x", "ORDER_EVIDENCE_REQUIRED"), claim);
+  assert.equal(recovered._safetyIntervention, "CANONICAL_ORDER_STATUS");
+  assert.equal(recovered.reply, "Here is where your order stands:\n• Soup × 1 — sent");
+});
+
+emulatorTest("IMP-17 F16 the OpenAI provider path enforces the same status policy", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  await db.collection("restaurantAiConfigs").doc(v.place.restaurantId).update({ provider: "OPENAI", model: "gpt-4.1-mini" });
+  const call = (name) => ({ id: "qa", output: [{ type: "function_call", name, call_id: `call-${name}`, arguments: "{}" }] });
+  const final = (reply, evidenceIds) => ({ id: "qa", output_text: JSON.stringify({ reply, intent: "ORDER_REVIEW", requiresClarification: false,
+    requiresHumanReview: false, groundingStatus: "GROUNDED", evidenceIds, actions: [{ type: "NOOP" }], summaryPatch: {} }) });
+  const old = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = QA_KEY;
+  try {
+    const run = (model) => qaWithModel(model, () => askGuestMenuAssistant(db, v.guest, { sessionId: v.sessionId, message: QA_UNRECOGNIZED, language: "en" }));
+    const claim = "Your soup is ready.";
+    await qaAssertSpoken(v, await run(() => final(claim, [])), QA_UNVERIFIABLE, claim);
+    await qaAssertSpoken(v, await run((_body, index) => index === 0 ? call("get_order_draft") : final(claim, ["order:current", "session:memory"])), QA_UNVERIFIABLE, claim);
+    const looked = await run((_body, index) => index === 0 ? call(ORDER_STATUS_TOOL) : index === 1 ? call("get_order_draft") : final(claim, ["order:current"]));
+    await qaAssertSpoken(v, looked, "Here is where your order stands:\n• Soup × 1 — sent", claim);
+  } finally {
+    if (old === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = old;
+  }
+});
+
+emulatorTest("IMP-17 F28 routed live status questions use the verified flow without a model call", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  const routed = [
+    ...Object.entries(LIVE_STATUS_QUESTIONS),
+    ...QA_STATUS_CASES.map((c) => [c.language, liveStatusRoute(c.phrase, c.language)]),
+  ];
+  for (const [language, question] of routed) {
+    const turn = await qaTyped(v, question, { language });
+    assert.equal(turn.calls.length, 0, question);
+    assert.equal(turn.meta.safetyIntervention, "SERVER_RESOLVED_ORDER_STATUS", question);
+    await qaAssertSpoken(v, turn.answer, turn.answer.reply);
   }
 });
 

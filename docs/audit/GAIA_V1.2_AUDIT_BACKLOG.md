@@ -54,7 +54,7 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-04 | P2 | QA-only | Guest Entry, Chat and Localization | R06, R07 | Verify QR, NFC and iOS audio unlock on real phones |
 | IMP-14 | P3 | Implementation | Guest Entry, Chat and Localization | R06 | Update the closed-table screen when staff open the table |
 | IMP-15 | P1 | Implementation | AI Waiter and Voice | R11 | Recover from microphone denial and drop the startup greeting |
-| IMP-16 | P1 | Implementation | AI Waiter and Voice | R11, R12 | Speak Gaia replies independently of transcript storage (IMPLEMENTED_NOT_TESTED) |
+| IMP-16 | P1 | Implementation | AI Waiter and Voice | R11, R12 | Speak Gaia replies independently of transcript storage (FOCUSED_QA_PASSED) |
 | IMP-17 | P1 | Implementation | AI Waiter and Voice | R13, R24 | Let Gaia report the real status of sent orders (IMPLEMENTED_NOT_TESTED) |
 | QA-05 | P1 | QA-only | AI Waiter and Voice | R11 | Verify push-to-talk and mute on supported mobile devices |
 | QA-06 | P1 | QA-only | AI Waiter and Voice | R13, R14 | Run a live-model evaluation of Gaia ordering and grounding |
@@ -1065,7 +1065,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
 
 **Implementation notes:**
 - `askGuestMenuAssistant` returns a `voiceTurn` with each available reply when voice is on. It carries the question, the reply, a turn id, an issue time and an HMAC-SHA256 proof over those values plus the restaurant, branch, table session and guest uid. The signing key is derived from `GEMINI_API_KEY`. Nothing new is written to Firestore, and `rememberTurn` still follows the retention policy.
@@ -1077,18 +1077,18 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Assumptions and risks: the same guest can replay their own signed reply during the 5-minute window. Rotating `GEMINI_API_KEY` invalidates outstanding proofs. With retention off, a page reload drops the context. Replies over 4000 characters get no proof.
 
 **Focused QA:**
-- Result: remains IMPLEMENTED_NOT_TESTED because of the open defect below.
-- Tests added: 24 (11 emulator tests in `functions/guestExperience.test.js`, 5 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 8 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests.
-- Tests passed: 23 acceptance tests, both shared tests and 12 related existing `guestExperience.test.js` tests. `IMP-16 C2` records the defect as observed behavior.
-- Acceptance criteria: AC1, AC2 and AC4 passed. AC3 passed for a new live session. With storage off, no question, reply or proof was found in any recorded Firestore write, including retry and error paths. Tampered, expired, malformed and foreign-scope proofs were refused, and a valid proof still required an authenticated, seated guest on an open visit.
-- Defect: `executeGuestLiveVoiceTool` never checks `aiConfig.enabled`. After AI is disabled during a live session, `get_order_draft`, `get_submitted_order_status`, `search_menu`, `add_order_item` and `submit_order` still succeed. A seated guest who never opened a live session can also call it while AI is off.
-- Known limitations: the same guest can replay their own proof for 5 minutes; a reload drops context when storage is off; context text is cut to 600 characters; the server takes the last 10 supplied turns before filtering; with storage on, context follows the retention window instead of 4 hours; an idempotent retry with storage off gets no proof.
-- Environment: Firestore emulator, mocked Gemini and TTS, jsdom. No browser, real device or live model check.
+- Result: FOCUSED_QA_PASSED on the retest of commit `7e1ebea`.
+- Tests: 26 (13 emulator tests in `functions/guestExperience.test.js`, 5 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 8 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests. The retest added `IMP-16 B4` and `IMP-16 C6`.
+- Tests passed: all 26 story tests, both shared tests, the 3 existing live-tool emulator tests whose setup now enables AI, and E2E 44 and 45. The earlier round also passed 12 related existing `guestExperience.test.js` tests.
+- Acceptance criteria: AC1–AC4 passed. With storage off, no question, reply, proof or live utterance was found in any recorded Firestore write, including retry and error paths. Tampered, expired, malformed and foreign-scope proofs were refused, including reuse by the same guest on a later visit, and a valid proof still required an authenticated, seated guest on an open visit. A speech failure left the written reply in place.
+- Fixed defect: `executeGuestLiveVoiceTool` now rereads this restaurant's `aiConfig.enabled` on every call. After AI is disabled mid-session, read and write tools, replayed calls and calls with client-supplied enablement flags are refused with `AI_DISABLED`. Re-enabling restores them, and another restaurant's configuration has no effect.
+- Known limitations: the same guest can replay their own proof for 5 minutes; a reload drops context when storage is off; context text is cut to 600 characters; the server takes the last 10 supplied turns before filtering; with storage on, context follows the retention window instead of 4 hours; an idempotent retry with storage off gets no proof; an open live session is not closed when AI is disabled, and `packages/ai-providers/src/geminiLive.ts` returns the refusal to the model as a tool error.
+- Environment: Firestore emulator, mocked Gemini and TTS, jsdom, and the local E2E stack for callable-level E2E 44 and 45. No real device or live model check.
 
-**Developer fix (awaiting focused QA):**
+**Developer fix (verified by focused QA):**
 - `executeGuestLiveVoiceTool` now reads `restaurantAiConfigs/{restaurantId}` for the resolved guest scope on every call, after the existing authorization and `voiceEnabled` checks and before any tool runs. When `aiConfig.enabled !== true`, it refuses with `failed-precondition` and the existing `AI_DISABLED` message. Modified file: `functions/guestExperience.js`.
 - `IMP-16 C2` in `functions/guestExperience.test.js` now asserts refusal of read and write tools while AI is off, ignored client flags, isolation from another restaurant's configuration and recovery after re-enabling. Three existing live-tool tests in that file and E2E 44 and 45 in `e2e/tests/resilience.spec.ts` now enable AI in their setup.
-- Developer check: the four changed `guestExperience.test.js` tests passed on the Firestore emulator. E2E 44 and 45 were not run. Status remains IMPLEMENTED_NOT_TESTED.
+- Developer check: the four changed `guestExperience.test.js` tests passed on the Firestore emulator. Focused QA later reran them and passed E2E 44 and 45.
 
 **User Story:**
 
@@ -1143,20 +1143,29 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Assumptions and risks: Live voice and unrecognized typed phrasings depend on the model calling the tool. A question about one dish returns the whole list. A plain order review while the cart has items still shows the cart. An option prepared at another station does not hold back the dish's Ready or Served status. Legacy tasks without `primaryComponent` show as unverifiable. Option names use the stored kitchen language. Orders and tasks are read separately. More than 100 orders or 80 dishes makes the lookup unverifiable.
 
 **Focused QA:**
-- Result: remains IMPLEMENTED_NOT_TESTED because of the open defects below.
-- Tests added: 43 (41 emulator tests in `functions/guestExperience.test.js`, 1 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 1 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests.
-- Tests passed: 41 acceptance tests, both shared tests and 12 related existing `guestExperience.test.js` tests. `IMP-17 D1` and `IMP-17 F4` record the defects as observed behavior.
-- Acceptance criteria: AC2 and AC3 passed. AC1 passed for recognized phrases in all six languages and for a model call that cites the status evidence. All 18 status mappings, remakes, payment cases and the 100-order and 80-dish limits behaved as specified. A 70-dish lookup used 146 document reads in 10 operations, all scoped to the visit.
-- Defect: on unrecognized typed phrasing, an unsupported model status claim reaches the guest when the model calls no tool, cites only `get_order_draft`, or calls `get_submitted_order_status` and then cites `get_order_draft` instead. `SERVER_BACKFILLED_EVIDENCE` and the condition in `functions/agent/safety.js` let the claim through.
-- Defect: orders and tasks are read separately. If a remake is charged between the reads, the result is `verified: true` and the remake's billing state is omitted.
+- Result: FOCUSED_QA_FAILED on the retest of commit `7e1ebea` because the `IMP-17 F4` defect was open. Both developer fixes passed.
+- Tests: 53 (51 emulator tests in `functions/guestExperience.test.js`, 1 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 1 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests. The retest added `IMP-17 D4`–`D7`, `E5`, `F9` and `F10`.
+- Tests passed: 51 acceptance tests and both shared tests. `IMP-17 F4` and `IMP-17 F10` recorded the defect as observed behavior in that round. The earlier round also passed 12 related existing `guestExperience.test.js` tests.
+- Acceptance criteria: AC2 passed. AC1 and AC3 passed for recognized phrases and for a model call that cites the status evidence, but fail on the F4 paths below. All 18 status mappings, remakes, payment cases and the 100-order, 80-dish and 800-task limits behaved as specified.
+- Defect found (`IMP-17 F4`, `F10`): on unrecognized typed phrasing, an unsupported model status claim reached the guest as `GROUNDED` and is signed for speech. This happens when the model calls no tool and cites no evidence, when it cites only `get_order_draft`, or when it calls `get_submitted_order_status` and then cites `get_order_draft` instead, including after a failed or timed-out lookup. Ready and Served claims, contradictions of a verified result and invented dishes all got through. `SERVER_BACKFILLED_EVIDENCE` in `functions/agent/evidenceRecovery.js` and the condition in `functions/agent/safety.js` `enforceAgentGroundingPolicies` let the claim through.
+- Fixed defect: an order or task change between the first reads and the recheck now returns `verified: false`.
+- Remaining snapshot window: a change after a document's final read and before the result is returned still yields `verified: true`. The result is the consistent state at the time of the last task batch, so it can be briefly stale but was not internally mixed. The visit, participant, table and roster reads are not rechecked.
+- Read cost: a 70-dish lookup rose from 146 to 277 document reads (10 to 15 operations, +89.7%). A one-order, four-dish lookup rose from 10 to 13 (+30%). 800 tasks over 60 orders rose from 865 to 1337 (+54.6%).
 - Known limitations: live voice and unrecognized typed phrasing depend on the model calling the tool; several review patterns in `functions/agent/orderStatus.js` are unreachable because `isOrderReviewRequest` rejects them, such as "What have I ordered?", "What did we order?", "מה הזמנו?" and "our order"; natural Spanish, French and Arabic "what did I order" questions are unrecognized; the 100-order limit counts shared visit orders the guest does not take part in; the participants read has no query limit; plus the assumptions listed above.
 - Environment: Firestore emulator, scripted Gemini responses, jsdom. No browser or live model check.
 
-**Developer fix (awaiting focused QA):**
+**Developer fix (verified by focused QA):**
 - After the task reads, `loadGuestOrderStatus` repeats the three order queries and every earlier task batch and compares document ids and Firestore `updateTime` values. Any difference, or a missing version, makes the lookup return `verified: false`.
 - Task batches are read in order against one 800-task budget. Each query is limited to the remaining budget plus one, and exceeding 800 in total returns `verified: false`. Modified file: `functions/guestOrderStatus.js`.
 - In `functions/guestExperience.test.js`, `IMP-17 D1` and `D2` now assert an unverifiable result, `D3` covers an added order and task changes between batches, `E2` reflects the new reads, and `E3` and `E4` cover the global task limit. A 70-dish lookup now uses 277 document reads in 15 operations.
-- Developer check: `IMP-17 D1`–`D3` and `E1`–`E4` passed on the Firestore emulator. The `IMP-17 F4` defect is still open. Status remains IMPLEMENTED_NOT_TESTED.
+- Developer check: `IMP-17 D1`–`D3` and `E1`–`E4` passed on the Firestore emulator. Focused QA confirmed both fixes. The `IMP-17 F4` defect remained open after that round.
+
+**Developer fix for F4 (pending focused QA):**
+- `functions/agent/orderStatusPolicy.js` holds the shared status policy. `enforceAgentGroundingPolicies` applies it to every guest-visit typed turn on the Gemini and OpenAI paths before checking cited evidence. When this turn ran `get_submitted_order_status`, the reply is that tool's own summary, or the localized cannot-verify reply if the lookup was not verified. When the tool did not run and the reply claims a preparation or submission status, the reply is the cannot-verify reply with `NEEDS_CLARIFICATION`.
+- `recoverFromGroundingError` applies the same policy before backfilling evidence. An authorized cart change keeps its action and has only an unsupported status reply replaced.
+- The signed speech turn is built from the enforced reply. Claim detection uses targeted patterns for the six status languages and leaves cart, menu and submission wording alone.
+- Live voice: `GeminiLiveVoiceProvider` drops Live's own reply for a recognized or possibly status-related guest question, a Live `get_submitted_order_status` call, or a Live reply that claims a status. It asks `askGuestMenuAssistant` once with a recognized status question, which the server answers from the status lookup without a model call, and plays only the signed reply from `speakGuestMenuReply`. This routing runs in the browser because Gemini Live streams there directly. A late transcript or an unrecognized paraphrase can still let part of a Live reply through.
+- Modified files: `functions/agent/orderStatusPolicy.js` (new), `functions/agent/liveOrderStatus.js` (new), `functions/agent/liveOrderStatus.d.ts` (new), `functions/agent/safety.js`, `functions/agent/evidenceRecovery.js`, `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `packages/ai-providers/src/geminiLive.ts`, `apps/guest-web/src/firebaseGuest.ts`. Tests: `IMP-17 F4`, `F7` and `F10` now assert the fixed behavior; `F11`–`F16` and `F28` were added to `functions/guestExperience.test.js`, `F17`–`F20` to `functions/agent/orderStatusPolicy.test.js` and `F21`–`F27` to `apps/guest-web/src/liveOrderStatus.test.ts`.
 
 **User Story:**
 

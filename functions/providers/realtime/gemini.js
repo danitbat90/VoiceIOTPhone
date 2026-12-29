@@ -167,7 +167,7 @@ function liveOrderingInstruction(orderFlow) {
       "The cart is not the kitchen. add_order_item, remove_order_item, and update_order_item_quantity change only the unsent cart. Tell the guest the dish was added or changed and that they can still change their mind. Ask if they want anything else. Do not say the dish was sent, ordered to the kitchen, or put on the bill.",
       "STAGE C — REVIEW: When the guest says they are finished (זהו, סיימתי, זה הכל, that's all, I'm done), call get_order_draft and read every unsent line and quantity back. If multiple drinks need timing, ask each separately and call set_drink_timing using its actual lineId and quoted guest choice before the final review. Do not call submit_order in the same batch as set_drink_timing. Ask if anything should change.",
       "STAGE D — KITCHEN: Only after they explicitly confirm that reviewed cart, call submit_order with guestConfirmed=true and guestUtterance. Never call submit_order in the same functionCalls batch as add_order_item or a menu tool. Never say the order went to the kitchen unless submit_order returned ok=true and sentToKitchen=true. Never invent menuItemId, lineId, or modifierOptionIds. Do not use free-form special instructions — only canonical modifiers.",
-      `${ORDER_STATUS_GUIDANCE} Speak the returned reply naturally in the current sticky language.`,
+      `${ORDER_STATUS_GUIDANCE} For any question that may be about the progress of dishes already sent, call ${ORDER_STATUS_TOOL} before speaking. The app then answers with the verified status itself. Never state a preparation status on your own.`,
     ].join(" ");
   }
   return [

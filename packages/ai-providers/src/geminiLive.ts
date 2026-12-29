@@ -9,6 +9,13 @@ import {
   GEMINI_LIVE_VAD_PROFILE,
   geminiLiveAutomaticActivityDetection,
 } from "../../../functions/providers/realtime/geminiLiveVad.js";
+import {
+  liveStatusClaim,
+  liveStatusQuestion,
+  liveStatusRoute,
+  liveStatusUnavailable,
+  ORDER_STATUS_TOOL,
+} from "../../../functions/agent/liveOrderStatus.js";
 import { dishPreviewDecisionFromVoiceTool, type DishPreviewDecision } from "./dishPreview";
 import { createVoiceLatencyTracker } from "./voiceLatency";
 import {
@@ -34,6 +41,11 @@ export interface GeminiLiveProviderOptions {
     voiceTurnId?: string | null;
     callId?: string | null;
   }) => Promise<unknown>;
+  /**
+   * Answers order-status questions through the verified typed-chat flow.
+   * When set, Live never speaks its own preparation status.
+   */
+  answerOrderStatus?: (question: string) => Promise<{ reply: string; audio: ArrayBuffer | null }>;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
   now?: () => number;
   replayTurnTtlMs?: number;
@@ -439,6 +451,16 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
   /** Timer that fires when AudioContext reaches the first scheduled chunk start. */
   private firstPlaybackTimer: number | null = null;
   private sessionId: string | null = null;
+  private language = "he";
+  /** The current guest turn is answered by the verified status flow instead of Live. */
+  private statusTurn: { done: boolean } | null = null;
+  private statusTurnEnded = false;
+  private statusBargeIn = false;
+  private statusReplyText = "";
+  private statusResponding = false;
+  private statusGuest = "";
+  private statusAwaitingTool = false;
+  private statusAllowed = { sent: false, removed: false };
   private readonly replayStorage: Pick<Storage, "getItem" | "setItem"> | null;
   private readonly now: () => number;
   private readonly replayTurnTtlMs: number;
@@ -461,6 +483,10 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.micPromise = earlyAudio.microphone;
     if (earlyAudio.playback) this.outputContext = earlyAudio.playback;
     this.sessionId = String(config.sessionId ?? "").trim() || null;
+    this.language = resolveLiveLanguagePolicy({
+      defaultLanguage: config.language,
+      startLanguage: config.responseLanguage ?? config.language,
+    }).startLanguage;
     this.latency.setSession(this.sessionId);
     this.restoreRecentVoiceTurn();
     this.handlers = handlers;
@@ -574,6 +600,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     this.speakTimeout = null;
     if (this.nativeSpeechTimeout !== null) window.clearTimeout(this.nativeSpeechTimeout);
     this.nativeSpeechTimeout = null;
+    this.resetStatusTurn();
     this.clearFirstPlaybackTimer();
     this.finishApprovedSpeech();
     this.stopOutputAudio();
@@ -619,6 +646,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
   interrupt(): void {
     if (!this.speaking) return;
+    if (this.statusTurn) this.statusTurn.done = true;
     this.clearFirstPlaybackTimer();
     this.latency.invalidate("interrupted");
     this.stopOutputAudio();
@@ -758,6 +786,13 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
         this.beginTrackedUtterance();
         this.transcriptParts = [];
         this.interrupt();
+        if (this.statusTurn && !this.statusTurnEnded) {
+          // Live may still be finishing the replaced turn.
+          this.statusTurn = { done: true };
+          this.statusBargeIn = true;
+        } else {
+          this.resetStatusTurn();
+        }
         this.handlers?.onSpeechStarted?.();
       }
       if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
@@ -862,7 +897,22 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
     const toolCall = message.toolCall;
     const functionCalls = Array.isArray(toolCall?.functionCalls) ? toolCall.functionCalls as Array<Record<string, unknown>> : [];
-    if (functionCalls.length) void this.handleToolCalls(functionCalls);
+    if (functionCalls.length) {
+      if (this.statusTurnEnded && this.statusTurn?.done) this.resetStatusTurn();
+      if (this.options.answerOrderStatus && !this.statusTurn) {
+        const guest = this.statusGuestText();
+        const asksStatus = functionCalls.some((call) => call.name === ORDER_STATUS_TOOL);
+        const question = liveStatusRoute(guest, this.language)
+          ?? (asksStatus ? liveStatusQuestion(guest, this.language) : null);
+        if (question) this.beginStatusTurn(question);
+        else {
+          this.statusResponding = true;
+          this.statusAwaitingTool = true;
+          this.statusGuest = guest;
+        }
+      }
+      void this.handleToolCalls(functionCalls);
+    }
 
     const serverContent = message.serverContent;
     if (!serverContent || typeof serverContent !== "object") return;
@@ -877,16 +927,32 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       // Keep the current utterance id until local speech/VAD explicitly starts a
       // new utterance. This makes provider replay after turnComplete/reconnect
       // resolve to the same canonical Firestore message instead of a new UUID.
+      if (this.statusTurnEnded) this.resetStatusTurn();
       this.ensureTrackedUtterance();
       this.transcriptParts.push(String(inputTranscription.text));
       // Show the guest line as soon as it is heard, before the spoken reply.
       this.publishGuestTranscript(false);
     }
     const outputTranscription = serverContent.outputTranscription as Record<string, unknown> | undefined;
+    const modelTurn = serverContent.modelTurn as Record<string, unknown> | undefined;
+    const parts = Array.isArray(modelTurn?.parts) ? modelTurn?.parts as Array<Record<string, unknown>> : [];
+    const guarding = Boolean(this.options.answerOrderStatus) && !this.approvedSpeechActive;
+    if (guarding && !this.statusTurn) {
+      const guest = this.statusGuestText();
+      const responding = Boolean(outputTranscription?.text) || parts.length > 0 || this.statusReplyText !== "" || this.statusResponding;
+      if (guest && responding) {
+        const question = liveStatusRoute(guest, this.language);
+        if (question) this.beginStatusTurn(question);
+      }
+    }
     if (outputTranscription?.text) {
       const piece = String(outputTranscription.text);
       if (this.approvedSpeechActive) {
         this.outputTranscriptParts.push(piece);
+      } else if (guarding && this.statusTurn) {
+        // The verified status reply replaces this turn.
+      } else if (guarding && this.liveClaimDetected(piece)) {
+        this.beginStatusTurn(liveStatusQuestion(this.statusGuestText(), this.language));
       } else {
         this.latency.markResponseStarted({
           voiceTurnId: this.voiceTurns.currentId(),
@@ -897,8 +963,18 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       }
     }
 
-    const modelTurn = serverContent.modelTurn as Record<string, unknown> | undefined;
-    const parts = Array.isArray(modelTurn?.parts) ? modelTurn?.parts as Array<Record<string, unknown>> : [];
+    if (guarding && !this.statusTurn && (serverContent.generationComplete === true || serverContent.turnComplete === true)
+      && this.statusReplyText && this.statusGuestText() && liveStatusClaim(this.statusReplyText, this.statusAllowed)) {
+      this.beginStatusTurn(liveStatusQuestion(this.statusGuestText(), this.language));
+    }
+    if (guarding && this.statusTurn) {
+      this.handleStatusTurnContent(serverContent);
+      return;
+    }
+    if (guarding && (parts.length || outputTranscription?.text) && this.statusGuestText()) {
+      this.statusResponding = true;
+      this.statusAwaitingTool = false;
+    }
     if (parts.length && !this.approvedSpeechActive) {
       this.latency.markResponseStarted({
         voiceTurnId: this.voiceTurns.currentId(),
@@ -926,6 +1002,17 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       }
     }
 
+    if (guarding && (serverContent.interrupted === true || serverContent.turnComplete === true)) {
+      this.statusReplyText = "";
+      if (this.statusAwaitingTool && serverContent.interrupted !== true) {
+        this.statusGuest = this.statusGuestText();
+      } else {
+        this.statusResponding = false;
+        this.statusGuest = "";
+        this.statusAwaitingTool = false;
+        if (serverContent.turnComplete === true) this.statusAllowed = { sent: false, removed: false };
+      }
+    }
     if (serverContent.interrupted === true) {
       this.latency.markGeminiInterrupted(this.voiceTurns.currentId(), {
         localSpeechActive: this.speechActive,
@@ -985,8 +1072,145 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
     }
   }
 
+  private resetStatusTurn(): void {
+    if (this.statusTurn && !this.statusTurn.done) {
+      this.statusTurn.done = true;
+      this.stopOutputAudio();
+      if (this.nativeSpeechTimeout !== null) window.clearTimeout(this.nativeSpeechTimeout);
+      this.nativeSpeechTimeout = null;
+      this.speaking = false;
+      this.handlers?.onSpeakingChanged?.(false);
+    }
+    this.statusTurn = null;
+    this.statusTurnEnded = false;
+    this.statusBargeIn = false;
+    this.statusReplyText = "";
+    this.statusResponding = false;
+    this.statusGuest = "";
+    this.statusAwaitingTool = false;
+    this.statusAllowed = { sent: false, removed: false };
+  }
+
+  private statusGuestText(): string {
+    return joinGeminiTranscriptParts(this.transcriptParts) || this.statusGuest;
+  }
+
+  /** Checks completed sentences while Live is still speaking, so a partial phrase is not misread. */
+  private liveClaimDetected(piece: string): boolean {
+    this.statusReplyText = mergeGeminiLiveCaption(this.statusReplyText, piece);
+    if (!this.statusGuestText()) return false;
+    const end = Math.max(...[".", "!", "?", "؟"].map((mark) => this.statusReplyText.lastIndexOf(mark)));
+    return end >= 0 && liveStatusClaim(this.statusReplyText.slice(0, end + 1), this.statusAllowed);
+  }
+
+  private beginStatusTurn(question: string): void {
+    const answer = this.options.answerOrderStatus;
+    if (!answer) return;
+    const turn = { done: false };
+    this.statusTurn = turn;
+    this.statusTurnEnded = false;
+    this.statusBargeIn = false;
+    this.statusReplyText = "";
+    if (this.nativeSpeechTimeout !== null) window.clearTimeout(this.nativeSpeechTimeout);
+    this.nativeSpeechTimeout = null;
+    this.stopOutputAudio();
+    this.stopCaptionPacing(true);
+    this.speaking = true;
+    this.handlers?.onSpeakingChanged?.(true);
+    const current = () => this.statusTurn === turn && !turn.done;
+    const finish = () => {
+      if (!current()) return;
+      turn.done = true;
+      this.speaking = false;
+      this.bargeInFrames = 0;
+      this.handlers?.onAssistantTranscript?.(null);
+      this.handlers?.onSpeakingChanged?.(false);
+    };
+    void (async () => {
+      let reply = liveStatusUnavailable(this.language);
+      let audio: ArrayBuffer | null = null;
+      try {
+        const result = await answer(question);
+        if (result.reply.trim()) ({ reply, audio } = result);
+      } catch {
+        // The cannot-verify reply stays on screen.
+      }
+      if (!current()) return;
+      this.handlers?.onAssistantTranscript?.(reply);
+      const context = this.outputContext;
+      if (audio && context) {
+        try {
+          const buffer = await context.decodeAudioData(audio);
+          if (!current()) return;
+          primeGeminiPlaybackContext(context);
+          const source = context.createBufferSource();
+          source.buffer = buffer;
+          if (!this.playbackGain) {
+            this.playbackGain = context.createGain();
+            this.playbackGain.gain.value = this.muted ? 0 : 1;
+            this.playbackGain.connect(context.destination);
+          }
+          source.connect(this.playbackGain);
+          const startAt = context.currentTime + 0.05;
+          this.outputCursor = startAt + buffer.duration;
+          this.outputSources.add(source);
+          source.onended = () => this.outputSources.delete(source);
+          source.start(startAt);
+          this.nativeSpeechTimeout = window.setTimeout(() => {
+            this.nativeSpeechTimeout = null;
+            finish();
+          }, (buffer.duration + 0.13) * 1000);
+          return;
+        } catch {
+          // The written reply stays on screen when speech cannot be played.
+        }
+      }
+      finish();
+    })();
+  }
+
+  /** Keeps the guest transcript flowing while Live's own reply for a status turn is dropped. */
+  private handleStatusTurnContent(serverContent: Record<string, unknown>): void {
+    if (serverContent.interrupted === true) {
+      this.latency.markGeminiInterrupted(this.voiceTurns.currentId(), { localSpeechActive: this.speechActive });
+    }
+    if (serverContent.turnComplete !== true) return;
+    this.latency.markGeminiTurnComplete(this.voiceTurns.currentId());
+    if (this.statusBargeIn) {
+      this.resetStatusTurn();
+      return;
+    }
+    const transcript = joinGeminiTranscriptParts(this.transcriptParts);
+    this.transcriptParts = [];
+    if (transcript) {
+      const voiceTurnId = this.ensureTrackedUtterance();
+      this.voiceTurns.markFinalized();
+      this.persistVoiceTurn("finalized");
+      if (this.silenceTimer !== null) window.clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+      if (this.speechActive) {
+        this.speechActive = false;
+        this.latency.markSpeechEnd("turn_complete", voiceTurnId);
+        this.handlers?.onSpeechStopped?.();
+      }
+      this.transcriptParts = [transcript];
+      this.publishGuestTranscript(true);
+      this.transcriptParts = [];
+    }
+    this.statusTurnEnded = true;
+  }
+
   private async handleToolCalls(calls: Array<Record<string, unknown>>): Promise<void> {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.statusTurn) {
+      const functionResponses = calls.map((call) => ({
+        id: String(call.id ?? ""),
+        name: String(call.name ?? ""),
+        response: { result: { ok: false, verified: false, instruction: "The verified order status is being answered separately. Do not state any order status." } },
+      }));
+      this.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
+      return;
+    }
     const voiceTurnId = this.voiceTurns.currentId();
     const toolNames = calls.map((call) => String(call.name ?? "")).filter(Boolean);
     this.latency.markToolBatchStart({
@@ -1066,6 +1290,13 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
       return { id, name, result, decision };
     }));
 
+    if (this.options.answerOrderStatus) {
+      for (const item of settled) {
+        const result = (item.result ?? {}) as { ok?: unknown; sentToKitchen?: unknown };
+        if (item.name === "submit_order" && result.sentToKitchen === true) this.statusAllowed.sent = true;
+        if ((item.name === "remove_order_item" || item.name === "update_order_item_quantity") && result.ok === true) this.statusAllowed.removed = true;
+      }
+    }
     let decision: DishPreviewDecision = { action: "ignore" };
     let decisionRank = -1;
     const responses = [];

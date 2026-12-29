@@ -10,7 +10,8 @@ import {
 } from "./modifierFollowUp.js";
 import { guestMenuUnverifiedReply, isGuestMenuAssistant } from "./guestMenuMode.js";
 import { languageFromGuestText, localizedNameValues, menuDisplayName } from "./menuNames.js";
-import { guestOrderStatusScope, isOrderStatusRequest, ORDER_STATUS_EVIDENCE_ID, orderStatusTurnResult } from "./orderStatus.js";
+import { isOrderStatusRequest, ORDER_STATUS_EVIDENCE_ID } from "./orderStatus.js";
+import { authoritativeOrderStatus, CANONICAL_ORDER_STATUS, changesOrder, enforceOrderStatusPolicy, turnOrderStatusEvidence } from "./orderStatusPolicy.js";
 
 export { isModifierFollowUpSelection };
 
@@ -770,22 +771,22 @@ export function enforceAgentGroundingPolicies(context, result, runtime) {
   }
 
   const knownEvidence = runtime.internalEvidence(evidenceIds);
+  // Preparation status comes only from this turn's status lookup, whatever evidence the model cites.
+  const statusPolicy = isSafetyCriticalRequest(anchorText) ? null : enforceOrderStatusPolicy(context, result, runtime);
+  if (statusPolicy && !changesOrder(result)) return statusPolicy;
   if (knownEvidence.length !== evidenceIds.length) {
     throw new AgentGroundingError("The model cited evidence that was not retrieved in this turn.", "FABRICATED_EVIDENCE");
   }
 
   if (isSafetyCriticalRequest(anchorText)) return allergyDisclosureResult(context, knownEvidence);
 
-  const orderStatus = guestOrderStatusScope(context) ? runtime.evidence?.get?.(ORDER_STATUS_EVIDENCE_ID) : null;
-  if (orderStatus?.facts?.orderStatusReply) {
-    const changesOrder = asArray(result.actions).some((action) => action && (MUTATING_ACTIONS.has(action.type) || ORDER_STATE_ACTIONS.has(action.type)));
+  const orderStatus = turnOrderStatusEvidence(context, runtime);
+  if (orderStatus) {
     const cited = evidenceIds.includes(ORDER_STATUS_EVIDENCE_ID);
-    const onlyStatus = !knownEvidence.some((entry) => entry.evidenceId !== ORDER_STATUS_EVIDENCE_ID && entry.trust !== "SESSION");
     const statusOnlyReview = cited && !hasOrderEvidence(knownEvidence) && !asArray(result.actions).some(actionRequiresAuthorization);
-    if (isOrderStatusRequest(anchorText) || statusOnlyReview
-      || (!changesOrder && (cited || (onlyStatus && ["ORDER_REVIEW", "OTHER"].includes(result.intent))))) {
-      const canonical = orderStatusTurnResult(orderStatus.facts.orderStatusReply, ORDER_STATUS_EVIDENCE_ID, orderStatus.facts.verified === true);
-      return { ...canonical, _grounding: runtime.publicEvidence(canonical.evidenceIds), _safetyIntervention: "CANONICAL_ORDER_STATUS" };
+    if (isOrderStatusRequest(anchorText) || statusOnlyReview) {
+      const canonical = authoritativeOrderStatus(context, orderStatus);
+      return { ...canonical, _grounding: runtime.publicEvidence(canonical.evidenceIds), _safetyIntervention: CANONICAL_ORDER_STATUS };
     }
   }
 
@@ -910,6 +911,19 @@ export function enforceAgentGroundingPolicies(context, result, runtime) {
   const requiresHuman = result.requiresHumanReview || result.groundingStatus === "NEEDS_HUMAN";
   if (requiresHuman && !asArray(result.actions).some((action) => action.type === "REQUEST_HUMAN")) {
     result = { ...result, actions: [...asArray(result.actions), { type: "REQUEST_HUMAN", reason: "Agent requested human review." }] };
+  }
+  if (statusPolicy) {
+    // An authorized cart change still runs, but its reply cannot carry an unsupported status.
+    return {
+      ...result,
+      reply: statusPolicy.reply,
+      ...(statusPolicy.requiresClarification && result.groundingStatus === "GROUNDED"
+        ? { groundingStatus: "NEEDS_CLARIFICATION", requiresClarification: true }
+        : {}),
+      evidenceIds,
+      _grounding: runtime.publicEvidence(evidenceIds),
+      _safetyIntervention: statusPolicy._safetyIntervention,
+    };
   }
   return {
     ...result,

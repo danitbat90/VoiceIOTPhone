@@ -178,6 +178,18 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
     if (voiceHistory.key !== key) voiceHistory = { key, turns: [], latest: null };
     return voiceHistory;
   };
+  const askSigned = async (sessionId: string, message: string, language: string, drinkTiming?: import("./entryFlow").GuestDrinkTiming, idempotencyKey?: string) => {
+    const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming; idempotencyKey?: string }, GuestAnswer & { voiceTurn?: GuestVoiceTurn }>(getFirebaseFunctions(), "askGuestMenuAssistant");
+    const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+    const history = historyFor(sessionId);
+    const turn = result.data?.voiceTurn;
+    history.latest = null;
+    if (turn && typeof turn.proof === "string") {
+      history.latest = turn;
+      history.turns = [...history.turns.filter((row) => row.id !== turn.id), turn].slice(-MAX_VOICE_TURNS);
+    }
+    return { answer: toAnswer(result.data), turn: history.latest };
+  };
   return {
     preparePlayback: () => {
       try {
@@ -219,18 +231,8 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable(menuPayload(sessionId, language));
       return toMenuResult(result.data);
     },
-    ask: async (sessionId, message, language, drinkTiming, idempotencyKey) => {
-      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming; idempotencyKey?: string }, GuestAnswer & { voiceTurn?: GuestVoiceTurn }>(getFirebaseFunctions(), "askGuestMenuAssistant");
-      const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
-      const history = historyFor(sessionId);
-      const turn = result.data?.voiceTurn;
-      history.latest = null;
-      if (turn && typeof turn.proof === "string") {
-        history.latest = turn;
-        history.turns = [...history.turns.filter((row) => row.id !== turn.id), turn].slice(-MAX_VOICE_TURNS);
-      }
-      return toAnswer(result.data);
-    },
+    ask: async (sessionId, message, language, drinkTiming, idempotencyKey) =>
+      (await askSigned(sessionId, message, language, drinkTiming, idempotencyKey)).answer,
     speakReply: async (sessionId: string) => {
       stopSpeechPlayback();
       const generation = speechGeneration;
@@ -392,6 +394,21 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
             throw new Error("Guest voice requires a Gemini Live session.");
           }
           return result.data;
+        },
+        answerOrderStatus: async (question) => {
+          const { answer, turn } = await askSigned(sessionId, question, language);
+          if (!turn || turn.reply !== answer.reply) return { reply: "", audio: null };
+          try {
+            const callable = httpsCallable<{ sessionId: string; voiceTurn: GuestVoiceTurn }, { audio?: string | null }>(getFirebaseFunctions(), "speakGuestMenuReply");
+            const audio = text((await callable({ sessionId, voiceTurn: turn })).data?.audio);
+            if (!audio) return { reply: turn.reply, audio: null };
+            const bytes = wavBytes(audio);
+            const copy = new ArrayBuffer(bytes.byteLength);
+            new Uint8Array(copy).set(bytes);
+            return { reply: turn.reply, audio: copy };
+          } catch {
+            return { reply: turn.reply, audio: null };
+          }
         },
         executeTool: async (input) => {
           const review = input.name === "submit_order" ? handlers.reviewSubmission?.() : undefined;

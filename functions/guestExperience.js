@@ -23,7 +23,8 @@ import {
   guestMenuUnverifiedReply,
 } from "./agent/guestMenuMode.js";
 import { localizedFailClosedResult } from "./agent/safety.js";
-import { languageFromGuestText, sanitizeLocalizedNames } from "./agent/menuNames.js";
+import { guestLanguageCode, languageFromGuestText, sanitizeLocalizedNames } from "./agent/menuNames.js";
+import { liveOrderStatusResult } from "./agent/orderStatusPolicy.js";
 import { AgentProviderNotConfiguredError, runConfiguredAgentProvider } from "./providers/registry.js";
 import {
   addGuestChatCartItem,
@@ -1419,7 +1420,8 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
   if (name === "get_submitted_order_status") {
     const statusContext = buildGuestMenuContext(scope, [], "menu", "guest-live-tool", scope.language, null);
     statusContext.session.channel = "VOICE";
-    return createAgentToolRuntime(db, statusContext).execute(name, {});
+    const status = await createAgentToolRuntime(db, statusContext).execute(name, {}).catch(() => null);
+    return liveOrderStatusResult(status, guestLanguageCode(statusContext));
   }
   if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "set_drink_timing" || name === "submit_order") {
     const event = guestEvent(db, scope, "voice", data.idempotencyKey ?? data.callId,

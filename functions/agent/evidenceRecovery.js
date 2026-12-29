@@ -9,6 +9,7 @@ import {
   isOrderReviewRequest,
 } from "./orderReview.js";
 import { isPendingOrderSubmit } from "./modifierFollowUp.js";
+import { changesOrder, enforceOrderStatusPolicy } from "./orderStatusPolicy.js";
 import {
   canonicalMenuListingReply,
   enforceAgentGroundingPolicies,
@@ -403,6 +404,10 @@ export async function recoverFromGroundingError(context, runtime, error, result 
 
   if (isSafetyCriticalRequest(text)) return null;
 
+  // Backfilled cart or menu evidence can never support a preparation-status claim.
+  const statusPolicy = result ? enforceOrderStatusPolicy(context, { ...result, actions: [{ type: "NOOP" }] }, runtime) : null;
+  if (statusPolicy && !changesOrder(result)) return statusPolicy;
+
   const conversational = resolveConversationalFallback(context, `${code || "GROUNDING_FAILED"}: conversational short-circuit.`);
   if (conversational) return conversational;
   // Never force a recommendation preference from model intent alone — guest text like
@@ -478,6 +483,8 @@ export async function recoverFromGroundingError(context, runtime, error, result 
       }
     }
   }
+
+  if (statusPolicy) return statusPolicy;
 
   if (result && evidenceIds.length && !asArray(result.actions).some((action) => action && !["NOOP", "REQUEST_HUMAN"].includes(action.type))) {
     try {
