@@ -14,6 +14,17 @@ function heading(task) {
   return course === "starter" ? course : ["dessert", "desserts"].includes(course) ? "dessert" : "main";
 }
 
+/** Identifies the remake a task belongs to. Each remake is its own card; ordinary work has no key. */
+function remakeKey(task) {
+  const flagged = task.remake === true || task.remakeFlag === true || task.isRemake === true
+    || (typeof task.remakeReason === "string" && task.remakeReason.trim() !== "");
+  if (!flagged) return "";
+  const component = String(task.orderComponentId ?? "");
+  const at = component.lastIndexOf(":remake:");
+  const id = (typeof task.remakeId === "string" && task.remakeId) || (at >= 0 ? component.slice(at + 8) : "");
+  return id ? `remake:${id}` : `remake:${task.orderId ?? ""}/${component.split(":")[0]}`;
+}
+
 export function parseCard(data) {
   const { action, tasks, sessionId, batchId = "" } = data;
   if (!["READY", "SERVED", "UNDO_READY", "UNDO_SERVED"].includes(action)
@@ -51,6 +62,8 @@ export function resolveCard(visit, card, device) {
     (row.preparationVersion ?? 0) !== tasks[index].version)) stale();
   const expected = visit.tasks.filter((task) => {
     if (task.approvalPending || task.approvalRejected || heading(task) !== group) return false;
+    // A batch formed before remakes were split stays whole so it can still be served or undone.
+    if (!batchId && remakeKey(task) !== remakeKey(first)) return false;
     if (action === "READY") return !batchId && task.preparationStationId === first.preparationStationId
       && ["PENDING", "IN_PROGRESS"].includes(task.status);
     if (task.status !== (action === "UNDO_SERVED" ? "SERVED" : "READY")) return false;

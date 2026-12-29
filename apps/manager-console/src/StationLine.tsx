@@ -65,6 +65,7 @@ export function StationRemakeBadge({ locale, remake, remakeReason }: {
   if (!remake && !remakeReason?.trim()) return null;
   const t = stationText(locale);
   return <span className="station-remake">
+    <span className="station-remake-icon" aria-hidden="true">🔁</span>{" "}
     {t("REMAKE", "הכנה חוזרת", "إعادة تحضير", "ПОВТОР")}
     {remakeReason?.trim() ? <> · <bdi>{remakeReason.trim()}</bdi></> : null}
   </span>;
@@ -82,16 +83,17 @@ export function StationNote({ locale, notes, translations }: {
     {translated && translated !== notes.trim() ? <small className="station-original-note"> ({original}: <bdi>{notes}</bdi>)</small> : null}</span>;
 }
 
-export function StationLine({ item, locale }: { item: RunnerJobItem; locale: string }) {
+export function StationLine({ item, locale, cardBadge = false }: { item: RunnerJobItem; locale: string; cardBadge?: boolean }) {
   const t = stationText(locale);
   const missing = t("Check with manager", "יש לבדוק עם המנהל", "راجع المدير", "Уточните у менеджера");
-  return <span className="station-line">
+  return <span className={item.nested ? "station-line is-nested" : "station-line"}>
     <span>
-      {item.modifier ? <>{t("Option", "תוספת", "خيار", "Опция")} <bdi>{item.parentName}</bdi>: </> : null}
+      {item.nested ? <>{t("Option", "תוספת", "خيار", "Опция")}: </>
+        : item.modifier ? <>{t("Option", "תוספת", "خيار", "Опция")} <bdi>{item.parentName}</bdi>: </> : null}
       <bdi>{item.quantity}× {item.name || missing}</bdi>
       {item.guestName ? <> · <bdi>{item.guestName}</bdi></> : null}
     </span>
-    <StationRemakeBadge locale={locale} remake={item.remake} remakeReason={item.remakeReason} />
+    {cardBadge ? null : <StationRemakeBadge locale={locale} remake={item.remake} remakeReason={item.remakeReason} />}
     {item.allergy ? <span className="prep-allergy">
       <strong>⚠ {t("ALLERGY", "אלרגיה", "حساسية", "АЛЛЕРГИЯ")} · <bdi>{item.guestName || missing}</bdi></strong>
       {item.guestAllergens.length ? <span>{allergenList(locale, item.guestAllergens)}</span> : null}

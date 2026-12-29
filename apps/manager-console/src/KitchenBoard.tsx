@@ -142,7 +142,7 @@ export function KitchenBoard({
                   <span>{t("Approved by", "אישר", "وافق عليه", "Подтвердил")}: <bdi>{item.approvedByName || copy.missing}</bdi></span>
                 </span>
               ))}
-              {ticket.items.map((item) => <StationLine key={item.taskId} item={item} locale={boardLang} />)}
+              {ticket.items.map((item) => <StationLine key={item.taskId} item={item} locale={boardLang} cardBadge />)}
             </>
           );
           const className = `station-job is-${ticket.tone}${ticket.allergy ? " is-allergy" : ""}${ticket.remake ? " is-remake" : ""}`;

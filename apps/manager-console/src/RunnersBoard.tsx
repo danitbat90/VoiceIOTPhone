@@ -292,7 +292,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
               {job.kind === "clearing" && !job.clearingSessionId ? <span>{t("Visit unavailable · contact manager", "הביקור לא זמין · פנו למנהל", "الزيارة غير متاحة · تواصل مع المدير", "Визит недоступен · обратитесь к менеджеру")}</span> : null}
             </span>
             <StationAge locale={language} ageSeconds={job.ageSeconds} tone={job.tone} />
-            {"items" in job ? job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />) : null}
+            {"items" in job ? job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} cardBadge />) : null}
           </button>
         ))}
         {recalled.map((job) => (
@@ -311,7 +311,7 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
                 : t("Kitchen pickup", "איסוף מטבח", "استلام من المطبخ", "Забрать с кухни")} · {stationHeading(language, job.heading)}</span>
             </span>
             <StationAge locale={language} ageSeconds={job.ageSeconds} tone={job.tone} />
-            {job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} />)}
+            {job.items.map((item) => <StationLine key={item.taskId} item={item} locale={language} cardBadge />)}
           </button>
         ))}
       </div>

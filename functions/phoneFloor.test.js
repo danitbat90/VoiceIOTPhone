@@ -30,6 +30,7 @@ import {
   closeUnpaidSeat,
   priceRemake,
   requestGuestComplaint,
+  requestRemake,
   acknowledgeGuestComplaint,
   getTableFloor,
 } from "./phoneFloor.js";
@@ -1783,6 +1784,101 @@ emulatorTest("a guest complaint can request a pinned remake that the manager pri
   assert.equal((await db.collection("tableSessions").doc(twiceTable.sessionId).get()).data().outstandingMinor, 8000);
 });
 
+emulatorTest("IMP-38 a remake keeps the approved allergy text, guest, approver and options", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  await db.collection("users").doc(v.managerUid).update({ displayName: "Noa" });
+  const dana = await v.join("Dana");
+  const target = await v.round(dana, 2, { ...(await v.extras()), notes: "no salt", allergyFlag: true, guestAllergens: ["sesame"], allergyText: "sesame oil" });
+  const request = { sessionId: v.sessionId, kind: "COLD", note: "cold", remakeRequested: true, ...target };
+  await assert.rejects(requestGuestComplaint(db, dana, request), /not eligible/);
+  const original = (await v.tasks(target.orderId)).find((task) => task.primaryComponent);
+  await approveGuestOrderLine(db, v.managerUid, { sessionId: v.sessionId, taskId: original.id, decision: "APPROVE" });
+  const before = await v.tasks(target.orderId);
+  const { remakeId, taskId } = await requestGuestComplaint(db, dana, request);
+  const after = await v.tasks(target.orderId);
+  const remade = after.filter((task) => task.remake === true);
+  assert.deepEqual(after.filter((task) => task.remake !== true), before);
+  assert.deepEqual(remade.map((task) => task.orderComponentId).sort(), [
+    `${target.lineId}:remake:${remakeId}`, `${target.lineId}:cheese:remake:${remakeId}`, `${target.lineId}:sauce:remake:${remakeId}`,
+  ].sort());
+  for (const task of remade) {
+    const source = before.find((row) => `${row.orderComponentId}:remake:${remakeId}` === task.orderComponentId);
+    assert.equal(task.allergyText, "sesame oil");
+    assert.equal(task.approvedByName, "Noa");
+    assert.equal(task.guestDisplayName, "Dana");
+    assert.equal(task.allergyFlag, true);
+    assert.deepEqual(task.guestAllergens, ["sesame"]);
+    assert.equal(task.quantity, 2);
+    assert.equal(task.preparationStationId, source.preparationStationId);
+    assert.equal(task.parentNameSnapshot, source.parentNameSnapshot);
+    assert.equal(task.primaryComponent, source.primaryComponent === true);
+    assert.deepEqual([task.status, task.approvalPending, task.pinned, task.remakeReason], ["PENDING", false, true, "cold"]);
+  }
+  const dish = remade.find((task) => task.id === taskId);
+  assert.equal(dish.primaryComponent, true);
+  assert.equal(dish.hasAllergyDisclosure, true);
+  const floor = await getTableFloor(db, v.managerUid, { sessionId: v.sessionId });
+  assert.equal(floor.tasks.find((task) => task.taskId === taskId).allergyText, "sesame oil");
+});
+
+emulatorTest("IMP-38 a retried remake request creates one set of tasks", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const target = await v.round(v.guest, 1, await v.extras());
+  const request = { sessionId: v.sessionId, kind: "WRONG", note: "wrong dish", remakeRequested: true, ...target, idempotencyKey: key("remake") };
+  const [first, second] = await Promise.all([requestGuestComplaint(db, v.guest, request), requestGuestComplaint(db, v.guest, request)]);
+  const third = await requestGuestComplaint(db, v.guest, request);
+  const unkeyed = { ...request, idempotencyKey: undefined };
+  const [fourth, fifth] = await Promise.all([requestGuestComplaint(db, v.guest, unkeyed), requestGuestComplaint(db, v.guest, unkeyed)]);
+  const staff = await requestRemake(db, v.managerUid, { sessionId: v.sessionId, kind: "WRONG", note: "wrong dish", ...target });
+  for (const row of [second, third, fourth, fifth, staff]) assert.equal(row.remakeId, first.remakeId);
+  const remade = (await v.tasks(target.orderId)).filter((task) => task.remake === true);
+  assert.equal(remade.length, 3);
+  assert.equal(new Set(remade.map((task) => task.orderComponentId)).size, 3);
+  assert.equal((await v.audits("REMAKE_REQUESTED")).length, 1);
+});
+
+emulatorTest("IMP-38 kitchen, bar and runner cards act on a remake separately", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const barId = id("bar");
+  const drinkId = id("drink");
+  const barUid = id("barman");
+  const runnerUid = id("runner");
+  const scope = { restaurantId: v.restaurantId, branchId: v.branchId };
+  const dish = (await db.collection("menuItems").doc(v.itemId).get()).data();
+  await db.collection("preparationStations").doc(barId).set({ ...scope, name: "Bar", status: "ACTIVE" });
+  await db.collection("menuItems").doc(drinkId).set({ ...dish, name: "Lemonade", courseType: "drink", preparationStationId: barId });
+  await db.collection("stationDevices").doc(barUid).set({ ...scope, active: true, mode: "BAR", stationId: barId });
+  await db.collection("stationDevices").doc(runnerUid).set({ ...scope, active: true, mode: "RUNNERS" });
+  const card = async (uid, action, rows, batchId = "") => advancePreparationTask(db, uid, {
+    action, sessionId: v.sessionId, batchId,
+    tasks: await Promise.all(rows.map(async (row) => ({
+      taskId: row.id, version: (await db.collection("preparationTasks").doc(row.id).get()).data().preparationVersion,
+    }))),
+  });
+  const food = await v.round(v.guest, 1, await v.extras());
+  const drink = await v.round(v.guest, 1, { menuItemId: drinkId });
+  for (const [target, station] of [[food, v.kitchenUid], [drink, barUid]]) {
+    await requestGuestComplaint(db, v.guest, { sessionId: v.sessionId, kind: "COLD", note: "cold", remakeRequested: true, ...target, idempotencyKey: key("remake") });
+    const rows = await v.tasks(target.orderId);
+    const remade = rows.filter((task) => task.remake === true);
+    const ordinary = rows.filter((task) => task.remake !== true);
+    assert.equal(remade.length, ordinary.length);
+    await assert.rejects(card(station, "READY", rows), /changed/);
+    const ready = await card(station, "READY", remade);
+    assert.ok((await v.tasks(target.orderId)).filter((task) => !task.remake).every((task) => task.status === "PENDING"));
+    const served = await card(runnerUid, "SERVED", remade, ready.batchId);
+    await card(runnerUid, "UNDO_SERVED", remade, served.batchId);
+    await card(station, "UNDO_READY", remade, ready.batchId);
+    await card(station, "READY", ordinary);
+    for (const task of remade) await advancePreparationTask(db, v.managerUid, { taskId: task.id, status: "READY" });
+    await card(runnerUid, "SERVED", remade);
+    assert.ok((await v.tasks(target.orderId)).filter((task) => !task.remake).every((task) => task.status === "READY"));
+  }
+});
+
 emulatorTest("chat complaints notify staff once and upgrade the same request to a remake", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 40 });
@@ -2604,4 +2700,313 @@ emulatorTest("Integration E a lost response retried with the same key applies on
   assert.equal((await v.line(target.orderId)).quantityPaid, 1);
   assert.equal((await v.line(other.orderId)).quantityCancelled, 1);
   assert.equal((await v.tasks(other.orderId))[0].quantity, 2);
+});
+
+async function remakeVisit(db) {
+  const v = await integrityVisit(db);
+  await db.collection("restaurants").doc(v.restaurantId).update({ paymentProviderId: "demo" });
+  const extras = await v.extras();
+  const pay = (billAmountMinor, selections, guest = v.guest) => completeGuestCheckout(db, guest, {
+    sessionId: v.sessionId, providerId: "demo", last4: "4242", billAmountMinor, selections, idempotencyKey: key("pay"),
+  });
+  const hold = (selections, guest = v.guest) => createItemPaymentAccount(db, guest, {
+    sessionId: v.sessionId, idempotencyKey: key("hold"), selections,
+  });
+  const request = async (target) => {
+    const { remakeId } = await requestGuestComplaint(db, v.guest, {
+      sessionId: v.sessionId, kind: "WRONG", note: "wrong dish", remakeRequested: true, ...target, idempotencyKey: key("remake"),
+    });
+    return { remakeId, orderId: target.orderId, lineId: `remake-${remakeId}` };
+  };
+  const price = (remake, charge = "TWICE") => priceRemake(db, v.managerUid, {
+    sessionId: v.sessionId, remakeId: remake.remakeId, charge, reason: "charge remake",
+  });
+  const find = async (target) => (await v.order(target.orderId)).lines.find((row) => row.lineId === target.lineId);
+  const cancelOption = async (target, optionId) => {
+    const task = (await v.tasks(target.orderId)).find((row) => row.orderComponentId === `${target.lineId}:${optionId}`);
+    await advancePreparationTask(db, v.managerUid, { taskId: task.id, status: "CANCELLED", reason: "out of stock" });
+  };
+  const twoLines = async () => {
+    const lineId = id("line");
+    await saveGuestDraftCart(db, v.guest, { sessionId: v.sessionId, lines: [
+      { lineId, menuItemId: v.itemId, quantity: 1, notes: "", ...extras },
+      { lineId: id("other"), menuItemId: v.itemId, quantity: 1, modifierOptionIds: [], notes: "" },
+    ] });
+    const { orderId } = await submitGuestOrder(db, v.guest, { sessionId: v.sessionId, idempotencyKey: key("pair") });
+    return { orderId, lineId };
+  };
+  return { ...v, extras, pay, hold, request, price, find, cancelOption, twoLines };
+}
+
+const parts = (line) => [line, ...line.modifiers];
+const counters = (line) => parts(line).map((item) => [item.quantity, item.quantityPaid, item.quantityReserved, item.quantityCancelled]);
+const unpaid = (quantity, count = 3) => Array.from({ length: count }, () => [quantity, 0, 0, 0]);
+const identity = (line) => line.modifiers.map(({ optionId, groupId, nameSnapshot, unitPriceMinor, preparationStationId }) =>
+  ({ optionId, groupId, nameSnapshot, unitPriceMinor, preparationStationId }));
+const options = (line) => line.modifiers.map((item) => item.optionId).sort();
+
+emulatorTest("IMP-39 a remake of a paid dish with extras starts unpaid and keeps the original", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 1, v.extras);
+  await v.pay(2500, [pick(target)]);
+  const original = await v.find(target);
+  assert.deepEqual(counters(original), [[1, 1, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]]);
+  const remake = await v.request(target);
+  const priced = await v.price(remake);
+  const line = await v.find(remake);
+  assert.equal(priced.chargeMinor, 2500);
+  assert.equal(line.remakeOf, target.lineId);
+  assert.equal(line.unitPriceMinor, original.unitPriceMinor);
+  assert.deepEqual(counters(line), unpaid(1));
+  assert.deepEqual(identity(line), identity(original));
+  assert.deepEqual(await v.find(target), original);
+  assert.equal((await v.order(target.orderId)).subtotalMinor, 5000);
+  assert.equal((await v.session()).outstandingMinor, 2500);
+});
+
+emulatorTest("IMP-39 a remake does not inherit the comped state", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 2, v.extras);
+  const remake = await v.request(target);
+  await v.correct(target, "COMP");
+  const comped = await v.find(target);
+  assert.equal(comped.comped, true);
+  assert.equal((await v.price(remake)).chargeMinor, 2500);
+  const line = await v.find(remake);
+  for (const item of parts(line)) assert.equal("comped" in item, false);
+  assert.deepEqual(counters(line), unpaid(1));
+  assert.deepEqual(identity(line), identity(comped));
+  await v.pay(2500, [pick(remake)]);
+  assert.deepEqual(counters(await v.find(remake)), [[1, 1, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]]);
+  assert.deepEqual(await v.find(target), comped);
+
+  // COMP only flags the dish. A flagged option is stored directly to prove the copy drops it there too.
+  const other = await v.round(v.guest, 1, v.extras);
+  const order = await v.order(other.orderId);
+  order.lines[0].modifiers[0].comped = true;
+  await db.collection("orders").doc(other.orderId).update({ lines: order.lines });
+  const second = await v.request(other);
+  assert.equal((await v.price(second)).chargeMinor, 2500);
+  for (const item of parts(await v.find(second))) assert.equal("comped" in item, false);
+  assert.equal((await v.find(other)).modifiers[0].comped, true);
+});
+
+emulatorTest("IMP-39 remake quantities follow the dish and ignore partial payments and reservations", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 3, v.extras);
+  await v.pay(2500, [pick(target)]);
+  await v.hold([pick(target)]);
+  const original = await v.find(target);
+  assert.deepEqual(counters(original), [[3, 1, 1, 0], [3, 1, 1, 0], [3, 1, 1, 0]]);
+  const remake = await v.request(target);
+  assert.equal((await v.price(remake)).chargeMinor, 7500);
+  assert.deepEqual(counters(await v.find(remake)), unpaid(3));
+  assert.deepEqual(await v.find(target), original);
+
+  const mixed = await v.round(v.guest, 2, v.extras);
+  await v.pay(200, [{ ...pick(mixed), optionId: "sauce" }]);
+  await v.hold([{ ...pick(mixed), optionId: "cheese" }]);
+  const before = await v.find(mixed);
+  const option = (optionId) => before.modifiers.find((item) => item.optionId === optionId);
+  assert.equal(option("sauce").quantityPaid, 1);
+  assert.equal(option("cheese").quantityReserved, 1);
+  const second = await v.request(mixed);
+  assert.equal((await v.price(second)).chargeMinor, 5000);
+  assert.deepEqual(counters(await v.find(second)), unpaid(2));
+  assert.deepEqual(await v.find(mixed), before);
+
+  const reduced = await v.round(v.guest, 3, v.extras);
+  const third = await v.request(reduced);
+  await v.correct(reduced, "VOID", { quantity: 1 });
+  assert.equal((await v.price(third)).chargeMinor, 5000);
+  assert.deepEqual(counters(await v.find(third)), unpaid(2));
+});
+
+emulatorTest("IMP-39 an option cancelled on its own is left off the remake", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 2, v.extras);
+  await v.cancelOption(target, "sauce");
+  const original = await v.find(target);
+  const remake = await v.request(target);
+  assert.equal((await v.price(remake)).chargeMinor, 4600);
+  const line = await v.find(remake);
+  assert.deepEqual(options(line), ["cheese"]);
+  assert.deepEqual(counters(line), unpaid(2, 2));
+  await v.pay(4600, [pick(remake, 2)]);
+  assert.deepEqual(counters(await v.find(remake)), [[2, 2, 0, 0], [2, 2, 0, 0]]);
+  assert.deepEqual(await v.find(target), original);
+});
+
+emulatorTest("IMP-39 a fully removed dish does not bring back an option cancelled earlier", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const cases = [
+    { action: "COMP", before: true }, { action: "COMP", before: false },
+    { action: "VOID", before: true }, { action: "VOID", before: false },
+  ];
+  for (const { action, before } of cases) {
+    const target = await v.twoLines();
+    if (before) await v.cancelOption(target, "sauce");
+    const remake = await v.request(target);
+    if (!before) await v.cancelOption(target, "sauce");
+    await v.correct(target, action);
+    const original = await v.find(target);
+    assert.equal((await v.price(remake)).chargeMinor, 2300, `${action} ${before}`);
+    const line = await v.find(remake);
+    assert.deepEqual(options(line), ["cheese"]);
+    assert.deepEqual(counters(line), unpaid(1, 2));
+    assert.deepEqual(await v.find(target), original);
+  }
+  const plain = await v.twoLines();
+  const remake = await v.request(plain);
+  await v.correct(plain, "VOID");
+  assert.equal((await v.price(remake)).chargeMinor, 2500);
+  assert.deepEqual(options(await v.find(remake)), ["cheese", "sauce"]);
+
+  const legacy = await v.twoLines();
+  const last = await v.request(legacy);
+  await v.cancelOption(legacy, "cheese");
+  const dish = (await v.tasks(legacy.orderId)).find((row) => row.orderComponentId === legacy.lineId);
+  await advancePreparationTask(db, v.managerUid, { taskId: dish.id, status: "CANCELLED", reason: "wrong dish" });
+  assert.equal((await v.price(last)).chargeMinor, 2200);
+  assert.deepEqual(options(await v.find(last)), ["sauce"]);
+});
+
+emulatorTest("IMP-39 a guest pays the full remake price including extras", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 2, v.extras);
+  await v.pay(5000, [pick(target, 2)]);
+  const original = await v.find(target);
+  const remake = await v.request(target);
+  const priced = await v.price(remake);
+  assert.equal(priced.chargeMinor, 5000);
+  assert.equal((await v.audits("REMAKE_PRICED"))[0].detail.chargeMinor, 5000);
+  const bill = await getGuestTableBill(db, v.guest, { sessionId: v.sessionId });
+  const shown = bill.orders[0].lines.find((row) => row.lineId === remake.lineId);
+  assert.deepEqual([shown.availableQuantity, shown.unitPriceMinor, shown.extrasMinor, shown.lock], [2, 2000, 500, "open"]);
+  const floor = await getTableFloor(db, v.managerUid, { sessionId: v.sessionId });
+  const item = floor.cashItems.find((row) => row.lineId === remake.lineId);
+  assert.deepEqual([item.quantity, item.unitMinor], [2, 2500]);
+  await assert.rejects(v.pay(4000, [pick(remake, 2)]), /amount changed/);
+  const paid = await v.pay(5000, [pick(remake, 2)]);
+  const payment = (await v.payments()).find((row) => row.id === paid.paymentId);
+  assert.equal(payment.billAmountMinor, 5000);
+  assert.ok(payment.coverage.every((row) => row.lineId === remake.lineId && row.quantity === 2));
+  assert.deepEqual(payment.coverage.map((row) => [row.optionId ?? "", row.unitPriceMinor]).sort(), [["", 2000], ["cheese", 300], ["sauce", 200]]);
+  assert.deepEqual(counters(await v.find(remake)), [[2, 2, 0, 0], [2, 2, 0, 0], [2, 2, 0, 0]]);
+  assert.deepEqual(await v.find(target), original);
+  const session = await v.session();
+  assert.deepEqual([session.paidMinor, session.outstandingMinor], [10000, 0]);
+});
+
+emulatorTest("IMP-39 a shared remake gets its own shares", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const ben = await v.join();
+  const lineId = id("shared");
+  const { orderId } = await submitGuestOrder(db, v.guest, {
+    sessionId: v.sessionId, shared: true, allocationMode: "ALL", idempotencyKey: key("shared"),
+    lines: [{ lineId, menuItemId: v.itemId, quantity: 1, ...v.extras }],
+  });
+  const target = { orderId, lineId };
+  await v.pay(1250, [sharePick(target, v.guest.uid)]);
+  await v.pay(1250, [sharePick(target, ben.uid)], ben);
+  const original = await v.find(target);
+  assert.deepEqual(counters(original), [[1, 1, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]]);
+  const remake = await v.request(target);
+  assert.equal((await v.price(remake)).chargeMinor, 2500);
+  const line = await v.find(remake);
+  assert.equal(line.shares, undefined);
+  assert.deepEqual(counters(line), unpaid(1));
+  const bill = await getGuestTableBill(db, ben, { sessionId: v.sessionId });
+  const shares = bill.orders[0].lines.find((row) => row.lineId === remake.lineId).shares;
+  assert.deepEqual(shares.map((share) => [share.status, share.amountMinor]), [["OPEN", 1250], ["OPEN", 1250]]);
+  await v.pay(1250, [sharePick(remake, ben.uid)], ben);
+  await v.pay(1250, [sharePick(remake, v.guest.uid)]);
+  const settled = await v.find(remake);
+  assert.ok(settled.shares.every((share) => share.status === "PAID"));
+  assert.deepEqual(counters(settled), [[1, 1, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]]);
+  assert.deepEqual(await v.find(target), original);
+});
+
+emulatorTest("IMP-39 repeated and concurrent pricing create one remake line", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 1, v.extras);
+  const remake = await v.request(target);
+  assert.equal((await v.price(remake)).alreadyPriced, false);
+  assert.equal((await v.price(remake)).alreadyPriced, true);
+  await assert.rejects(v.price(remake, "ONCE"), /already priced/);
+  await assert.rejects(v.price(remake, "NONE"), /already priced/);
+  const order = await v.order(target.orderId);
+  assert.equal(order.lines.filter((row) => row.remakeOf === target.lineId).length, 1);
+  assert.equal(order.subtotalMinor, 5000);
+  assert.equal((await v.audits("REMAKE_PRICED")).length, 1);
+
+  const other = await v.round(v.guest, 1, v.extras);
+  const raced = await v.request(other);
+  const results = await Promise.all([v.price(raced), v.price(raced)]);
+  assert.deepEqual(results.map((row) => row.alreadyPriced).sort(), [false, true]);
+  const after = await v.order(other.orderId);
+  assert.equal(after.lines.filter((row) => row.remakeOf === other.lineId).length, 1);
+  assert.equal(after.subtotalMinor, 5000);
+  assert.equal((await v.audits("REMAKE_PRICED")).filter((row) => row.detail.remakeId === raced.remakeId).length, 1);
+  assert.equal((await v.session()).outstandingMinor, 10000);
+});
+
+emulatorTest("IMP-39 replaying pricing keeps remake payments and reservations", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 2, v.extras);
+  const remake = await v.request(target);
+  await v.price(remake);
+  await v.pay(2500, [pick(remake)]);
+  const account = await v.hold([pick(remake)]);
+  const held = await v.find(remake);
+  assert.deepEqual(counters(held), [[2, 1, 1, 0], [2, 1, 1, 0], [2, 1, 1, 0]]);
+  const payments = await v.payments();
+  const session = await v.session();
+  assert.equal((await v.price(remake)).alreadyPriced, true);
+  assert.deepEqual(await v.find(remake), held);
+
+  // Clearing the task marker is the only way to reach the guard for an existing remake line.
+  for (const task of (await v.tasks(target.orderId)).filter((row) => row.remakeId === remake.remakeId)) {
+    await db.collection("preparationTasks").doc(task.id).update({ remakeCharge: null });
+  }
+  assert.equal((await v.price(remake)).alreadyPriced, false);
+  const order = await v.order(target.orderId);
+  assert.equal(order.lines.filter((row) => row.lineId === remake.lineId).length, 1);
+  assert.deepEqual(await v.find(remake), held);
+  assert.equal(order.subtotalMinor, 10000);
+  assert.deepEqual(await v.payments(), payments);
+  const after = await v.session();
+  assert.deepEqual([after.paidMinor, after.reservedMinor, after.outstandingMinor], [session.paidMinor, session.reservedMinor, session.outstandingMinor]);
+  await completeGuestCheckout(db, v.guest, {
+    sessionId: v.sessionId, providerId: "demo", last4: "4242", accountId: account.accountId, billAmountMinor: 2500, idempotencyKey: key("settle"),
+  });
+  assert.deepEqual(counters(await v.find(remake)), [[2, 2, 0, 0], [2, 2, 0, 0], [2, 2, 0, 0]]);
+});
+
+emulatorTest("IMP-39 ordinary orders with extras keep their allocation", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const target = await v.round(v.guest, 3, v.extras);
+  await v.pay(2500, [pick(target)]);
+  const account = await v.hold([pick(target)]);
+  assert.equal(account.billAmountMinor, 2500);
+  assert.deepEqual(counters(await v.find(target)), [[3, 1, 1, 0], [3, 1, 1, 0], [3, 1, 1, 0]]);
+  await cancelItemPaymentAccount(db, { auth: v.guest }, { accountId: account.accountId });
+  await v.cash(2500, { selections: [pick(target)] });
+  assert.deepEqual(counters(await v.find(target)), [[3, 2, 0, 0], [3, 2, 0, 0], [3, 2, 0, 0]]);
+  await v.cash(2500);
+  assert.deepEqual(counters(await v.find(target)), [[3, 3, 0, 0], [3, 3, 0, 0], [3, 3, 0, 0]]);
+  const order = await v.order(target.orderId);
+  assert.equal(order.lines.length, 1);
+  assert.equal(order.subtotalMinor, 7500);
+  assert.equal((await v.session()).outstandingMinor, 0);
 });

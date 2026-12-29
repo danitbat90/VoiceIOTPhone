@@ -909,6 +909,7 @@ button.station-job[aria-busy="true"] { cursor: progress; }
 .station-moved { color: var(--color-text-primary); }
 .station-remake { color: var(--color-on-allergy); background: var(--color-allergy); border-radius: 0.4rem; padding: 0.1rem 0.4rem; }
 .station-job.is-remake { border-width: 3px; border-color: var(--color-allergy); }
+.station-line.is-nested { margin-inline-start: 1.25rem; padding-inline-start: 0.6rem; border-top: 0; border-inline-start: 2px solid var(--line); }
 .station-recovery { display: grid; gap: 0.4rem; }
 .station-job.is-orange .station-job-meta { color: var(--color-text-primary); border-bottom: 0.22rem solid var(--color-status-warning); }
 .station-job.is-red .station-job-meta { color: var(--color-on-allergy); background: var(--color-allergy); border-radius: 0.5rem; padding: 0.25rem 0.4rem; }

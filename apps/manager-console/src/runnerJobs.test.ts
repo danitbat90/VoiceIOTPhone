@@ -1,5 +1,9 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { buildRunnerJobs, isDrinkPickup, nextRecalledPickups, recentRunnerPickups, runnerTone } from "./runnerJobs";
+import { buildRunnerJobs, isDrinkPickup, nextRecalledPickups, preparationItems, recentRunnerPickups, runnerTone, type PickupJob } from "./runnerJobs";
+import { StationLine, StationRemakeBadge } from "./StationLine";
+import { readTask } from "./usePreparationFeed";
 
 const now = 1_700_000_000;
 
@@ -138,5 +142,74 @@ describe("runner jobs", () => {
       nowSeconds: now,
       tasks: [{ id: "soup", status: "READY", tableSessionId: "s1", tableLabel: "5", nameSnapshot: "Soup", quantity: 1, course: "starter", readyAtSeconds: now }],
     })).toEqual([]);
+  });
+});
+
+describe("runner remake pickups", () => {
+  const stored = (id: string, data: Record<string, unknown>, drink = false) => readTask(id, {
+    tableSessionId: "s1", tableLabel: "7", orderId: "round-1", status: "READY", quantity: 2,
+    course: drink ? "drink" : "main", isDrink: drink, serviceTiming: "NOW", releaseAt: "NOW",
+    preparationStationId: drink ? "bar" : "grill", preparationStationNameSnapshot: drink ? "Bar" : "Grill",
+    guestDisplayName: "Dana", readyAt: { seconds: now - 30 }, ...data,
+  }, "");
+  const remade = (remakeId = "Rk7mQ2xP") => ({
+    remake: true, pinned: true, remakeId, remakeReason: "cold", readyAt: { seconds: now - 5 },
+    allergyFlag: true, guestAllergens: ["sesame"], allergyText: "sesame oil", approvedByName: "Noa",
+  });
+  const fixture = (drink = false) => [
+    stored("orig", { orderComponentId: "line-1", nameSnapshot: "Sea bass" }, drink),
+    stored("orig-opt", { orderComponentId: "line-1:sauce", nameSnapshot: "Sauce", parentNameSnapshot: "Sea bass" }, drink),
+    stored("other", { orderComponentId: "line-2", nameSnapshot: "Soup" }, drink),
+    stored("re-opt", { ...remade(), orderComponentId: "line-1:sauce:remake:Rk7mQ2xP", nameSnapshot: "Sauce", parentNameSnapshot: "Sea bass" }, drink),
+    stored("re", { ...remade(), orderComponentId: "line-1:remake:Rk7mQ2xP", nameSnapshot: "Sea bass", hasAllergyDisclosure: true }, drink),
+    stored("re-opt2", { ...remade(), orderComponentId: "line-1:cheese:remake:Rk7mQ2xP", nameSnapshot: "Cheese" }, drink),
+  ];
+  const pickups = (tasks: ReturnType<typeof stored>[]) =>
+    buildRunnerJobs({ tasks, requests: [], clearing: [], nowSeconds: now }) as PickupJob[];
+
+  it("IMP-38 reads remake component IDs as a dish with its options", () => {
+    const items = preparationItems(fixture().filter((task) => task.remakeFlag));
+    expect(items.map((item) => [item.taskId, item.modifier, item.nested === true, item.quantity])).toEqual([
+      ["re", false, false, 2], ["re-opt", true, true, 2], ["re-opt2", true, true, 2],
+    ]);
+    expect(items[0].parentName).toBeUndefined();
+    expect(items[2].parentName).toBe("Sea bass");
+    const [alone] = preparationItems([fixture()[3]]);
+    expect(alone).toMatchObject({ modifier: true, parentName: "Sea bass" });
+    expect(alone.nested).toBeUndefined();
+  });
+
+  it.each([false, true])("IMP-38 gives a remake its own prioritized pickup (drink: %s)", (drink) => {
+    const [remake, ordinary, ...rest] = pickups(fixture(drink));
+    expect(rest).toEqual([]);
+    expect(remake).toMatchObject({ kind: drink ? "drinks" : "food", remake: true, remakeReason: "cold", allergy: true });
+    expect(remake.items.map((item) => item.taskId)).toEqual(["re", "re-opt", "re-opt2"]);
+    expect(remake.items[0]).toMatchObject({ guestName: "Dana", allergyText: "sesame oil", approvedByName: "Noa", guestAllergens: ["sesame"] });
+    expect(ordinary.remake).toBe(false);
+    expect(ordinary.items.map((item) => [item.taskId, item.modifier])).toEqual([["orig", false], ["orig-opt", true], ["other", false]]);
+    expect(ordinary.items[1]).toMatchObject({ parentName: "Sea bass" });
+    expect(ordinary.items[1].nested).toBeUndefined();
+  });
+
+  it("IMP-38 separates distinct remakes and keeps served remake batches apart", () => {
+    const second = stored("re2", { ...remade("Zz9"), orderComponentId: "line-2:remake:Zz9", nameSnapshot: "Soup" });
+    expect(pickups([...fixture(), second]).map((job) => job.remake)).toEqual([true, true, false]);
+    const served = fixture().map((task) => ({ ...task, status: "SERVED", servedAtSeconds: now - 2, servedBatchId: task.remakeFlag ? "b-re" : "b" }));
+    expect(recentRunnerPickups(served, now).map((job) => job.batchId).sort()).toEqual(["b", "b-re"]);
+  });
+
+  it("IMP-38 renders the remake icon, reason and nested option", () => {
+    const [remake] = pickups(fixture());
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement("div", null,
+      createElement(StationRemakeBadge, { locale: "en", remake: remake.remake, remakeReason: remake.remakeReason }),
+      ...remake.items.map((item) => createElement(StationLine, { key: item.taskId, item, locale: "en", cardBadge: true }))));
+    expect(host.querySelectorAll(".station-remake")).toHaveLength(1);
+    expect(host.querySelector(".station-remake-icon")?.textContent).toBe("🔁");
+    expect(host.querySelector(".station-remake")?.textContent).toContain("REMAKE · cold");
+    const lines = [...host.querySelectorAll(".station-line")];
+    expect(lines.map((line) => line.classList.contains("is-nested"))).toEqual([false, true, true]);
+    expect(lines[0].textContent).toMatch(/^2× Sea bass.*Dana.*sesame oil.*Noa/);
+    expect(lines[1].textContent).toMatch(/^Option: 2× Sauce/);
   });
 });

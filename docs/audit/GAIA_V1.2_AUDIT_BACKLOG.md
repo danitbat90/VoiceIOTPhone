@@ -88,8 +88,8 @@ Implementation stories include the unit or integration tests for their own chang
 | CLR-04 | P2 | Product clarification | Table View and Staff Order Entry | R32, R03 | Clarify who is authorized for Staff order entry |
 | QA-10 | P2 | QA-only | Table View and Staff Order Entry | R30, R31 | Verify shared ordering and splits across multiple guest devices |
 | QA-11 | P2 | QA-only | Table View and Staff Order Entry | R32, R33 | Verify Staff order entry end to end in the browser |
-| IMP-38 | P0 | Implementation | Service Requests, Complaints and Remakes | R36, R53, R56 | Preserve allergy details and render remakes as their own cards |
-| IMP-39 | P0 | Implementation | Service Requests, Complaints and Remakes | R37, R40 | Fix twice-charged remake lines |
+| IMP-38 | P0 | Implementation | Service Requests, Complaints and Remakes | R36, R53, R56 | Preserve allergy details and render remakes as their own cards (FOCUSED_QA_PASSED) |
+| IMP-39 | P0 | Implementation | Service Requests, Complaints and Remakes | R37, R40 | Fix twice-charged remake lines (FOCUSED_QA_PASSED) |
 | IMP-40 | P1 | Implementation | Service Requests, Complaints and Remakes | R34, R35, R42 | Recognize natural service, complaint and cash requests in chat and voice |
 | IMP-41 | P1 | Implementation | Service Requests, Complaints and Remakes | R37 | Show the remake price and keep undecided remakes resolvable |
 | IMP-42 | P2 | Implementation | Service Requests, Complaints and Remakes | R34, R35 | Align the service sheet and complaint routing |
@@ -2544,7 +2544,25 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P0
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented.
+- Tests added: 19 (3 emulator tests in `functions/phoneFloor.test.js`, 5 in `runnerJobs.test.ts`, 8 in `stationTickets.test.ts`, 2 in `KitchenBoard.test.tsx`, 1 in `RunnersBoard.test.tsx`).
+- Tests passed: 19 new and 41 related existing tests (10 remake and card emulator tests, 31 station and runner frontend tests).
+- Tests failed: 0. One new test first failed because its fixture reused an unkeyed complaint; the fixture was corrected.
+- Acceptance criteria not covered: none of the four listed criteria.
+- Environment limitations: Firestore emulator only, and the boards were exercised in jsdom with mocked Firebase.
+- Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
+
+**Implementation notes:**
+- `remakeTasks` copies the approved `allergyText`, `approvedByName`, `hasAllergyDisclosure` and `allergenReview` from the original tasks. Options fall back to the dish's allergy context, guest and approver. Cancelled option tasks are no longer copied. The stored `:remake:` component IDs are unchanged.
+- `remakeKey` in `runnerJobs.ts` and `functions/preparationCard.js` gives each remake its own Kitchen, Bar and Runner card, and the backend validates that same grouping. Batches formed before this change stay whole.
+- `preparationItems` strips the remake suffix before reading options and places the dish above its nested options. `StationRemakeBadge` shows the 🔁 icon once per card with the reason.
+- Existing priority is kept: remakes lead on Kitchen and Bar, and on Runners they lead within each urgency level.
+- Duplicate creation was already prevented by the complaint idempotency receipt and the transactional `createRemake` lookup. No change was needed.
+- Modified files: `functions/floorCorrections.js`, `functions/preparationCard.js`, `apps/manager-console/src/runnerJobs.ts`, `stationTickets.ts`, `StationLine.tsx`, `usePreparationFeed.ts`, `KitchenBoard.tsx`, `RunnersBoard.tsx`, `styles.css`.
+- Assumptions and risks: remakes created before this change do not gain the missing allergy context. Functions and the console should be released together, because a mismatched pair rejects remake card actions.
 
 **User Story:**
 
@@ -2587,7 +2605,24 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Implementation status: implemented.
+- Tests added: 10 emulator tests in `functions/phoneFloor.test.js`, prefixed `IMP-39`.
+- Tests passed: 10 new and 44 related existing tests (35 remake, correction and payment tests in `functions/phoneFloor.test.js`, 9 in `functions/payments/allocations.test.js`).
+- Tests failed: 0. One new test first exposed that an option cancelled before a full void was billed again; `remakeLine` was corrected.
+- Acceptance criteria not covered: none of the three listed criteria.
+- Environment limitations: Firestore emulator and demo card checkout only.
+- Full-system regression: not run. The Definition of Done suites remain open.
+
+**Implementation notes:**
+- `priceRemake` now builds a twice-charged line with `remakeLine`. The dish and each option are copied separately with `quantityPaid`, `quantityReserved` and `quantityCancelled` set to 0. `comped`, `shares`, `unpaidSeatMinor` and `rejectedReason` are removed and `writeOffMinor` is 0. Identity, price and other metadata are kept.
+- The line keeps the units still on the bill. An option removed on its own is left out, and every remaining option carries the dish quantity so `claimSelection` can claim them together. A fully removed or comped dish keeps the existing one-unit fallback, now including its options. An option whose task was cancelled before the dish task stays out.
+- `chargeMinor` for a new line is that line's own amount.
+- Only a new line is initialized. A repeated pricing call returns `alreadyPriced`, and an existing remake line is left as it is. The original line is not modified.
+- Modified files: `functions/floorCorrections.js`.
+- Assumptions and risks: remake lines created before this change are not repaired. Orders create each option with the dish quantity, and corrections reduce them together, so the dish quantity is used for every remaining option. The remake bill follows the original dish at pricing time, while remake kitchen tasks keep the quantities from the request. A full void also cancels the remake tasks, and `priceRemake` still accepts that remake; if the whole order is cancelled, the new line is not billed.
 
 **User Story:**
 
@@ -2928,11 +2963,11 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 **Status:** FOCUSED_QA_PASSED
 
 **Focused QA:**
-- Implementation status: implemented. No production change was needed.
-- Tests added: 5 (3 emulator tests in `functions/phoneFloor.test.js`, 2 component tests in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`). Existing tests in `functions/phoneFloor.test.js`, `functions/seating.test.js` and `functions/guestExperience.test.js` were updated for the rejected `EXCEPTIONAL` mode.
-- Tests passed: 5 new and 6 related existing tests.
+- Implementation status: implemented. Recovery authorization was then restricted to the branch Shift Manager under the approved product decision.
+- Tests added: 6 (3 emulator tests in `functions/phoneFloor.test.js`, 3 component tests in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`). The earlier Platform Admin test was replaced by a rejection test covering Platform Admins, Shift Managers of another restaurant or branch, inactive Shift Managers and Owners, both before recovery and on replay. Existing tests in `functions/phoneFloor.test.js`, `functions/seating.test.js` and `functions/guestExperience.test.js` were updated for the rejected `EXCEPTIONAL` mode.
+- Tests passed: 6 new and 5 related existing tests after the authorization change. The earlier run passed 5 new and 6 related existing tests.
 - Tests failed: 0.
-- Acceptance criteria not covered: none of the three listed criteria. Platform Admin access to recovery is unresolved: the code allows an active Platform Admin and the test records that behavior, but the specification names only the shift manager for closing an unpaid guest. A product decision is needed.
+- Acceptance criteria not covered: none of the three listed criteria.
 - Environment limitations: stuck tables were created with a fixture that mirrors the earlier closure. Firestore emulator only, and the console was exercised in jsdom with mocked callables.
 - Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
@@ -2941,8 +2976,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - `getBranchFloor` lists tables stuck by an earlier exceptional closure. A Shift Manager resolves one with a reason through `closeTableSession` mode `RECOVER_EXCEPTIONAL`, handled by `recoverExceptionalClosure`.
 - Recovery reuses the IMP-65 seat write-off for each guest, records any unassigned items and the remaining adjustment, and closes open tasks while storing their previous status. The original closure type, reason and balance at closure are kept, and `exceptionalRecovery` records the prior totals.
 - `performClearTable` accepts a recovered exceptional closure. The end-of-day report does not count recovery seat write-offs again after the original exceptional closure.
-- Modified files: `functions/phoneFloor.js`, `functions/floorCorrections.js`, `functions/seating.js`, `functions/endOfDayExceptions.js`, `apps/manager-console/src/FloorPanel.tsx`, `apps/manager-console/src/AuditHistory.tsx`.
-- Assumptions and risks: recovery uses the same roles as Close unpaid seat, so Platform Admins are also allowed. Open tasks are cancelled explicitly and the console says so before resolving. The recovered session's gross total is set to the amount paid, with the difference stored as `exceptionalRecovery.adjustmentMinor`.
+- Approved decision: exceptional recovery is for the `Shift Manager` only. `Platform Admin` is not authorized for exceptional recovery, and Owners remain denied. `canRecoverExceptionalClosure` requires an active Shift Manager membership for the restaurant and branch that own the session. It is checked inside the transaction before an idempotent replay, and a rejection returns `permission-denied`. `getBranchFloor` and `staffCanRecoverExceptionalClosure` in the console offer recovery only to that Shift Manager. `firestore.rules` needed no change because clients cannot write `tableSessions`.
+- Modified files: `functions/phoneFloor.js`, `functions/floorCorrections.js`, `functions/seating.js`, `functions/endOfDayExceptions.js`, `apps/manager-console/src/FloorPanel.tsx`, `apps/manager-console/src/approvalQueue.ts`, `apps/manager-console/src/AuditHistory.tsx`.
+- Assumptions and risks: open tasks are cancelled explicitly by recovery itself and the console says so before resolving. This is separate from the financial-only IMP-65 seat closure. The recovered session's gross total is set to the amount paid, with the difference stored as `exceptionalRecovery.adjustmentMinor`.
 
 **User Story:**
 
@@ -4280,11 +4316,11 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 **Status:** FOCUSED_QA_PASSED
 
 **Focused QA:**
-- Implementation status: implemented. No production change was needed.
-- Tests added: 8 (1 unit test in `functions/payments/allocations.test.js`, 6 emulator tests in `functions/phoneFloor.test.js`, 1 component test in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`).
-- Tests passed: 8 new and 3 related existing tests.
+- Implementation status: implemented. The existing code already met the approved preparation-task decision, so only code comments were added.
+- Tests added: 10 (1 unit test in `functions/payments/allocations.test.js`, 8 emulator tests in `functions/phoneFloor.test.js`, 1 component test in `apps/manager-console/src/FloorPaymentIntegrity.test.tsx`).
+- Tests passed: 10 new and 5 related existing tests after the decision. The earlier run passed 8 new and 3 related existing tests.
 - Tests failed: 0.
-- Acceptance criteria not covered: none of the four listed criteria. The intended state of preparation tasks for written-off items is unspecified. The test records that tasks are left unchanged, so unfinished items stay on station boards. A product decision is needed.
+- Acceptance criteria not covered: none of the four listed criteria.
 - Environment limitations: Firestore emulator only. The concurrent order and closure race was run once per test execution. The console was exercised in jsdom with mocked callables.
 - Full-system regression: not run. The Definition of Done suites and the Hebrew and English browser check remain open.
 
@@ -4293,8 +4329,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - The closure records `unpaidMinor`, `unpaidClosedBy` and the written-off lines in the `UNPAID_SEAT_CLOSED` audit. A retry returns the recorded closure. The caller's profile is re-read inside the transaction, and Owners remain denied.
 - `submitOrder` rejects new orders from a closed seat. New shared orders exclude closed seats through `excludedParticipantIds` or reject a subset that names one. Changing a shared split, a twice-charged remake and a cash reversal cannot reopen a closed seat's debt.
 - The console lists closed seats and their written-off amounts.
+- Approved decision: unpaid-seat closure is financial only. Preparation tasks, including Kitchen and Bar tasks in any status, remain unchanged and are not created, deleted or cancelled. Stopping preparation is the separate explicit Void workflow, whose authorization, reason, audit and idempotency are unchanged.
 - Modified files: `functions/floorCorrections.js`, `functions/phoneOrdering.js`, `functions/payments/allocations.js`, `functions/guestTableView.js`, `functions/phoneFloor.js`, `apps/manager-console/src/FloorPanel.tsx`.
-- Assumptions and risks: the written-off amount is the item price. A branch service charge is recomputed on the remaining bill, and a visit with an earlier unallocated payment can still be refused if the write-off would drop the bill below money taken. Platform Admins keep their existing access. Station tasks of written-off items are left as they were.
+- Assumptions and risks: the written-off amount is the item price. A branch service charge is recomputed on the remaining bill, and a visit with an earlier unallocated payment can still be refused if the write-off would drop the bill below money taken. Platform Admins keep their existing access to Close unpaid seat. Void cannot be applied to a line after it has been written off, so staff who want to stop preparation through the console must void before closing the seat. After closure, the backend task cancellation in `advancePreparationTask` still works for an unpaid personal line, but no console control exposes it. Unfinished tasks of written-off items stay on station boards until staff finish them.
 
 **User Story:**
 

@@ -38,6 +38,7 @@ export interface RunnerTask {
   movedFromTableId?: string;
   movedFromTableLabel?: string;
   remakeFlag?: boolean;
+  remakeId?: string;
   remakeReason?: string;
   lastCardAction?: string;
 }
@@ -76,12 +77,33 @@ export interface RunnerJobItem {
   noteTranslations?: Record<string, string>;
   modifier: boolean;
   parentName?: string;
+  nested?: boolean;
   remake: boolean;
   remakeReason: string;
 }
 
 export function storedRemake(task: { remakeFlag?: boolean; remakeReason?: string }): boolean {
   return task.remakeFlag === true || Boolean(task.remakeReason?.trim());
+}
+
+const REMAKE_MARK = ":remake:";
+
+/** Must match `remakeKey` in `functions/preparationCard.js`, which validates the same card. */
+export function remakeKey(task: Pick<RunnerTask, "remakeFlag" | "remakeId" | "remakeReason" | "orderId" | "orderComponentId">): string {
+  if (!storedRemake(task)) return "";
+  const component = task.orderComponentId ?? "";
+  const at = component.lastIndexOf(REMAKE_MARK);
+  const id = task.remakeId || (at >= 0 ? component.slice(at + REMAKE_MARK.length) : "");
+  return id ? `remake:${id}` : `remake:${task.orderId ?? ""}/${component.split(":")[0]}`;
+}
+
+/** Separates a dish or option component from the remake suffix appended by the backend. */
+function componentParts(task: RunnerTask): { option: string | undefined; parentId: string } {
+  const component = task.orderComponentId ?? "";
+  const at = storedRemake(task) ? component.lastIndexOf(REMAKE_MARK) : -1;
+  const base = at >= 0 ? component.slice(0, at) : component;
+  const [lineId, option] = base.split(":");
+  return { option, parentId: at >= 0 ? `${lineId}${component.slice(at)}` : lineId };
 }
 
 export function movedFromLabel(task: { movedFromTableId?: string; movedFromTableLabel?: string }): string {
@@ -92,8 +114,9 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
   // Options are separate tasks, potentially routed to a different station.
   const parents = new Map(tasks.filter((task) => task.orderId && task.orderComponentId)
     .map((task) => [`${task.orderId}/${task.orderComponentId}`, task.nameSnapshot]));
-  return tasks.map((task) => {
-    const [lineId, option] = (task.orderComponentId ?? "").split(":");
+  const items: RunnerJobItem[] = tasks.map((task) => {
+    const { option, parentId } = componentParts(task);
+    const parent = parents.get(`${task.orderId}/${parentId}`);
     return {
       taskId: task.id,
       version: task.preparationVersion ?? 0,
@@ -107,11 +130,21 @@ export function preparationItems(tasks: RunnerTask[]): RunnerJobItem[] {
       notes: task.notes ?? "",
       noteTranslations: task.noteTranslations,
       modifier: Boolean(option),
-      parentName: option ? task.parentNameSnapshot || parents.get(`${task.orderId}/${lineId}`) : undefined,
+      parentName: option ? task.parentNameSnapshot || parent : undefined,
+      ...(option && storedRemake(task) && parents.has(`${task.orderId}/${parentId}`) ? { nested: true } : {}),
       remake: storedRemake(task),
       remakeReason: task.remakeReason?.trim() || "",
     };
   });
+  // Remake tasks arrive in document order, so place each dish above its options.
+  if (!items.some((item) => item.remake)) return items;
+  return items.map((item, index) => {
+    const task = tasks[index];
+    const { parentId } = componentParts(task);
+    return { item, group: `${task.orderId ?? ""}/${parentId}` };
+  }).sort((left, right) => left.group === right.group
+    ? Number(left.item.modifier) - Number(right.item.modifier)
+    : left.group < right.group ? -1 : 1).map(({ item }) => item);
 }
 
 export function taskHeading(task: RunnerTask, bar: boolean) {
@@ -239,7 +272,9 @@ function pickupJobs(tasks: RunnerTask[], status: "READY" | "SERVED", nowSeconds:
     if (!sessionId) continue;
     const heading = taskHeading(task, isDrinkPickup(task));
     const batch = status === "SERVED" ? task.servedBatchId : task.readyBatchId;
-    const key = JSON.stringify([sessionId, heading, task.preparationStationId, batch || task.orderId || (status === "SERVED" ? task.id : "")]);
+    const remake = batch ? "" : remakeKey(task);
+    const key = JSON.stringify([sessionId, heading, task.preparationStationId, batch || task.orderId || (status === "SERVED" ? task.id : ""),
+      ...(remake ? [remake] : [])]);
     const group = groups.get(key) ?? [];
     group.push(task);
     groups.set(key, group);

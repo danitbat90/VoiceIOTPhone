@@ -311,7 +311,20 @@ function remakeTasks(visit, order, line, remakeId, reason) {
   const source = originalTask(visit, order.id, line.lineId);
   const held = source && (source.status === "HELD" || source.approvalPending);
   const copies = visit.tasks.filter((task) => task.orderId === order.id && !task.remake
-    && (task.orderComponentId === line.lineId || String(task.orderComponentId).startsWith(`${line.lineId}:`)));
+    && (task.orderComponentId === line.lineId || String(task.orderComponentId).startsWith(`${line.lineId}:`))
+    && (task.orderComponentId === line.lineId || task.status !== "CANCELLED"));
+  // Approved safety context travels with every remake task, including options routed to another station.
+  const safety = (task) => {
+    const pick = (field) => task[field] || source?.[field];
+    const allergyText = held ? null : pick("allergyText");
+    const approvedByName = held ? null : pick("approvedByName");
+    return {
+      ...(allergyText ? { allergyText } : {}),
+      ...(approvedByName ? { approvedByName } : {}),
+      ...(task.hasAllergyDisclosure === true ? { hasAllergyDisclosure: true } : {}),
+      ...(task.allergenReview === true || source?.allergenReview === true ? { allergenReview: true } : {}),
+    };
+  };
   const base = copies.length ? copies : [{
     primaryComponent: true, orderComponentId: line.lineId, nameSnapshot: line.nameSnapshot, quantity: remainingUnits(line) || 1,
     preparationStationId: line.preparationStationId, preparationStationNameSnapshot: "", notes: line.notes ?? "",
@@ -338,9 +351,10 @@ function remakeTasks(visit, order, line, remakeId, reason) {
     notes: [`REMAKE`, reason, task.notes].filter(Boolean).join(" · "),
     course: task.course ?? line.course ?? null,
     isDrink: task.isDrink === true,
-    allergyFlag: task.allergyFlag === true,
-    guestAllergens: asArray(task.guestAllergens),
-    guestDisplayName: task.guestDisplayName ?? order.participantDisplayName ?? null,
+    allergyFlag: task.allergyFlag === true || source?.allergyFlag === true,
+    guestAllergens: asArray(task.guestAllergens).length ? asArray(task.guestAllergens) : asArray(source?.guestAllergens),
+    ...safety(task),
+    guestDisplayName: task.guestDisplayName || source?.guestDisplayName || order.participantDisplayName || null,
     preparationStationId: task.preparationStationId ?? line.preparationStationId,
     preparationStationNameSnapshot: task.preparationStationNameSnapshot ?? "",
     approvalPending: held === true,
@@ -502,6 +516,43 @@ export async function requestRemake(db, uid, data) {
   return requestGuestComplaint(db, { uid }, { ...data, remakeRequested: true, kind: data?.kind ?? "RETURN_DISH" });
 }
 
+/** A fresh payable copy of one dish or option. Identity, price and other metadata are kept. */
+function unpaidCopy(component, quantity) {
+  const copy = { ...component, quantity, quantityCancelled: 0, quantityReserved: 0, quantityPaid: 0 };
+  for (const field of ["comped", "shares", "unpaidSeatMinor", "rejectedReason"]) delete copy[field];
+  if ("writeOffMinor" in copy) copy.writeOffMinor = 0;
+  return copy;
+}
+
+/**
+ * Builds the new chargeable line for a twice-charged remake without touching the original.
+ * Voided units are not re-billed: the line keeps the units still on the bill, and an option
+ * removed on its own is left out. A fully removed or comped dish keeps the existing one-unit fallback.
+ */
+function remakeLine(visit, order, line, extraId) {
+  const remaining = remainingUnits(line);
+  const quantity = remaining || 1;
+  const dishTask = originalTask(visit, order.id, line.lineId);
+  const removed = (modifier) => {
+    if (remaining > 0) return Number(modifier.quantityCancelled ?? 0) > 0 && remainingUnits(modifier) === 0;
+    const optionTask = visit.tasks.find((task) => task.orderId === order.id && !task.remake
+      && task.orderComponentId === `${line.lineId}:${modifier.optionId}`);
+    if (optionTask?.status !== "CANCELLED") return false;
+    if (dishTask?.status !== "CANCELLED") return true;
+    // Removing the whole dish cancels its options in the same write, so an earlier cancellation was the option's own.
+    const optionAt = optionTask.cancelledAt;
+    const dishAt = dishTask.cancelledAt;
+    if (!optionAt || !dishAt) return false;
+    return optionAt.seconds < dishAt.seconds || (optionAt.seconds === dishAt.seconds && optionAt.nanoseconds < dishAt.nanoseconds);
+  };
+  const extra = { ...unpaidCopy(line, quantity), lineId: extraId, remakeOf: line.lineId, writeOffMinor: 0 };
+  if (Array.isArray(line.modifiers)) {
+    // Payment claims a dish and its options together, so every option carries the dish quantity.
+    extra.modifiers = line.modifiers.filter((modifier) => !removed(modifier)).map((modifier) => unpaidCopy(modifier, quantity));
+  }
+  return extra;
+}
+
 export async function priceRemake(db, uid, data) {
   const sessionId = requireId(data?.sessionId, "sessionId");
   const remakeId = requireId(data?.remakeId, "remakeId");
@@ -537,22 +588,15 @@ export async function priceRemake(db, uid, data) {
         // Original already settled: still add a new unpaid remake line.
       }
       const extraId = `remake-${remakeId}`.slice(0, 80);
-      if (!componentOf(order, extraId)) {
-        const extra = {
-          ...line,
-          lineId: extraId,
-          quantity: remainingUnits(line) || 1,
-          quantityCancelled: 0,
-          quantityReserved: 0,
-          quantityPaid: 0,
-          remakeOf: line.lineId,
-          writeOffMinor: 0,
-        };
-        delete extra.shares;
-        delete extra.unpaidSeatMinor;
+      // Only a new line is initialized. An existing remake line keeps its own payments and reservations.
+      const existing = componentOf(order, extraId);
+      if (existing) {
+        chargeMinor = dishMinor;
+      } else {
+        const extra = remakeLine(visit, order, line, extraId);
         order.lines.push(extra);
+        chargeMinor = lineAmount(extra);
       }
-      chargeMinor = dishMinor;
     } else if (charge === "NONE") {
       if (lockedMoney(line)) fail("failed-precondition", "Reserved or paid quantity cannot be written off.");
       const before = lineAmount(line);

@@ -55,11 +55,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R33 | Authorized staff — menu, cart and submit | PARTIALLY_IMPLEMENTED | IMP-37, QA-11 |
 | R34 | Guest and Runners — Service requests | PARTIALLY_IMPLEMENTED | IMP-40, IMP-42, QA-12 |
 | R35 | Guest, Runners and Shift Manager — complaints | PARTIALLY_IMPLEMENTED | IMP-40, IMP-42, QA-12 |
-| R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38, QA-12 |
-| R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39, IMP-41, QA-12 |
+| R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), QA-12 |
+| R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-41, QA-12 |
 | R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46, QA-13, QA-24 |
 | R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 |
-| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39, IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13 |
+| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13 |
 | R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24, IMP-82, QA-13, QA-23, IMP-51 |
 | R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40, QA-13, QA-23 |
 | R43 | Runners — cash correction | PARTIALLY_IMPLEMENTED | QA-13, IMP-52 |
@@ -72,10 +72,10 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R50 | Station workers — station language | PARTIALLY_IMPLEMENTED | IMP-58, QA-15 |
 | R51 | Stations and Shift Manager — connectivity | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
 | R52 | Owner, stations and Shift Manager — timers | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
-| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38, IMP-55, IMP-56, QA-15 |
+| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55, IMP-56, QA-15 |
 | R54 | Bar — preparation board | PARTIALLY_IMPLEMENTED | IMP-55, QA-15 |
 | R55 | Kitchen, Bar and Runners — Ready and recall | PARTIALLY_IMPLEMENTED | IMP-59, QA-15 |
-| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38, IMP-57, IMP-60, QA-15 |
+| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57, IMP-60, QA-15 |
 | R57 | Runners — Done and undo | PARTIALLY_IMPLEMENTED | IMP-61, QA-15, QA-25 |
 | R58 | Hostess — floor map | IMPLEMENTED_TESTS_INCOMPLETE | QA-15, CLR-06 |
 | R59 | Hostess — waitlist and seating | PARTIALLY_IMPLEMENTED | IMP-62, QA-15 |
@@ -492,22 +492,22 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Returned dishes and complaints), Kitchen (pages 5–7, 9, 29, 38, 40, 46–47)
 - **Expected behavior:** Accepted remake creates a linked replacement immediately at the appropriate station, marked REMAKE, pinned above ordinary work with reason, identity, options and allergy safety; manager pricing remains separate; no advance payment. Prevent duplicate remakes on retry; retain original order and issue history; unavailable preparation route remains visible for intervention.
-- **Actual implementation:** Remakes go straight to the original station and are pinned. Free-text allergy and approver are dropped, and the remake dish renders as an option.
+- **Actual implementation:** Remakes go straight to the original station and are pinned. IMP-38 (FOCUSED_QA_PASSED) carries the approved allergy text, guest and approver onto the remake and shows it as its own card with the dish above its nested options.
 - **Source:** `functions/floorCorrections.js` `remakeTasks` (271), `createRemake` (317); `stationTickets.ts:131-155`; `runnerJobs.ts` `preparationItems` (91); `StationLine.tsx` `StationRemakeBadge` (62)
 - **Existing automated tests:** `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Preserve allergy context and render remakes as their own pinned cards. Stories: IMP-38, QA-12.
+- **Remaining work:** Run full-system regression and browser verification for IMP-38. Stories: IMP-38 (FOCUSED_QA_PASSED), QA-12.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R37 – Shift Manager — remake pricing
 
 - **Specification section:** 4 (Returned dishes and complaints), Shift manager (pages 5–6, 9, 45–47, 60–61)
 - **Expected behavior:** Show guest name, original dish, reason and price; explicitly choose one charge with remake free, two charges including replacement, or no charge for the entire dish; update bill, audit and report exactly once. Keep undecided pricing visible; reject conflicting repeats and prevent invalid financial adjustments to previously settled amounts.
-- **Actual implementation:** Once, twice and no-charge pricing exist. Price is not displayed, twice-charged remakes copy modifier payment counters, and unpriced remakes can be stranded by auto-close.
+- **Actual implementation:** Once, twice and no-charge pricing exist. Price is not displayed and unpriced remakes can be stranded by auto-close. IMP-39 (FOCUSED_QA_PASSED) gives a twice-charged remake line and its options their own unpaid state.
 - **Source:** `functions/floorCorrections.js` `priceRemake` (465); `ApprovalsBoard.tsx:315,376-404`; `FloorPanel.tsx:488-502`; `functions/phoneFloor.js` `finishSettledVisit` (190)
-- **Existing automated tests:** `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable)
+- **Existing automated tests:** `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable); IMP-39 tests in `functions/phoneFloor.test.js`
 - **Manual evidence:** None documented.
-- **Remaining work:** Reset modifier counters, show price, and keep undecided remakes resolvable. Stories: IMP-39, IMP-41, QA-12.
+- **Remaining work:** Run full-system regression for IMP-39, show price, and keep undecided remakes resolvable. Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-41, QA-12.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R38 – Guest — shared Bill
@@ -540,7 +540,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 - **Source:** `functions/phoneFloor.js` `claimSelection` (1546), `createItemPaymentAccount` (1015), `cancelItemPaymentAccount` (1986), `settleRemainder` (138); `functions/payments/allocations.js` `claimShares` (60); `FloorPanel.tsx:466`; `GuestExperience.tsx:1961`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-43 and IMP-44; retire the separate-bill hold. Stories: IMP-39, IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13.
+- **Remaining work:** Run full-system regression for IMP-39, IMP-43 and IMP-44; retire the separate-bill hold. Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R41 – Owner and Guest — payment configuration
@@ -613,11 +613,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 3, 5, Hostess (pages 1–3, 5, 7–9, 31, 36, 42, 44, 57)
 - **Expected behavior:** Fully settled table automatically becomes Needs clearing on Hostess and Runners; no new party joins the completed visit; only authorized staff clearing returns it to Free; preserve old bill/history; next party requires a new staff open. Prevent clearing with unpaid balances or unresolved payment locks; stale clearing actions cannot clear a new visit; show unpaid warning and manager escalation.
-- **Actual implementation:** A fully paid and served visit becomes Needs clearing. Corrections that zero the bill do not trigger this. IMP-45 (FOCUSED_QA_PASSED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared.
+- **Actual implementation:** A fully paid and served visit becomes Needs clearing. Corrections that zero the bill do not trigger this. IMP-45 (FOCUSED_QA_PASSED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared. Under the approved decision, recovery is for the active `Shift Manager` of that restaurant and branch only; `Platform Admin` is not authorized for exceptional recovery.
 - **Source:** `functions/phoneFloor.js` `finishSettledVisit` (190), `closeTableSession` (2139); `functions/seating.js` `performClearTable` (150); `functions/floorCorrections.js` `writeProjection` (149); `SeatingBoard.tsx:941`
 - **Existing automated tests:** `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-45 and decide Platform Admin recovery access; trigger clearing after settling corrections. Stories: IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74.
+- **Remaining work:** Run full-system regression for IMP-45; trigger clearing after settling corrections. Stories: IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R48 – Station workers and managers — station access
@@ -683,7 +683,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 - **Source:** `KitchenBoard.tsx`; `stationTickets.ts` `onThisScreen` (100), `buildStationTickets` (115); `usePreparationFeed.ts`; `functions/preparationCard.js` `resolveCard` (32)
 - **Existing automated tests:** `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Show every item routed to a station and bound the task feed. Stories: IMP-38, IMP-55, IMP-56, QA-15.
+- **Remaining work:** Show every item routed to a station and bound the task feed. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-55, IMP-56, QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R54 – Bar — preparation board
@@ -716,7 +716,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 - **Source:** `RunnersBoard.tsx` `RunnerQueue` (23); `runnerJobs.ts` `buildRunnerJobs` (269); `functions/phoneFloor.js` `getBranchFloor` (692)
 - **Existing automated tests:** `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Stop sending manager-only payment incidents to runner devices. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38, IMP-57, IMP-60, QA-15.
+- **Remaining work:** Stop sending manager-only payment incidents to runner devices. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-57, IMP-60, QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R57 – Runners — Done and undo
@@ -806,11 +806,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Payment and splitting), Shift manager (pages 5–6, 8–10, 45–47, 55, 61)
 - **Expected behavior:** Only Shift Manager may close an unpaid guest with a mandatory reason; preserve individual unpaid amount and audit attribution; distinguish exceptional closure from collected sales; other guests and their obligations remain intact; report closed seats. Reject unauthorized or reasonless closure and unresolved locks; do not substitute whole-table closure or invent payment; prevent accidental clearing of unrelated debt.
-- **Actual implementation:** A branch Shift Manager or an active Platform Admin can close an unpaid seat. Owners are denied. IMP-65 (FOCUSED_QA_PASSED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. IMP-45 (FOCUSED_QA_PASSED) removes whole-table closure with a balance.
+- **Actual implementation:** A branch Shift Manager or an active Platform Admin can close an unpaid seat. Owners are denied. IMP-65 (FOCUSED_QA_PASSED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. Under the approved decision, unpaid-seat closure is financial only, preparation tasks remain unchanged and explicit Void is separate. IMP-45 (FOCUSED_QA_PASSED) removes whole-table closure with a balance, and its exceptional recovery is for the `Shift Manager` only; `Platform Admin` is not authorized for exceptional recovery.
 - **Source:** `functions/floorCorrections.js` `canCloseSeat` (47), `closeUnpaidSeat` (560); `FloorPanel.tsx:514-530`; `functions/phoneOrdering.js:509`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139`
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-65 and IMP-45; decide Platform Admin access and the state of preparation tasks after seat closure. Stories: IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68.
+- **Remaining work:** Run full-system regression for IMP-65 and IMP-45; decide Platform Admin access to Close unpaid seat itself. Void is unavailable on a line after it is written off. Stories: IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R65 – Owner — Menu and items
@@ -1017,13 +1017,29 @@ FOCUSED_QA_PASSED means the focused tests for the story pass. No story is fully 
 |---|---|---|---|---|---|---|---|
 | IMP-43 | R40, R74 | Implemented; over-balance selection fixed during QA | 13 | 13 new, 14 existing | 0 (1 before the fix) | None | Firestore emulator; jsdom with mocked callables |
 | IMP-44 | R40, R63 | Implemented | 10 | 10 new, 3 existing | 0 | None | Firestore emulator; guest UI not exercised |
-| IMP-65 | R64 | Implemented | 8 | 8 new, 3 existing | 0 | None of the listed criteria. Preparation-task state after closure is unspecified | Firestore emulator; one race per run; jsdom |
-| IMP-45 | R47, R64 | Implemented | 5 | 5 new, 6 existing | 0 | None of the listed criteria. Platform Admin recovery access needs a product decision | Fixture-created stuck tables; Firestore emulator; jsdom |
+| IMP-65 | R64 | Implemented; financial only, preparation tasks unchanged, explicit Void separate | 10 | 10 new, 5 existing | 0 | None of the listed criteria | Firestore emulator; one race per run; jsdom |
+| IMP-45 | R47, R64 | Implemented; recovery for Shift Manager only, Platform Admin not authorized | 6 | 6 new, 5 existing | 0 | None of the listed criteria | Fixture-created stuck tables; Firestore emulator; jsdom |
 | IMP-64 | R63 | Implemented | 6 | 6 new, 4 existing | 0 | None | Firestore emulator; jsdom with mocked callables |
 
-The five cross-story integration scenarios in `functions/phoneFloor.test.js` (`Integration A` to `Integration E`) passed.
+The five cross-story integration scenarios in `functions/phoneFloor.test.js` (`Integration A` to `Integration E`) passed. After the IMP-45 and IMP-65 decisions, `Integration B` and `Integration C` were rerun and passed, and they are included in the related existing counts for those stories.
 
 **Full-system regression testing:** not run. The full unit, integration, security and e2e suites and the Hebrew and English browser check remain open.
+
+## Focused QA: IMP-38 remakes
+
+| Story | Requirements | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|---|
+| IMP-38 | R36, R53, R56 | Implemented; FOCUSED_QA_PASSED | 19 | 19 new, 41 existing | 0 | None | Firestore emulator; jsdom with mocked Firebase |
+
+Full-system regression was not run. The requirement classifications are unchanged.
+
+## Focused QA: IMP-39 twice-charged remakes
+
+| Story | Requirements | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|---|
+| IMP-39 | R37, R40 | Implemented; FOCUSED_QA_PASSED | 10 | 10 new, 44 existing | 0 | None | Firestore emulator; demo card checkout |
+
+Full-system regression was not run. The requirement classifications are unchanged.
 
 ## Data model mapping (specification section 7)
 

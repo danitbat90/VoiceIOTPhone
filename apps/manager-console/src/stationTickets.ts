@@ -1,4 +1,4 @@
-import { isDrinkPickup, movedFromLabel, preparationItems, storedRemake, taskHeading, type RunnerJobItem, type RunnerTask } from "./runnerJobs";
+import { isDrinkPickup, movedFromLabel, preparationItems, remakeKey, storedRemake, taskHeading, type RunnerJobItem, type RunnerTask } from "./runnerJobs";
 
 export type StationMode = "kitchen" | "bar";
 export type TicketTone = "normal" | "orange" | "red";
@@ -128,7 +128,8 @@ export function buildStationTickets(
   const groups = new Map<string, StationTask[]>();
   for (const task of active) {
     const heading = ticketHeading(task, mode);
-    const key = `${task.tableSessionId}:${heading}${task.preparationStationId ? `:${task.preparationStationId}` : ""}`;
+    const remake = remakeKey(task);
+    const key = `${task.tableSessionId}:${heading}${task.preparationStationId ? `:${task.preparationStationId}` : ""}${remake ? `:${remake}` : ""}`;
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]) => {
@@ -162,7 +163,9 @@ export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable
     // Bar cards group by table and recorded timing, including later rounds.
     // Kitchen recall still keeps each ready tap, round and course distinct.
     const round = task.readyBatchId || (mode === "bar" ? "" : task.orderId || task.id);
-    const key = JSON.stringify([task.tableSessionId, ticketHeading(task, mode), task.preparationStationId, round]);
+    const remake = task.readyBatchId ? "" : remakeKey(task);
+    const key = JSON.stringify([task.tableSessionId, ticketHeading(task, mode), task.preparationStationId, round,
+      ...(remake ? [remake] : [])]);
     groups.set(key, [...(groups.get(key) ?? []), task]);
   }
   return [...groups.entries()].map(([id, items]): ReadyTable => ({

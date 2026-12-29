@@ -147,3 +147,33 @@ it("keeps a retrying connection as status when the station console already annou
     act(() => root.unmount());
   }
 });
+
+it.each(["kitchen", "bar"] as const)("IMP-38 renders and readies a separate remake card on the %s board", async (mode) => {
+  const bar = mode === "bar";
+  const base = { status: "PENDING", tableSessionId: "s1", tableLabel: "7", orderId: "o1", quantity: 1, course: bar ? "drink" : "main",
+    isDrink: bar, serviceTiming: "NOW", releaseAt: "NOW", preparationStationId: "st", createdAt: { seconds: now - 30 } };
+  const remake = { ...base, remake: true, remakeId: "Rk7mQ2xP", remakeReason: "cold", createdAt: { seconds: now - 5 },
+    allergyFlag: true, allergyText: "sesame oil", approvedByName: "Noa", guestDisplayName: "Dana" };
+  api.advance.mockReset();
+  api.stations.mockReturnValue([{ id: "st", name: bar ? "Bar" : "Kitchen" }]);
+  api.snapshot.mockReturnValue(docs([
+    { ...base, id: "orig", orderComponentId: "l1", nameSnapshot: "Dish" },
+    { ...remake, id: "re-opt", orderComponentId: "l1:opt:remake:Rk7mQ2xP", nameSnapshot: "Extra", parentNameSnapshot: "Dish" },
+    { ...remake, id: "re", orderComponentId: "l1:remake:Rk7mQ2xP", nameSnapshot: "Dish" },
+  ]));
+  const { host, root } = await renderBoard(mode, "en");
+  try {
+    const cards = [...host.querySelectorAll<HTMLButtonElement>(".station-job")];
+    expect(cards.map((card) => card.classList.contains("is-remake"))).toEqual([true, false]);
+    expect(cards[0].querySelectorAll(".station-remake")).toHaveLength(1);
+    expect(cards[0].querySelector(".station-remake-icon")).not.toBeNull();
+    expect(cards[0].textContent).toContain("sesame oil");
+    expect(cards[0].textContent).toContain("Noa");
+    expect([...cards[0].querySelectorAll(".station-line")].map((line) => line.classList.contains("is-nested"))).toEqual([false, true]);
+    await act(async () => cards[0].click());
+    expect(api.advance).toHaveBeenCalledExactlyOnceWith({ action: "READY", sessionId: "s1", batchId: "",
+      tasks: [{ taskId: "re", version: 0 }, { taskId: "re-opt", version: 0 }] });
+  } finally {
+    act(() => root.unmount());
+  }
+});

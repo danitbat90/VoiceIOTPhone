@@ -33,6 +33,41 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 The rest of the e2e suite was not completed after IMP-83. The first 11 tests of a wider run passed before that run was stopped.
 
+## Focused QA after the IMP-45 and IMP-65 decisions
+
+| Story | Approved decision | Status | Tests passed | Tests failed |
+|---|---|---|---|---|
+| IMP-45 | Exceptional recovery is for the `Shift Manager` only; `Platform Admin` is not authorized | FOCUSED_QA_PASSED | 6 story tests, 5 related existing | 0 |
+| IMP-65 | Unpaid-seat closure is financial only; preparation tasks remain unchanged; explicit Void is separate | FOCUSED_QA_PASSED | 10 story tests, 5 related existing | 0 |
+
+- IMP-45 coverage: the active branch Shift Manager can recover; Platform Admins, Shift Managers of another restaurant or branch, inactive Shift Managers and Owners get `permission-denied`, including on replay; recovery stays idempotent; closure metadata, payments and the end-of-day write-off stay correct; the console offers recovery only to a Shift Manager.
+- IMP-65 coverage: Kitchen and Bar tasks in pending, in-progress, ready, served and cancelled states are unchanged, and no task is created, deleted or cancelled; explicit Void keeps its authorization, reason, audit and idempotency; payment, balance and closed-seat protections still hold.
+- `npm run typecheck --workspace manager-console` passed.
+- Limits: Firestore emulator and jsdom with mocked callables only. The `closeTableSession` callable wrapper and a browser were not exercised. Full-system regression was not run, so neither story is fully verified.
+- Known gap: Void cannot be applied to a line after it is written off. The backend task cancellation in `advancePreparationTask` still works for an unpaid personal line after closure, but no console control exposes it.
+
+## Focused QA after IMP-38
+
+| Story | Status | Tests passed | Tests failed |
+|---|---|---|---|
+| IMP-38 | FOCUSED_QA_PASSED | 19 new, 41 related existing | 0 |
+
+- New tests: 3 in `functions/phoneFloor.test.js`, 5 in `runnerJobs.test.ts`, 8 in `stationTickets.test.ts`, 2 in `KitchenBoard.test.tsx` and 1 in `RunnersBoard.test.tsx`.
+- Coverage: approved allergy text, guest and approver on remakes; separate Kitchen, Bar and Runner cards; dish above nested options; remake icon, reason and priority; retry-safe creation; unchanged ordinary cards.
+- `npm run typecheck --workspace manager-console` passed.
+- Limits: Firestore emulator and jsdom only. No browser check or full-system regression was run.
+
+## Focused QA after IMP-39
+
+| Story | Status | Tests passed | Tests failed |
+|---|---|---|---|
+| IMP-39 | FOCUSED_QA_PASSED | 10 new, 44 related existing | 0 |
+
+- New tests: 10 `IMP-39` emulator tests in `functions/phoneFloor.test.js`.
+- Coverage: paid extras, comped dishes, partial payments and reservations, reduced and cancelled quantities, full guest payment, shared remakes, unchanged original lines, repeated and concurrent pricing, replay after payment and reservation, and ordinary allocation.
+- Defect fixed: an option cancelled before the whole dish was voided was billed again on the remake.
+- Limits: Firestore emulator and demo card checkout only. No browser check or full-system regression was run.
+
 ## Existing test inventory
 
 | Area | Location | Notes |
@@ -116,27 +151,27 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R33 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:106,166,190`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-37. | QA-11 |
 | R34 | PARTIALLY_IMPLEMENTED | `GuestServiceScreen.test.tsx:28,82`; `functions/guestExperience.test.js:867`; `tests/standalone/chatServiceIntent.test.mjs`; E2E 15, 16 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
 | R35 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:1775`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
-| R36 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-38. | QA-12 |
-| R37 | PARTIALLY_IMPLEMENTED | `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-39, IMP-41. | QA-12 |
+| R36 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable); IMP-38 tests | Verify service requests and complaints through the rendered screens. IMP-38 has focused coverage; full regression is pending. | QA-12 |
+| R37 | PARTIALLY_IMPLEMENTED | `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable); IMP-39 tests | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-41. IMP-39 has focused coverage. | QA-12 |
 | R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3063,3123`; `functions/phoneFloor.test.js:177`; E2E 50 (callable) | Verify the shared bill, cash and clearing flows in the browser; Verify table-wide payment notifications across guest devices. Plus tests for the implementation changes in IMP-24, IMP-46. | QA-13, QA-24 |
 | R39 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1571,2235`; `guestBillSummary.test.ts:58`; E2E 19 (UI) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-50. | QA-13 |
-| R40 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-39, IMP-43, IMP-44, IMP-47. | QA-13 |
+| R40 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable); IMP-39 tests | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-43, IMP-44, IMP-47. IMP-39 has focused coverage. | QA-13 |
 | R41 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86` | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-24, IMP-82, IMP-51. | QA-13, QA-23 |
 | R42 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:993,1045`; `GuestExperience.test.tsx:1755`; `RunnersBoard.test.tsx:33`; E2E 25 (callable); E2E 61 (UI request only) | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-40. | QA-13, QA-23 |
 | R43 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1571`; `RunnersBoard.test.tsx:33,62`; E2E 49 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-52. | QA-13 |
 | R44 | IMPLEMENTED_AND_VERIFIED | `functions/demoCheckout.test.js:6` (integration only); `functions/phoneFloor.test.js:693,740`; E2E 19-22 (UI) | None required. | - |
 | R45 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:436,1843`; `functions/branchIncidents.test.js:15`; `functions/paymentFailureAlerts.test.js` (integration only); E2E 21, 22 (UI) | Verify the shared bill, cash and clearing flows in the browser; Run the full test suite in CI. Plus tests for the implementation changes in IMP-53. Deferred until PayPlus activation: BLK-03, IMP-49. | QA-13, QA-19 |
 | R46 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:412,1685,1936`; E2E 19 (UI); E2E 38 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-54. Deferred until PayPlus activation: IMP-49. | QA-13 |
-| R47 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-09, IMP-45, IMP-48, IMP-74. | QA-13 |
+| R47 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable); IMP-45 tests in `functions/phoneFloor.test.js` and `FloorPaymentIntegrity.test.tsx` | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-09, IMP-48, IMP-74. IMP-45 Shift Manager-only recovery has focused coverage; full regression is pending. | QA-13 |
 | R48 | PARTIALLY_IMPLEMENTED | `functions/stationDevices.test.js:78,107`; `StationPairing.test.tsx:98`; `StationConsole.test.tsx:65`; E2E 30 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-03, IMP-63. | QA-15 |
 | R49 | IMPLEMENTED_TESTS_MISSING | No direct kiosk tests. `KitchenBoard.test.tsx:134` covers only the connection label. | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
 | R50 | PARTIALLY_IMPLEMENTED | `StationConsole.test.tsx:132,165`; `KitchenBoard.test.tsx:80`; `StationLine.test.tsx:45`; `functions/stationNoteTranslations.test.js:7` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-58. | QA-15 |
 | R51 | IMPLEMENTED_TESTS_INCOMPLETE | `StationConsole.test.tsx:105,157`; `StationRecoveryAlerts.test.tsx:12`; `functions/managerPush.test.js:32`; E2E 29 (UI) | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
 | R52 | IMPLEMENTED_TESTS_INCOMPLETE | `gaiaSettings.test.ts:5`; `stationTickets.test.ts:45,79`; `functions/branchIncidents.test.js:43,85` | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
-| R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-38, IMP-55, IMP-56. | QA-15 |
+| R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55, IMP-56. IMP-38 has focused coverage. | QA-15 |
 | R54 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55. | QA-15 |
 | R55 | PARTIALLY_IMPLEMENTED | `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-59. | QA-15 |
-| R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-38, IMP-57, IMP-60. | QA-15 |
+| R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57, IMP-60. IMP-38 has focused coverage. | QA-15 |
 | R57 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable) | Verify station workflows through the rendered tablets; Verify the bounded table-clearing Undo in the browser. Plus tests for the implementation changes in IMP-61. | QA-15, QA-25 |
 | R58 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:98,312,527`; `functions/seating.test.js:94`; `walking-skeleton.spec.ts:67` (UI) | Verify station workflows through the rendered tablets. | QA-15 |
 | R59 | PARTIALLY_IMPLEMENTED | `SeatingBoard.test.tsx:106,164,181,296`; `functions/seating.test.js:292,562,736` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-62. | QA-15 |
@@ -144,7 +179,7 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R61 | PARTIALLY_IMPLEMENTED | `shiftManagerQueue.test.tsx:152`; `approvalQueue.test.ts:52`; `functions/branchIncidents.test.js:24`; `walking-skeleton.spec.ts:3` (UI) | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-02, IMP-56, IMP-66, IMP-67. | QA-16 |
 | R62 | BLOCKED | `functions/managerPush.test.js:7,19,32,56`; `tests/standalone/managerPushWorker.test.mjs:41` | Enable and verify Shift Manager Web Push on a real phone. | BLK-04 |
 | R63 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx:139`; `functions/endOfDayMath.test.js:196` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-28, IMP-44, IMP-48, IMP-64, IMP-68. | QA-16 |
-| R64 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-45, IMP-48, IMP-65, IMP-68. | QA-16 |
+| R64 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139`; IMP-45 and IMP-65 tests in `functions/phoneFloor.test.js`, `functions/payments/allocations.test.js` and `FloorPaymentIntegrity.test.tsx` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-48, IMP-68. IMP-45 recovery authorization and IMP-65 financial-only closure have focused coverage; full regression is pending. | QA-16 |
 | R65 | PARTIALLY_IMPLEMENTED | `RestaurantOperations.test.tsx:102,255`; E2E 67, 68 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-21, IMP-69, IMP-70, IMP-71. | QA-17 |
 | R66 | PARTIALLY_IMPLEMENTED | `functions/menuTranslations.test.js:78,92,112,137`; `tests/firebase/menuCatalog.rules.test.ts:61` | Verify owner administration end to end. Plus tests for the implementation changes in IMP-72. | QA-17 |
 | R67 | PARTIALLY_IMPLEMENTED | `StationPairing.test.tsx:52,71,98`; `functions/stationDevices.test.js:78`; E2E 69 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-02, IMP-55, IMP-73, IMP-74. | QA-17 |

@@ -172,3 +172,33 @@ it("shows moved-from badges, remake priority and locale direction on kitchen tic
     act(() => root.unmount());
   }
 });
+
+it("IMP-38 renders and serves a separate remake pickup on the runner board", async () => {
+  const base = { status: "READY", tableSessionId: "s1", tableLabel: "7", orderId: "o1", quantity: 1, course: "main", isDrink: false,
+    preparationStationId: "k", readyAt: { seconds: Math.floor(Date.now() / 1000) - 20 } };
+  const remake = { ...base, remake: true, remakeId: "Rk7mQ2xP", remakeReason: "cold", readyAt: { seconds: Math.floor(Date.now() / 1000) - 5 } };
+  api.advance.mockReset();
+  api.floor.mockResolvedValue({ data: {} });
+  api.seating.mockReturnValue([]);
+  api.stations.mockReturnValueOnce([{ id: "k", name: "Kitchen" }]);
+  api.snapshot.mockReturnValueOnce({ metadata: { fromCache: false }, docs: [
+    { id: "orig", data: () => ({ ...base, orderComponentId: "l1", nameSnapshot: "Dish" }) },
+    { id: "re-opt", data: () => ({ ...remake, orderComponentId: "l1:opt:remake:Rk7mQ2xP", nameSnapshot: "Extra", parentNameSnapshot: "Dish" }) },
+    { id: "re", data: () => ({ ...remake, orderComponentId: "l1:remake:Rk7mQ2xP", nameSnapshot: "Dish" }) },
+  ] });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<RunnersBoard restaurantId="r" branchId="b" he={false} />));
+    const cards = [...host.querySelectorAll<HTMLButtonElement>(".station-job")];
+    expect(cards.map((card) => card.classList.contains("is-remake"))).toEqual([true, false]);
+    expect(cards[0].querySelector(".station-remake-icon")).not.toBeNull();
+    expect(cards[0].textContent).toContain("cold");
+    expect([...cards[0].querySelectorAll(".station-line")].map((line) => line.classList.contains("is-nested"))).toEqual([false, true]);
+    await act(async () => cards[0].click());
+    expect(api.advance).toHaveBeenCalledExactlyOnceWith({ action: "SERVED", sessionId: "s1", batchId: "",
+      tasks: [{ taskId: "re", version: 0 }, { taskId: "re-opt", version: 0 }] });
+  } finally {
+    act(() => root.unmount());
+  }
+});

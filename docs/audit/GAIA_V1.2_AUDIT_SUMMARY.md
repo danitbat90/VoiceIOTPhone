@@ -66,23 +66,23 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 ## Critical risks
 
 - **IMP-01 Scope staff role and access changes to the current restaurant (IMPLEMENTED_NOT_TESTED).** On the audited commit, an owner of restaurant A could demote or deactivate a user who is also the sole owner of restaurant B, and the staff list disclosed the other restaurant IDs of that account. The working tree now scopes staff changes and the staff list to one restaurant. This change has not been tested.
-- **IMP-38 Preserve allergy details and render remakes as their own cards.** Remakes lose free-text allergy context and render incorrectly.
-- **IMP-39 Fix twice-charged remake lines.** The new remake line inherits stale payment state on its modifiers.
+- **IMP-38 Preserve allergy details and render remakes as their own cards (FOCUSED_QA_PASSED).** On the audited commit, remakes lost free-text allergy context and rendered incorrectly. Remakes now keep the approved allergy context and appear as their own cards. Focused tests pass; full-system regression is pending.
+- **IMP-39 Fix twice-charged remake lines (FOCUSED_QA_PASSED).** On the audited commit, the new remake line inherited stale payment state on its modifiers. That line and its options now start unpaid. Focused tests pass; full-system regression is pending.
 - **IMP-43 Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED).** On the audited commit, partial manual cash left items payable and a retry could record cash twice. Manual cash is now allocated and a retry reuses the key. Focused tests pass; full-system regression is pending.
 - **IMP-44 Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED).** On the audited commit, a partially voided shared line could never be paid. Shares are now charged on the remaining quantity. Focused tests pass; full-system regression is pending.
-- **IMP-45 Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED).** On the audited commit, a table closed this way could never be cleared and active tasks were left behind. This closure is now rejected and tables already stuck can be recovered. Focused tests pass; full-system regression and a decision on Platform Admin access are pending.
+- **IMP-45 Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED).** On the audited commit, a table closed this way could never be cleared and active tasks were left behind. This closure is now rejected and tables already stuck can be recovered. Recovery is for the `Shift Manager` only; `Platform Admin` is not authorized for exceptional recovery. Focused tests pass; full-system regression is pending.
 - **IMP-55 Show every item on the station it is routed to.** Visibility depends on station names and item types instead of the configured station.
 - **IMP-64 Fix quantity handling in edit and void (FOCUSED_QA_PASSED).** On the audited commit, station quantities diverged from the bill and repeated edits reduced again. These quantities are now aligned and corrections are idempotent. Focused tests pass; full-system regression is pending.
-- **IMP-65 Close the unpaid remainder of a guest who paid earlier (FOCUSED_QA_PASSED).** On the audited commit, closure failed after an earlier payment and closed guests could add new debt. Closure now writes off only the unpaid remainder and blocks new debt for closed seats. Focused tests pass; full-system regression and a decision on preparation tasks are pending.
+- **IMP-65 Close the unpaid remainder of a guest who paid earlier (FOCUSED_QA_PASSED).** On the audited commit, closure failed after an earlier payment and closed guests could add new debt. Closure now writes off only the unpaid remainder and blocks new debt for closed seats. Closure is financial only, preparation tasks remain unchanged and explicit Void is separate. Focused tests pass; full-system regression is pending.
 - **Limited end-to-end evidence.** Most e2e tests call backend functions directly, CI skips the emulator-backed backend tests, and no physical-device or staging results exist.
 
 ## Recommended execution order
 
-1. **Already implemented in the working tree, pending review:** IMP-83, IMP-01 (IMPLEMENTED_NOT_TESTED), IMP-03 (IMPLEMENTED_NOT_TESTED), IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED).
+1. **Already implemented in the working tree, pending review:** IMP-83, IMP-01 (IMPLEMENTED_NOT_TESTED), IMP-03 (IMPLEMENTED_NOT_TESTED), IMP-05 (IMPLEMENTED_NOT_TESTED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), IMP-38 (FOCUSED_QA_PASSED), IMP-39 (FOCUSED_QA_PASSED).
 2. **Resolve product clarifications in parallel with the first fixes:** CLR-01, CLR-03, CLR-04, CLR-05, CLR-06, CLR-07.
 3. **Secure cross-restaurant isolation:** verify IMP-01, QA-01.
-4. **Fix P0 payment integrity and balance correctness:** complete full-system regression and the Definition of Done for IMP-43, IMP-44, IMP-65, IMP-45 and IMP-64, and decide Platform Admin recovery access and preparation-task handling after seat closure.
-5. **Fix P0 allergy and remake correctness:** IMP-38, IMP-39.
+4. **Fix P0 payment integrity and balance correctness:** complete full-system regression and the Definition of Done for IMP-43, IMP-44, IMP-65, IMP-45 and IMP-64.
+5. **Fix P0 allergy and remake correctness:** complete full-system regression and the Definition of Done for IMP-38 and IMP-39.
 6. **Fix P0 station routing and order visibility:** IMP-55.
 7. **Bring the full test suite into CI:** QA-19.
 8. **Complete P1 implementation work and the prerequisites of P1 verification:** IMP-02, verify IMP-03, IMP-15, IMP-16, IMP-17, IMP-21, IMP-22, IMP-28, IMP-30, IMP-31, IMP-40, IMP-41, IMP-46, IMP-47, IMP-48, IMP-82, IMP-56, IMP-57, IMP-66, IMP-69, IMP-70, IMP-77, IMP-18, IMP-50, IMP-53, IMP-67, IMP-68.
@@ -111,16 +111,35 @@ FOCUSED_QA_PASSED means the focused tests for the story pass. No story is fully 
 |---|---|---|---|---|---|---|
 | IMP-43 | Implemented; over-balance selection fixed during QA | 13 | 13 new, 14 existing | 0 (1 before the fix) | None | Firestore emulator; jsdom with mocked callables |
 | IMP-44 | Implemented | 10 | 10 new, 3 existing | 0 | None | Firestore emulator; guest UI not exercised |
-| IMP-65 | Implemented | 8 | 8 new, 3 existing | 0 | None of the listed criteria. Preparation-task state after closure is unspecified | Firestore emulator; one race per run; jsdom |
-| IMP-45 | Implemented | 5 | 5 new, 6 existing | 0 | None of the listed criteria. Platform Admin recovery access needs a product decision | Fixture-created stuck tables; Firestore emulator; jsdom |
+| IMP-65 | Implemented; financial only, preparation tasks unchanged, explicit Void separate | 10 | 10 new, 5 existing | 0 | None of the listed criteria | Firestore emulator; one race per run; jsdom |
+| IMP-45 | Implemented; recovery for Shift Manager only, Platform Admin not authorized | 6 | 6 new, 5 existing | 0 | None of the listed criteria | Fixture-created stuck tables; Firestore emulator; jsdom |
 | IMP-64 | Implemented | 6 | 6 new, 4 existing | 0 | None | Firestore emulator; jsdom with mocked callables |
 
-- **Integration scenarios:** A (partial void, partial cash and final settlement), B (paid round then seat closure), C (seat closure then recovery), D (edit then partial void) and E (lost-response retry) passed.
+- **Integration scenarios:** A (partial void, partial cash and final settlement), B (paid round then seat closure), C (seat closure then recovery), D (edit then partial void) and E (lost-response retry) passed. B and C were rerun and passed after the IMP-45 and IMP-65 decisions and are included in those stories' related existing counts.
 - **Fixes from QA:** `functions/phoneFloor.js` rejects a partial manual cash selection above the remaining balance and checks held items before rejecting option selections. `apps/manager-console/src/FloorCashForm.tsx` blocks the same over-balance selection.
-- **Open decisions:** whether Platform Admins may close seats and recover tables, and what should happen to unfinished preparation tasks of written-off items.
-- **Remaining risks:** guest payment paths still cap a selection at the remaining balance; unresolved console attempts are kept only in the same tab; a full void still cancels served tasks.
+- **Approved decisions:** IMP-45 exceptional recovery is for the `Shift Manager` only, and `Platform Admin` is not authorized. IMP-65 unpaid-seat closure is financial only, preparation tasks remain unchanged and explicit Void is separate.
+- **Open decisions:** whether Platform Admins may use Close unpaid seat itself, which they still can.
+- **Remaining risks:** guest payment paths still cap a selection at the remaining balance; unresolved console attempts are kept only in the same tab; a full void still cancels served tasks; Void is unavailable on a line after seat closure writes it off, so staff must void before closing the seat to stop preparation from the console.
 
 **Full-system regression testing:** not run. The full unit, integration, security and e2e suites and the Hebrew and English browser check remain open.
+
+## Focused QA: IMP-38 remakes
+
+| Story | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|
+| IMP-38 | Implemented; FOCUSED_QA_PASSED | 19 | 19 new, 41 existing | 0 | None | Firestore emulator; jsdom with mocked Firebase |
+
+- **Remaining risks:** remakes created before this change keep their missing allergy context, and Functions and the console must be released together.
+- **Full-system regression testing:** not run.
+
+## Focused QA: IMP-39 twice-charged remakes
+
+| Story | Implementation status | Tests added | Tests passed | Tests failed | Acceptance criteria not covered | Environment limitations |
+|---|---|---|---|---|---|---|
+| IMP-39 | Implemented; FOCUSED_QA_PASSED | 10 | 10 new, 44 existing | 0 | None | Firestore emulator; demo card checkout |
+
+- **Remaining risks:** remake lines created before this change are not repaired. A remake can still be priced after a full void has cancelled its tasks.
+- **Full-system regression testing:** not run.
 
 ## Changes in this revision
 

@@ -38,6 +38,7 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
     movedFromTableId: text("movedFromTableId"),
     movedFromTableLabel: text("movedFromTableLabel"),
     remakeFlag: data.remakeFlag === true || data.isRemake === true || data.remake === true,
+    remakeId: text("remakeId"),
     remakeReason: text("remakeReason"),
     createdAtSeconds: seconds(data.createdAt),
     eligibleAtSeconds: seconds(data.eligibleAt) ?? seconds(data.releasedAt)
