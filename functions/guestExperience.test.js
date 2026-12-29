@@ -1399,6 +1399,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   });
   const joined = await performGuestJoin(db, guest, { publicToken });
   const sessionId = joined.session.id;
+  await db.collection("restaurantAiConfigs").doc(restaurantId).set({ enabled: true, provider: "GEMINI" });
   const call = (name, args) => executeGuestLiveVoiceTool(db, guest, { sessionId, name, args });
 
   const pepsi = await call("add_order_item", {
@@ -1453,7 +1454,6 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
   const cart = await db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
   assert.deepEqual(cart.data().lines, []);
 
-  await db.collection("restaurantAiConfigs").doc(restaurantId).set({ enabled: true, provider: "GEMINI" });
   const nextDrink = await call("add_order_item", {
     menuItemId: pepsiId, quantity: 4, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "yes, add it",
   });
@@ -1591,6 +1591,7 @@ emulatorTest("voice resolves separate drink timings before final confirmation", 
     await seedItem(db, { ...place, menuId, categoryId, id: item.id, name: item.name, price: 10 });
     await db.collection("menuItems").doc(item.id).set({ preparationStationId: stationId, courseType: item.course }, { merge: true });
   }
+  await enableAssistant(db, place.restaurantId);
   const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
   const call = (name, args) => executeGuestLiveVoiceTool(db, guest, { sessionId: session.id, name, args });
   for (const item of items) {
@@ -1721,6 +1722,7 @@ emulatorTest("a voice add turn does not persist raw microphone audio", async () 
   await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
   const guest = anonymous(id("guest"));
   const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  await enableAssistant(db, place.restaurantId);
   const added = await executeGuestLiveVoiceTool(db, guest, {
     sessionId: session.id, name: "add_order_item", language: "en",
     args: { menuItemId, quantity: 1, modifierOptionIds: [], guestConfirmed: true, guestUtterance: "Add hummus" },
@@ -2250,26 +2252,58 @@ emulatorTest("IMP-16 C1 live voice is refused with AI_DISABLED when AI is off", 
   assert.equal(answer.voiceTurn, undefined);
 });
 
-emulatorTest("IMP-16 C2 known gap: live tools keep running after AI is disabled mid-session", async () => {
+emulatorTest("IMP-16 C2 live tools follow the restaurant's current AI enablement mid-session", async () => {
   const db = emulatorDb();
   const v = await qaVisit(db);
   const menuItemId = await qaMenu(db, v);
+  const ai = db.collection("restaurantAiConfigs").doc(v.place.restaurantId);
+  const disabled = (error) => error.code === "failed-precondition" && error.message.startsWith("AI_DISABLED");
+  const add = { menuItemId, guestConfirmed: true, guestUtterance: "Add hummus", quantity: 1, modifierOptionIds: [] };
+  const send = { guestConfirmed: true, guestUtterance: "Yes, send the order" };
   await v.live();
-  await db.collection("restaurantAiConfigs").doc(v.place.restaurantId).update({ enabled: false });
+  const added = await v.tool("add_order_item", add, { callId: id("add") });
+  assert.equal(added.ok, true, added.instruction);
+  const lineId = (await v.tool("get_order_draft")).cart.lines[0].lineId;
+
+  const other = await qaSibling(db, v);
+  const otherAi = db.collection("restaurantAiConfigs").doc(other.place.restaurantId);
+  await otherAi.update({ enabled: false });
+  assert.equal((await v.tool(ORDER_STATUS_TOOL)).verified, true);
+  await assert.rejects(other.tool(ORDER_STATUS_TOOL), disabled);
+  await otherAi.update({ enabled: true });
+
+  await ai.update({ enabled: false });
   await assert.rejects(v.live(), /AI_DISABLED/);
-  // Records current behavior. executeGuestLiveVoiceTool does not recheck aiConfig.enabled.
-  assert.equal((await v.tool("get_order_draft")).ok, true);
+  const forged = { enabled: true, aiEnabled: true, aiConfig: { enabled: true }, restaurantId: other.place.restaurantId };
+  for (const [name, args] of [
+    ["get_order_draft", {}],
+    [ORDER_STATUS_TOOL, {}],
+    ["search_menu", { query: "Hummus" }],
+    ["search_knowledge", { query: "WiFi" }],
+    ["add_order_item", add],
+    ["remove_order_item", { lineId, guestConfirmed: true, guestUtterance: "Remove hummus" }],
+    ["update_order_item_quantity", { lineId, quantity: 2, guestConfirmed: true, guestUtterance: "Make it two" }],
+    ["set_drink_timing", { lineId, drinkTiming: "NOW", guestConfirmed: true, guestUtterance: "Now" }],
+    ["submit_order", send],
+  ]) {
+    await assert.rejects(v.tool(name, { ...args, ...forged }, { ...forged, callId: id("off") }), disabled, name);
+  }
+  assert.equal((await other.tool(ORDER_STATUS_TOOL)).verified, true);
+  assert.equal((await db.collection("orders").where("tableSessionId", "==", v.sessionId).get()).size, 0);
+
+  await ai.update({ enabled: true });
+  const draft = await v.tool("get_order_draft");
+  assert.deepEqual(draft.cart.lines.map((line) => [line.lineId, line.quantity]), [[lineId, 1]]);
   assert.equal((await v.tool(ORDER_STATUS_TOOL)).verified, true);
   const search = await v.tool("search_menu", { query: "Hummus" });
   assert.ok(search.results?.length, JSON.stringify(search));
-  const added = await v.tool("add_order_item", { menuItemId, guestConfirmed: true, guestUtterance: "Add hummus", quantity: 1, modifierOptionIds: [] }, { callId: id("add") });
-  assert.equal(added.ok, true, added.instruction);
-  await v.tool("get_order_draft");
-  const sent = await v.tool("submit_order", { guestConfirmed: true, guestUtterance: "Yes, send the order" }, { callId: id("send") });
+  const sent = await v.tool("submit_order", send, { callId: id("send") });
   assert.equal(sent.ok, true, sent.instruction);
-  // The same callable also answers a guest who never opened a live session.
+  // A guest who never opened a live session is refused too, including when no configuration exists.
   const never = await qaVisit(db, { aiEnabled: false });
-  assert.equal((await never.tool(ORDER_STATUS_TOOL)).verified, true);
+  await assert.rejects(never.tool(ORDER_STATUS_TOOL), disabled);
+  await db.collection("restaurantAiConfigs").doc(never.place.restaurantId).delete();
+  await assert.rejects(never.tool("get_order_draft"), disabled);
 });
 
 emulatorTest("IMP-16 D1 live context with storage off is limited, de-duplicated, fresh and isolated", async () => {
@@ -2655,9 +2689,9 @@ emulatorTest("IMP-17 C4 real submission, approval hold, rejection and charged re
 });
 
 /** Wraps Firestore to observe queries and to run a hook before the first task read. */
-function qaProbeDb(db, { beforeTasks, failOrders } = {}) {
+function qaProbeDb(db, { beforeTasks, beforeSecondTasks, failOrders } = {}) {
   const log = [];
-  let hooked = false;
+  let taskReads = 0;
   const wrap = (target, path, filters = [], limit = null) => new Proxy(target, {
     get(object, prop) {
       if (prop === "doc") return (docId) => wrap(object.doc(docId), `${path}/${docId}`);
@@ -2666,9 +2700,10 @@ function qaProbeDb(db, { beforeTasks, failOrders } = {}) {
       if (prop === "limit") return (count) => wrap(object.limit(count), path, filters, count);
       if (prop === "get") return async () => {
         if (failOrders && path === "orders") throw new Error("orders unavailable");
-        if (beforeTasks && path === "preparationTasks" && !hooked) {
-          hooked = true;
-          await beforeTasks();
+        if (path === "preparationTasks") {
+          taskReads += 1;
+          if (beforeTasks && taskReads === 1) await beforeTasks();
+          if (beforeSecondTasks && taskReads === 2) await beforeSecondTasks();
         }
         const snap = await object.get();
         log.push({ path, filters, limit, reads: snap.docs ? Math.max(1, snap.docs.length) : 1 });
@@ -2681,7 +2716,10 @@ function qaProbeDb(db, { beforeTasks, failOrders } = {}) {
   return { log, db: { collection: (name) => wrap(db.collection(name), name), runTransaction: db.runTransaction.bind(db) } };
 }
 
-emulatorTest("IMP-17 D1 known gap: a remake priced between the order and task reads loses its billing state", async () => {
+const qaStatusContext = (v) => ({ guestMenuAssistant: true, guestVisit: { tableSessionId: v.sessionId, participantId: v.guest.uid },
+  restaurant: { id: v.place.restaurantId }, branch: { id: v.place.branchId }, table: { id: v.place.tableId }, session: { language: "en" } });
+
+emulatorTest("IMP-17 D1 a remake priced between the order and task reads makes the lookup unverifiable", async () => {
   const db = emulatorDb();
   const v = await qaVisit(db);
   const order = await qaOrder(v, "Steak", { task: { status: "SERVED" } });
@@ -2695,15 +2733,14 @@ emulatorTest("IMP-17 D1 known gap: a remake priced between the order and task re
   const context = { guestMenuAssistant: true, guestVisit: { tableSessionId: v.sessionId, participantId: v.guest.uid },
     restaurant: { id: v.place.restaurantId }, branch: { id: v.place.branchId }, table: { id: v.place.tableId }, session: { language: "en" } };
   const { result } = await readOrderStatusForAgent(context, (scope) => loadGuestOrderStatus(probe.db, scope));
-  // Current behavior: verified, with the remake's billing silently omitted.
-  assert.equal(result.verified, true);
-  assert.equal(result.items[1].remake, true);
-  assert.equal(result.items[1].remakeBilling, undefined);
+  assert.equal(result.verified, false);
+  assert.equal(result.items, undefined);
+  assert.match(result.reply, /cannot verify your order status/);
   const after = await loadGuestOrderStatus(db, v.statusScope);
   assert.equal(after.items[1].remakeBilling, "CHARGED_AGAIN");
 });
 
-emulatorTest("IMP-17 D2 a cancellation between the reads is reported from the newer task state", async () => {
+emulatorTest("IMP-17 D2 a cancellation between the reads makes the lookup unverifiable", async () => {
   const db = emulatorDb();
   const v = await qaVisit(db);
   const order = await qaOrder(v, "Soup");
@@ -2713,9 +2750,40 @@ emulatorTest("IMP-17 D2 a cancellation between the reads is reported from the ne
     batch.update(order.ref, { status: "CANCELLED" });
     await batch.commit();
   } });
-  const status = await loadGuestOrderStatus(probe.db, v.statusScope);
+  const { result } = await readOrderStatusForAgent(qaStatusContext(v), (scope) => loadGuestOrderStatus(probe.db, scope));
+  assert.equal(result.verified, false);
+  assert.equal(result.cancelled, undefined);
+  const status = await loadGuestOrderStatus(db, v.statusScope);
   assert.equal(status.items.length, 0);
   assert.equal(status.cancelled.length, 1);
+});
+
+emulatorTest("IMP-17 D3 order additions and task changes between batches make the lookup unverifiable", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  await qaOrder(v, "Soup");
+  const added = qaProbeDb(db, { beforeTasks: () => qaOrder(v, "Bread") });
+  await assert.rejects(loadGuestOrderStatus(added.db, v.statusScope), /changed during the lookup/);
+  assert.deepEqual(qaNames(await loadGuestOrderStatus(db, v.statusScope)), ["Bread", "Soup"]);
+
+  for (const change of [
+    (task) => task.update({ status: "READY" }),
+    (task) => task.delete(),
+    (task, row) => qaBulk(db, [["preparationTasks", { ...row, orderComponentId: `${row.orderComponentId}:sauce`, primaryComponent: false }]]),
+  ]) {
+    const many = await qaVisit(db);
+    const rows = qaRows(many, 31);
+    await qaBulk(db, rows);
+    const probe = qaProbeDb(db, { beforeSecondTasks: async () => {
+      const firstBatch = probe.log.find((entry) => entry.path === "preparationTasks").filters[1][2];
+      const task = (await db.collection("preparationTasks").where("orderId", "==", firstBatch[0]).get()).docs[0];
+      await change(task.ref, task.data());
+    } });
+    const { result } = await readOrderStatusForAgent(qaStatusContext(many), (scope) => loadGuestOrderStatus(probe.db, scope));
+    assert.equal(result.verified, false);
+    assert.equal(result.items, undefined);
+    assert.equal((await many.tool(ORDER_STATUS_TOOL)).verified, true);
+  }
 });
 
 async function qaBulk(db, rows) {
@@ -2781,13 +2849,65 @@ emulatorTest("IMP-17 E2 queries stay on this visit and tasks are read in bounded
     assert.ok(query.limit > 0);
   }
   const orderQueries = queries.filter((row) => row.path === "orders");
-  assert.deepEqual(orderQueries.map((row) => row.limit), [101, 101, 101]);
+  assert.deepEqual(orderQueries.map((row) => row.limit), [101, 101, 101, 101, 101, 101]);
   const taskQueries = queries.filter((row) => row.path === "preparationTasks");
-  assert.deepEqual(taskQueries.map((row) => row.filters[1][2].length).sort((x, y) => x - y), [10, 30, 30]);
-  assert.ok(taskQueries.every((row) => row.limit === 801));
+  assert.deepEqual(taskQueries.slice(0, 3).map((row) => [row.filters[1][2].length, row.limit]), [[30, 801], [30, 771], [10, 741]]);
+  assert.deepEqual(taskQueries.slice(3).map((row) => row.limit).sort((x, y) => x - y), [771, 801]);
   const reads = probe.log.reduce((sum, row) => sum + row.reads, 0);
-  assert.equal(reads, 3 + 70 + 1 + 2 + 70);
+  assert.equal(reads, 3 + 2 * (70 + 1) + 2 + 70 + 60);
   console.log(`IMP-17 E2 reads=${reads} queries=${probe.log.length}`);
+});
+
+/** Orders with one dish each, padded with option tasks to reach `taskCount` tasks in total. */
+function qaTaskRows(v, orderCount, taskCount) {
+  const rows = qaRows(v, orderCount);
+  const primaries = rows.filter(([collection]) => collection === "preparationTasks").map(([, task]) => task);
+  for (let index = 0; index < taskCount - orderCount; index += 1) {
+    const task = primaries[index % orderCount];
+    rows.push(["preparationTasks", { ...task, orderComponentId: `${task.orderComponentId}:option-${index}`, primaryComponent: false }]);
+  }
+  return rows;
+}
+
+emulatorTest("IMP-17 E3 the task limit applies across all batches of a lookup", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const rows = qaTaskRows(v, 60, 800);
+  await qaBulk(db, rows);
+  const probe = qaProbeDb(db);
+  const status = await loadGuestOrderStatus(probe.db, v.statusScope);
+  assert.equal(status.items.length, 60);
+  const batches = probe.log.filter((row) => row.path === "preparationTasks").slice(0, 2);
+  assert.equal(batches.reduce((sum, row) => sum + row.reads, 0), 800);
+  assert.ok(batches.every((row) => row.reads > 0 && row.reads < 800));
+
+  const last = rows.at(-1)[1];
+  await qaBulk(db, [["preparationTasks", { ...last, orderComponentId: `${last.orderComponentId}-extra` }]]);
+  await assert.rejects(loadGuestOrderStatus(db, v.statusScope), /too large/);
+  const over = await v.tool(ORDER_STATUS_TOOL);
+  assert.equal(over.verified, false);
+  assert.equal(over.items, undefined);
+  assert.match(over.reply, /cannot verify your order status/);
+});
+
+emulatorTest("IMP-17 E4 a lookup over the task limit stops before reading later batches", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const rows = qaRows(v, 70).map(([collection, row], index) => collection === "orders"
+    ? [collection, { ...row, submittedAt: Timestamp.fromMillis(1000 + index) }] : [collection, row]);
+  const primaries = rows.filter(([collection]) => collection === "preparationTasks").map(([, task]) => task);
+  // 450 tasks in each of the first two batches and 10 in the third.
+  for (const task of primaries.slice(0, 60)) {
+    for (let n = 0; n < 14; n += 1) {
+      rows.push(["preparationTasks", { ...task, orderComponentId: `${task.orderComponentId}:option-${n}`, primaryComponent: false }]);
+    }
+  }
+  await qaBulk(db, rows);
+  const probe = qaProbeDb(db);
+  const { result } = await readOrderStatusForAgent(qaStatusContext(v), (scope) => loadGuestOrderStatus(probe.db, scope));
+  assert.equal(result.verified, false);
+  assert.equal(result.items, undefined);
+  assert.deepEqual(probe.log.filter((row) => row.path === "preparationTasks").map((row) => [row.limit, row.reads]), [[801, 450], [351, 351]]);
 });
 
 const QA_PHRASES = [

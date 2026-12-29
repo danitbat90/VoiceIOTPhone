@@ -1409,6 +1409,9 @@ export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
 export async function executeGuestLiveVoiceTool(db, auth, data) {
   const scope = await resolveGuestTableScope(db, auth, data);
   if (scope.restaurant.voiceEnabled === false) fail("failed-precondition", "Voice is disabled for this restaurant.");
+  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
+  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  if (aiConfig.enabled !== true) fail("failed-precondition", "AI_DISABLED: The assistant is disabled for this restaurant.");
   const name = String(data?.name ?? "").trim();
   const rawArgs = data?.args;
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");
@@ -1465,8 +1468,6 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
     };
   }
   const order = await readGuestOrder(db, scope);
-  const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
-  const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   const language = scope.language;
   const context = buildGuestMenuContext(scope, [], "menu", "guest-live-tool", language, aiConfig);
   context.recentMessages = [];

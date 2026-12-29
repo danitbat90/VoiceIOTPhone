@@ -132,6 +132,7 @@ test("43 R10 R13 simulated chat suggestion stays unsent until explicit review", 
 });
 
 test("44 R11 R19 voice tool simulation adds, reviews and explicitly sends", async ({ gaia }) => {
+  await gaia.restaurant.firestore.doc(`restaurantAiConfigs/${gaia.restaurant.id}`).update({ enabled: true });
   const { guest, sessionId } = await visit(gaia);
   const tool = (name: string, args: object) => guest.call("executeGuestLiveVoiceTool", { sessionId, name, args, language: "en" });
   // Voice is on unless the restaurant explicitly sets voiceEnabled to false.
@@ -158,6 +159,7 @@ test("44 R11 R19 voice tool simulation adds, reviews and explicitly sends", asyn
 });
 
 test("45 R11 R13 ambiguous speech does not submit or erase a draft", async ({ gaia }) => {
+  await gaia.restaurant.firestore.doc(`restaurantAiConfigs/${gaia.restaurant.id}`).update({ enabled: true });
   await gaia.restaurant.update({ voiceEnabled: true });
   const { guest, sessionId } = await visit(gaia);
   await guest.save([line(gaia, "starter")]);

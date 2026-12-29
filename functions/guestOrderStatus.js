@@ -28,6 +28,20 @@ function rows(snapshot, max) {
   return snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
 }
 
+/** Throws unless a repeated query returned the same documents at the same Firestore versions. */
+function assertUnchanged(before, after) {
+  if (!after || !Array.isArray(after.docs) || after.docs.length !== before.docs.length) {
+    throw new Error("Order status changed during the lookup.");
+  }
+  const versions = new Map(after.docs.map((doc) => [doc.id, doc.updateTime]));
+  for (const doc of before.docs) {
+    const version = versions.get(doc.id);
+    if (!version || typeof doc.updateTime?.isEqual !== "function" || !doc.updateTime.isEqual(version)) {
+      throw new Error("Order status changed during the lookup.");
+    }
+  }
+}
+
 function millis(value) {
   return typeof value?.toMillis === "function" ? value.toMillis() : 0;
 }
@@ -192,11 +206,12 @@ export async function loadGuestOrderStatus(db, scope) {
 
   const sameVisit = (row) => row.restaurantId === restaurantId && row.branchId === branchId && row.tableSessionId === sessionId;
   const visitOrders = db.collection("orders").where("tableSessionId", "==", sessionId);
-  const orderSnaps = await Promise.all([
-    visitOrders.where("participantAuthUid", "==", participantId).limit(MAX_ORDERS + 1).get(),
-    visitOrders.where("beneficiaryParticipantId", "==", participantId).limit(MAX_ORDERS + 1).get(),
-    visitOrders.where("shared", "==", true).limit(MAX_ORDERS + 1).get(),
-  ]);
+  const orderQueries = [
+    visitOrders.where("participantAuthUid", "==", participantId).limit(MAX_ORDERS + 1),
+    visitOrders.where("beneficiaryParticipantId", "==", participantId).limit(MAX_ORDERS + 1),
+    visitOrders.where("shared", "==", true).limit(MAX_ORDERS + 1),
+  ];
+  const orderSnaps = await Promise.all(orderQueries.map((query) => query.get()));
   const byId = new Map();
   for (const snap of orderSnaps) {
     for (const order of rows(snap, MAX_ORDERS)) {
@@ -224,17 +239,31 @@ export async function loadGuestOrderStatus(db, scope) {
   for (let index = 0; index < orders.length; index += IN_CHUNK) {
     chunks.push(orders.slice(index, index + IN_CHUNK).map((order) => order.id));
   }
-  const taskSnaps = await Promise.all(chunks.map((ids) => db.collection("preparationTasks")
-    .where("tableSessionId", "==", sessionId)
-    .where("orderId", "in", ids)
-    .limit(MAX_TASKS + 1)
-    .get()));
   const tasksByOrder = new Map(orders.map((order) => [order.id, []]));
-  for (const snap of taskSnaps) {
-    for (const task of rows(snap, MAX_TASKS)) {
+  const taskReads = [];
+  let taskCount = 0;
+  for (const ids of chunks) {
+    const remaining = MAX_TASKS - taskCount;
+    const query = db.collection("preparationTasks")
+      .where("tableSessionId", "==", sessionId)
+      .where("orderId", "in", ids)
+      .limit(remaining + 1);
+    const snap = await query.get();
+    const tasks = rows(snap, remaining);
+    taskCount += tasks.length;
+    taskReads.push({ query, snap });
+    for (const task of tasks) {
       if (sameVisit(task)) tasksByOrder.get(task.orderId)?.push(task);
     }
   }
+
+  // Every earlier read must still hold after the last task batch, so all snapshots describe one moment.
+  const earlier = [
+    ...orderQueries.map((query, index) => ({ query, snap: orderSnaps[index] })),
+    ...taskReads.slice(0, -1),
+  ];
+  const again = await Promise.all(earlier.map(({ query }) => query.get()));
+  earlier.forEach(({ snap }, index) => assertUnchanged(snap, again[index]));
 
   const out = { items: [], rejected: [], cancelled: [], unverified: [] };
   for (const order of orders) projectOrder(order, tasksByOrder.get(order.id), visibility(order), out);

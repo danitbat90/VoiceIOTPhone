@@ -1074,7 +1074,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Live voice context is added to the server-locked Gemini system instruction. With retention on, it comes from this guest's own retained thread. With retention off, it comes only from verified `voiceTurns` held in page memory. Context is limited to the last 10 turns, de-duplicated by turn id, and signed turns expire after 4 hours. The instruction tells Gaia not to repeat earlier replies or act on them.
 - `firebaseGuest.ts` keeps the turns in memory only, keyed by guest uid and session. A speech failure still leaves the written reply in place.
 - Modified files: `functions/guestVoiceTurn.js` (new), `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `apps/guest-web/src/firebaseGuest.ts`, `apps/guest-web/src/useGuestChatVoice.ts`.
-- Assumptions and risks: the same guest can replay their own signed reply during the 5-minute window. Rotating `GEMINI_API_KEY` invalidates outstanding proofs. With retention off, a page reload drops the context. `executeGuestLiveVoiceTool` does not recheck `aiConfig.enabled`, so a live session opened before AI was disabled keeps working until it ends. Replies over 4000 characters get no proof.
+- Assumptions and risks: the same guest can replay their own signed reply during the 5-minute window. Rotating `GEMINI_API_KEY` invalidates outstanding proofs. With retention off, a page reload drops the context. Replies over 4000 characters get no proof.
 
 **Focused QA:**
 - Result: remains IMPLEMENTED_NOT_TESTED because of the open defect below.
@@ -1084,6 +1084,11 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Defect: `executeGuestLiveVoiceTool` never checks `aiConfig.enabled`. After AI is disabled during a live session, `get_order_draft`, `get_submitted_order_status`, `search_menu`, `add_order_item` and `submit_order` still succeed. A seated guest who never opened a live session can also call it while AI is off.
 - Known limitations: the same guest can replay their own proof for 5 minutes; a reload drops context when storage is off; context text is cut to 600 characters; the server takes the last 10 supplied turns before filtering; with storage on, context follows the retention window instead of 4 hours; an idempotent retry with storage off gets no proof.
 - Environment: Firestore emulator, mocked Gemini and TTS, jsdom. No browser, real device or live model check.
+
+**Developer fix (awaiting focused QA):**
+- `executeGuestLiveVoiceTool` now reads `restaurantAiConfigs/{restaurantId}` for the resolved guest scope on every call, after the existing authorization and `voiceEnabled` checks and before any tool runs. When `aiConfig.enabled !== true`, it refuses with `failed-precondition` and the existing `AI_DISABLED` message. Modified file: `functions/guestExperience.js`.
+- `IMP-16 C2` in `functions/guestExperience.test.js` now asserts refusal of read and write tools while AI is off, ignored client flags, isolation from another restaurant's configuration and recovery after re-enabling. Three existing live-tool tests in that file and E2E 44 and 45 in `e2e/tests/resilience.spec.ts` now enable AI in their setup.
+- Developer check: the four changed `guestExperience.test.js` tests passed on the Firestore emulator. E2E 44 and 45 were not run. Status remains IMPLEMENTED_NOT_TESTED.
 
 **User Story:**
 
@@ -1146,6 +1151,12 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Defect: orders and tasks are read separately. If a remake is charged between the reads, the result is `verified: true` and the remake's billing state is omitted.
 - Known limitations: live voice and unrecognized typed phrasing depend on the model calling the tool; several review patterns in `functions/agent/orderStatus.js` are unreachable because `isOrderReviewRequest` rejects them, such as "What have I ordered?", "What did we order?", "מה הזמנו?" and "our order"; natural Spanish, French and Arabic "what did I order" questions are unrecognized; the 100-order limit counts shared visit orders the guest does not take part in; the participants read has no query limit; plus the assumptions listed above.
 - Environment: Firestore emulator, scripted Gemini responses, jsdom. No browser or live model check.
+
+**Developer fix (awaiting focused QA):**
+- After the task reads, `loadGuestOrderStatus` repeats the three order queries and every earlier task batch and compares document ids and Firestore `updateTime` values. Any difference, or a missing version, makes the lookup return `verified: false`.
+- Task batches are read in order against one 800-task budget. Each query is limited to the remaining budget plus one, and exceeding 800 in total returns `verified: false`. Modified file: `functions/guestOrderStatus.js`.
+- In `functions/guestExperience.test.js`, `IMP-17 D1` and `D2` now assert an unverifiable result, `D3` covers an added order and task changes between batches, `E2` reflects the new reads, and `E3` and `E4` cover the global task limit. A 70-dish lookup now uses 277 document reads in 15 operations.
+- Developer check: `IMP-17 D1`–`D3` and `E1`–`E4` passed on the Firestore emulator. The `IMP-17 F4` defect is still open. Status remains IMPLEMENTED_NOT_TESTED.
 
 **User Story:**
 
