@@ -164,7 +164,7 @@ async function describeLines(db, lines, read = (ref) => ref.get(), includeTiming
 
 function cartInstruction(kind) {
   if (kind === "empty") {
-    return "The unsent cart is empty. Nothing has been sent. Ask what the guest would like.";
+    return "The unsent cart is empty. This says nothing about dishes sent earlier; call get_submitted_order_status if the guest asks about those. Otherwise ask what the guest would like.";
   }
   if (kind === "added" || kind === "changed") {
     return "The change is only in the unsent cart. It has NOT been sent. Tell the guest what changed, mention that they can still change the order, and ask if they want anything else. When they say they are finished, call get_order_draft, read every line back with its stationName, and wait for an explicit yes before submit_order. Name the bar or the kitchen from stationName. Do not call a bar item a kitchen order.";

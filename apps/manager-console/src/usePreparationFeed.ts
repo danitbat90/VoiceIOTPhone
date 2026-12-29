@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { collection, onSnapshot, query, where, type DocumentData } from "firebase/firestore";
+import { collection, onSnapshot, query, where, type DocumentData, type Query } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { DEFAULT_STATION_TIMERS, subscribeRestaurantProfile, type PreparationStationType, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { effectiveStationType, type StationTask } from "./stationTickets";
+import { LIVE_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS } from "./preparationTasks";
 
 interface Station { id: string; name: string; stationType?: PreparationStationType | null }
 interface Feed { scope: string; tasks: StationTask[]; stations: Station[]; state: "loading" | "live" | "stale" }
@@ -48,7 +49,7 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
   };
 }
 
-export function usePreparationFeed(restaurantId: string, branchId: string, deviceTimers?: StationTimers) {
+export function usePreparationFeed(restaurantId: string, branchId: string, deviceTimers?: StationTimers, servedHistory = true) {
   const scope = JSON.stringify([restaurantId, branchId]);
   const [feed, setFeed] = useState<Feed>();
   const [timers, setTimers] = useState(DEFAULT_STATION_TIMERS);
@@ -67,15 +68,21 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
   useEffect(() => {
     let stopped = false;
     const stops: Array<() => void> = [];
-    const byStation = new Map<string, StationTask[]>();
+    const byListener = new Map<string, StationTask[]>();
     const cached = new Set<string>();
     let failed = false;
     let stations: Station[] = [];
     const merged = () => {
       const tasks = new Map<string, StationTask>();
-      for (const rows of byStation.values()) for (const task of rows) if (!tasks.has(task.id)) tasks.set(task.id, task);
+      for (const rows of byListener.values()) {
+        for (const task of rows) {
+          const seen = tasks.get(task.id);
+          if (!seen || (task.preparationVersion ?? 0) > (seen.preparationVersion ?? 0)) tasks.set(task.id, task);
+        }
+      }
       return [...tasks.values()];
     };
+    const listeners = () => stations.length * (servedHistory ? 2 : 1);
     const fail = () => {
       if (stopped || failed) return;
       failed = true;
@@ -89,24 +96,64 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
       if (stopped) return;
       stations = [...new Map(data.stations.map((station) => [station.id, station])).values()];
       if (!stations.length) setFeed({ scope, state: "live", stations, tasks: [] });
+      const rotations: Array<() => void> = [];
       for (const station of stations) {
         const stationType = effectiveStationType(station);
-        const ref = query(collection(getDb(), "preparationTasks"), where("restaurantId", "==", restaurantId),
-          where("branchId", "==", branchId), where("preparationStationId", "==", station.id));
-        stops.push(onSnapshot(ref, { includeMetadataChanges: true }, (snapshot) => {
-          if (stopped || failed) return;
-          if (snapshot.metadata.fromCache) cached.add(station.id);
-          else cached.delete(station.id);
-          byStation.set(station.id, snapshot.docs
-            .map((entry) => ({ ...readTask(entry.id, entry.data(), station.name), stationType }))
-            .filter((task) => !task.preparationStationId || task.preparationStationId === station.id));
-          const state = cached.size ? "stale" : byStation.size === stations.length ? "live" : "loading";
-          setFeed({ scope, state, stations, tasks: merged() });
-        }, fail));
+        const scoped = () => [
+          where("restaurantId", "==", restaurantId),
+          where("branchId", "==", branchId),
+          where("preparationStationId", "==", station.id),
+        ] as const;
+        const watch = (key: string, ref: Query<DocumentData>, accept: (fromCache: boolean) => boolean = () => true) =>
+          onSnapshot(ref, { includeMetadataChanges: true }, (snapshot) => {
+            if (stopped || failed || !accept(snapshot.metadata.fromCache)) return;
+            if (snapshot.metadata.fromCache) cached.add(key);
+            else cached.delete(key);
+            byListener.set(key, snapshot.docs
+              .map((entry) => ({ ...readTask(entry.id, entry.data(), station.name), stationType }))
+              .filter((task) => !task.preparationStationId || task.preparationStationId === station.id));
+            const state = cached.size ? "stale" : byListener.size === listeners() ? "live" : "loading";
+            setFeed({ scope, state, stations, tasks: merged() });
+          }, fail);
+        const tasksRef = collection(getDb(), "preparationTasks");
+        // Unfinished work is never limited.
+        stops.push(watch(`live:${station.id}`, query(tasksRef, ...scoped(),
+          where("status", "in", LIVE_PREPARATION_STATUSES))));
+        if (!servedHistory) continue;
+        const historyQuery = () => query(tasksRef, ...scoped(), where("status", "==", "SERVED"),
+          where("servedAt", ">=", new Date(Date.now() - SERVED_HISTORY_SECONDS * 1000)));
+        const key = `served:${station.id}`;
+        let stopHistory = watch(key, historyQuery());
+        let stopNext: (() => void) | null = null;
+        rotations.push(() => {
+          if (stopNext) return;
+          // The replacement takes over once the server confirms it, so history never blinks out.
+          let active = false;
+          const next = watch(key, historyQuery(), (fromCache) => {
+            if (active) return true;
+            if (fromCache) return false;
+            active = true;
+            stopHistory();
+            if (stopNext) {
+              stopHistory = stopNext;
+              stopNext = null;
+            }
+            return true;
+          });
+          if (active) stopHistory = next;
+          else stopNext = next;
+        });
+        stops.push(() => { stopHistory(); stopNext?.(); });
+      }
+      if (rotations.length) {
+        const timer = window.setInterval(() => {
+          if (!stopped && !failed) rotations.forEach((rotate) => rotate());
+        }, SERVED_HISTORY_REFRESH_SECONDS * 1000);
+        stops.push(() => window.clearInterval(timer));
       }
     }).catch(fail);
     return () => { stopped = true; stops.forEach((stop) => stop()); };
-  }, [restaurantId, branchId, scope, retry]);
+  }, [restaurantId, branchId, scope, retry, servedHistory]);
   const current = feed?.scope === scope ? feed : undefined;
   return { timers: deviceTimers ?? timers, nowSeconds, tasks: current?.tasks ?? [], stations: current?.stations ?? [], state: current?.state ?? "loading" };
 }

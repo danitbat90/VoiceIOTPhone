@@ -276,17 +276,94 @@ async function readGuestTable(tx, db, tableRef, publicToken, allowClosed = false
   return { table, session, sessionRef, restaurant: restaurantSnap.data(), branch };
 }
 
+function movedFrom(session, tableId) {
+  return session.movedFromTableId === tableId
+    || (Array.isArray(session.previousTableIds) && session.previousTableIds.includes(tableId));
+}
+
+function seatedParticipant(participant, sessionId, session, authUid) {
+  return Boolean(participant
+    && participant.authUid === authUid
+    && participant.tableSessionId === sessionId
+    && participant.restaurantId === session.restaurantId
+    && participant.branchId === session.branchId
+    && participant.tableId === session.tableId);
+}
+
+/**
+ * Find the OPEN visit that moved away from this table and already seats `authUid`.
+ * Membership comes only from the stored participant, so a new phone finds nothing.
+ */
+async function findMovedVisit(tx, db, tableId, table, authUid) {
+  const { restaurantId, branchId } = table;
+  const open = await tx.get(db.collection("tableSessions").where("restaurantId", "==", restaurantId)
+    .where("branchId", "==", branchId).where("status", "==", "OPEN"));
+  const candidates = open.docs.filter((doc) => {
+    const session = doc.data();
+    const current = pointerId(session.tableId);
+    return current && current !== tableId && isOpenVisitForTable(session, current, restaurantId, branchId)
+      && movedFrom(session, tableId);
+  }).sort((left, right) => (right.data().movedAt?.toMillis?.() ?? 0) - (left.data().movedAt?.toMillis?.() ?? 0));
+  for (const doc of candidates) {
+    const session = doc.data();
+    const participant = (await tx.get(doc.ref.collection("participants").doc(authUid))).data();
+    if (!seatedParticipant(participant, doc.id, session, authUid)) continue;
+    const destination = (await tx.get(db.collection("tables").doc(session.tableId))).data();
+    if (!destination || destination.active === false || destination.restaurantId !== restaurantId
+      || destination.branchId !== branchId || destination.activeTableSessionId !== doc.id) continue;
+    return { sessionRef: doc.ref, session, participant, table: destination };
+  }
+  return null;
+}
+
+/** Resume only an existing seat in a moved visit. Never creates a session or participant. */
+async function resumeMovedVisit(db, authUid, publicToken) {
+  const tableRef = await locateGuestTable(db, publicToken);
+  return db.runTransaction(async (tx) => {
+    const { table, session, sessionRef, restaurant, branch } = await readGuestTable(tx, db, tableRef, publicToken, true);
+    let visit = null;
+    if (sessionRef) {
+      const participant = (await tx.get(sessionRef.collection("participants").doc(authUid))).data();
+      if (participant) {
+        // The visit moved back to this table after the preview.
+        if (pointerId(session.movedFromTableId) && seatedParticipant(participant, sessionRef.id, session, authUid)) {
+          visit = { sessionRef, session, participant };
+        }
+      } else {
+        visit = await findMovedVisit(tx, db, tableRef.id, table, authUid);
+      }
+    } else {
+      visit = await findMovedVisit(tx, db, tableRef.id, table, authUid);
+    }
+    if (!visit) fail("failed-precondition", "This table session is not available to this guest.");
+    return joinResult(visit.sessionRef.id, visit.session, visit.participant, false, false, {
+      restaurantName: restaurant.name,
+      branchName: branch.name,
+      themeId: restaurant.themeId,
+    });
+  }, { readOnly: true });
+}
+
 /** Read the public-facing details of a table without creating a participant. */
 export async function performGuestTablePreview(db, auth, data) {
   const authUid = assertAnonymousGuest(auth);
   const publicToken = normalizePublicToken(data?.publicToken);
   const tableRef = await locateGuestTable(db, publicToken);
   return db.runTransaction(async (tx) => {
-    const { table, sessionRef, restaurant, branch } = await readGuestTable(tx, db, tableRef, publicToken, true);
+    const located = await readGuestTable(tx, db, tableRef, publicToken, true);
+    const { restaurant, branch } = located;
+    let { table, sessionRef } = located;
     const members = sessionRef?.collection("participants");
-    const [participant, joined] = members ? await Promise.all([tx.get(members.doc(authUid)), tx.get(members)]) : [null, null];
+    let [participant, joined] = members ? await Promise.all([tx.get(members.doc(authUid)), tx.get(members)]) : [null, null];
+    const moved = participant?.exists ? null : await findMovedVisit(tx, db, tableRef.id, table, authUid);
+    if (moved) {
+      ({ table, sessionRef } = moved);
+      joined = await tx.get(sessionRef.collection("participants"));
+      participant = joined.docs.find((doc) => doc.id === authUid) ?? null;
+    }
     return {
-      tableLabel: displayNameOrNull(table.label) ?? "",
+      ...(moved ? { movedVisit: true } : {}),
+      tableLabel: (moved ? displayNameOrNull(moved.session.tableLabel) : null) ?? displayNameOrNull(table.label) ?? "",
       restaurantName: displayNameOrNull(restaurant.name) ?? "",
       logoUrl: publicRasterImage(restaurant.logoUrl) || null,
       branchName: displayNameOrNull(branch.name),
@@ -368,12 +445,14 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
 /** Callable entry. The uid comes from auth. */
 export async function performGuestJoin(db, auth, data) {
   const authUid = assertAnonymousGuest(auth);
-  const joined = await joinOrCreateTableSessionForGuest(db, {
-    authUid,
-    publicToken: data?.publicToken,
-    displayName: data?.displayName,
-    language: data?.language,
-  });
+  const joined = data?.resumeMovedVisit === true
+    ? await resumeMovedVisit(db, authUid, normalizePublicToken(data?.publicToken))
+    : await joinOrCreateTableSessionForGuest(db, {
+      authUid,
+      publicToken: data?.publicToken,
+      displayName: data?.displayName,
+      language: data?.language,
+    });
   await touchGuestTableView(db, joined.session.id);
   return joined;
 }

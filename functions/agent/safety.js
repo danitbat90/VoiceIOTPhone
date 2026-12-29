@@ -10,6 +10,7 @@ import {
 } from "./modifierFollowUp.js";
 import { guestMenuUnverifiedReply, isGuestMenuAssistant } from "./guestMenuMode.js";
 import { languageFromGuestText, localizedNameValues, menuDisplayName } from "./menuNames.js";
+import { guestOrderStatusScope, isOrderStatusRequest, ORDER_STATUS_EVIDENCE_ID, orderStatusTurnResult } from "./orderStatus.js";
 
 export { isModifierFollowUpSelection };
 
@@ -774,6 +775,19 @@ export function enforceAgentGroundingPolicies(context, result, runtime) {
   }
 
   if (isSafetyCriticalRequest(anchorText)) return allergyDisclosureResult(context, knownEvidence);
+
+  const orderStatus = guestOrderStatusScope(context) ? runtime.evidence?.get?.(ORDER_STATUS_EVIDENCE_ID) : null;
+  if (orderStatus?.facts?.orderStatusReply) {
+    const changesOrder = asArray(result.actions).some((action) => action && (MUTATING_ACTIONS.has(action.type) || ORDER_STATE_ACTIONS.has(action.type)));
+    const cited = evidenceIds.includes(ORDER_STATUS_EVIDENCE_ID);
+    const onlyStatus = !knownEvidence.some((entry) => entry.evidenceId !== ORDER_STATUS_EVIDENCE_ID && entry.trust !== "SESSION");
+    const statusOnlyReview = cited && !hasOrderEvidence(knownEvidence) && !asArray(result.actions).some(actionRequiresAuthorization);
+    if (isOrderStatusRequest(anchorText) || statusOnlyReview
+      || (!changesOrder && (cited || (onlyStatus && ["ORDER_REVIEW", "OTHER"].includes(result.intent))))) {
+      const canonical = orderStatusTurnResult(orderStatus.facts.orderStatusReply, ORDER_STATUS_EVIDENCE_ID, orderStatus.facts.verified === true);
+      return { ...canonical, _grounding: runtime.publicEvidence(canonical.evidenceIds), _safetyIntervention: "CANONICAL_ORDER_STATUS" };
+    }
+  }
 
   const orderStateActions = asArray(result.actions).filter((action) => action && ORDER_STATE_ACTIONS.has(action.type));
   if (context.turn?.triggerType === "MANAGER_RESUME" && orderStateActions.length) {

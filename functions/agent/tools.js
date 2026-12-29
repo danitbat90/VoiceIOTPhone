@@ -1,7 +1,18 @@
 import { isAdvisoryKnowledgeQuestion, isMenuDiscoveryQuestion, rankMenuItems, recommendationSearchQuery } from "./menuSearch.js";
 import { prefetchModifierFollowUp } from "./modifierFollowUp.js";
 import { prefetchOrderDisambiguation } from "./orderDisambiguation.js";
-import { isOperationsRequest, isRestaurantProfileRequest, latestAnchorMessage } from "./safety.js";
+import { isOperationsRequest, isRestaurantProfileRequest, isSafetyCriticalRequest, latestAnchorMessage } from "./safety.js";
+import {
+  guestOrderStatusScope,
+  hasSubmittedDishes,
+  isOrderStatusRequest,
+  isSubmittedOrderReview,
+  ORDER_STATUS_PREFETCH,
+  ORDER_STATUS_TOOL,
+  ORDER_STATUS_TOOL_DEFINITION,
+  readOrderStatusForAgent,
+} from "./orderStatus.js";
+import { loadGuestOrderStatus } from "../guestOrderStatus.js";
 import { searchVectorStore } from "./openaiHttp.js";
 import { getCachedMenuCatalog } from "./menuCatalogCache.js";
 import { assertBranchStock } from "../branchStock.js";
@@ -454,7 +465,20 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
     return publicEvidence;
   };
 
+  const orderStatusEnabled = Boolean(guestOrderStatusScope(context));
+  const definitions = orderStatusEnabled ? [...AGENT_TOOL_DEFINITIONS, ORDER_STATUS_TOOL_DEFINITION] : AGENT_TOOL_DEFINITIONS;
+  let orderStatusPromise = null;
+
   async function execute(name, args = {}) {
+    if (name === ORDER_STATUS_TOOL && orderStatusEnabled) {
+      orderStatusPromise ??= readOrderStatusForAgent(context, (scope) => loadGuestOrderStatus(db, scope), getCatalog)
+        .then(({ result, evidence: entry }) => {
+          register(entry);
+          return result;
+        });
+      return orderStatusPromise;
+    }
+
     if (name === "search_menu") {
       const catalog = await getCatalog();
       const dietary = compactStrings(args.dietaryTags).map(normalize);
@@ -659,13 +683,13 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       ok: false,
       errorCode: "UNKNOWN_TOOL",
       requestedTool: String(name ?? "").slice(0, 100),
-      allowedTools: AGENT_TOOL_DEFINITIONS.map((definition) => definition.name),
+      allowedTools: definitions.map((definition) => definition.name),
       instruction: "Only the listed retrieval tools exist. Never call mutation tools. Put order mutations in the final AgentTurnResult.actions array after canonical retrieval and explicit guest authorization.",
     };
   }
 
   return {
-    definitions: AGENT_TOOL_DEFINITIONS,
+    definitions,
     execute,
     evidence,
     async warmMenuCatalog() {
@@ -673,6 +697,19 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       return menuCatalogCacheMeta;
     },
     async prefetchMenuDiscovery(context) {
+      if (orderStatusEnabled) {
+        const statusQuery = String(latestAnchorMessage(context)?.content ?? "").trim();
+        const cartEmpty = !asArray(context.orderDraft?.items).some((line) => Number(line?.quantity ?? 0) > 0);
+        const explicit = isOrderStatusRequest(statusQuery);
+        if ((explicit || (cartEmpty && isSubmittedOrderReview(statusQuery)))
+          && !isSafetyCriticalRequest(statusQuery) && !isPendingOrderSubmit(context, statusQuery)) {
+          const status = await execute(ORDER_STATUS_TOOL, {});
+          if (explicit || hasSubmittedDishes(status)) return { kind: ORDER_STATUS_PREFETCH, ...status };
+          // Nothing was sent, so the ordinary cart review answers this turn.
+          evidence.delete(status.evidenceId);
+          orderStatusPromise = null;
+        }
+      }
       const modifierPrefetch = await prefetchModifierFollowUp(context, { execute, getCatalog });
       if (modifierPrefetch) return modifierPrefetch;
       const disambiguationPrefetch = await prefetchOrderDisambiguation(context, { execute, getCatalog });

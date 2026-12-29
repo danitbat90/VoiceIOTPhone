@@ -158,6 +158,8 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
   const [notice, setNotice] = useState<GuestNotice | null>(publicToken ? null : "invalid-token");
   const [joining, setJoining] = useState(false);
   const pending = useRef(false);
+  const joinedRef = useRef(onJoined);
+  useEffect(() => { joinedRef.current = onJoined; }, [onJoined]);
 
   useEffect(() => {
     if (!publicToken) return;
@@ -168,6 +170,11 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
         if (disposed) return;
         const table = await services.preview(token);
         if (disposed) return;
+        if (table.movedVisit && services.resumeMovedVisit) {
+          const visit = await services.resumeMovedVisit(token);
+          if (!disposed) joinedRef.current(visit);
+          return;
+        }
         setName(table.ownDisplayName ?? "");
         setPreview(table);
       } catch (error) {

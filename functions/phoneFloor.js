@@ -799,6 +799,30 @@ export async function getStationServiceQueue(db, uid, data) {
   return groups.flat().sort((a,b) => a.time - b.time);
 }
 
+function millisOf(value) {
+  const millis = typeof value?.toMillis === "function" ? value.toMillis() : Number(value ?? 0);
+  return Number.isFinite(millis) && millis > 0 ? millis : 0;
+}
+
+/** Move metadata recorded on the visit by a table move, or null when the visit never moved. */
+function visitMove(visit) {
+  const movedFromTableId = typeof visit.movedFromTableId === "string" ? visit.movedFromTableId.trim() : "";
+  if (!movedFromTableId) return null;
+  const earlier = new Set([movedFromTableId, ...(Array.isArray(visit.previousTableIds) ? visit.previousTableIds : [])]);
+  return {
+    at: millisOf(visit.movedAt),
+    earlier,
+    fields: { movedFromTableId, movedFromTableLabel: String(visit.movedFromTableLabel ?? "").trim() || movedFromTableId },
+  };
+}
+
+/** Only jobs that already existed when the visit moved carry the move. */
+function movedJobFields(move, job, createdAtMs) {
+  if (!move) return {};
+  if (job.movedFromTableId || move.earlier.has(job.tableId)) return move.fields;
+  return move.at && createdAtMs && createdAtMs <= move.at ? move.fields : {};
+}
+
 export async function getBranchFloor(db, uid, data) {
   const restaurantId = String(data?.restaurantId ?? "").trim();
   const branchId = String(data?.branchId ?? "").trim();
@@ -818,6 +842,16 @@ export async function getBranchFloor(db, uid, data) {
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
     const visit = { ...session.data(), id: session.id };
+    const move = visitMove(visit);
+    const intentsById = move ? new Map(intents.docs.map((intent) => [intent.id, intent.data()])) : null;
+    // A reversed cash collection reopens as a replacement intent; date it from the original request.
+    const cashOrigin = (intent) => {
+      let origin = intent;
+      for (let hops = 0; hops < 20 && !origin.movedFromTableId && intentsById?.has(origin.replacesIntentId); hops += 1) {
+        origin = intentsById.get(origin.replacesIntentId);
+      }
+      return origin;
+    };
     const openIntents = intents.docs.filter((intent) => intent.data().status === "OPEN" && sameVisit(intent.data(), visit));
     const pendingRequests = requests.docs.filter((request) => request.data().status === "PENDING"
       && (profile.role !== "STATION_DEVICE" || serviceTarget(request.data()) === "RUNNERS")
@@ -858,6 +892,7 @@ export async function getBranchFloor(db, uid, data) {
         ...(request.data().noteTranslationSource === String(request.data().note ?? "").trim() && request.data().noteTranslations
           ? { noteTranslations: request.data().noteTranslations } : {}),
         requestedAtMs: Number(request.data().requestedAtMs ?? 0),
+        ...movedJobFields(move, request.data(), millisOf(request.data().requestedAtMs) || millisOf(request.data().createdAt)),
       })),
       doneServiceRequests: requests.docs.filter((request) => request.data().status === "COMPLETED"
         && (profile.role !== "STATION_DEVICE" || serviceTarget(request.data()) === "RUNNERS")).map((request) => ({
@@ -868,14 +903,18 @@ export async function getBranchFloor(db, uid, data) {
         kind: request.data().kind,
         completedAtMs: typeof request.data().completedAt?.toMillis === "function" ? request.data().completedAt.toMillis() : 0,
       })),
-      cashRequests: openIntents.map((intent) => ({
-        intentId: intent.id,
-        sessionId: session.id,
-        tableLabel: String(intent.data().tableLabel ?? tableLabel),
-        ...runnerCashIdentity({ ...intent.data(), id: intent.id }, accounts.get(intent.data().accountId), orders, people, visit),
-        billAmountMinor: Number(intent.data().billAmountMinor ?? 0),
-        createdAtMs: typeof intent.data().createdAt?.toMillis === "function" ? intent.data().createdAt.toMillis() : 0,
-      })),
+      cashRequests: openIntents.map((intent) => {
+        const origin = cashOrigin(intent.data());
+        return {
+          intentId: intent.id,
+          sessionId: session.id,
+          tableLabel: move && tableLabel ? tableLabel : String(intent.data().tableLabel ?? tableLabel),
+          ...runnerCashIdentity({ ...intent.data(), id: intent.id }, accounts.get(intent.data().accountId), orders, people, visit),
+          billAmountMinor: Number(intent.data().billAmountMinor ?? 0),
+          createdAtMs: typeof intent.data().createdAt?.toMillis === "function" ? intent.data().createdAt.toMillis() : 0,
+          ...movedJobFields(move, origin, millisOf(origin.createdAt)),
+        };
+      }),
       paymentFailures,
     };
   }));

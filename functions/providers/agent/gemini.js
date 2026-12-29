@@ -1,4 +1,5 @@
 import { createAgentToolRuntime } from "../../agent/tools.js";
+import { ORDER_STATUS_PREFETCH, ORDER_STATUS_TOOL } from "../../agent/orderStatus.js";
 import {
   AgentProviderNotConfiguredError,
   RESULT_SCHEMA,
@@ -296,7 +297,9 @@ export async function runGeminiAgent(context, { db, latencyTracker } = {}) {
             ? "get_restaurant_operations(prefetch)"
             : prefetch?.kind === "RESTAURANT_PROFILE_PREFETCHED"
               ? "get_restaurant_profile(prefetch)"
-              : "get_order_draft(prefetch-review)",
+              : prefetch?.kind === ORDER_STATUS_PREFETCH
+                ? `${ORDER_STATUS_TOOL}(prefetch)`
+                : "get_order_draft(prefetch-review)",
           evidenceIds: [...collectEvidenceIds(prefetch)].slice(0, 20),
         }],
         temperature,

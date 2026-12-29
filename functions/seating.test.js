@@ -20,6 +20,7 @@ import {
 import {
   generateTableEntryToken,
   performGuestJoin,
+  performGuestTablePreview,
   performIssueTableEntryToken,
   performOpenTableSession,
   TableSessionError,
@@ -915,4 +916,239 @@ emulatorTest("floor plan saves area and coordinates without changing the visit, 
   const people = await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get();
   assert.equal(people.size, beforePeople);
   assert.equal(people.docs.some((doc) => doc.id === guest), true);
+});
+
+async function movedVisitFixture(db) {
+  const from = place();
+  const { restaurantId, branchId } = from;
+  const to = place({ restaurantId, branchId, label: "8" });
+  await seed(db, from);
+  await seed(db, to);
+  const host = id("host");
+  await station(db, host, from);
+  const table = async (label) => {
+    const row = place({ restaurantId, branchId, label });
+    await seed(db, row);
+    return row;
+  };
+  const open = async (row) => (await performOpenTableSession(db, host, { tableId: row.tableId, guestLimit: 4 })).sessionId;
+  const move = (sessionId, source, target) => performSeatWaitlistParty(db, host, {
+    action: "MOVE_TABLE", sessionId, fromTableId: source.tableId, toTableId: target.tableId,
+  });
+  const preview = (guest, row = from) => performGuestTablePreview(db, guest, { publicToken: row.publicToken });
+  const resume = (guest, row = from, extra = {}) => performGuestJoin(db, guest, { publicToken: row.publicToken, resumeMovedVisit: true, ...extra });
+  const denied = async (guest, row = from) => {
+    const shown = await preview(guest, row);
+    assert.equal(shown.movedVisit, undefined);
+    assert.equal(shown.tableLabel, row.label);
+    await assertRejects(resume(guest, row), "failed-precondition");
+    return shown;
+  };
+  const sessionId = await open(from);
+  const guest = anonymous(id("guest-a"));
+  await performGuestJoin(db, guest, { publicToken: from.publicToken, displayName: "Lia" });
+  await move(sessionId, from, to);
+  return { from, to, host, restaurantId, branchId, sessionId, guest, table, open, move, preview, resume, denied,
+    visit: db.collection("tableSessions").doc(sessionId) };
+}
+
+emulatorTest("IMP-57 a different phone cannot discover or resume a moved visit from the old link", async () => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  await f.visit.update({ grossTotalMinor: 4321, outstandingMinor: 4321 });
+  const order = await db.collection("orders").add({ restaurantId: f.restaurantId, branchId: f.branchId,
+    tableSessionId: f.sessionId, tableId: f.to.tableId, status: "SUBMITTED", subtotalMinor: 4321 });
+  const stranger = anonymous(id("guest-b"));
+  const shown = await f.denied(stranger, f.from);
+  assert.equal(shown.status, "CLOSED");
+  assert.deepEqual(shown.joinedGuests, []);
+  assert.equal(shown.ownDisplayName, null);
+  const forged = { sessionId: f.sessionId, tableSessionId: f.sessionId, authUid: f.guest.uid, tableId: f.to.tableId };
+  await assert.rejects(f.resume(stranger, f.from, forged), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    const body = JSON.stringify({ message: error.message, ...error });
+    for (const secret of [f.sessionId, f.guest.uid, "Lia", order.id, "4321"]) assert.equal(body.includes(secret), false);
+    return true;
+  });
+  await assertRejects(performGuestJoin(db, stranger, { publicToken: f.from.publicToken, displayName: "Lia" }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, stranger, { publicToken: f.from.publicToken, resumeMovedVisit: "true" }), "failed-precondition");
+  await assert.rejects(resolveGuestTableScope(db, stranger, { sessionId: f.sessionId }));
+  const body = JSON.stringify(shown);
+  for (const secret of [f.sessionId, f.guest.uid, "Lia", order.id, "4321"]) assert.equal(body.includes(secret), false);
+  assert.deepEqual((await f.visit.collection("participants").get()).docs.map((doc) => doc.id), [f.guest.uid]);
+
+  // A new party at the old table is the only visit a stranger sees or joins there.
+  const next = await f.open(f.from);
+  const reopened = await f.denied(stranger, f.from);
+  assert.equal(reopened.status, "OPEN");
+  assert.deepEqual(reopened.joinedGuests, []);
+  assert.equal((await f.resume(f.guest)).session.id, f.sessionId);
+  assert.equal((await performGuestJoin(db, stranger, { publicToken: f.from.publicToken, displayName: "Ben" })).session.id, next);
+});
+
+emulatorTest("IMP-57 resume requires an anonymous identity and stays inside the restaurant and branch", async () => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  await assertRejects(f.resume(null), "unauthenticated");
+  await assertRejects(f.preview(null), "unauthenticated");
+  await assertRejects(f.resume({ uid: f.guest.uid, token: { firebase: { sign_in_provider: "password" } } }), "permission-denied");
+  const otherRestaurant = place({ label: "4" });
+  const otherBranch = place({ restaurantId: f.restaurantId, label: "4" });
+  for (const row of [otherRestaurant, otherBranch]) {
+    await seed(db, row);
+    // Even a forged history entry on the caller's visit cannot cross the tenant boundary.
+    await f.visit.update({ previousTableIds: [f.from.tableId, row.tableId] });
+    await f.denied(f.guest, row);
+  }
+  await f.visit.update({ previousTableIds: [f.from.tableId] });
+  const unrelated = await f.table("20");
+  await f.denied(f.guest, unrelated);
+  assert.equal((await f.resume(f.guest)).session.id, f.sessionId);
+});
+
+emulatorTest("IMP-57 ended visits and inconsistent seats cannot be resumed", async () => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  const seat = f.visit.collection("participants").doc(f.guest.uid);
+  const destination = db.collection("tables").doc(f.to.tableId);
+  for (const [ref, patch] of [
+    [seat, { authUid: "someone-else" }], [seat, { branchId: "elsewhere" }], [seat, { restaurantId: "elsewhere" }],
+    [seat, { tableSessionId: "other" }], [seat, { tableId: f.from.tableId }],
+    [destination, { active: false }], [destination, { activeTableSessionId: null }], [destination, { branchId: "elsewhere" }],
+  ]) {
+    const before = (await ref.get()).data();
+    await ref.update(patch);
+    await f.denied(f.guest);
+    await ref.set(before);
+  }
+  assert.equal((await f.resume(f.guest)).session.id, f.sessionId);
+  for (const status of ["CLOSED", "CANCELLED"]) {
+    await f.visit.update({ status });
+    await f.denied(f.guest);
+  }
+  // A later party moves away from the same table; the earlier guest stays out of it.
+  await f.visit.update({ status: "CLOSED" });
+  await destination.update({ activeTableSessionId: null, seatingStatus: "FREE" });
+  const later = await f.open(f.from);
+  const newcomer = anonymous(id("newcomer"));
+  await performGuestJoin(db, newcomer, { publicToken: f.from.publicToken, displayName: "Noa" });
+  await f.move(later, f.from, await f.table("11"));
+  await f.denied(f.guest);
+  assert.equal((await f.resume(newcomer)).session.id, later);
+});
+
+emulatorTest("IMP-57 every earlier table of a repeatedly moved visit resumes it", async () => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  const third = await f.table("15");
+  await f.move(f.sessionId, f.to, third);
+  assert.deepEqual((await f.visit.get()).data().previousTableIds, [f.from.tableId, f.to.tableId]);
+  for (const row of [f.from, f.to]) {
+    const shown = await f.preview(f.guest, row);
+    assert.equal(shown.movedVisit, true);
+    assert.equal(shown.tableLabel, "15");
+    const resumed = await f.resume(f.guest, row);
+    assert.equal(resumed.session.id, f.sessionId);
+    assert.equal(resumed.session.tableId, third.tableId);
+    await f.denied(anonymous(id("stranger")), row);
+  }
+  // Moving back to the first table between preview and resume still resumes the same visit.
+  await f.move(f.sessionId, third, f.from);
+  assert.deepEqual((await f.visit.get()).data().previousTableIds, [f.to.tableId, third.tableId]);
+  assert.equal((await f.resume(f.guest, f.from)).session.id, f.sessionId);
+  assert.equal((await f.resume(f.guest, third)).session.tableId, f.from.tableId);
+  // A visit moved before previousTableIds existed is still found.
+  await f.visit.update({ previousTableIds: [] });
+  assert.equal((await f.resume(f.guest, third)).session.id, f.sessionId);
+});
+
+emulatorTest("IMP-57 several matching moved visits resolve to the caller's most recent move", async () => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  const second = await f.open(f.from);
+  await performGuestJoin(db, f.guest, { publicToken: f.from.publicToken, displayName: "Lia" });
+  const other = anonymous(id("other"));
+  await performGuestJoin(db, other, { publicToken: f.from.publicToken, displayName: "Ben" });
+  await new Promise((done) => setTimeout(done, 5));
+  await f.move(second, f.from, await f.table("30"));
+  assert.equal((await f.resume(f.guest)).session.id, second);
+  assert.equal((await f.preview(f.guest)).tableLabel, "30");
+  assert.equal((await f.resume(other)).session.id, second);
+  await db.collection("tableSessions").doc(second).update({ status: "CLOSED" });
+  assert.equal((await f.resume(f.guest)).session.id, f.sessionId);
+  await f.denied(other);
+});
+
+/** Counts documents read inside transactions without changing the production query. */
+function countingDb(db) {
+  const reads = { total: 0, branchVisits: 0, candidateSeats: 0, branchQueries: 0 };
+  const wrap = (tx) => new Proxy(tx, {
+    get(target, prop) {
+      if (prop === "get") {
+        return async (ref) => {
+          const snap = await target.get(ref);
+          const docs = Array.isArray(snap.docs) ? snap.docs : [snap];
+          reads.total += Math.max(1, docs.length);
+          const path = ref.path ?? ref._queryOptions?.collectionId ?? "";
+          const fields = (ref._queryOptions?.filters ?? []).map((filter) => filter.field?.toString?.() ?? String(filter.field));
+          if (path === "tableSessions" && fields.includes("branchId")) {
+            reads.branchQueries += 1;
+            reads.branchVisits += docs.length;
+          }
+          if (/\/participants\/[^/]+$/.test(path)) reads.candidateSeats += 1;
+          return snap;
+        };
+      }
+      const member = target[prop];
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  const proxy = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "runTransaction") return (fn, options) => target.runTransaction((tx) => fn(wrap(tx)), options);
+      const member = target[prop];
+      return typeof member === "function" ? member.bind(target) : member;
+    },
+  });
+  return { db: proxy, reads };
+}
+
+emulatorTest("IMP-57 moved-visit lookup cost grows with every open visit in the branch", async (t) => {
+  const db = emulatorDb();
+  const f = await movedVisitFixture(db);
+  const measure = async (guest) => {
+    const counter = countingDb(db);
+    const shown = await performGuestTablePreview(counter.db, guest, { publicToken: f.from.publicToken });
+    return { shown, ...counter.reads };
+  };
+  const baseline = await measure(f.guest);
+  const batch = db.batch();
+  for (let i = 0; i < 60; i += 1) {
+    batch.set(db.collection("tableSessions").doc(id("busy")), {
+      restaurantId: f.restaurantId, branchId: f.branchId, tableId: id("table"), tableLabel: `X${i}`, status: "OPEN",
+    });
+  }
+  await batch.commit();
+  const owner = await measure(f.guest);
+  const stranger = await measure(anonymous(id("guest-b")));
+  const resumeCounter = countingDb(db);
+  const resumed = await performGuestJoin(resumeCounter.db, f.guest, { publicToken: f.from.publicToken, resumeMovedVisit: true });
+  t.diagnostic(JSON.stringify({
+    baseline: { branchVisits: baseline.branchVisits, total: baseline.total },
+    owner: { branchQueries: owner.branchQueries, branchVisits: owner.branchVisits, candidateSeats: owner.candidateSeats, total: owner.total },
+    stranger: { branchVisits: stranger.branchVisits, candidateSeats: stranger.candidateSeats, total: stranger.total },
+    resume: resumeCounter.reads,
+  }));
+  assert.equal(baseline.branchVisits, 1);
+  assert.equal(owner.branchQueries, 1);
+  assert.equal(owner.branchVisits, 61);
+  assert.equal(owner.candidateSeats, 1);
+  assert.equal(owner.shown.movedVisit, true);
+  assert.equal(owner.shown.tableLabel, "8");
+  assert.equal(JSON.stringify(owner.shown).includes("X1"), false);
+  assert.equal(stranger.branchVisits, 61);
+  assert.equal(stranger.candidateSeats, 1);
+  assert.equal(stranger.shown.movedVisit, undefined);
+  assert.equal(resumeCounter.reads.branchVisits, 61);
+  assert.equal(resumed.session.id, f.sessionId);
 });

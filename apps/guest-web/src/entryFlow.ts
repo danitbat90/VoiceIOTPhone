@@ -23,12 +23,15 @@ export interface GuestTablePreview {
   status: "OPEN" | "CLOSED";
   joinedGuests: string[];
   ownDisplayName: string | null;
+  /** This phone already sits in a visit that staff moved away from this table. */
+  movedVisit?: boolean;
 }
 
 export interface GuestEntryServices {
   ensureAnonymous: () => Promise<unknown>;
   preview: (publicToken: string) => Promise<GuestTablePreview>;
   join: (publicToken: string, displayName: string, language: string) => Promise<GuestJoinResult>;
+  resumeMovedVisit?: (publicToken: string) => Promise<GuestJoinResult>;
   preparePlayback?: () => void;
 }
 

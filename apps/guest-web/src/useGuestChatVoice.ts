@@ -32,6 +32,12 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
     void services.speakReply?.(sessionId).catch(() => setOrderError(t.guest.voiceFailed));
   }
 
+  function voiceError(error: unknown) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("AI_DISABLED")) return t.guest.assistantUnavailable;
+    return message || t.guest.voiceFailed;
+  }
+
   async function stopVoice() {
     voiceEpoch.current += 1;
     holding.current = false;
@@ -101,7 +107,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
         onError: (error) => {
           if (epoch !== voiceEpoch.current) return;
           setVoiceVisual("unavailable");
-          setOrderError(error.message || t.guest.voiceFailed);
+          setOrderError(voiceError(error));
         },
       });
       if (voiceEpoch.current !== epoch) {
@@ -109,9 +115,11 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
         return;
       }
     } catch (error) {
+      holding.current = false;
+      setHeld(false);
       setVoiceVisual("unavailable");
-      const message = error instanceof Error && error.message ? error.message : t.guest.voiceFailed;
-      setVoiceCaption(t.guest.voiceFailed);
+      const message = voiceError(error);
+      setVoiceCaption(message === t.guest.assistantUnavailable ? message : t.guest.voiceFailed);
       setOrderError(message);
     } finally {
       starting.current = false;

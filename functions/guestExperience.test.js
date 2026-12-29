@@ -24,6 +24,15 @@ import {
 } from "./guestExperience.js";
 import { advancePreparationTask, approveGuestOrderLine, closeTableSession, completeGuestServiceRequest, getStationServiceQueue, getBranchFloor } from "./phoneFloor.js";
 import { mergeGuestCartLine, quoteCartLine, readGuestLiveCart } from "./guestLiveCart.js";
+import { createGuestLiveVoiceSecret, resolveGuestTableScope } from "./guestExperience.js";
+import { CONTEXT_TURN_TTL_MS, signGuestVoiceTurn, SPEECH_TURN_TTL_MS, verifiedContextMessages, verifyGuestVoiceTurn } from "./guestVoiceTurn.js";
+import { loadGuestOrderStatus } from "./guestOrderStatus.js";
+import { isOrderStatusRequest, isSubmittedOrderReview, ORDER_STATUS_EVIDENCE_ID, ORDER_STATUS_TOOL, readOrderStatusForAgent } from "./agent/orderStatus.js";
+import { runGeminiAgent } from "./providers/agent/gemini.js";
+import { runAgentProvider } from "./agent/provider.js";
+import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
+import { submitGuestOrder } from "./phoneOrdering.js";
+import { priceRemake, requestGuestComplaint } from "./floorCorrections.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 if (EMULATOR && getApps().length === 0) {

@@ -15,6 +15,7 @@ import {
   type RemakeIssue,
 } from "./approvalQueue";
 import { getDb, getFirebaseFunctions } from "./firebase";
+import { LIVE_PREPARATION_STATUSES, UNDECIDED_REMAKE_STATUSES } from "./preparationTasks";
 
 interface Station { id: string; name: string }
 type RemakeCharge = "ONCE" | "TWICE" | "NONE";
@@ -121,6 +122,9 @@ export function ApprovalsBoard({
       where("restaurantId", "==", restaurantId),
       where("branchId", "==", branchId),
       where("preparationStationId", "==", station.id),
+      where("approvalPending", "==", true),
+      where("primaryComponent", "==", true),
+      where("status", "in", LIVE_PREPARATION_STATUSES),
     ), (snap) => {
       setTasksByStation((current) => ({
         ...current,
@@ -164,6 +168,10 @@ export function ApprovalsBoard({
       collection(getDb(), "preparationTasks"),
       where("restaurantId", "==", restaurantId),
       where("branchId", "==", branchId),
+      where("remake", "==", true),
+      where("primaryComponent", "==", true),
+      where("remakeCharge", "==", null),
+      where("status", "in", UNDECIDED_REMAKE_STATUSES),
     ), (snap) => {
       setRemakeRows(snap.docs
         .filter((entry) => entry.data().remake === true)

@@ -53,6 +53,8 @@ export interface RunnerServiceRequest {
   guestName?: string;
   noteTranslations?: Record<string, string>;
   requestedAtMs?: number;
+  movedFromTableId?: string;
+  movedFromTableLabel?: string;
 }
 
 export interface RunnerClearingTable {
@@ -189,6 +191,8 @@ interface ServiceJob {
   noteTranslations?: Record<string, string>;
   ageSeconds: number;
   tone: RunnerTone;
+  movedFromTableId?: string;
+  movedFromTableLabel?: string;
 }
 
 interface CashJob {
@@ -202,6 +206,8 @@ interface CashJob {
   billAmountMinor: number;
   ageSeconds: number;
   tone: RunnerTone;
+  movedFromTableId?: string;
+  movedFromTableLabel?: string;
 }
 
 interface ClearingJob {
@@ -223,6 +229,13 @@ export interface RunnerCashRequest {
   coveredGuestNames?: string[];
   billAmountMinor: number;
   createdAtMs?: number;
+  movedFromTableId?: string;
+  movedFromTableLabel?: string;
+}
+
+function floorJobMove(row: { movedFromTableId?: string; movedFromTableLabel?: string }) {
+  const movedFromTableLabel = movedFromLabel(row);
+  return movedFromTableLabel ? { movedFromTableId: row.movedFromTableId?.trim() || "", movedFromTableLabel } : {};
 }
 
 export interface DoneServiceRequest {
@@ -329,6 +342,7 @@ export function buildRunnerJobs(input: {
       billAmountMinor: Math.max(0, cash.billAmountMinor),
       ageSeconds,
       tone: tone(ageSeconds),
+      ...floorJobMove(cash),
     });
   }
   for (const request of input.requests) {
@@ -348,6 +362,7 @@ export function buildRunnerJobs(input: {
       noteTranslations: request.noteTranslations,
       ageSeconds,
       tone: tone(ageSeconds),
+      ...floorJobMove(request),
     });
   }
   for (const table of input.clearing) {

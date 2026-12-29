@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsBoard } from "./ApprovalsBoard";
 
 const calls: Array<{ name: string; data?: unknown }> = [];
-const boardApi = vi.hoisted(() => ({ failStations: false, failApprove: false }));
+const boardApi = vi.hoisted(() => ({
+  failStations: false, failApprove: false,
+  watched: [] as Array<{ path: string; constraints: Array<{ field?: string; op?: string; value?: unknown }>; active: boolean }>,
+}));
 
 vi.mock("./firebase", () => ({
   getDb: () => ({}),
@@ -32,6 +35,8 @@ vi.mock("firebase/firestore", () => ({
     onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void,
   ) => {
     const fields = (q.constraints ?? []).map((constraint) => constraint.field);
+    const watch = { path: q.path, constraints: q.constraints ?? [], active: true };
+    boardApi.watched.push(watch);
     if (q.path === "preparationTasks" && fields.includes("preparationStationId")) {
       onNext({
         docs: [{
@@ -92,7 +97,7 @@ vi.mock("firebase/firestore", () => ({
     } else {
       onNext({ docs: [] });
     }
-    return () => undefined;
+    return () => { watch.active = false; };
   },
 }));
 
@@ -211,5 +216,28 @@ describe("Approvals board", () => {
       name: "priceRemake",
       data: { sessionId: "session-1", remakeId: "remake-1", charge: "ONCE", reason: "Guest kept the original" },
     });
+  });
+
+  it("IMP-56 subscribes only to pending approvals and undecided remakes and cleans up", async () => {
+    boardApi.watched.length = 0;
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const shape = (watch: (typeof boardApi.watched)[number]) => watch.constraints.map(({ field, op, value }) => [field, op, value]);
+    const scope = [["restaurantId", "==", "restaurant-a"], ["branchId", "==", "branch-a"]];
+    const live = ["HELD", "PENDING", "IN_PROGRESS", "READY"];
+    const tasks = boardApi.watched.filter((watch) => watch.path === "preparationTasks" && watch.active).map(shape);
+    expect(tasks).toHaveLength(2);
+    expect(tasks).toEqual(expect.arrayContaining([
+      [...scope, ["preparationStationId", "==", "station-1"], ["approvalPending", "==", true], ["primaryComponent", "==", true], ["status", "in", live]],
+      [...scope, ["remake", "==", true], ["primaryComponent", "==", true], ["remakeCharge", "==", null], ["status", "in", [...live, "SERVED"]]],
+    ]));
+    // Remaining gap: allergy disclosures are scoped only by restaurant and branch.
+    expect(boardApi.watched.filter((watch) => watch.path === "allergyDisclosures").map(shape)).toEqual([scope]);
+    const before = boardApi.watched.filter((watch) => watch.active);
+    await act(async () => root.render(<span />));
+    expect(before.filter((watch) => watch.active)).toEqual([]);
   });
 });

@@ -22,13 +22,24 @@ vi.mock("@voice-iot-waiter/firebase-data", () => ({
   getSeatingBoard: async () => ({ tables: api.seating() ?? [] }),
   clearTable: api.clear,
 }));
-vi.mock("firebase/firestore", () => ({
-  query: vi.fn(), collection: vi.fn(), where: vi.fn(),
-  onSnapshot: (_query: unknown, _options: unknown, receive: (data: unknown) => void) => {
-    receive(api.snapshot());
-    return () => undefined;
-  },
-}));
+vi.mock("firebase/firestore", () => {
+  type Constraint = { field: string; op: string; value: unknown };
+  type Doc = { id: string; data: () => { status?: string } };
+  let store: { metadata: unknown; docs: Doc[] } | undefined;
+  return {
+    query: (_ref: unknown, ...constraints: Constraint[]) => constraints,
+    collection: vi.fn(),
+    where: (field: string, op: string, value: unknown) => ({ field, op, value }),
+    onSnapshot: (constraints: Constraint[], _options: unknown, receive: (data: unknown) => void) => {
+      const status = constraints.find((constraint) => constraint.field === "status");
+      // The live listener opens first and takes the queued snapshot; served history reads the same store.
+      if (status?.op === "in") store = api.snapshot();
+      const allowed = status?.op === "in" ? status.value as string[] : [status?.value];
+      receive({ metadata: store?.metadata, docs: (store?.docs ?? []).filter((doc) => allowed.includes(doc.data().status)) });
+      return () => undefined;
+    },
+  };
+});
 
 it("uses only server-confirmed cash corrections and reloads the replacement intent", async () => {
   const cash = { sessionId: "s", tableLabel: "3", billAmountMinor: 5050, intentId: "original" };
@@ -202,3 +213,36 @@ it("IMP-38 renders and serves a separate remake pickup on the runner board", asy
     act(() => root.unmount());
   }
 });
+
+it.each([["en", "ltr", "Moved from 4"], ["he", "rtl", "הועבר מ 4"]] as const)(
+  "IMP-57 badges moved service and cash jobs on the %s runner board", async (locale, dir, badge) => {
+    const moved = { movedFromTableId: "t4", movedFromTableLabel: "4" };
+    const cash = { sessionId: "s1", tableLabel: "12", billAmountMinor: 3000, intentId: "cash-1", createdAtMs: Date.now() - 20000, ...moved };
+    const service = { id: "svc-1", sessionId: "s1", tableLabel: "12", kind: "WATER", requestedAtMs: Date.now() - 10000, ...moved };
+    const plain = { id: "svc-2", sessionId: "s2", tableLabel: "9", kind: "WATER", requestedAtMs: Date.now() - 5000 };
+    api.seating.mockReturnValue([]);
+    api.payment.mockReset();
+    api.payment.mockResolvedValue({ data: {} });
+    api.floor.mockReset();
+    api.floor.mockResolvedValueOnce({ data: { serviceRequests: [service, plain], cashRequests: [cash] } })
+      .mockResolvedValueOnce({ data: { serviceRequests: [service, plain], doneCashRequests: [{ ...cash, paymentId: "p1", completedAtMs: Date.now() }] } })
+      .mockResolvedValue({ data: { serviceRequests: [service, plain], cashRequests: [{ ...cash, intentId: "cash-2" }] } });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<RunnersBoard restaurantId="r" branchId="b" he={locale === "he"} locale={locale} />));
+      expect(host.querySelector(".station-board")?.getAttribute("dir")).toBe(dir);
+      const cards = () => [...host.querySelectorAll<HTMLButtonElement>(".station-job")];
+      expect(cards().map((card) => card.querySelector("strong")?.textContent)).toEqual(["12", "12", "9"]);
+      expect(cards().map((card) => card.querySelector(".station-moved")?.textContent ?? null)).toEqual([badge, badge, null]);
+      await act(async () => cards()[0].click());
+      expect(api.payment.mock.calls[0][0]).toMatchObject({ intentId: "cash-1", sessionId: "s1" });
+      expect(host.querySelector(".station-done .station-moved")).toBeNull();
+      await act(async () => host.querySelector<HTMLButtonElement>(".station-done button")?.click());
+      expect(cards().map((card) => card.querySelector(".station-moved")?.textContent ?? null)).toEqual([badge, badge, null]);
+      await act(async () => cards()[0].click());
+      expect(api.payment.mock.calls[2][0]).toMatchObject({ intentId: "cash-2", sessionId: "s1" });
+    } finally {
+      act(() => root.unmount());
+    }
+  });

@@ -27,12 +27,12 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R05 | Authorized staff — open table | IMPLEMENTED_AND_VERIFIED | - |
 | R06 | Guest — QR/NFC entry | PARTIALLY_IMPLEMENTED | QA-04, IMP-14 |
 | R07 | Guest — Join table | PARTIALLY_IMPLEMENTED | IMP-07, QA-04 |
-| R08 | Guest — rejoin and identity | PARTIALLY_IMPLEMENTED | IMP-08, IMP-09, IMP-57 |
+| R08 | Guest — rejoin and identity | PARTIALLY_IMPLEMENTED | IMP-08, IMP-09, IMP-57 (IMPLEMENTED_NOT_TESTED) |
 | R09 | Guest — all screens and Gaia | PARTIALLY_IMPLEMENTED | IMP-08, IMP-10, IMP-11, QA-03, IMP-72 |
 | R10 | Guest — Chat | PARTIALLY_IMPLEMENTED | IMP-12, IMP-13 |
-| R11 | Guest — voice and mute | PARTIALLY_IMPLEMENTED | IMP-15, IMP-16, QA-05 |
-| R12 | Guest and Owner — privacy and retention | PARTIALLY_IMPLEMENTED | IMP-16, BLK-02, CLR-01, IMP-20 |
-| R13 | Guest — Gaia ordering and recommendations | PARTIALLY_IMPLEMENTED | IMP-11, IMP-17, QA-06, IMP-18 |
+| R11 | Guest — voice and mute | PARTIALLY_IMPLEMENTED | IMP-15, IMP-16 (IMPLEMENTED_NOT_TESTED), QA-05 |
+| R12 | Guest and Owner — privacy and retention | PARTIALLY_IMPLEMENTED | IMP-16 (IMPLEMENTED_NOT_TESTED), BLK-02, CLR-01, IMP-20 |
+| R13 | Guest — Gaia ordering and recommendations | PARTIALLY_IMPLEMENTED | IMP-11, IMP-17 (IMPLEMENTED_NOT_TESTED), QA-06, IMP-18 |
 | R14 | Owner and Guest — restaurant information | PARTIALLY_IMPLEMENTED | QA-06, IMP-19 |
 | R15 | Guest — Menu | PARTIALLY_IMPLEMENTED | IMP-23, IMP-24, QA-07 |
 | R16 | Guest — Dish details and modifiers | IMPLEMENTED_AND_VERIFIED | - |
@@ -43,7 +43,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R21 | Guest and staff — drink timing choices | IMPLEMENTED_TESTS_INCOMPLETE | IMP-83, QA-08 |
 | R22 | Guest and staff — synchronized drink timing | PARTIALLY_IMPLEMENTED | IMP-29, QA-08 |
 | R23 | Backend and Bar — scheduled release | PARTIALLY_IMPLEMENTED | IMP-28, QA-08 |
-| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17, IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED) |
+| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17 (IMPLEMENTED_NOT_TESTED), IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED) |
 | R25 | Shift Manager — allergy approval | PARTIALLY_IMPLEMENTED | CLR-01, IMP-30, QA-09 |
 | R26 | Shift Manager — first alcohol | PARTIALLY_IMPLEMENTED | QA-09, IMP-33 |
 | R27 | Guest, staff and Shift Manager — quantity approval | PARTIALLY_IMPLEMENTED | QA-09, IMP-34 |
@@ -72,15 +72,15 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R50 | Station workers — station language | PARTIALLY_IMPLEMENTED | IMP-58, QA-15 |
 | R51 | Stations and Shift Manager — connectivity | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
 | R52 | Owner, stations and Shift Manager — timers | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
-| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56, QA-15 |
+| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56 (IMPLEMENTED_NOT_TESTED), QA-15 |
 | R54 | Bar — preparation board | PARTIALLY_IMPLEMENTED | IMP-55 (IMPLEMENTED_NOT_TESTED), QA-15 |
 | R55 | Kitchen, Bar and Runners — Ready and recall | PARTIALLY_IMPLEMENTED | IMP-59, QA-15 |
-| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57, IMP-60, QA-15 |
+| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57 (IMPLEMENTED_NOT_TESTED), IMP-60, QA-15 |
 | R57 | Runners — Done and undo | PARTIALLY_IMPLEMENTED | IMP-61, QA-15, QA-25 |
 | R58 | Hostess — floor map | IMPLEMENTED_TESTS_INCOMPLETE | QA-15, CLR-06 |
 | R59 | Hostess — waitlist and seating | PARTIALLY_IMPLEMENTED | IMP-62, QA-15 |
-| R60 | Hostess — Move table | PARTIALLY_IMPLEMENTED | IMP-57, QA-15, IMP-74 |
-| R61 | Shift Manager and Owner — live console | PARTIALLY_IMPLEMENTED | IMP-02, IMP-56, IMP-66, QA-16, IMP-67 |
+| R60 | Hostess — Move table | PARTIALLY_IMPLEMENTED | IMP-57 (IMPLEMENTED_NOT_TESTED), QA-15, IMP-74 |
+| R61 | Shift Manager and Owner — live console | PARTIALLY_IMPLEMENTED | IMP-02, IMP-56 (IMPLEMENTED_NOT_TESTED), IMP-66, QA-16, IMP-67 |
 | R62 | Shift Manager — phone notifications | BLOCKED | BLK-04 |
 | R63 | Shift Manager and Owner — Edit, void and comp | PARTIALLY_IMPLEMENTED | IMP-28, IMP-44 (FOCUSED_QA_PASSED), IMP-48, IMP-64 (FOCUSED_QA_PASSED), QA-16, IMP-68 |
 | R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68 |
@@ -184,11 +184,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Opening tables and joining), Guest: Join table (pages 1–3, 9, 14–17, 21–22, 44)
 - **Expected behavior:** One participant per phone identity per visit; another phone joins the same session as a separate participant; rescanning restores own name, language, private chat and order context; new visits cannot inherit the previous party's information. Concurrent retries do not duplicate participants; stale sessions cannot accept new turns or mutations; return to safe entry when the visit ends.
-- **Actual implementation:** Each anonymous phone is one participant and rejoining restores that participant's cart and retained chat. Rescanning still lands on the Join form, and a closed visit is not reflected on the open guest page.
+- **Actual implementation:** Each anonymous phone is one participant and rejoining restores that participant's cart and retained chat. Rescanning still lands on the Join form, and a closed visit is not reflected on the open guest page. IMP-57 (IMPLEMENTED_NOT_TESTED) returns a moved guest who reloads the original URL to the same visit.
 - **Source:** `apps/guest-web/src/App.tsx`; `entryFlow.ts` `ensureAnonymousGuest` (418); `functions/tableSession.js:322-354`; `functions/guestExperience.js` `resolveGuestTableScope` (238); `GuestExperience.tsx:1249`; `useGuestBill.ts`
 - **Existing automated tests:** `functions/tableSession.test.js:368,614`; E2E 28 (UI); E2E 37 (callable); `firestore.rules.test.ts:1412`
 - **Manual evidence:** None documented.
-- **Remaining work:** Return rescanning guests to their chat with the saved language; handle visit closure on the guest page. Stories: IMP-08, IMP-09, IMP-57.
+- **Remaining work:** Return rescanning guests to their chat with the saved language; handle visit closure on the guest page. Stories: IMP-08, IMP-09, IMP-57 (IMPLEMENTED_NOT_TESTED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R09 – Guest — all screens and Gaia
@@ -217,33 +217,33 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 1, 2, Guest: Chat (pages 1–3, 14, 16–17, 58–59)
 - **Expected behavior:** Hold microphone for push-to-talk; display recognized speech as text; speak Gaia replies by default when restaurant voice is enabled; support immediate mute/unmute and restaurant-wide off; preserve common conversation and explicit order confirmation across input modes. Permission denial, unavailable audio, interruption or provider failure leaves text usable; no accidental order, repeated submission or unwanted playback.
-- **Actual implementation:** Push-to-talk, default-on speech, mute and restaurant-wide off exist. Microphone denial leaves voice stuck, the first hold plays a greeting, and text replies are silent when transcript storage is off.
+- **Actual implementation:** Push-to-talk, default-on speech, mute and restaurant-wide off exist. Microphone denial leaves voice stuck, the first hold plays a greeting, and text replies are silent when transcript storage is off. IMP-16 (IMPLEMENTED_NOT_TESTED) speaks backend-signed replies without stored transcripts, refuses live voice when restaurant AI is off and passes this guest's earlier typed turns to live voice. Changed files: `functions/guestVoiceTurn.js`, `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `firebaseGuest.ts`, `useGuestChatVoice.ts`.
 - **Source:** `useGuestChatVoice.ts` `startVoice` (50), `toggleMute` (127); `packages/ai-providers/src/geminiLive.ts` `start` (458), `startMicrophone` (695); `functions/guestExperience.js` `speakGuestMenuReply` (1013), `createGuestLiveVoiceSecret` (1341)
 - **Existing automated tests:** `GuestExperience.test.tsx:1490,1539,2999`; `geminiLive.test.ts:99`; E2E 44, 45 (callable)
 - **Manual evidence:** `docs/qa/DEFECT_LOG.md` QA-02 notes voice evidence is tool simulation only.
-- **Remaining work:** Fix voice startup and failure handling, speak replies regardless of retention, and verify on real phones. Stories: IMP-15, IMP-16, QA-05.
+- **Remaining work:** Fix voice startup and failure handling, verify IMP-16, and verify on real phones. Stories: IMP-15, IMP-16 (IMPLEMENTED_NOT_TESTED), QA-05.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R12 – Guest and Owner — privacy and retention
 
 - **Specification section:** 4 (Ordering and recommendations), Guest: Chat (pages 3–4, 6, 9–10, 16–17, 36)
 - **Expected behavior:** Raw voice audio is ephemeral and never persisted; configurable retention covers chat transcripts and their copies; protect private guest messages and allergy disclosures; session-only allergy filtering; no cross-visit profiles or allergy memory. Expired or disabled retention triggers safe cleanup with retries; preserve required financial, audit and deduplication records without retaining unnecessary conversation content.
-- **Actual implementation:** Raw audio is not stored. Chat transcripts follow a configurable retention window and a 15-minute cleanup job. Approved free-text allergies remain on preparation tasks, and the privacy notice misstates the default.
+- **Actual implementation:** Raw audio is not stored. Chat transcripts follow a configurable retention window and a 15-minute cleanup job. Approved free-text allergies remain on preparation tasks, and the privacy notice misstates the default. IMP-16 (IMPLEMENTED_NOT_TESTED) keeps speech and live-voice context within the retention policy: with storage off, only HMAC-signed turns held in page memory and bound to the same guest and visit are used, and no new transcript is stored.
 - **Source:** `functions/agent/transcriptPrivacy.js` `resolveRestaurantTranscriptPrivacy` (23); `functions/guestExperience.js` `rememberTurn` (818), `staffGuestMenuThreads` (464); `functions/guestChatRetention.js` `cleanGuestChatThreads` (11); `functions/index.js` `cleanupVoiceTranscriptPrivacy` (1125); `functions/phoneFloor.js:585`
 - **Existing automated tests:** `functions/guestExperience.test.js:1482,1658,1700`; `functions/guestChatRows.test.js:12`; `firestore.rules.test.ts:679`
 - **Manual evidence:** None documented.
-- **Remaining work:** Correct the privacy notice; clarify staff access to chat and retention of approved allergy text; verify the scheduled cleanup in staging. Stories: IMP-16, BLK-02, CLR-01, IMP-20.
+- **Remaining work:** Correct the privacy notice; clarify staff access to chat and retention of approved allergy text; verify the scheduled cleanup in staging and verify IMP-16. Stories: IMP-16 (IMPLEMENTED_NOT_TESTED), BLK-02, CLR-01, IMP-20.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R13 – Guest — Gaia ordering and recommendations
 
 - **Specification section:** 2, 3, 4 (Ordering and recommendations) (pages 1–4, 9, 16–19, 24)
 - **Expected behavior:** Gaia identifies as AI; responds warmly and honestly in guest language; offers available menu items and valid options only with a short reason; backend determines cart mutations, stock, prices, modifiers and statuses; never invent a dish, answer, charge or order state. Clarify ambiguous requests, flag missing evidence and offer staff help when needed; unavailable provider or menu data must not generate fabricated facts or mutate an unconfirmed order.
-- **Actual implementation:** Cart changes are validated against canonical menu data. Gaia has no explicit rule against claiming to be human, recommendations need no reason, and Gaia cannot report sent, ready or served status.
+- **Actual implementation:** Cart changes are validated against canonical menu data. Gaia has no explicit rule against claiming to be human, recommendations need no reason, and Gaia cannot report sent, ready or served status. IMP-17 (IMPLEMENTED_NOT_TESTED) adds `get_submitted_order_status`, which reports this guest's own and shared submitted dishes from `orders` and `preparationTasks` and says when status cannot be verified. Changed files: `functions/guestOrderStatus.js` (new), `functions/agent/orderStatus.js` (new), `functions/agent/tools.js`, `functions/agent/provider.js`, `functions/agent/safety.js`, `functions/providers/agent/gemini.js`, `functions/providers/realtime/gemini.js`, `functions/guestExperience.js`, `functions/guestLiveCart.js`.
 - **Source:** `functions/guestExperience.js` `answerGuestTurn` (897), `applyGuestChatOrderActions` (761), `canonicalGuestLine` (1204); `functions/agent/provider.js` `providerInstructions` (113); `functions/providers/realtime/gemini.js` `geminiLockedLiveSetup` (244); `functions/agent/safety.js:101`; `functions/guestLiveCart.js`
 - **Existing automated tests:** `functions/agent/conversationEvalMatrix.test.js:161,392`; `functions/guestExperience.test.js:952,1737`; E2E 43 (UI, mocked)
 - **Manual evidence:** None documented.
-- **Remaining work:** Add AI identity and recommendation reasons, expose real order status to Gaia, and run live-model evaluation. Stories: IMP-11, IMP-17, QA-06, IMP-18.
+- **Remaining work:** Add AI identity and recommendation reasons, verify IMP-17, and run live-model evaluation. Stories: IMP-11, IMP-17 (IMPLEMENTED_NOT_TESTED), QA-06, IMP-18.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R14 – Owner and Guest — restaurant information
@@ -360,11 +360,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 3, 5 (Routing) (pages 2–3, 6–9, 22, 24–25, 37–40)
 - **Expected behavior:** Every eligible food item routes to its configured preparation station on that guest's confirmation; no table consensus or separate start-mains action is required; Gaia reports only actual sent, ready and served statuses. A paused or invalid destination cannot yield false sent status; preserve recoverable order state and surface the problem.
-- **Actual implementation:** Eligible food routes to its configured station on confirmation. Setting kitchen status to Busy blocks all submissions. IMP-55 (IMPLEMENTED_NOT_TESTED) shows each routed item on the station it is assigned to.
+- **Actual implementation:** Eligible food routes to its configured station on confirmation. Setting kitchen status to Busy blocks all submissions. IMP-55 (IMPLEMENTED_NOT_TESTED) shows each routed item on the station it is assigned to. IMP-17 (IMPLEMENTED_NOT_TESTED) lets Gaia report each submitted dish from its own preparation task: `PENDING` and `IN_PROGRESS` are Sent; `HELD` with `approvalPending` on the dish or an option is Waiting for approval; `HELD` course-timed drinks are Sent with a note naming the course; `READY` is Ready; `SERVED` is Served. Rejected and cancelled dishes are listed separately. A missing, duplicate or unknown task is reported as unverifiable.
 - **Source:** `functions/phoneOrdering.js:543,601-657,823`; `functions/guestExperience.js:583,926,1123`; `functions/agent/actions.js:31`; `ManagerQueue.tsx:418`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Align the Busy kitchen status with order acceptance. Station display and Gaia status reporting are covered under R53 and R13. Stories: IMP-17, IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED).
+- **Remaining work:** Align the Busy kitchen status with order acceptance. Station display and Gaia status reporting are covered under R53 and R13. Verify IMP-17. Stories: IMP-17 (IMPLEMENTED_NOT_TESTED), IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R25 – Shift Manager — allergy approval
@@ -679,11 +679,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 6, Kitchen (pages 2–4, 7–9, 11, 37–38)
 - **Expected behavior:** Food-only multi-row board grouped by table and course; show guest, quantities, dishes, selected options, notes, elapsed time and urgency; immediate eligible food, pinned remakes and approved high-contrast red allergy warnings with guest and approving manager readable at two metres. Held, cancelled and misrouted lines never appear as actionable; unavailable details are surfaced safely; preserve urgency after refresh.
-- **Actual implementation:** Kitchen groups food by table and course. IMP-55 (IMPLEMENTED_NOT_TESTED) shows every item routed to a station regardless of item type and aligns Ready with the station's board type. Changed files: `functions/stationType.js`, `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `stationTickets.ts`, `usePreparationFeed.ts`, `KitchenBoard.tsx`, `StationConsole.tsx`, `StationPairing.tsx`. The feed subscribes to all historical tasks.
+- **Actual implementation:** Kitchen groups food by table and course. IMP-55 (IMPLEMENTED_NOT_TESTED) shows every item routed to a station regardless of item type and aligns Ready with the station's board type. Changed files: `functions/stationType.js`, `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `stationTickets.ts`, `usePreparationFeed.ts`, `KitchenBoard.tsx`, `StationConsole.tsx`, `StationPairing.tsx`. IMP-56 (IMPLEMENTED_NOT_TESTED) limits the feed to unfinished tasks plus 15 minutes of served history on the Runner board, with four new `preparationTasks` indexes and no rules changes. Changed files: `usePreparationFeed.ts`, `KitchenBoard.tsx`, `ApprovalsBoard.tsx`, `preparationTasks.ts`, `firestore.indexes.json`.
 - **Source:** `KitchenBoard.tsx`; `stationTickets.ts` `onThisScreen` (100), `buildStationTickets` (115); `usePreparationFeed.ts`; `functions/preparationCard.js` `resolveCard` (32)
 - **Existing automated tests:** `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify IMP-55 and bound the task feed. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56, QA-15.
+- **Remaining work:** Verify IMP-55 and IMP-56. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56 (IMPLEMENTED_NOT_TESTED), QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R54 – Bar — preparation board
@@ -712,11 +712,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 6, Runners (pages 1, 3–8, 11, 41–42)
 - **Expected behavior:** Shared multi-device list includes itemized Kitchen and Bar pickups, guest names, allergy tags, table and notes, guest service, cash payer and amount, and clearing; runner-specific waiting times; red jobs stay at top. Recalled pickups disappear or clearly show Recalled; stale and offline work cannot be acted on as current.
-- **Actual implementation:** Runners share one urgency-sorted list. Runner devices also receive payment-failure incidents.
+- **Actual implementation:** Runners share one urgency-sorted list. Runner devices also receive payment-failure incidents. IMP-57 (IMPLEMENTED_NOT_TESTED) adds the Moved badge to open service and cash jobs.
 - **Source:** `RunnersBoard.tsx` `RunnerQueue` (23); `runnerJobs.ts` `buildRunnerJobs` (269); `functions/phoneFloor.js` `getBranchFloor` (692)
 - **Existing automated tests:** `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Stop sending manager-only payment incidents to runner devices. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-57, IMP-60, QA-15.
+- **Remaining work:** Stop sending manager-only payment incidents to runner devices. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-57 (IMPLEMENTED_NOT_TESTED), IMP-60, QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R57 – Runners — Done and undo
@@ -762,22 +762,22 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 5, Hostess (pages 7–9, 43–44)
 - **Expected behavior:** Move to eligible free destination while preserving the same session, diners, chats, bill, payment locks, orders and service work; record source table; update all open Kitchen, Bar and Runner tickets with destination and Moved badge; update both floor maps. Reject occupied, invalid or cross-branch targets atomically; concurrent moves cannot lose the party or leave two active table pointers.
-- **Actual implementation:** Moving a table preserves the visit. Service and cash runner jobs lack the Moved badge, and reloading the guest's original URL fails.
+- **Actual implementation:** Moving a table preserves the visit. IMP-57 (IMPLEMENTED_NOT_TESTED) lets a seated guest resume the moved visit from the original URL and badges open service and cash runner jobs. Changed files: `functions/seating.js`, `functions/tableSession.js`, `functions/phoneFloor.js`, `entryFlow.ts`, `firebaseGuest.ts`, `JoinTableScreen.tsx`, `runnerJobs.ts`.
 - **Source:** `functions/seating.js` `performMoveTable` (414); `SeatingBoard.tsx:340,901-929`; `StationLine.tsx` `StationMoveBadge` (53); `functions/phoneFloor.js:740-767`
 - **Existing automated tests:** `functions/seating.test.js:397,447`; `SeatingBoard.test.tsx:251`; E2E 54, 55 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Badge all moved runner jobs and keep moved guests connected after reload. Stories: IMP-57, QA-15, IMP-74.
+- **Remaining work:** Verify IMP-57. Stories: IMP-57 (IMPLEMENTED_NOT_TESTED), QA-15, IMP-74.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R61 – Shift Manager and Owner — live console
 
 - **Specification section:** 6, Shift manager (pages 6–8, 11, 45–48)
 - **Expected behavior:** Home is full area map; five tabs Tables, Menu, Approvals, Stations, Report; area and tab counts match actionable incidents; multi-alert badges for alcohol, allergy, quantity, remake, complaint, failed payment and lateness; table details show guest items/status and full Bill; unified queue supports all areas. Resolve incidents without losing unrelated badges; disconnected or stale views clearly identify unavailable actions and resync accurately.
-- **Actual implementation:** The five-tab console exists for Shift Managers. Map badges show only a count, some alerts show raw codes, Hostess is absent from Stations, and Mark served fails on batched cards.
+- **Actual implementation:** The five-tab console exists for Shift Managers. Map badges show only a count, some alerts show raw codes, Hostess is absent from Stations, and Mark served fails on batched cards. IMP-56 (IMPLEMENTED_NOT_TESTED) limits Approvals subscriptions to pending approvals and undecided remakes.
 - **Source:** `ManagerQueue.tsx` `BranchQueue` (75), `queueAlertLabel` (525), `ShiftStations` (704); `SeatingBoard.tsx:622,680,834`; `FloorPanel.tsx:422`; `ApprovalsBoard.tsx`; `functions/branchIncidents.js` `collectBranchIncidents` (28)
 - **Existing automated tests:** `shiftManagerQueue.test.tsx:152`; `approvalQueue.test.ts:52`; `functions/branchIncidents.test.js:24`; `walking-skeleton.spec.ts:3` (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Complete map badges, table details, station list and labels, and fix Mark served. Stories: IMP-02, IMP-56, IMP-66, QA-16, IMP-67.
+- **Remaining work:** Complete map badges, table details, station list and labels, and fix Mark served. Stories: IMP-02, IMP-56 (IMPLEMENTED_NOT_TESTED), IMP-66, QA-16, IMP-67.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R62 – Shift Manager — phone notifications

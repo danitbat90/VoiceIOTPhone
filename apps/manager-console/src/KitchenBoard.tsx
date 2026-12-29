@@ -45,7 +45,7 @@ export function KitchenBoard({
   useEffect(() => {
     if (!switched.current) setBoardLang(boardLocale(locale));
   }, [locale]);
-  const { tasks, stations, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
+  const { tasks, stations, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers, false);
   const configuredType = stationId ? storedStationType(stations.find((station) => station.id === stationId)?.stationType) : null;
   const mode = configuredType ? stationModeFor(configuredType) : requestedMode;
   const t = stationText(boardLang);

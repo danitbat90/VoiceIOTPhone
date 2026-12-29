@@ -8,6 +8,7 @@ import { buildResolvedBothDishesResult } from "./orderDisambiguation.js";
 import { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError } from "./evidenceRecovery.js";
 import { guestMenuAssistantPreamble, guestMenuAddedFollowUp, isGuestMenuAssistant } from "./guestMenuMode.js";
 import { menuDisplayName } from "./menuNames.js";
+import { guestOrderStatusScope, ORDER_STATUS_GUIDANCE, ORDER_STATUS_PREFETCH, ORDER_STATUS_TOOL, orderStatusTurnResult } from "./orderStatus.js";
 
 export { completePrefetchedCanonicalIfReady, completeOpenOrderPromptIfReady, completeRecommendationPreferenceIfReady, recoverFromGroundingError };
 
@@ -112,14 +113,15 @@ export function normalizeResult(raw) {
 
 export function providerInstructions(context) {
   const anchorId = context.turn?.anchorMessageId ?? "";
-  const guestMenuPreamble = guestMenuAssistantPreamble(context);
+  const orderStatusEnabled = Boolean(guestOrderStatusScope(context));
+  const guestMenuPreamble = `${guestMenuAssistantPreamble(context)}${orderStatusEnabled ? `${ORDER_STATUS_GUIDANCE} Use NOOP for a status answer.\n\n` : ""}`;
   return `${guestMenuPreamble}You are the restaurant's transactional AI waiter. Accuracy and safety override helpfulness.
 
 NON-NEGOTIABLE RULES:
 1. NEVER invent menu items, prices, ingredients, allergens, may-contain information, modifiers, availability, preparation times, branch state, order lines, or IDs.
 2. Business actions MUST use immutable IDs returned by tools, never guessed names.
 3. You NEVER own canonical prices or totals. Never place a model-created price in an action. The backend recalculates from Firestore.
-4. Retrieve before answering. The ONLY callable tools are retrieval tools: search_menu, get_menu_item, get_order_draft, get_restaurant_profile, get_restaurant_operations, get_conversation_memory, and search_knowledge.
+4. Retrieve before answering. The ONLY callable tools are retrieval tools: search_menu, get_menu_item, get_order_draft, ${orderStatusEnabled ? `${ORDER_STATUS_TOOL}, ` : ""}get_restaurant_profile, get_restaurant_operations, get_conversation_memory, and search_knowledge.
    There are NO mutation tools. NEVER call or invent add_item, add_item_to_order, add_item_to_order_draft, remove_item, update_order, confirm_order, or any similar mutation tool. Order changes belong ONLY in the final AgentTurnResult.actions array after the required retrieval and guest authorization.
    IMPORTANT PERFORMANCE RULE: when the input contains SERVER_PREFETCHED_CANONICAL_MENU, that section was already retrieved server-side from the canonical menu and its evidenceIds are already registered for this turn. Treat that as completed retrieval. DO NOT call search_menu again for the same question if the prefetched evidence is sufficient. Only call get_menu_item when the guest asks for details that are not present in the prefetch (for example exact ingredients/allergens/modifiers), or when ADD_ITEM validation requires exact item detail.
    Use search_menu/get_menu_item for menu facts that are not already satisfied by server-prefetched canonical evidence, get_order_draft for order facts, get_restaurant_profile for structured restaurant facts, get_restaurant_operations for current operational/opening-hours facts, get_conversation_memory for remembered guest facts, and search_knowledge only for advisory restaurant knowledge.
@@ -343,6 +345,13 @@ export function completeResolvedDirectAddForGuestIfReady(context, prefetch, runt
 }
 
 export function completeResolvedOrderReviewIfReady(context, prefetch, runtime) {
+  if (prefetch?.kind === ORDER_STATUS_PREFETCH) {
+    const drafted = orderStatusTurnResult(prefetch.reply, prefetch.evidenceId, prefetch.verified === true);
+    return {
+      ...enforceAgentGroundingPolicies(context, drafted, runtime),
+      _safetyIntervention: "SERVER_RESOLVED_ORDER_STATUS",
+    };
+  }
   const drafted = buildResolvedOrderReviewResult(context, prefetch);
   if (!drafted) return null;
   return {
@@ -527,7 +536,9 @@ export async function runAgentProvider(context, { db, latencyTracker } = {}) {
             ? "get_restaurant_operations(prefetch)"
             : prefetch?.kind === "RESTAURANT_PROFILE_PREFETCHED"
               ? "get_restaurant_profile(prefetch)"
-              : "get_order_draft(prefetch-review)",
+              : prefetch?.kind === ORDER_STATUS_PREFETCH
+                ? `${ORDER_STATUS_TOOL}(prefetch)`
+                : "get_order_draft(prefetch-review)",
           evidenceIds: [...collectEvidenceIds(prefetch)].slice(0, 20),
         }],
         temperature,

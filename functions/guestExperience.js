@@ -12,6 +12,7 @@ import { guestAddCommand } from "./agent/orderUtterance.js";
 import { restaurantInfoAnswer } from "./agent/restaurantInfo.js";
 import { resolveRestaurantTranscriptPrivacy, MS_PER_RETENTION_DAY } from "./agent/transcriptPrivacy.js";
 import { guestEvent, guestMutationDb, RepeatedGuestEvent } from "./guestEvent.js";
+import { liveVoiceContext, signGuestVoiceTurn, SPEECH_TURN_TTL_MS, verifiedContextMessages, verifyGuestVoiceTurn } from "./guestVoiceTurn.js";
 import { synthesizeGeminiSpeech } from "./providers/geminiTts.js";
 import { createGeminiRealtimeClientSecret } from "./providers/realtime/gemini.js";
 import {
@@ -689,6 +690,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
   const orderDraft = guestCartOrderDraft(scope, cartState, describedCart);
   return {
     guestMenuAssistant: true,
+    guestVisit: { tableSessionId: scope.sessionId, participantId: scope.authUid },
     restaurant: {
       id: scope.restaurant.id,
       name: displayText(scope.restaurant.name),
@@ -888,16 +890,29 @@ export async function askGuestMenuAssistant(db, auth, data, deps = {}) {
   try {
     const prior = await event?.read();
     if (prior) throw new RepeatedGuestEvent(prior);
-    return await answerGuestTurn(db, auth, data, deps, scope, question, language, event);
+    const answer = await answerGuestTurn(db, auth, data, deps, scope, question, language, event);
+    return withGuestVoiceTurn(scope, question, answer, event, deps);
   } catch (error) {
     if (!(error instanceof RepeatedGuestEvent)) throw error;
     const thread = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
     const entry = storedThread(thread, scope.restaurant).find((row) => row.eventId === event.ref.id);
     const { flags, orderId } = error.receipt;
-    return publicAnswer(entry?.text ?? guestMenuUnverifiedReply(language), {
+    const answer = publicAnswer(entry?.text ?? guestMenuUnverifiedReply(language), {
       ...flags, orderSubmitted: Boolean(orderId), unsentCart: await readGuestCartLines(db, scope),
     });
+    // A replay without its original reply has nothing new to speak or remember.
+    return entry ? withGuestVoiceTurn(scope, question, answer, event, deps, entry.createdAtMs) : answer;
   }
+}
+
+function guestVoiceSecret(deps) {
+  return String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
+}
+
+function withGuestVoiceTurn(scope, question, answer, event, deps, issuedAt = Date.now()) {
+  if (scope.restaurant.voiceEnabled === false || answer.sessionClosed || answer.assistantUnavailable) return answer;
+  const voiceTurn = signGuestVoiceTurn(guestVoiceSecret(deps), scope, question, answer.reply, event?.ref.id, issuedAt);
+  return voiceTurn ? { ...answer, voiceTurn } : answer;
 }
 
 async function answerGuestTurn(db, auth, data, deps, scope, question, language, event) {
@@ -1024,23 +1039,38 @@ function latestAssistantSpeech(messages) {
   return "";
 }
 
-/** Speak the stored assistant reply. Client text is ignored so only Gaia's turn is read. */
+/** Speak a signed reply for this guest and visit, or the stored reply when no proof is sent. */
 export async function speakGuestMenuReply(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
   if (scope.restaurant.voiceEnabled === false) return { mimeType: null, audio: null };
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
   if (!aiConfig.enabled) return { mimeType: null, audio: null };
-  const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
-  const text = latestAssistantSpeech(threadMessages(threadSnap, scope.restaurant));
+  const apiKey = guestVoiceSecret(deps);
+  let text;
+  if (data?.voiceTurn != null) {
+    if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
+    const turn = verifyGuestVoiceTurn(apiKey, scope, data.voiceTurn, SPEECH_TURN_TTL_MS);
+    if (!turn) fail("permission-denied", "This reply cannot be spoken.");
+    text = turn.reply.replace(/\s+/g, " ").trim();
+  } else {
+    text = latestAssistantSpeech(await ownGuestThread(db, scope));
+  }
   if (!text) return { mimeType: null, audio: null };
-  const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
   if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const synthesize = deps.synthesize ?? synthesizeGeminiSpeech;
   return synthesize(apiKey, text, {
     voice: aiConfig.realtimeVoice,
     language: scope.language,
   });
+}
+
+async function ownGuestThread(db, scope) {
+  const threadSnap = await db.collection("tableSessions").doc(scope.sessionId).collection("guestMenuThreads").doc(scope.authUid).get();
+  const thread = threadSnap.data();
+  if (thread && (thread.authUid !== scope.authUid || thread.tableSessionId !== scope.sessionId
+    || thread.restaurantId !== scope.restaurant.id || thread.branchId !== scope.branch.id)) return [];
+  return threadMessages(threadSnap, scope.restaurant);
 }
 
 const MUTATION_ID = /^[A-Za-z0-9_-]{16,80}$/;
@@ -1356,17 +1386,23 @@ function liveToolArgs(name, rawArgs) {
 export async function createGuestLiveVoiceSecret(db, auth, data, deps = {}) {
   const scope = await resolveGuestTableScope(db, auth, data);
   if (scope.restaurant.voiceEnabled === false) fail("failed-precondition", "Voice is disabled for this restaurant.");
-  const apiKey = String(deps.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
-  if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const configSnap = await db.collection("restaurantAiConfigs").doc(scope.restaurant.id).get();
   const aiConfig = mapAiConfig(scope.restaurant.id, configSnap.exists ? configSnap.data() : {});
+  if (!aiConfig.enabled) fail("failed-precondition", "AI_DISABLED: The assistant is disabled for this restaurant.");
+  const apiKey = guestVoiceSecret(deps);
+  if (!apiKey) fail("failed-precondition", "GEMINI_API_KEY is not configured.");
   const language = scope.language;
+  // Stored history is authoritative when retention is on; otherwise only signed turns held by this device.
+  const earlier = resolveRestaurantTranscriptPrivacy(scope.restaurant).storeTranscripts
+    ? await ownGuestThread(db, scope).catch(() => [])
+    : verifiedContextMessages(apiKey, scope, data?.voiceTurns);
   const createSecret = deps.createSecret ?? createGeminiRealtimeClientSecret;
   return createSecret(apiKey, {
     ...aiConfig,
     defaultLanguage: displayText(scope.restaurant.defaultLanguage) || language,
     startLanguage: language,
     orderFlow: "cart",
+    conversationContext: liveVoiceContext(earlier),
   });
 }
 
@@ -1377,6 +1413,11 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
   const rawArgs = data?.args;
   if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) fail("invalid-argument", "Tool arguments must be an object.");
   if (name === "get_order_draft") return readGuestLiveCart(db, scope);
+  if (name === "get_submitted_order_status") {
+    const statusContext = buildGuestMenuContext(scope, [], "menu", "guest-live-tool", scope.language, null);
+    statusContext.session.channel = "VOICE";
+    return createAgentToolRuntime(db, statusContext).execute(name, {});
+  }
   if (name === "add_order_item" || name === "remove_order_item" || name === "update_order_item_quantity" || name === "set_drink_timing" || name === "submit_order") {
     const event = guestEvent(db, scope, "voice", data.idempotencyKey ?? data.callId,
       [name, rawArgs.menuItemId, rawArgs.lineId, rawArgs.quantity, rawArgs.modifierOptionIds, rawArgs.guestConfirmed,

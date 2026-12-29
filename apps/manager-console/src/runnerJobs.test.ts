@@ -212,4 +212,29 @@ describe("runner remake pickups", () => {
     expect(lines[0].textContent).toMatch(/^2× Sea bass.*Dana.*sesame oil.*Noa/);
     expect(lines[1].textContent).toMatch(/^Option: 2× Sauce/);
   });
+
+  it("IMP-57 carries move metadata onto service and cash jobs without changing IDs or priority", () => {
+    const moved = { movedFromTableId: "t4", movedFromTableLabel: "4" };
+    const input = (move: Partial<typeof moved>) => ({
+      nowSeconds: now,
+      clearing: [],
+      tasks: [{ id: "soup", status: "READY", tableSessionId: "s1", tableLabel: "12", nameSnapshot: "Soup", quantity: 1, course: "main", readyAtSeconds: now - 400 }],
+      requests: [
+        { id: "svc", sessionId: "s1", tableLabel: "12", kind: "WATER", requestedAtMs: (now - 150) * 1000, ...move },
+        { id: "other", sessionId: "s2", tableLabel: "3", kind: "WATER", requestedAtMs: (now - 10) * 1000 },
+      ],
+      cash: [{ intentId: "cash", sessionId: "s1", tableLabel: "12", billAmountMinor: 2000, createdAtMs: (now - 20) * 1000, ...move }],
+    });
+    const plain = buildRunnerJobs(input({}));
+    const jobs = buildRunnerJobs(input(moved));
+    expect(jobs.map((job) => [job.id, job.tone])).toEqual(plain.map((job) => [job.id, job.tone]));
+    expect(jobs.map((job) => job.id).slice(1)).toEqual(["service:s1:svc", "cash:s1:cash", "service:s2:other"]);
+    for (const id of ["service:s1:svc", "cash:s1:cash"]) {
+      expect(jobs.find((job) => job.id === id)).toMatchObject({ tableLabel: "12", ...moved });
+      expect(plain.find((job) => job.id === id)).not.toHaveProperty("movedFromTableLabel");
+    }
+    expect(jobs.find((job) => job.id === "service:s2:other")).not.toHaveProperty("movedFromTableLabel");
+    const idOnly = buildRunnerJobs(input({ movedFromTableId: "t4" }));
+    expect(idOnly.find((job) => job.id === "cash:s1:cash")).toMatchObject({ movedFromTableLabel: "t4" });
+  });
 });

@@ -486,7 +486,11 @@ export async function performMoveTable(db, staffUid, data) {
     }
     tx.update(source.ref, { activeTableSessionId: null, seatingStatus: "FREE", updatedAt: now });
     tx.update(destination.ref, { previousClearing: to.lastClearing?.undone ? null : to.lastClearing ?? null, lastClearing: null, activeTableSessionId: sessionId, seatingStatus: "SEATED", updatedAt: now });
-    tx.update(visit.ref, { ...moved, updatedAt: now });
+    // Every earlier table stays recorded so a seated guest can resume from the link they used.
+    const previousTableIds = [...new Set([
+      ...(Array.isArray(session.previousTableIds) ? session.previousTableIds : []), session.movedFromTableId, fromTableId,
+    ])].filter((id) => typeof id === "string" && id && id !== toTableId);
+    tx.update(visit.ref, { ...moved, previousTableIds, updatedAt: now });
     for (const member of members.docs) tx.update(member.ref, { tableId: toTableId });
     for (const doc of live) tx.update(doc.ref, moved);
     audit(tx, db, {

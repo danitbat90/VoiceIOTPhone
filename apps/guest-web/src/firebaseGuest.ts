@@ -132,6 +132,17 @@ function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
   };
 }
 
+/** A backend-signed chat turn. Held only in memory for this page. */
+interface GuestVoiceTurn {
+  id: string;
+  issuedAt: number;
+  question: string;
+  reply: string;
+  proof: string;
+}
+
+const MAX_VOICE_TURNS = 10;
+
 let activeVoice: GeminiLiveVoiceProvider | null = null;
 let speechSource: AudioBufferSourceNode | null = null;
 let speechGeneration = 0;
@@ -161,6 +172,12 @@ function liveOrderChanged(name: string, data: unknown): boolean {
 
 export function createGuestServices(): GuestServices & GuestEntryServices {
   let preparedPlayback: AudioContext | null = null;
+  let voiceHistory: { key: string; turns: GuestVoiceTurn[]; latest: GuestVoiceTurn | null } = { key: "", turns: [], latest: null };
+  const historyFor = (sessionId: string) => {
+    const key = `${getFirebaseAuth().currentUser?.uid ?? ""}:${sessionId}`;
+    if (voiceHistory.key !== key) voiceHistory = { key, turns: [], latest: null };
+    return voiceHistory;
+  };
   return {
     preparePlayback: () => {
       try {
@@ -184,7 +201,13 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         status: data?.status === "CLOSED" ? "CLOSED" : "OPEN",
         joinedGuests: Array.isArray(data?.joinedGuests) ? data.joinedGuests.map((guest) => text(guest)).filter(Boolean) : [],
         ownDisplayName: text(data?.ownDisplayName) || null,
+        ...(data?.movedVisit === true ? { movedVisit: true } : {}),
       };
+    },
+    resumeMovedVisit: async (publicToken) => {
+      const callable = httpsCallable<{ publicToken: string; resumeMovedVisit: true }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
+      const result = await callable({ publicToken, resumeMovedVisit: true });
+      return toJoinResult(result.data);
     },
     join: async (publicToken: string, displayName?: string, language = readStoredLocale()) => {
       const callable = httpsCallable<ReturnType<typeof joinPayload> & { language: string }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
@@ -197,8 +220,15 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       return toMenuResult(result.data);
     },
     ask: async (sessionId, message, language, drinkTiming, idempotencyKey) => {
-      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming; idempotencyKey?: string }, GuestAnswer>(getFirebaseFunctions(), "askGuestMenuAssistant");
+      const callable = httpsCallable<ReturnType<typeof assistantPayload> & { drinkTiming?: import("./entryFlow").GuestDrinkTiming; idempotencyKey?: string }, GuestAnswer & { voiceTurn?: GuestVoiceTurn }>(getFirebaseFunctions(), "askGuestMenuAssistant");
       const result = await callable({ ...assistantPayload(sessionId, message, language), ...(drinkTiming ? { drinkTiming } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) });
+      const history = historyFor(sessionId);
+      const turn = result.data?.voiceTurn;
+      history.latest = null;
+      if (turn && typeof turn.proof === "string") {
+        history.latest = turn;
+        history.turns = [...history.turns.filter((row) => row.id !== turn.id), turn].slice(-MAX_VOICE_TURNS);
+      }
       return toAnswer(result.data);
     },
     speakReply: async (sessionId: string) => {
@@ -209,8 +239,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         playback ??= new AudioContext({ sampleRate: 24000 });
         preparedPlayback = playback;
         primeGeminiPlaybackContext(playback);
-        const callable = httpsCallable<{ sessionId: string }, { mimeType?: string | null; audio?: string | null }>(getFirebaseFunctions(), "speakGuestMenuReply");
-        const result = await callable({ sessionId });
+        const callable = httpsCallable<{ sessionId: string; voiceTurn?: GuestVoiceTurn }, { mimeType?: string | null; audio?: string | null }>(getFirebaseFunctions(), "speakGuestMenuReply");
+        const voiceTurn = historyFor(sessionId).latest;
+        const result = await callable({ sessionId, ...(voiceTurn ? { voiceTurn } : {}) });
         const audio = text(result.data?.audio);
         if (!audio || generation !== speechGeneration) return;
         if (playback.state === "suspended") await playback.resume();
@@ -354,8 +385,9 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         preparedAudio: { microphone, playback },
         maySendMicrophone: handlers.maySendMicrophone,
         getClientSecret: async () => {
-          const callable = httpsCallable<{ sessionId: string; language: string }, RealtimeClientSecret>(getFirebaseFunctions(), "createGuestLiveVoiceSecret");
-          const result = await callable({ sessionId, language });
+          const callable = httpsCallable<{ sessionId: string; language: string; voiceTurns?: GuestVoiceTurn[] }, RealtimeClientSecret>(getFirebaseFunctions(), "createGuestLiveVoiceSecret");
+          const voiceTurns = historyFor(sessionId).turns;
+          const result = await callable({ sessionId, language, ...(voiceTurns.length ? { voiceTurns } : {}) });
           if (result.data.provider !== "GEMINI" || !result.data.clientSecret) {
             throw new Error("Guest voice requires a Gemini Live session.");
           }

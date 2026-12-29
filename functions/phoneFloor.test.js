@@ -4,7 +4,8 @@ import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
-import { performClearTable } from "./seating.js";
+import { performClearTable, performMoveTable } from "./seating.js";
+import { sendGuestServiceRequest } from "./guestExperience.js";
 import { getEndOfDayReport } from "./endOfDayReport.js";
 import { staffMembershipFields } from "./staffMemberships.js";
 import {
@@ -15,6 +16,7 @@ import {
   cancelGuestPaymentRequest,
   createGuestPaymentRequest,
   getBranchFloor,
+  getStationServiceQueue,
   closeItemPaymentAccount,
   closeTableSession,
   hostedCheckout,
@@ -36,7 +38,7 @@ import {
 } from "./phoneFloor.js";
 import { setSharedDishAllocation } from "./guestTableView.js";
 import { getGuestTableBill, saveGuestDraftCart, setMenuItemPreparationStation, upsertPreparationStation, submitGuestOrder } from "./phoneOrdering.js";
-import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
+import { generateTableEntryToken, performGuestJoin, performGuestTablePreview, performOpenTableSession, TableSessionError } from "./tableSession.js";
 import { demoCheckoutAllowed, parseDemoAttempt } from "./demoCheckout.js";
 import { nextPaymentFailure, paymentFailureIncidentId, paymentFailureView } from "./paymentFailureAlerts.js";
 
@@ -3009,4 +3011,177 @@ emulatorTest("IMP-39 ordinary orders with extras keep their allocation", async (
   assert.equal(order.lines.length, 1);
   assert.equal(order.subtotalMinor, 7500);
   assert.equal((await v.session()).outstandingMinor, 0);
+});
+
+emulatorTest("IMP-56 bounded preparation queries follow serve, undo, approvals and remakes", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const live = ["HELD", "PENDING", "IN_PROGRESS", "READY"];
+  const branch = db.collection("preparationTasks").where("restaurantId", "==", v.restaurantId).where("branchId", "==", v.branchId);
+  const station = branch.where("preparationStationId", "==", v.stationId);
+  const ids = async (query) => (await query.get()).docs.map((doc) => doc.id).sort();
+  const liveIds = () => ids(station.where("status", "in", live));
+  const servedIds = () => ids(station.where("status", "==", "SERVED").where("servedAt", ">=", new Date(Date.now() - 15 * 60 * 1000)));
+  const approvalIds = () => ids(station.where("approvalPending", "==", true).where("primaryComponent", "==", true).where("status", "in", live));
+  const remakeIds = () => ids(branch.where("remake", "==", true).where("primaryComponent", "==", true)
+    .where("remakeCharge", "==", null).where("status", "in", [...live, "SERVED"]));
+  const base = { restaurantId: v.restaurantId, branchId: v.branchId, preparationStationId: v.stationId, tableSessionId: v.sessionId };
+  const batch = db.batch();
+  for (let i = 0; i < 300; i += 1) {
+    batch.set(db.collection("preparationTasks").doc(), { ...base, status: i % 2 ? "SERVED" : "CANCELLED", primaryComponent: true,
+      approvalPending: false, servedAt: Timestamp.fromMillis(Date.now() - 16 * 60 * 1000) });
+  }
+  await batch.commit();
+
+  const target = await v.round();
+  const [task] = await v.tasks(target.orderId);
+  const card = async (action, batchId = "") => advancePreparationTask(db, v.managerUid, {
+    action, sessionId: v.sessionId, batchId,
+    tasks: [{ taskId: task.id, version: (await db.collection("preparationTasks").doc(task.id).get()).data().preparationVersion }],
+  });
+  const ready = await card("READY");
+  assert.deepEqual(await liveIds(), [task.id]);
+  assert.deepEqual(await servedIds(), []);
+  const served = await card("SERVED", ready.batchId);
+  assert.deepEqual(await liveIds(), []);
+  assert.deepEqual(await servedIds(), [task.id]);
+  await card("UNDO_SERVED", served.batchId);
+  assert.deepEqual(await liveIds(), [task.id]);
+  assert.deepEqual(await servedIds(), []);
+  const [back] = await v.tasks(target.orderId);
+  assert.equal(back.status, "READY");
+  assert.equal(back.preparationVersion, 3);
+  assert.equal(back.preparationStationId, v.stationId);
+
+  const allergy = await v.round(v.guest, 1, { allergyFlag: true, guestAllergens: ["sesame"], allergyText: "sesame oil" });
+  const [held] = await v.tasks(allergy.orderId);
+  assert.deepEqual(await approvalIds(), [held.id]);
+  const disclosure = db.collection("allergyDisclosures").doc(held.id);
+  assert.equal((await disclosure.get()).exists, true);
+  await approveGuestOrderLine(db, v.managerUid, { sessionId: v.sessionId, taskId: held.id, decision: "APPROVE" });
+  assert.deepEqual(await approvalIds(), []);
+  assert.equal((await disclosure.get()).exists, false);
+
+  const { remakeId } = await requestGuestComplaint(db, v.guest, { sessionId: v.sessionId, kind: "COLD", note: "cold", remakeRequested: true, ...target });
+  const remade = (await v.tasks(target.orderId)).find((row) => row.remake === true && row.primaryComponent);
+  assert.deepEqual(await remakeIds(), [remade.id]);
+  await priceRemake(db, v.managerUid, { sessionId: v.sessionId, remakeId, charge: "ONCE", reason: "kept" });
+  assert.deepEqual(await remakeIds(), []);
+});
+
+async function floorTable(db, v, label) {
+  const tableId = id("table");
+  const publicToken = generateTableEntryToken();
+  await db.collection("tables").doc(tableId).set({
+    restaurantId: v.restaurantId, branchId: v.branchId, label, active: true, publicToken, publicTokenState: "ACTIVE", activeTableSessionId: null,
+  });
+  return { tableId, publicToken };
+}
+
+emulatorTest("IMP-57 reloading the original link resumes the moved visit with its order and bill", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const publicToken = (await db.collection("tables").doc(v.tableId).get()).data().publicToken;
+  const guest = await v.join("Dana");
+  const target = await v.round(guest);
+  const to = await floorTable(db, v, "14");
+  await performMoveTable(db, v.managerUid, { sessionId: v.sessionId, fromTableId: v.tableId, toTableId: to.tableId });
+  const state = async () => ({
+    session: await v.session(), order: await v.order(target.orderId), person: await v.person(guest.uid),
+    people: (await db.collection("tableSessions").doc(v.sessionId).collection("participants").get()).size,
+    sessions: (await db.collection("tableSessions").where("branchId", "==", v.branchId).get()).size,
+    bill: await getGuestTableBill(db, guest, { sessionId: v.sessionId }),
+  });
+  const before = await state();
+  assert.equal(before.order.participantAuthUid ?? before.order.beneficiaryParticipantId, guest.uid);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const shown = await performGuestTablePreview(db, guest, { publicToken });
+    assert.equal(shown.movedVisit, true);
+    assert.equal(shown.tableLabel, "14");
+    assert.equal(shown.ownDisplayName, "Dana");
+    const resumed = await performGuestJoin(db, guest, { publicToken, resumeMovedVisit: true, tableId: v.tableId, displayName: "Changed" });
+    assert.equal(resumed.session.id, v.sessionId);
+    assert.equal(resumed.session.tableId, to.tableId);
+    assert.equal(resumed.session.tableLabel, "14");
+    assert.equal(resumed.participant.authUid, guest.uid);
+    assert.equal(resumed.participant.displayName, "Dana");
+    assert.equal(resumed.sessionCreated, false);
+    assert.equal(resumed.participantCreated, false);
+    assert.deepEqual(await state(), before);
+  }
+});
+
+emulatorTest("IMP-57 open service and cash jobs carry the move and keep it after a cash undo", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const scope = { restaurantId: v.restaurantId, branchId: v.branchId };
+  const runner = id("runner");
+  await db.collection("stationDevices").doc(runner).set({ ...scope, active: true, mode: "RUNNERS" });
+  const floor = () => getBranchFloor(db, runner, scope);
+  const target = await v.round(v.guest, 2);
+  await v.serve(target.orderId);
+  const service = await sendGuestServiceRequest(db, v.guest, { sessionId: v.sessionId, kind: "WATER" });
+  const cash = await createGuestPaymentRequest(db, v.guest, { sessionId: v.sessionId, idempotencyKey: key("cash"), billAmountMinor: 2000, tipAmountMinor: 0,
+    selections: [{ ...target, quantity: 1 }] });
+
+  const plainTable = await floorTable(db, v, "3");
+  const { sessionId: plainSession } = await performOpenTableSession(db, v.managerUid, { tableId: plainTable.tableId, guestLimit: 4 });
+  const plainGuest = anonymous(id("plain"));
+  await performGuestJoin(db, plainGuest, { publicToken: plainTable.publicToken, displayName: "Eli" });
+  const plainOrder = await send(db, { ...v, guest: plainGuest, sessionId: plainSession });
+  await v.serve(plainOrder.orderId);
+  const plainService = await sendGuestServiceRequest(db, plainGuest, { sessionId: plainSession, kind: "WATER" });
+  const plainCash = await createGuestPaymentRequest(db, plainGuest, { sessionId: plainSession, idempotencyKey: key("plain"), billAmountMinor: 2000, tipAmountMinor: 0 });
+
+  const before = await floor();
+  for (const row of [...before.serviceRequests, ...before.cashRequests]) assert.equal(row.movedFromTableId, undefined);
+  assert.equal(before.serviceRequests.length + before.cashRequests.length, 4);
+
+  const to = await floorTable(db, v, "14");
+  await new Promise((done) => setTimeout(done, 5));
+  await performMoveTable(db, v.managerUid, { sessionId: v.sessionId, fromTableId: v.tableId, toTableId: to.tableId });
+  const moved = (row) => {
+    assert.equal(row.tableLabel, "14");
+    assert.equal(row.movedFromTableId, v.tableId);
+    assert.equal(row.movedFromTableLabel, "7");
+  };
+  const after = await floor();
+  moved(after.serviceRequests.find((row) => row.id === service.requestId));
+  moved(after.cashRequests.find((row) => row.intentId === cash.intentId));
+  for (const row of [after.serviceRequests.find((r) => r.id === plainService.requestId), after.cashRequests.find((r) => r.intentId === plainCash.intentId)]) {
+    assert.equal(row.tableLabel, "3");
+    assert.equal(row.movedFromTableId, undefined);
+  }
+
+  let intentId = cash.intentId;
+  for (let round = 0; round < 2; round += 1) {
+    const paid = await recordStaffPayment(db, runner, { sessionId: v.sessionId, method: "CASH", intentId, idempotencyKey: key("collect"), billAmountMinor: 2000, tipAmountMinor: 0 });
+    const done = (await floor()).doneCashRequests.find((row) => row.paymentId === paid.paymentId);
+    assert.equal(done.movedFromTableId, undefined);
+    intentId = (await recordStaffPayment(db, runner, { action: "UNDO_CASH", sessionId: v.sessionId, paymentId: paid.paymentId })).intentId;
+    moved((await floor()).cashRequests.find((row) => row.intentId === intentId));
+  }
+
+  await completeGuestServiceRequest(db, runner, { sessionId: v.sessionId, requestId: service.requestId, requestVersion: 0 });
+  const finished = (await floor()).doneServiceRequests.find((row) => row.id === service.requestId);
+  assert.equal(finished.tableLabel, "14");
+  assert.equal(finished.movedFromTableId, undefined);
+  await recallGuestServiceRequest(db, runner, { sessionId: v.sessionId, requestId: service.requestId, requestVersion: finished.requestVersion });
+  moved((await floor()).serviceRequests.find((row) => row.id === service.requestId));
+
+  // Known gaps: work created after the move and the other stations' service queue carry no badge.
+  await new Promise((done) => setTimeout(done, 5));
+  const later = await sendGuestServiceRequest(db, v.guest, { sessionId: v.sessionId, kind: "NAPKINS" });
+  const laterCash = await createGuestPaymentRequest(db, v.guest, { sessionId: v.sessionId, idempotencyKey: key("later"), billAmountMinor: 2000, tipAmountMinor: 0 });
+  const next = await floor();
+  const laterService = next.serviceRequests.find((row) => row.id === later.requestId);
+  const laterIntent = next.cashRequests.find((row) => row.intentId === laterCash.intentId);
+  for (const row of [laterService, laterIntent]) {
+    assert.equal(row.tableLabel, "14");
+    assert.equal(row.movedFromTableId, undefined);
+  }
+  await db.collection("tableSessions").doc(v.sessionId).collection("serviceRequests").doc(service.requestId).update({ targetStation: "KITCHEN" });
+  const queued = (await getStationServiceQueue(db, v.kitchenUid, scope)).find((row) => row.requestId === service.requestId);
+  assert.equal(queued.table, "14");
+  assert.equal(queued.movedFromTableId, undefined);
 });

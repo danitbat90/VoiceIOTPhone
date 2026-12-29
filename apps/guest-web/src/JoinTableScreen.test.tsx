@@ -164,3 +164,42 @@ it("retries a temporary preview failure without joining", async () => {
   expect(host.querySelector("form")).not.toBeNull();
   expect(services.join).not.toHaveBeenCalled();
 });
+
+it.each([["en", "ltr"], ["he", "rtl"]])("IMP-57 resumes a moved visit from the original link in %s", async (locale, dir) => {
+  localStorage.setItem("voice-iot-locale", locale);
+  const moved: GuestJoinResult = { session: { ...table, id: "session", tableLabel: "14", status: "OPEN" } };
+  const resumeMovedVisit = vi.fn(async () => moved);
+  const { services, onJoined } = await render(token, {
+    preview: async () => ({ ...table, tableLabel: "14", ownDisplayName: "Dana", movedVisit: true }),
+    resumeMovedVisit,
+  });
+  expect(host.querySelector("main")?.getAttribute("dir")).toBe(dir);
+  expect(resumeMovedVisit).toHaveBeenCalledExactlyOnceWith(token);
+  expect(onJoined).toHaveBeenCalledExactlyOnceWith(moved);
+  expect(services.join).not.toHaveBeenCalled();
+  expect(host.querySelector("form")).toBeNull();
+});
+
+it("IMP-57 keeps the normal old-table preview for a phone without a moved visit", async () => {
+  const resumeMovedVisit = vi.fn(async () => visit);
+  const { onJoined } = await render(token, {
+    preview: async () => ({ ...table, status: "CLOSED", joinedGuests: [] }),
+    resumeMovedVisit,
+  });
+  expect(resumeMovedVisit).not.toHaveBeenCalled();
+  expect(onJoined).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("Table 12");
+});
+
+it("IMP-57 shows an error and never falls back to joining when resume is rejected", async () => {
+  const { services, onJoined } = await render(token, {
+    preview: async () => ({ ...table, movedVisit: true }),
+    resumeMovedVisit: async () => {
+      throw Object.assign(new Error("This table session is not available to this guest."), { code: "functions/failed-precondition" });
+    },
+  });
+  expect(onJoined).not.toHaveBeenCalled();
+  expect(services.join).not.toHaveBeenCalled();
+  expect(host.querySelector("form")).toBeNull();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+});
