@@ -1,9 +1,10 @@
 import type { Messages } from "@voice-iot-waiter/i18n";
 import { formatMenuPrice, type GuestMenuItem, type GuestTableBill } from "./entryFlow";
-import { dinerBillCards, dinerRowLock, type DinerBillCard } from "./guestBillCards";
+import { dinerBillCards, dinerRowLock, dinerRowPayments, type DinerBillCard } from "./guestBillCards";
 import { shownDishName } from "./guestMenuBrowse";
 
-function lockLabel(lock: DinerBillCard["status"], t: Messages) {
+function lockLabel(lock: DinerBillCard["status"], t: Messages, writtenOff: string) {
+  if (lock === "written_off") return writtenOff;
   if (lock === "paid") return t.guest.billPaid;
   if (lock === "reserved") return t.guest.billReserved;
   if (lock === "waiting_for_runner") return t.guest.billWaiting;
@@ -45,6 +46,9 @@ export function GuestDinerBill({
     externalTerminal: string;
     vatInclusive: string;
     expandDiner: (name: string) => string;
+    staffRecorded: string;
+    writtenOff: string;
+    splitCount: (count: number) => string;
   };
   payOthers: boolean;
   splitQty: Record<string, number>;
@@ -53,13 +57,14 @@ export function GuestDinerBill({
 }) {
   const cards = dinerBillCards(bill, diners, t.guest.tableView.guestFallback);
   const price = (amount: number) => formatMenuPrice(amount / 100, bill.currency, locale) ?? "";
+  const methodText = (value: string | null) => methodLabel(value, labels.cashCollected, t.guest.demoPay, labels.recordedPayment, labels.externalTerminal, labels.payplusCard);
   return (
     <>
       <p className="guest-note" role="note">{labels.vatInclusive}</p>
       <ul className="guest-bill-cards">
         {cards.map((card) => {
-          const status = lockLabel(card.status, t);
-          const method = methodLabel(card.method, labels.cashCollected, t.guest.demoPay, labels.recordedPayment, labels.externalTerminal, labels.payplusCard);
+          const status = lockLabel(card.status, t, labels.writtenOff);
+          const method = methodText(card.method);
           return (
             <li key={card.guestId} className="guest-bill-card">
               <details open={payOthers || undefined}>
@@ -77,8 +82,12 @@ export function GuestDinerBill({
                     const chosen = Math.min(splitQty[row.key] ?? 0, row.available);
                     const name = shownDishName(row.line.name, menuItems, locale);
                     const lock = dinerRowLock(bill, row);
-                    const lineStatus = lockLabel(lock, t);
+                    const lineStatus = lockLabel(lock, t, labels.writtenOff);
                     const quantity = row.selection.shareParticipantId ? 1 : row.line.quantity;
+                    const splitSize = row.selection.shareParticipantId ? row.line.shares?.length ?? 0 : 0;
+                    // A personal line can be partly paid while the rest stays open.
+                    const payments = lock === "paid" || (!splitSize && lock !== "held" && lock !== "written_off")
+                      ? dinerRowPayments(bill, row, diners, t.guest.tableView.guestFallback) : [];
                     return (
                       <li key={row.key} className="guest-pay-line">
                         {payOthers && row.available > 0 ? (
@@ -98,8 +107,15 @@ export function GuestDinerBill({
                           } as Record<string, string>)[row.line.drinkTiming]}</em> : null}
                           {lock === "held" && <span className="guest-status-badge">{t.guest.tableView.dishHeld}</span>}
                           {lineStatus && <span className="guest-status-badge" data-status={lock}>{lineStatus}</span>}
-                          {lock === "paid" && method ? <em className="guest-line-note">{method}</em> : null}
-                          {lock === "paid" && card.payerName ? <em className="guest-line-note">{labels.paidBy} <bdi>{card.payerName}</bdi></em> : null}
+                          {splitSize > 0 ? <em className="guest-line-note">{labels.splitCount(splitSize)}</em> : null}
+                          {payments.map((payment) => (
+                            <em key={payment.paymentId} className="guest-line-note">
+                              {payment.staffRecorded ? labels.staffRecorded
+                                : payment.payerName ? <>{labels.paidBy} <bdi>{payment.payerName}</bdi></> : null}
+                              {payment.staffRecorded || payment.payerName ? " · " : null}
+                              {methodText(payment.method)}
+                            </em>
+                          ))}
                           {row.available > 1 && chosen > 0 && !row.line.shares?.length ? (
                             <input
                               className="guest-pay-qty"

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { collection, onSnapshot, query, where, type DocumentData } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
-import { DEFAULT_STATION_TIMERS, subscribeRestaurantProfile, type StationTimers } from "@voice-iot-waiter/firebase-data";
+import { DEFAULT_STATION_TIMERS, subscribeRestaurantProfile, type PreparationStationType, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { getDb, getFirebaseFunctions } from "./firebase";
-import type { StationTask } from "./stationTickets";
+import { effectiveStationType, type StationTask } from "./stationTickets";
 
-interface Station { id: string; name: string }
-interface Feed { scope: string; tasks: StationTask[]; state: "loading" | "live" | "stale" }
+interface Station { id: string; name: string; stationType?: PreparationStationType | null }
+interface Feed { scope: string; tasks: StationTask[]; stations: Station[]; state: "loading" | "live" | "stale" }
 
 function seconds(value: unknown): number | undefined {
   if (value && typeof value === "object" && "seconds" in value && typeof value.seconds === "number") return value.seconds;
@@ -70,10 +70,16 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
     const byStation = new Map<string, StationTask[]>();
     const cached = new Set<string>();
     let failed = false;
+    let stations: Station[] = [];
+    const merged = () => {
+      const tasks = new Map<string, StationTask>();
+      for (const rows of byStation.values()) for (const task of rows) if (!tasks.has(task.id)) tasks.set(task.id, task);
+      return [...tasks.values()];
+    };
     const fail = () => {
       if (stopped || failed) return;
       failed = true;
-      setFeed({ scope, state: "stale", tasks: [...byStation.values()].flat() });
+      setFeed({ scope, state: "stale", stations, tasks: merged() });
       const timer = window.setTimeout(() => setRetry((n) => n + 1), 10000);
       stops.push(() => window.clearTimeout(timer));
     };
@@ -81,24 +87,28 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
       getFirebaseFunctions(), "listKitchenStations", { timeout: 10000 });
     void list({ restaurantId, branchId }).then(({ data }) => {
       if (stopped) return;
-      if (!data.stations.length) setFeed({ scope, state: "live", tasks: [] });
-      for (const station of data.stations) {
+      stations = [...new Map(data.stations.map((station) => [station.id, station])).values()];
+      if (!stations.length) setFeed({ scope, state: "live", stations, tasks: [] });
+      for (const station of stations) {
+        const stationType = effectiveStationType(station);
         const ref = query(collection(getDb(), "preparationTasks"), where("restaurantId", "==", restaurantId),
           where("branchId", "==", branchId), where("preparationStationId", "==", station.id));
         stops.push(onSnapshot(ref, { includeMetadataChanges: true }, (snapshot) => {
           if (stopped || failed) return;
           if (snapshot.metadata.fromCache) cached.add(station.id);
           else cached.delete(station.id);
-          byStation.set(station.id, snapshot.docs.map((entry) => readTask(entry.id, entry.data(), station.name)));
-          const state = cached.size ? "stale" : byStation.size === data.stations.length ? "live" : "loading";
-          setFeed({ scope, state, tasks: [...byStation.values()].flat() });
+          byStation.set(station.id, snapshot.docs
+            .map((entry) => ({ ...readTask(entry.id, entry.data(), station.name), stationType }))
+            .filter((task) => !task.preparationStationId || task.preparationStationId === station.id));
+          const state = cached.size ? "stale" : byStation.size === stations.length ? "live" : "loading";
+          setFeed({ scope, state, stations, tasks: merged() });
         }, fail));
       }
     }).catch(fail);
     return () => { stopped = true; stops.forEach((stop) => stop()); };
   }, [restaurantId, branchId, scope, retry]);
   const current = feed?.scope === scope ? feed : undefined;
-  return { timers: deviceTimers ?? timers, nowSeconds, tasks: current?.tasks ?? [], state: current?.state ?? "loading" };
+  return { timers: deviceTimers ?? timers, nowSeconds, tasks: current?.tasks ?? [], stations: current?.stations ?? [], state: current?.state ?? "loading" };
 }
 
 export function advanceCard(action: "READY" | "SERVED" | "UNDO_READY" | "UNDO_SERVED",

@@ -43,7 +43,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R21 | Guest and staff — drink timing choices | IMPLEMENTED_TESTS_INCOMPLETE | IMP-83, QA-08 |
 | R22 | Guest and staff — synchronized drink timing | PARTIALLY_IMPLEMENTED | IMP-29, QA-08 |
 | R23 | Backend and Bar — scheduled release | PARTIALLY_IMPLEMENTED | IMP-28, QA-08 |
-| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17, IMP-22, IMP-27, IMP-55 |
+| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17, IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED) |
 | R25 | Shift Manager — allergy approval | PARTIALLY_IMPLEMENTED | CLR-01, IMP-30, QA-09 |
 | R26 | Shift Manager — first alcohol | PARTIALLY_IMPLEMENTED | QA-09, IMP-33 |
 | R27 | Guest, staff and Shift Manager — quantity approval | PARTIALLY_IMPLEMENTED | QA-09, IMP-34 |
@@ -57,7 +57,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R35 | Guest, Runners and Shift Manager — complaints | PARTIALLY_IMPLEMENTED | IMP-40, IMP-42, QA-12 |
 | R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), QA-12 |
 | R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-41, QA-12 |
-| R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46, QA-13, QA-24 |
+| R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46 (IMPLEMENTED_NOT_TESTED), QA-13, QA-24 |
 | R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 |
 | R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13 |
 | R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24, IMP-82, QA-13, QA-23, IMP-51 |
@@ -72,8 +72,8 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R50 | Station workers — station language | PARTIALLY_IMPLEMENTED | IMP-58, QA-15 |
 | R51 | Stations and Shift Manager — connectivity | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
 | R52 | Owner, stations and Shift Manager — timers | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
-| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55, IMP-56, QA-15 |
-| R54 | Bar — preparation board | PARTIALLY_IMPLEMENTED | IMP-55, QA-15 |
+| R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56, QA-15 |
+| R54 | Bar — preparation board | PARTIALLY_IMPLEMENTED | IMP-55 (IMPLEMENTED_NOT_TESTED), QA-15 |
 | R55 | Kitchen, Bar and Runners — Ready and recall | PARTIALLY_IMPLEMENTED | IMP-59, QA-15 |
 | R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57, IMP-60, QA-15 |
 | R57 | Runners — Done and undo | PARTIALLY_IMPLEMENTED | IMP-61, QA-15, QA-25 |
@@ -86,7 +86,7 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 | R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68 |
 | R65 | Owner — Menu and items | PARTIALLY_IMPLEMENTED | IMP-21, IMP-69, IMP-70, IMP-71, QA-17 |
 | R66 | Owner and Guest — menu translation | PARTIALLY_IMPLEMENTED | IMP-72, QA-17 |
-| R67 | Owner — Stations and routing | PARTIALLY_IMPLEMENTED | IMP-02, IMP-55, IMP-73, IMP-74, QA-17 |
+| R67 | Owner — Stations and routing | PARTIALLY_IMPLEMENTED | IMP-02, IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-73, IMP-74, QA-17 |
 | R68 | Owner — Tables and floor layout | IMPLEMENTED_TESTS_INCOMPLETE | QA-17 |
 | R69 | Owner — table QR administration | PARTIALLY_IMPLEMENTED | IMP-75, QA-17 |
 | R70 | Owner — Settings | PARTIALLY_IMPLEMENTED | IMP-76, QA-17 |
@@ -360,11 +360,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 3, 5 (Routing) (pages 2–3, 6–9, 22, 24–25, 37–40)
 - **Expected behavior:** Every eligible food item routes to its configured preparation station on that guest's confirmation; no table consensus or separate start-mains action is required; Gaia reports only actual sent, ready and served statuses. A paused or invalid destination cannot yield false sent status; preserve recoverable order state and surface the problem.
-- **Actual implementation:** Eligible food routes to its configured station on confirmation. Setting kitchen status to Busy blocks all submissions.
+- **Actual implementation:** Eligible food routes to its configured station on confirmation. Setting kitchen status to Busy blocks all submissions. IMP-55 (IMPLEMENTED_NOT_TESTED) shows each routed item on the station it is assigned to.
 - **Source:** `functions/phoneOrdering.js:543,601-657,823`; `functions/guestExperience.js:583,926,1123`; `functions/agent/actions.js:31`; `ManagerQueue.tsx:418`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Align the Busy kitchen status with order acceptance. Station display and Gaia status reporting are covered under R53 and R13. Stories: IMP-17, IMP-22, IMP-27, IMP-55.
+- **Remaining work:** Align the Busy kitchen status with order acceptance. Station display and Gaia status reporting are covered under R53 and R13. Stories: IMP-17, IMP-22, IMP-27, IMP-55 (IMPLEMENTED_NOT_TESTED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R25 – Shift Manager — allergy approval
@@ -514,11 +514,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 4 (Payment and splitting), Guest: Bill; approved decision in docs/product/V1_2_IMPLEMENTATION_SEQUENCE.md (pages 1–2, 4–5, 9–11, 30–31)
 - **Expected behavior:** Same live Bill for every participant; total, paid, remaining and progress; one expandable card per diner showing identity, amount and state when collapsed and itemized VAT-inclusive lines, method and Open/Waiting for runner/Paid when expanded; identify who paid and who was covered; show shared allocations. Separately, every participant at the table receives a payment notification naming the payer and the covered diners, including participants who neither paid nor were covered. Failed refresh disables payment until successful resync; never show stale amounts as payable or another table's bill.
-- **Actual implementation:** The shared bill shows totals and expandable per-guest cards. A separate table-wide payment notice is shown on any guest screen when a new recorded payment appears. A written-off share appears open, one payer and method are shown per guest, and refresh is by polling. If several payments arrive in one refresh only one notice is shown. Staff-recorded cash without a guest payer is announced with the generic guest label, and payments without named coverage show a generic notice; the intended wording for staff-recorded cash requires verification alongside IMP-43.
+- **Actual implementation:** The shared bill shows totals and expandable per-guest cards. A separate table-wide payment notice is shown on any guest screen when a new recorded payment appears. Refresh is by polling. IMP-46 (IMPLEMENTED_NOT_TESTED) marks written-off shares as non-payable, shows each line's own payer and method, shows shared-dish amounts and split counts, keeps a notice for every new payment in a refresh and identifies staff-recorded cash. Guest payments without named coverage still show a generic notice. Changed files: `guestBillSummary.ts`, `guestBillCards.ts`, `GuestDinerBill.tsx`, `GuestExperience.tsx`, `guestFlowLabels.ts`, `entryFlow.ts`, `GuestTableView.tsx`.
 - **Source:** `functions/phoneOrdering.js` `getGuestTableBill` (238), `bill.payments` (348); `useGuestBill.ts`; `GuestDinerBill.tsx`; `guestBillCards.ts` `dinerBillCards` (63), `paymentCoveredNames` (114); `guestBillSummary.ts:29`; `GuestExperience.tsx:370-392,1403-1409,1905`
 - **Existing automated tests:** `GuestExperience.test.tsx:1793,3063,3123`; `functions/phoneFloor.test.js:177`; E2E 50 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Show accurate per-line payment state and split amounts while keeping cards expandable; keep a notice for every new payment; add live updates; verify table-wide notifications across devices. Stories: IMP-24, IMP-46, QA-13, QA-24.
+- **Remaining work:** Verify IMP-46; add live updates; verify table-wide notifications across devices. Stories: IMP-24, IMP-46 (IMPLEMENTED_NOT_TESTED), QA-13, QA-24.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R39 – Guest — payment selection and Pay
@@ -679,22 +679,22 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 6, Kitchen (pages 2–4, 7–9, 11, 37–38)
 - **Expected behavior:** Food-only multi-row board grouped by table and course; show guest, quantities, dishes, selected options, notes, elapsed time and urgency; immediate eligible food, pinned remakes and approved high-contrast red allergy warnings with guest and approving manager readable at two metres. Held, cancelled and misrouted lines never appear as actionable; unavailable details are surfaced safely; preserve urgency after refresh.
-- **Actual implementation:** Kitchen groups food by table and course. Items whose type does not match the board mode are hidden, and the feed subscribes to all historical tasks.
+- **Actual implementation:** Kitchen groups food by table and course. IMP-55 (IMPLEMENTED_NOT_TESTED) shows every item routed to a station regardless of item type and aligns Ready with the station's board type. Changed files: `functions/stationType.js`, `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `stationTickets.ts`, `usePreparationFeed.ts`, `KitchenBoard.tsx`, `StationConsole.tsx`, `StationPairing.tsx`. The feed subscribes to all historical tasks.
 - **Source:** `KitchenBoard.tsx`; `stationTickets.ts` `onThisScreen` (100), `buildStationTickets` (115); `usePreparationFeed.ts`; `functions/preparationCard.js` `resolveCard` (32)
 - **Existing automated tests:** `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Show every item routed to a station and bound the task feed. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-55, IMP-56, QA-15.
+- **Remaining work:** Verify IMP-55 and bound the task feed. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-56, QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R54 – Bar — preparation board
 
 - **Specification section:** 6, Bar (pages 2–4, 7–9, 11, 39–40)
 - **Expected behavior:** Drinks only; group by table and recorded Now, With Starters or With Mains; display guest, quantities, options, notes, bar-specific timer, approval safety, allergy highlights and pinned remakes; course-timed work actionable only at associated course. Never release drinks awaiting approval or unrelated course events; preserve original timing when released and after reconnect.
-- **Actual implementation:** Bar groups drinks by recorded timing. A Bar device on a station whose name lacks "bar" or "בר" shows nothing.
+- **Actual implementation:** Bar groups drinks by recorded timing. IMP-55 (IMPLEMENTED_NOT_TESTED) uses the stored `stationType`, so a custom-named Bar station shows and readies its routed items. Legacy untyped stations keep their previous board type.
 - **Source:** `KitchenBoard.tsx` (bar mode); `stationTickets.ts:55-127`; `runnerJobs.ts` `isDrinkPickup` (210); `functions/courseLinks.js` `releaseReadyDrinks` (39)
 - **Existing automated tests:** `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146`
 - **Manual evidence:** None documented.
-- **Remaining work:** Use an explicit station type and verify a rendered Bar board. Stories: IMP-55, QA-15.
+- **Remaining work:** Verify IMP-55 and a rendered Bar board. Stories: IMP-55 (IMPLEMENTED_NOT_TESTED), QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R55 – Kitchen, Bar and Runners — Ready and recall
@@ -839,11 +839,11 @@ Revision: updated 29 December 2026 for the approved multi-restaurant architectur
 
 - **Specification section:** 5, Admin: Stations and routing (pages 2, 6–9, 11–12, 49–53)
 - **Expected behavior:** Kitchen, Bar, Runners and Hostess are standard; add custom preparation stations; show address, online status and last seen; allow Open, Copy link, Show QR and confirmed replacement invalidating old access; assign dishes dynamically; configure service routes by type with RUNNERS as default, preserving manager escalation. Reject orphaned or unauthorized assignments; replacement immediately ends old access without losing pending work; invalid routing must not silently drop orders.
-- **Actual implementation:** Owners add stations and manage links and service routes. Stations are not presented one row per station, and clearing and move table are not routable.
+- **Actual implementation:** Owners add stations and manage links and service routes. Stations are not presented one row per station, and clearing and move table are not routable. IMP-55 (IMPLEMENTED_NOT_TESTED) stores an explicit Kitchen or Bar type when a station is created or edited.
 - **Source:** `StationPairing.tsx`; `ControlDashboard.tsx:462`; `functions/phoneOrdering.js` `upsertPreparationStation` (854); `functions/serviceRouting.js`; `BranchServiceRouting.tsx`; `StationConsole.tsx:306`
 - **Existing automated tests:** `StationPairing.test.tsx:52,71,98`; `functions/stationDevices.test.js:78`; E2E 69 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Build the Stations and routing screen and complete the routing table. Stories: IMP-02, IMP-55, IMP-73, IMP-74, QA-17.
+- **Remaining work:** Build the Stations and routing screen and complete the routing table. Verify IMP-55. Stories: IMP-02, IMP-55 (IMPLEMENTED_NOT_TESTED), IMP-73, IMP-74, QA-17.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R68 – Owner — Tables and floor layout

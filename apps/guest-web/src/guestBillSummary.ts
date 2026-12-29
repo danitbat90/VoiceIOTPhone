@@ -26,7 +26,8 @@ export function billRows(bill: GuestTableBill) {
     const shares = line.shares?.length ? line.shares : [null];
     return shares.map(share => {
       const held = line.lock === "held" || (!hasLineLocks && heldOrders.has(ticket.orderId));
-      const lock = held ? "held" : share?.status === "PAID" ? "paid"
+      const lock = share?.status === "WRITTEN_OFF" ? "written_off"
+        : held ? "held" : share?.status === "PAID" ? "paid"
         : share?.status === "RESERVED" && line.lock !== "waiting_for_runner" ? "reserved" : line.lock;
       const unitMinor = share?.amountMinor ?? ((line.unitPriceMinor ?? 0) + (line.extrasMinor ?? 0));
       const available = !unidentifiedHold && ticket.status !== "CANCELLED" && line.lineId && (!lock || lock === "open")

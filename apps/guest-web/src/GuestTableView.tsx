@@ -1,4 +1,5 @@
-import type { Messages } from "@voice-iot-waiter/i18n";
+import type { Locale, Messages } from "@voice-iot-waiter/i18n";
+import { guestFlowLabels } from "./guestFlowLabels";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatMenuPrice, type GuestMenuItem, type GuestTableDish, type GuestTableParticipant, type GuestTableSharedItem, type GuestTableView } from "./entryFlow";
 import { localizeGuestTableNames, shownDishName } from "./guestMenuBrowse";
@@ -429,7 +430,8 @@ export function GuestTableSharedItemCard({
           {item.shares?.map(share => <span key={`${share.lineId}:${share.participantId}`}>
             <bdi>{participants.find(p => p.id === share.participantId)?.displayName || t.guest.tableView.guestFallback}</bdi>
             {" · "}<bdi>{formatMenuPrice(share.amountMinor / 100, currency, locale)}</bdi>
-            {" · "}{share.status === "PAID" ? t.guest.billPaid : share.status === "RESERVED" ? t.guest.billReserved : t.guest.billOpen}
+            {" · "}{share.status === "PAID" ? t.guest.billPaid : share.status === "RESERVED" ? t.guest.billReserved
+              : share.status === "WRITTEN_OFF" ? guestFlowLabels(locale as Locale).writtenOff ?? t.guest.billNotCharged : t.guest.billOpen}
           </span>)}
           {allergy ? <span className="guest-allergy-notice">{allergy}</span> : null}
           {item.approvalRejected ? <span className="guest-hold-badge">{t.guest.tableView.approvalRejected}</span> : null}

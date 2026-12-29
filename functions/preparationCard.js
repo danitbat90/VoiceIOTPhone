@@ -1,6 +1,7 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
-import { courseOf, isDrink } from "./drinkTiming.js";
+import { courseOf, DRINK_TIMINGS, drinkHeldForCourse, isDrink } from "./drinkTiming.js";
+import { effectiveStationType, STATION_TYPES, storedStationType } from "./stationType.js";
 
 const stale = () => {
   throw new TableSessionError("failed-precondition", "The card changed. Refresh the station and try again.");
@@ -12,6 +13,25 @@ function heading(task) {
     ? task.serviceTiming || task.releaseAt : "NOW";
   const course = courseOf(task.course);
   return course === "starter" ? course : ["dessert", "desserts"].includes(course) ? "dessert" : "main";
+}
+
+/** Must match `ticketHeading` in `apps/manager-console/src/stationTickets.ts`. */
+function stationHeading(task, type) {
+  if (type === "BAR") {
+    for (const value of [task.originalTiming, task.serviceTiming, task.releaseAt]) {
+      const timing = String(value ?? "").trim();
+      if (DRINK_TIMINGS.includes(timing)) return timing;
+    }
+    return "NOW";
+  }
+  const course = courseOf(task.course);
+  return course === "starter" ? course : ["dessert", "desserts"].includes(course) ? "dessert" : "main";
+}
+
+/** A legacy untyped station keeps the mode its tablet was paired with. */
+function boardType(task, device, station) {
+  return storedStationType(station?.stationType)
+    ?? (device ? device.mode : effectiveStationType(station ?? { name: task.preparationStationNameSnapshot }));
 }
 
 /** Identifies the remake a task belongs to. Each remake is its own card; ordinary work has no key. */
@@ -40,20 +60,23 @@ export function parseCard(data) {
 
 // Validate the entire visible card against the same snapshot that will be written.
 // Version checks distinguish a retry from an old tap after a recall/re-dispatch.
-export function resolveCard(visit, card, device) {
+export function resolveCard(visit, card, device, station = null) {
   const { action, tasks, batchId, runner } = card;
   const byId = new Map(visit.tasks.map((task) => [task.id, task]));
   const rows = tasks.map(({ taskId }) => byId.get(taskId));
   if (rows.some((row) => !row || row.approvalPending || row.approvalRejected
     || !visit.orders.some((order) => order.id === row.orderId && order.status !== "CANCELLED"))) stale();
   const first = rows[0];
-  const group = heading(first);
-  const stationMode = ["NOW", "WITH_STARTERS", "WITH_MAINS"].includes(group) ? "BAR" : "KITCHEN";
   if (device && (runner ? device.mode !== "RUNNERS" :
-    device.mode !== stationMode
+    !STATION_TYPES.includes(device.mode)
     || !device.stationId || rows.some((row) => row.preparationStationId !== device.stationId))) {
     throw new TableSessionError("permission-denied", "This device cannot update that card.");
   }
+  // Preparation cards follow the station board; Runner pickups keep their own grouping.
+  const routed = !runner && Boolean(first.preparationStationId);
+  const type = routed ? boardType(first, device, station) : null;
+  const groupOf = routed ? (task) => stationHeading(task, type) : heading;
+  const group = groupOf(first);
   const replay = rows.every((row, index) => row.preparationVersion === tasks[index].version + 1
     && row.lastCardAction === action && row.lastCardId === first.lastCardId
     && row.lastCardSize === rows.length && row.lastCardSource === batchId);
@@ -61,11 +84,11 @@ export function resolveCard(visit, card, device) {
   if (visit.session.status !== "OPEN" || rows.some((row, index) =>
     (row.preparationVersion ?? 0) !== tasks[index].version)) stale();
   const expected = visit.tasks.filter((task) => {
-    if (task.approvalPending || task.approvalRejected || heading(task) !== group) return false;
+    if (task.approvalPending || task.approvalRejected || groupOf(task) !== group) return false;
     // A batch formed before remakes were split stays whole so it can still be served or undone.
     if (!batchId && remakeKey(task) !== remakeKey(first)) return false;
     if (action === "READY") return !batchId && task.preparationStationId === first.preparationStationId
-      && ["PENDING", "IN_PROGRESS"].includes(task.status);
+      && ["PENDING", "IN_PROGRESS"].includes(task.status) && !drinkHeldForCourse(task);
     if (task.status !== (action === "UNDO_SERVED" ? "SERVED" : "READY")) return false;
     const source = action === "UNDO_SERVED" ? task.servedBatchId : task.readyBatchId;
     return batchId ? source === batchId : !source && task.orderId === first.orderId

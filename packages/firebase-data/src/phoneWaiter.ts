@@ -5,6 +5,9 @@ export type PhoneKitchenStatus = Extract<KitchenStatus, "OPEN" | "PAUSED" | "CLO
 
 export type PreparationStationStatus = "ACTIVE" | "PAUSED";
 
+/** Board a preparation station uses. Legacy station documents may not store one. */
+export type PreparationStationType = "KITCHEN" | "BAR";
+
 export type ItemPaymentAccountStatus = "RESERVED" | "PAID" | "CLOSED" | "CANCELLED";
 
 export type TableSessionStatus = "OPEN" | "CLOSED";

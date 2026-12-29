@@ -389,7 +389,7 @@ export function StationConsole() {
         <div key={`${device.restaurantId}/${device.branchId}/${device.mode}/${device.stationId}/${resync}`} ref={(element) => { if (element) element.inert = blocked; }}>
         {!blocked && device.mode !== "RUNNERS" && <ServiceQueue {...scope} locale={boardLocale} />}
         {device.mode === "KITCHEN" || device.mode === "BAR" ? (
-          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} stationTitle={stationTitle || undefined} />
+          <KitchenBoard {...scope} locale={stationLocale} canCook mode={device.mode === "BAR" ? "bar" : "kitchen"} stationId={device.stationId || undefined} deviceTimers={timers} onChime={chime} onLocaleChange={changeStationLocale} announceConnection={!blocked} stationTitle={stationTitle || undefined} />
         ) : device.mode === "RUNNERS" ? (
           <RunnersBoard {...scope} he={boardLocale === "he"} locale={boardLocale} deviceTimers={timers} onChime={chime} announceConnection={!blocked} />
         ) : (

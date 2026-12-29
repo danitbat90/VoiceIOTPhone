@@ -230,7 +230,7 @@ export interface GuestTableView {
 export interface GuestShare {
   participantId: string;
   amountMinor: number;
-  status: "OPEN" | "RESERVED" | "PAID";
+  status: "OPEN" | "RESERVED" | "PAID" | "WRITTEN_OFF";
 }
 
 export interface PaySelection {

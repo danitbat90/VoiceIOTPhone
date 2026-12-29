@@ -2,6 +2,7 @@ import { payplusEnabled, payplusClient, payplusEnvironment, payplusLinkOrigin, p
 import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
+import { storedStationType } from "./stationType.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { assertPayable, claimShares, isHeld, lineHeld, moveAllocation, sharesFor } from "./payments/allocations.js";
@@ -324,6 +325,7 @@ export async function listKitchenStations(db, uid, data) {
     stations: snap.docs.filter((doc) => !stationDevice || !profile.stationId || doc.id === profile.stationId).map((doc) => ({
       id: doc.id,
       name: String(doc.data().name ?? ""),
+      stationType: storedStationType(doc.data().stationType),
       status: doc.data().status === "PAUSED" ? "PAUSED" : "ACTIVE",
     })).sort((left, right) => left.name.localeCompare(right.name)),
   };
@@ -360,7 +362,10 @@ async function advanceCard(db, uid, data) {
     if (!manager && (!device || !sameBranch(device, restaurantId, branchId))) {
       fail("permission-denied", "Caller cannot operate this station.");
     }
-    const { rows, replay } = resolveCard(visit, card, device);
+    const stationId = card.runner ? "" : String(visit.tasks.find((task) => task.id === card.tasks[0].taskId)?.preparationStationId ?? "");
+    const stationSnap = stationId && !stationId.includes("/") ? await tx.get(db.collection("preparationStations").doc(stationId)) : null;
+    const station = stationSnap?.exists && sameBranch(stationSnap.data(), restaurantId, branchId) ? stationSnap.data() : null;
+    const { rows, replay } = resolveCard(visit, card, device, station);
     if (replay) return { batchId: rows[0].lastCardId, unchanged: true };
     const table = visit.tableSnap.data();
     if (!table || !sameVisit(table, visit.session) || table.activeTableSessionId !== card.sessionId) {
@@ -376,9 +381,16 @@ async function advanceCard(db, uid, data) {
         order.status = "SUBMITTED";
         tx.update(order.ref, { status: order.status, updatedAt: now });
       }
-      const task = rows.find((row) => row.orderId === orderId);
-      if (card.action === "READY") releaseReadyDrinks(tx, visit, task, now);
-      if (card.action === "UNDO_READY") reconcileLinkedDrinks(tx, visit, task, false);
+      // One card can mix drinks and several food courses routed to the same station.
+      const courses = new Map();
+      for (const row of rows) {
+        const course = String(row.course ?? "").trim().toLowerCase().replace(/s$/, "");
+        if (row.orderId === orderId && !row.isDrink && !courses.has(course)) courses.set(course, row);
+      }
+      for (const task of courses.values()) {
+        if (card.action === "READY") releaseReadyDrinks(tx, visit, task, now);
+        if (card.action === "UNDO_READY") reconcileLinkedDrinks(tx, visit, task, false);
+      }
       refreshOrderStatus(tx, order, visit.tasks);
     }
     const projection = applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,

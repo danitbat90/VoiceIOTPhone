@@ -2,7 +2,7 @@ import type { StationTimers } from "@voice-iot-waiter/firebase-data";
 import { LOCALE_META } from "@voice-iot-waiter/i18n";
 import { useStationChime } from "./useStationChime";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildStationTickets, readyTables, type ReadyTable, type StationMode, type StationTicket } from "./stationTickets";
+import { buildStationTickets, readyTables, stationModeFor, storedStationType, type ReadyTable, type StationMode, type StationTicket } from "./stationTickets";
 import { StationLine, StationAge, StationMoveBadge, StationRemakeBadge, stationClockLocale, stationDir, stationHeading, stationText } from "./StationLine";
 import { usePreparationFeed, advanceCard } from "./usePreparationFeed";
 
@@ -17,7 +17,8 @@ export function KitchenBoard({
   branchId,
   locale,
   canCook,
-  mode,
+  mode: requestedMode,
+  stationId,
   onModeChange,
   onLocaleChange,
   deviceTimers,
@@ -32,6 +33,8 @@ export function KitchenBoard({
   deviceTimers?: StationTimers;
   onChime?: () => void;
   mode: StationMode;
+  /** Set for a tablet bound to one preparation station. */
+  stationId?: string;
   onModeChange?: (mode: StationMode) => void;
   onLocaleChange?: (locale: string) => void;
   announceConnection?: boolean;
@@ -42,6 +45,9 @@ export function KitchenBoard({
   useEffect(() => {
     if (!switched.current) setBoardLang(boardLocale(locale));
   }, [locale]);
+  const { tasks, stations, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
+  const configuredType = stationId ? storedStationType(stations.find((station) => station.id === stationId)?.stationType) : null;
+  const mode = configuredType ? stationModeFor(configuredType) : requestedMode;
   const t = stationText(boardLang);
   const copy = {
     kitchen: t("Kitchen", "מטבח", "المطبخ", "Кухня"),
@@ -54,16 +60,15 @@ export function KitchenBoard({
     missing: t("Check with manager", "יש לבדוק עם המנהל", "راجع المدير", "Уточните у менеджера"),
   };
   const heading = stationTitle?.trim() || (mode === "bar" ? copy.bar : copy.kitchen);
-  const { tasks, nowSeconds, timers, state } = usePreparationFeed(restaurantId, branchId, deviceTimers);
   const live = state === "live";
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers), [tasks, mode, nowSeconds, timers]);
+  const tickets = useMemo(() => buildStationTickets(tasks, mode, nowSeconds, timers, stationId), [tasks, mode, nowSeconds, timers, stationId]);
   useStationChime(tickets.flatMap((ticket) => [
     ...ticket.items.map((item) => item.taskId),
     ...(ticket.tone === "red" ? [`red:${ticket.id}`] : []),
   ]), live ? onChime : undefined);
-  const done = readyTables(tasks, mode);
+  const done = readyTables(tasks, mode, stationId);
   const clock = new Date(nowSeconds * 1000).toLocaleTimeString(stationClockLocale(boardLang), { hour: "2-digit", minute: "2-digit" });
 
   function switchLanguage(next: string) {

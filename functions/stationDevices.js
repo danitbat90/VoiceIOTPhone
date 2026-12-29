@@ -3,6 +3,7 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { staffProfileFor } from "./staffMemberships.js";
+import { storedStationType } from "./stationType.js";
 
 function fail(code, message) { throw new TableSessionError(code, message); }
 export const STATION_OFFLINE_MS = 60_000;
@@ -61,6 +62,10 @@ export async function createStationInvite(db, auth, data) {
     if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false || (preparation
       && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
       fail("failed-precondition", "This station is unavailable.");
+    }
+    const stationType = preparation ? storedStationType(station.data()?.stationType) : null;
+    if (stationType && stationType !== mode) {
+      fail("failed-precondition", "This station uses a different display type.");
     }
     if (persistent && !replace && existingLink.exists) {
       const previous = existingLink.data()?.secret;

@@ -19,7 +19,7 @@ import {
   type GuestServices,
 } from "./entryFlow";
 import { billFigures, billRows, hasHeld } from "./guestBillSummary";
-import { paymentCoveredNames, sharedBillRows } from "./guestBillCards";
+import { isStaffRecordedCash, paymentCoveredNames, sharedBillRows, sharedBillSplits } from "./guestBillCards";
 import { GuestDinerBill } from "./GuestDinerBill";
 import { currentTarget, remainderKey, useGuestBill, type PaymentTarget } from "./useGuestBill";
 import { guestFlowLabels } from "./guestFlowLabels";
@@ -310,6 +310,7 @@ export function GuestExperience({
     recordingSource?: string | null;
     paymentId?: string;
     payer?: string;
+    staffRecorded?: boolean;
     covered: string[];
   }>(null);
   const payplusSandbox = bill?.checkout?.environment !== "production";
@@ -369,15 +370,15 @@ export function GuestExperience({
   const viewerId = services.viewerId?.() ?? null;
   const paymentScope = JSON.stringify([sessionId, viewerId]);
   const paymentHistory = useRef<{ scope: string; ids: Set<string> } | null>(null);
-  const [paymentUpdate, setPaymentUpdate] = useState<{ scope: string; id: string } | null>(null);
+  const [paymentUpdate, setPaymentUpdate] = useState<{ scope: string; ids: string[] } | null>(null);
   useEffect(() => {
     if (!bill || billUnavailable || !viewerId) return;
     const previous = paymentHistory.current;
     const visible = bill.payments ?? [];
     const ids = previous?.scope === paymentScope ? previous.ids : new Set<string>();
     if (previous?.scope === paymentScope) {
-      const latest = visible.find((payment) => !ids.has(payment.paymentId));
-      if (latest) setPaymentUpdate({ scope: paymentScope, id: latest.paymentId });
+      const fresh = [...new Set(visible.map((payment) => payment.paymentId).filter((id) => !ids.has(id)))];
+      if (fresh.length) setPaymentUpdate({ scope: paymentScope, ids: fresh });
       for (const payment of visible) {
         const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
         if (payment.method === "CASH" && !ids.has(payment.paymentId) && !cashGoodbyes.current.has(receiptKey)
@@ -1400,13 +1401,16 @@ export function GuestExperience({
         </div>
       )}
 
-      {paymentUpdate?.scope === paymentScope && bill?.payments?.some((payment) => payment.paymentId === paymentUpdate.id) && !billUnavailable ? (() => {
-        const payment = bill.payments.find((entry) => entry.paymentId === paymentUpdate.id);
-        const payer = payment?.payerName || guestName(payment?.payerId);
-        const covered = payment ? paymentCoveredNames(payment, guestName).join(", ") : "";
-        const amount = payment ? priceMinor(payment.amountMinor) : "";
-        return <p className="guest-note" role="status" key={paymentUpdate.id}>{covered ? labels.paymentNotice(payer, covered, amount) : labels.paymentUpdated}</p>;
-      })() : null}
+      {paymentUpdate?.scope === paymentScope && bill?.payments && !billUnavailable ? paymentUpdate.ids.map((id) => {
+        const payment = bill.payments?.find((entry) => entry.paymentId === id);
+        if (!payment) return null;
+        const payer = payment.payerName || guestName(payment.payerId);
+        const covered = paymentCoveredNames(payment, guestName).join(", ");
+        const amount = priceMinor(payment.amountMinor);
+        const notice = isStaffRecordedCash(payment) ? labels.staffCashNotice(amount, covered)
+          : covered ? labels.paymentNotice(payer, covered, amount) : labels.paymentUpdated;
+        return <p className="guest-note" role="status" key={id}>{notice}</p>;
+      }) : null}
       {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}
 
       {flow.step === "menu-error" ? (
@@ -1687,7 +1691,7 @@ export function GuestExperience({
               <p>{receipt.method === "PAYPLUS_CARD" ? labels.payplusCard
                 : receipt.method === "DEMO_CARD" || receipt.last4 ? t.guest.receiptMethod(receipt.last4)
                   : labels.cashCollected}</p>
-              {receipt.payer && <p>{labels.paidBy}: <bdi>{receipt.payer}</bdi></p>}
+              {receipt.staffRecorded ? <p>{labels.staffRecorded}</p> : receipt.payer && <p>{labels.paidBy}: <bdi>{receipt.payer}</bdi></p>}
               <p>{labels.summaryOnly}</p>
               {receipt.method === "DEMO_CARD" || (receipt.last4 && receipt.method !== "PAYPLUS_CARD") ? <p role="status">{t.guest.demoPaid}</p> : null}
               {receipt.method === "PAYPLUS_CARD" && receipt.recordingSource === "PAYPLUS_LIVE" ? <p role="status">{labels.payplusPaid}</p> : null}
@@ -1902,12 +1906,29 @@ export function GuestExperience({
                         {unitMinor > 0 ? <bdi>{priceMinor(unitMinor * line.quantity)}</bdi> : null}
                       </li>
                     ))}
+                    {sharedBillSplits(bill).filter(({ ticket }) => !(services.setSharedAllocation
+                      && tableState.view?.sharedItems.some(item => item.orderId === ticket.orderId))).map(({ ticket, lines, amountMinor, splitCount }) => (
+                      <li key={`split-${ticket.orderId}`} className="guest-pay-line">
+                        <span>
+                          <strong>{t.guest.forTheTable}</strong>
+                          {" "}{lines.map(line => shownDishName(line.name, menu.items, locale)).join(", ")}
+                          <em className="guest-line-note">{labels.splitCount(splitCount)}</em>
+                        </span>
+                        {amountMinor > 0 ? <bdi>{priceMinor(amountMinor)}</bdi> : null}
+                      </li>
+                    ))}
                     {services.setSharedAllocation && tableState.view?.sharedItems.map(item => {
                       const ticket = bill.orders.find(entry => entry.orderId === item.orderId);
                       if (!ticket) return null;
                       const locked = item.locked || ticket.lines.some(line => line.shares?.some(s => s.status !== "OPEN"));
+                      const split = sharedBillSplits(bill).find(entry => entry.ticket.orderId === item.orderId);
+                      const splitAmount = split?.amountMinor ?? item.totalMinor;
+                      const splitSize = split?.splitCount ?? item.participantCount;
                       return <li key={item.orderId} className="guest-payment-record">
-                        <span>{shownDishName(item.name, menu.items, locale, item.menuItemId)}</span>
+                        <span>{shownDishName(item.name, menu.items, locale, item.menuItemId)}
+                          {splitAmount > 0 ? <> · <bdi>{priceMinor(splitAmount)}</bdi></> : null}
+                          {splitSize > 0 ? <em className="guest-line-note">{labels.splitCount(splitSize)}</em> : null}
+                        </span>
                         {locked ? <span>{t.guest.tableView.allocationLocked}</span>
                           : editingSplit === item.orderId ? <GuestTableAllocationEditor item={item} participants={participants ?? []}
                             stale={tableState.loading || tableState.error || billUnavailable}
@@ -1928,9 +1949,10 @@ export function GuestExperience({
                         const shared = bill.orders.some(ticket => ticket.orderId === row.orderId && ticket.shared);
                         return `${labels.forGuest}: ${guestName(row.guestId)} · ${shared ? t.guest.forTheTable : `${row.quantity} ×`} ${shownDishName(row.name, menu.items, locale)} · ${priceMinor(row.amountMinor)}`;
                       });
-                      const payer = payment.payerName || guestName(payment.payerId);
+                      const staffCash = isStaffRecordedCash(payment);
+                      const payer = staffCash ? "" : payment.payerName || guestName(payment.payerId);
                       return <li key={payment.paymentId} className="guest-payment-record">
-                        <span>{labels.paidBy}: <bdi>{payer}</bdi> · {cash ? labels.cashCollected : payment.method === "DEMO_CARD" ? t.guest.demoPay
+                        <span>{staffCash ? labels.staffRecorded : <>{labels.paidBy}: <bdi>{payer}</bdi></>} · {cash ? labels.cashCollected : payment.method === "DEMO_CARD" ? t.guest.demoPay
                         : payment.method === "PAYPLUS_CARD" ? labels.payplusCard
                         : payment.method === "EXTERNAL_CARD_TERMINAL" ? labels.externalTerminal : labels.recordedPayment}
                           {payment.method === "PAYPLUS_CARD" && payment.recordingSource !== "PAYPLUS_LIVE" && <em className="guest-line-note">{labels.payplusSandboxPaid}</em>}
@@ -1940,7 +1962,7 @@ export function GuestExperience({
                         {viewerId && (payment.payerId === viewerId || payment.coverage.some(row => row.guestId === viewerId)) && (cash || payment.method === "DEMO_CARD" || payment.method === "PAYPLUS_CARD") ?
                           <button type="button" className="guest-secondary" onClick={() => {
                             setReceipt({
-                              paymentId: payment.paymentId, payer, amountMinor: payment.amountMinor, currency: bill.currency,
+                              paymentId: payment.paymentId, payer, staffRecorded: staffCash, amountMinor: payment.amountMinor, currency: bill.currency,
                               last4: payment.method === "DEMO_CARD" ? "4242" : "", method: payment.method,
                               recordingSource: payment.recordingSource, covered,
                             });

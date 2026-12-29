@@ -1,3 +1,4 @@
+import type { PreparationStationType } from "@voice-iot-waiter/firebase-data";
 import { isDrinkPickup, movedFromLabel, preparationItems, remakeKey, storedRemake, taskHeading, type RunnerJobItem, type RunnerTask } from "./runnerJobs";
 
 export type StationMode = "kitchen" | "bar";
@@ -10,6 +11,8 @@ export interface StationTask extends RunnerTask {
   serviceCourse?: string;
   serviceOrderId?: string;
   serviceParticipantId?: string;
+  /** Effective type of the station this task is routed to. */
+  stationType?: PreparationStationType;
 }
 
 export type StationTicketItem = RunnerJobItem;
@@ -85,21 +88,50 @@ function actionable(task: StationTask): boolean {
     && !task.approvalRejected;
 }
 
-function isBarStationName(name?: string): boolean {
+export function storedStationType(value: unknown): PreparationStationType | null {
+  return value === "KITCHEN" || value === "BAR" ? value : null;
+}
+
+/**
+ * Legacy stations created before `stationType` existed keep the board they were shown on:
+ * Bar when the station name contains the word "bar" or "בר", otherwise Kitchen.
+ * Must match `legacyStationType` in `functions/stationType.js`.
+ */
+function legacyStationType(name?: string): PreparationStationType {
   const station = String(name ?? "").trim();
-  return Boolean(station) && isDrinkPickup({ preparationStationNameSnapshot: station });
+  return station && isDrinkPickup({ preparationStationNameSnapshot: station }) ? "BAR" : "KITCHEN";
 }
 
-function routedToWrongStation(task: StationTask, mode: StationMode): boolean {
+export function effectiveStationType(station: { name?: string; stationType?: unknown }): PreparationStationType {
+  return storedStationType(station.stationType) ?? legacyStationType(station.name);
+}
+
+export function stationModeFor(type: PreparationStationType): StationMode {
+  return type === "BAR" ? "bar" : "kitchen";
+}
+
+/** Tasks with no routing assignment keep the earlier product-based split. */
+function unroutedOnThisScreen(task: StationTask, mode: StationMode): boolean {
   const station = String(task.preparationStationNameSnapshot ?? "").trim();
-  if (!station) return false;
-  const barStation = isBarStationName(station);
-  return mode === "bar" ? !barStation : barStation;
+  if (station && stationModeFor(legacyStationType(station)) !== mode) return false;
+  return mode === "bar" ? isBarTask(task) : !isBarTask(task);
 }
 
-function onThisScreen(task: StationTask, mode: StationMode): boolean {
-  if (routedToWrongStation(task, mode)) return false;
-  return mode === "bar" ? isBarTask(task) : !isBarTask(task);
+function onThisScreen(task: StationTask, mode: StationMode, stationId?: string): boolean {
+  const routed = String(task.preparationStationId ?? "").trim();
+  if (stationId) return routed === stationId;
+  if (!routed) return unroutedOnThisScreen(task, mode);
+  const type = effectiveStationType({ name: task.preparationStationNameSnapshot, stationType: task.stationType });
+  return stationModeFor(type) === mode;
+}
+
+function uniqueTasks(tasks: StationTask[]): StationTask[] {
+  const seen = new Set<string>();
+  return tasks.filter((task) => {
+    if (seen.has(task.id)) return false;
+    seen.add(task.id);
+    return true;
+  });
 }
 
 function ticketHeading(task: StationTask, mode: StationMode): string {
@@ -122,9 +154,10 @@ export function buildStationTickets(
     barOrange: BAR_ORANGE_MINUTES,
     barRed: BAR_RED_MINUTES,
   },
+  stationId?: string,
 ): StationTicket[] {
-  const active = tasks.filter((task) => actionable(task) && onThisScreen(task, mode)
-    && (mode !== "bar" || !heldForCourse(task)));
+  const active = uniqueTasks(tasks).filter((task) => actionable(task) && onThisScreen(task, mode, stationId)
+    && !heldForCourse(task));
   const groups = new Map<string, StationTask[]>();
   for (const task of active) {
     const heading = ticketHeading(task, mode);
@@ -156,8 +189,9 @@ export function buildStationTickets(
   }).sort((left, right) => Number(right.remake) - Number(left.remake) || right.ageSeconds - left.ageSeconds || left.tableLabel.localeCompare(right.tableLabel));
 }
 
-export function readyTables(tasks: StationTask[], mode: StationMode): ReadyTable[] {
-  const ready = tasks.filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected && onThisScreen(task, mode));
+export function readyTables(tasks: StationTask[], mode: StationMode, stationId?: string): ReadyTable[] {
+  const ready = uniqueTasks(tasks).filter((task) => task.status === "READY" && !task.approvalPending && !task.approvalRejected
+    && onThisScreen(task, mode, stationId));
   const groups = new Map<string, StationTask[]>();
   for (const task of ready) {
     // Bar cards group by table and recorded timing, including later rounds.

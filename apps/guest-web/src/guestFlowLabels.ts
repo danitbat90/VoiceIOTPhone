@@ -16,6 +16,33 @@ export function guestFlowLabels(locale: Locale) {
       `${payer} pagó ${amount} cubriendo a ${covered}.`,
       `${payer} a payé ${amount} pour ${covered}.`,
     ),
+    staffRecorded: label("Recorded by staff", "נרשם על ידי הצוות", "Зарегистрировано персоналом", "سجّلها الطاقم", "Registrado por el personal", "Enregistré par l’équipe"),
+    staffCashNotice: (amount: string, covered: string) => covered
+      ? label(
+        `Staff recorded a cash payment of ${amount} covering ${covered}.`,
+        `הצוות רשם תשלום במזומן של ${amount} עבור ${covered}.`,
+        `Персонал зарегистрировал оплату наличными ${amount} за ${covered}.`,
+        `سجّل الطاقم دفعة نقدية بقيمة ${amount} عن ${covered}.`,
+        `El personal registró un pago en efectivo de ${amount} cubriendo a ${covered}.`,
+        `L’équipe a enregistré un paiement en espèces de ${amount} pour ${covered}.`,
+      )
+      : label(
+        `Staff recorded a cash payment of ${amount}.`,
+        `הצוות רשם תשלום במזומן של ${amount}.`,
+        `Персонал зарегистрировал оплату наличными ${amount}.`,
+        `سجّل الطاقم دفعة نقدية بقيمة ${amount}.`,
+        `El personal registró un pago en efectivo de ${amount}.`,
+        `L’équipe a enregistré un paiement en espèces de ${amount}.`,
+      ),
+    writtenOff: label("Written off", "נמחק מהחשבון", "Списано", "تم شطبه", "Anulado", "Annulé"),
+    splitCount: (count: number) => label(
+      count === 1 ? "Split 1 way" : `Split ${count} ways`,
+      count === 1 ? "לאורח אחד" : `מתחלק ל-${count}`,
+      `На ${count}`,
+      `مشترك بين ${count}`,
+      `Entre ${count}`,
+      `Partagé en ${count}`,
+    ),
     vatInclusive: label("Amounts include 18% VAT.", "הסכומים כוללים מע״מ 18%.", "Суммы включают НДС 18%.", "المبالغ تشمل ضريبة القيمة المضافة 18٪.", "Los importes incluyen IVA del 18 %.", "Les montants incluent la TVA à 18 %."),
     expandDiner: (name: string) => label(`Show ${name}'s bill details`, `הצגת פירוט החשבון של ${name}`, `Показать детали счёта: ${name}`, `عرض تفاصيل حساب ${name}`, `Mostrar el detalle de ${name}`, `Afficher le détail de ${name}`),
     recordedPayment: label("Recorded payment", "תשלום שנרשם", "Платёж зарегистрирован", "دفعة مسجلة", "Pago registrado", "Paiement enregistré"),

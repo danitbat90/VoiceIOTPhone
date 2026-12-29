@@ -9,6 +9,7 @@ import { payplusEnvironment, payplusRestaurantEnabled } from "./payments/payplus
 import { resolvePaymentProvider } from "./payments/providers.js";
 import { isHeld, lineHeld, sharesFor } from "./payments/allocations.js";
 import { linkDrink } from "./courseLinks.js";
+import { effectiveStationType, storedStationType } from "./stationType.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { applySubmitAllocations, assertCartAllocations, groupSubmitLines, sharedFields } from "./sharedDrafts.js";
 import { TableSessionError } from "./tableSession.js";
@@ -869,6 +870,8 @@ export async function upsertPreparationStation(db, uid, data) {
   const stationId = String(data?.stationId ?? "").trim();
   if (!restaurantId || !branchId) fail("invalid-argument", "restaurantId and branchId are required.");
   if (!STATION_NAME.test(name)) fail("invalid-argument", "Station name is required.");
+  const requestedType = storedStationType(data?.stationType);
+  if (data?.stationType != null && !requestedType) fail("invalid-argument", "Station type must be KITCHEN or BAR.");
   const profile = await requireStaff(db, uid, restaurantId, branchId);
   if (!["RESTAURANT_OWNER", "PLATFORM_ADMIN"].includes(profile.role))
     fail("permission-denied", "Only a restaurant owner can manage preparation stations.");
@@ -884,33 +887,45 @@ export async function upsertPreparationStation(db, uid, data) {
     const duplicate = stations.docs.find(doc => doc.id !== stationId &&
       String(doc.data().name ?? "").trim().toLowerCase() === name.toLowerCase());
     if (duplicate) {
-      if (!stationId && duplicate.data().status === "ACTIVE")
-        return { stationId: duplicate.id, name: duplicate.data().name, status: "ACTIVE" };
+      const current = effectiveStationType(duplicate.data());
+      if (!stationId && duplicate.data().status === "ACTIVE" && (!requestedType || requestedType === current)) {
+        if (!storedStationType(duplicate.data().stationType)) {
+          tx.update(duplicate.ref, { stationType: current, updatedAt: FieldValue.serverTimestamp() });
+          audit(tx, db, {
+            restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED",
+            detail: { stationId: duplicate.id, name: duplicate.data().name, stationType: current },
+          });
+        }
+        return { stationId: duplicate.id, name: duplicate.data().name, status: "ACTIVE", stationType: current };
+      }
       fail("already-exists", "A station with this name already exists.");
     }
     if (stationId && (!existing?.exists || existing.data().restaurantId !== restaurantId || existing.data().branchId !== branchId)) {
       fail("not-found", "Preparation station was not found in this branch.");
     }
     const now = FieldValue.serverTimestamp();
+    // Callers that predate station types get Kitchen on create and keep the current board on edit.
+    const stationType = requestedType ?? (existing?.exists ? effectiveStationType(existing.data()) : "KITCHEN");
     if (!existing?.exists) {
       tx.set(ref, {
         restaurantId,
         branchId,
         name,
+        stationType,
         status: "ACTIVE",
         createdAt: now,
         updatedAt: now,
       });
       audit(tx, db, {
-        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_CREATED", detail: { stationId: ref.id, name },
+        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_CREATED", detail: { stationId: ref.id, name, stationType },
       });
     } else {
-      tx.update(ref, { name, updatedAt: now });
+      tx.update(ref, { name, stationType, updatedAt: now });
       audit(tx, db, {
-        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED", detail: { stationId: ref.id, name },
+        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED", detail: { stationId: ref.id, name, stationType },
       });
     }
-    return { stationId: ref.id, name, status: existing?.exists ? existing.data().status : "ACTIVE" };
+    return { stationId: ref.id, name, stationType, status: existing?.exists ? existing.data().status : "ACTIVE" };
   });
 }
 
@@ -949,6 +964,7 @@ export async function listPreparationStations(db, uid, data) {
     stations: snap.docs.map((doc) => ({
       id: doc.id,
       name: String(doc.data().name ?? ""),
+      stationType: storedStationType(doc.data().stationType),
       status: doc.data().status === "PAUSED" ? "PAUSED" : "ACTIVE",
     })).sort((a, b) => a.name.localeCompare(b.name)),
   };

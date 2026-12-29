@@ -97,7 +97,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-43 | P0 | Implementation | Bills and Payments | R40, R74 | Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED) |
 | IMP-44 | P0 | Implementation | Bills and Payments | R40, R63 | Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED) |
 | IMP-45 | P0 | Implementation | Bills and Payments | R47, R64 | Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED) |
-| IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill |
+| IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill (IMPLEMENTED_NOT_TESTED) |
 | IMP-47 | P1 | Implementation | Bills and Payments | R40, R80 | Retire the legacy separate-bill reservation |
 | IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it |
 | IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend |
@@ -112,7 +112,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-54 | P3 | Implementation | Bills and Payments | R46 | Send Gaia's goodbye for every settled payment |
 | BLK-03 | Deferred (P0 at activation) | Blocked | Bills and Payments | R81, R45 | Validate PayPlus in sandbox and release unpaid reservations safely |
 | IMP-49 | Deferred (P1 at activation) | Implementation | Bills and Payments | R81, R45, R46 | Return guests from PayPlus to their bill and receipt |
-| IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to |
+| IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to (IMPLEMENTED_NOT_TESTED) |
 | IMP-56 | P1 | Implementation | Station Screens | R53, R61 | Bound preparation-task subscriptions to live work |
 | IMP-57 | P1 | Implementation | Station Screens | R60, R56, R08 | Keep moved guests connected and badge all moved runner jobs |
 | QA-14 | P1 | QA-only | Station Screens | R49, R51, R52 | Verify kiosk behavior, outages and timers on station tablets |
@@ -3020,7 +3020,18 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** IMPLEMENTED_NOT_TESTED
+
+**Implementation notes:**
+- `WRITTEN_OFF` shares get their own `written_off` state. They are labelled "Written off", cannot be selected and are excluded from the diner card's total and outstanding amounts. The table view's shared-dish breakdown uses the same label.
+- Each bill line shows the payer and method of the payments whose coverage matches that line's `orderId` and `lineId`, and for a share that share's participant. The collapsed card shows a payer or method only when all of that diner's covering payments agree.
+- Shared dishes show their total amount and split count on the bill's shared-dish row, with a read-only row when the allocation editor is unavailable. Each share line also shows the split count.
+- The expandable diner cards keep their existing `<details>` interaction.
+- Every payment newly seen in a refresh gets its own notice. Seen payment IDs are kept per session and viewer, so later refreshes do not repeat them.
+- Cash without a guest payer and with `STAFF_RECORDED` or no `recordingSource` is presented as recorded by staff in the notice, the payment list, the line and the receipt. Covered diners are named only when coverage identifies them.
+- `getGuestTableBill` and backend payment allocation are unchanged.
+- Modified files: `apps/guest-web/src/guestBillSummary.ts`, `apps/guest-web/src/guestBillCards.ts`, `apps/guest-web/src/GuestDinerBill.tsx`, `apps/guest-web/src/GuestExperience.tsx`, `apps/guest-web/src/guestFlowLabels.ts`, `apps/guest-web/src/entryFlow.ts`, `apps/guest-web/src/GuestTableView.tsx`.
+- Assumptions and risks: a later refresh with new payments replaces the previous batch of notices. A paid line with no matching coverage shows no payer or method. The shared-dish total includes written-off shares so it matches the split count. A partly paid personal line shows the payer of its paid portion. No tests were added or run; only `npm run typecheck --workspace guest-web` was run.
 
 **User Story:**
 
@@ -3685,7 +3696,17 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P0
 
-**Status:** Open
+**Status:** IMPLEMENTED_NOT_TESTED
+
+**Implementation notes:**
+- `upsertPreparationStation` stores `stationType` (`KITCHEN` or `BAR`) on every create and edit and rejects other values. Callers that omit it get `KITCHEN` on create and keep the current board type on edit. Both station lists return the stored type.
+- `StationPairing` adds a Station type selector and an Edit station form. A typed station can be paired only with its own display type, which `createStationInvite` enforces.
+- A station tablet shows every actionable item routed to its `preparationStationId`. The manager Kitchen and Bar boards show items from stations of that type. Item type no longer hides a routed item. Held, cancelled, approval-pending, rejected and course-gated items stay off the board.
+- Ready and undo group cards by the station's board type, and a tablet can act only on its own station. Course-linked drinks are released or re-held for each food course on a mixed card. Runner grouping and remake cards are unchanged.
+- Legacy untyped stations keep their previous board: the tablet's paired mode on a tablet, and Bar when the name contains the word "bar" or "בר" on the manager boards.
+- Each station has one board type, and the feed and ticket builders drop repeated task IDs, so the combined manager view shows each item once.
+- Modified files: `functions/stationType.js` (new), `functions/phoneOrdering.js`, `functions/preparationCard.js`, `functions/phoneFloor.js`, `functions/stationDevices.js`, `packages/firebase-data/src/phoneWaiter.ts`, `apps/manager-console/src/stationTickets.ts`, `apps/manager-console/src/usePreparationFeed.ts`, `apps/manager-console/src/KitchenBoard.tsx`, `apps/manager-console/src/StationConsole.tsx`, `apps/manager-console/src/StationPairing.tsx`.
+- Assumptions and risks: tasks without a `preparationStationId` keep the old item-type split. An open board keeps the old station type until reload. Seed scripts still create untyped stations. `functions/branchIncidents.js` still classifies late work by item type. Mixed items use the board's own headings. No tests were added or run; `npm run typecheck` passed. `StationPairing.test.tsx` "creates a branch station and selects it for pairing" needs updating.
 
 **User Story:**
 

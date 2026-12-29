@@ -1,10 +1,13 @@
+import type { PreparationStationType } from "@voice-iot-waiter/firebase-data";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useState } from "react";
 import { entryQrSvg } from "./entryQr";
 import { getFirebaseFunctions } from "./firebase";
 import type { DeviceMode } from "./StationConsole";
+import { effectiveStationType, storedStationType } from "./stationTickets";
 
-interface Station { id: string; name: string }
+interface Station { id: string; name: string; stationType?: PreparationStationType | null }
+interface StationInput { restaurantId: string; branchId: string; name: string; stationType: PreparationStationType }
 export interface StationDeviceStatus {
   id: string;
   mode: DeviceMode;
@@ -14,7 +17,8 @@ export interface StationDeviceStatus {
 }
 
 export interface StationPairingServices {
-  createStation: (input: { restaurantId: string; branchId: string; name: string }) => Promise<Station>;
+  createStation: (input: StationInput) => Promise<Station>;
+  updateStation: (input: StationInput & { stationId: string }) => Promise<Station>;
   listStations: (input: { restaurantId: string; branchId: string }) => Promise<Station[]>;
   listDevices: (input: { restaurantId: string; branchId: string }) => Promise<StationDeviceStatus[]>;
   createInvite: (input: { restaurantId: string; branchId: string; mode: DeviceMode; stationId: string; replace?: boolean; persistent?: boolean }) => Promise<{ secret: string }>;
@@ -44,16 +48,19 @@ export function offlineStationGroups(devices: readonly StationDeviceStatus[]) {
   return [...groups.entries()].filter(([, group]) => !group.online);
 }
 
+async function saveStation(input: StationInput & { stationId?: string }): Promise<Station> {
+  const { data } = await httpsCallable<typeof input, { stationId: string; name: string; stationType?: PreparationStationType }>(
+    getFirebaseFunctions(), "upsertPreparationStation",
+  )(input);
+  return { id: data.stationId, name: data.name, stationType: storedStationType(data.stationType) ?? input.stationType };
+}
+
 function defaultServices(): StationPairingServices {
   return {
     origin: window.location.origin,
     path: `${window.location.pathname}${window.location.search}`,
-    createStation: async input => {
-      const { data } = await httpsCallable<typeof input, { stationId: string; name: string }>(
-        getFirebaseFunctions(), "upsertPreparationStation",
-      )(input);
-      return { id: data.stationId, name: data.name };
-    },
+    createStation: saveStation,
+    updateStation: saveStation,
     listStations: async (input) => {
       const { data } = await httpsCallable<typeof input, { stations: Station[] }>(getFirebaseFunctions(), "listKitchenStations")(input);
       return data.stations;
@@ -92,6 +99,8 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
     locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en
   );
   const [newStation, setNewStation] = useState("");
+  const [newType, setNewType] = useState<PreparationStationType>("KITCHEN");
+  const [editing, setEditing] = useState<{ id: string; name: string; stationType: PreparationStationType } | null>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<DeviceMode>("KITCHEN");
   const [stationId, setStationId] = useState("");
@@ -109,6 +118,11 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
     ["KITCHEN", tr("מטבח", "Kitchen", "Кухня", "المطبخ")], ["BAR", tr("בר", "Bar", "Бар", "البار")],
     ["RUNNERS", tr("ראנרים", "Runners", "Раннеры", "النوادل")], ["HOSTESS", tr("מארחת", "Hostess", "Хостес", "الاستقبال")],
   ];
+  const typeLabel = tr("סוג תחנה", "Station type", "Тип станции", "نوع المحطة");
+  const typeOptions = modes.slice(0, 2).map(([value, label]) => <option key={value} value={value}>{label}</option>);
+  // Legacy untyped stations stay available on either display.
+  const pairable = stations.filter((station) => (storedStationType(station.stationType) ?? mode) === mode);
+  const selected = stations.find((station) => station.id === stationId);
 
   useEffect(() => {
     if (!open) return;
@@ -190,11 +204,12 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
           setBusy(true);
           setError("");
           try {
-            const station = await api.createStation({ restaurantId, branchId, name });
+            const station = await api.createStation({ restaurantId, branchId, name, stationType: newType });
             setStations(rows => [...rows.filter(row => row.id !== station.id), station]
               .sort((a, b) => a.name.localeCompare(b.name)));
             setNewStation("");
-            setMode("KITCHEN");
+            setNewType("KITCHEN");
+            setMode(storedStationType(station.stationType) ?? newType);
             setStationId(station.id);
             setLink("");
             setShowQr(false);
@@ -207,19 +222,62 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
           <label>{tr("שם תחנת ההכנה", "Preparation station name", "Название станции", "اسم محطة التحضير")}
             <input value={newStation} onChange={event => setNewStation(event.target.value)} required maxLength={40} disabled={busy} />
           </label>
+          <label>{typeLabel}
+            <select value={newType} onChange={event => setNewType(event.target.value as PreparationStationType)} required disabled={busy}>
+              {typeOptions}
+            </select>
+          </label>
           <button type="submit" disabled={busy || !newStation.trim()}>{tr("הוספת תחנה", "Add station", "Добавить станцию", "إضافة محطة")}</button>
         </form>}
         <label>{tr("מסך", "Display", "Экран", "الشاشة")}
-          <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setLink(""); setShowQr(false); }} disabled={busy}>
+          <select value={mode} onChange={(event) => { setMode(event.target.value as DeviceMode); setStationId(""); setEditing(null); setLink(""); setShowQr(false); }} disabled={busy}>
             {modes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         {requiresStation ? <label>{tr("תחנת הכנה", "Preparation station", "Станция приготовления", "محطة التحضير")}
-          <select value={stationId} onChange={(event) => { setStationId(event.target.value); setLink(""); setShowQr(false); }} disabled={busy}>
+          <select value={stationId} onChange={(event) => { setStationId(event.target.value); setEditing(null); setLink(""); setShowQr(false); }} disabled={busy}>
             <option value="">{tr("בחר תחנה", "Choose station", "Выберите станцию", "اختر محطة")}</option>
-            {stations.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
+            {pairable.map((station) => <option key={station.id} value={station.id}>{station.name}</option>)}
           </select>
         </label> : null}
+        {allowCreate && requiresStation && selected && editing?.id !== selected.id ? (
+          <button type="button" className="secondary-action" disabled={busy}
+            onClick={() => setEditing({ id: selected.id, name: selected.name, stationType: effectiveStationType(selected) })}>
+            {tr("עריכת תחנה", "Edit station", "Изменить станцию", "تعديل المحطة")}
+          </button>
+        ) : null}
+        {allowCreate && requiresStation && editing && editing.id === stationId ? (
+          <form className="operations-form" onSubmit={async event => {
+            event.preventDefault();
+            const name = editing.name.trim();
+            if (!name || busy) return;
+            setBusy(true);
+            setError("");
+            try {
+              const station = await api.updateStation({ restaurantId, branchId, stationId: editing.id, name, stationType: editing.stationType });
+              setStations(rows => rows.map(row => row.id === station.id ? station : row).sort((a, b) => a.name.localeCompare(b.name)));
+              setMode(storedStationType(station.stationType) ?? editing.stationType);
+              setEditing(null);
+              setLink("");
+              setShowQr(false);
+            } catch {
+              setError(tr("עדכון התחנה נכשל. בדקו את שם התחנה.", "Could not update the station. Check its name.", "Не удалось обновить станцию.", "تعذر تحديث المحطة. تحقق من الاسم."));
+            } finally {
+              setBusy(false);
+            }
+          }}>
+            <label>{tr("שם חדש לתחנה", "New station name", "Новое название станции", "الاسم الجديد للمحطة")}
+              <input value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} required maxLength={40} disabled={busy} />
+            </label>
+            <label>{typeLabel}
+              <select value={editing.stationType} onChange={event => setEditing({ ...editing, stationType: event.target.value as PreparationStationType })} required disabled={busy}>
+                {typeOptions}
+              </select>
+            </label>
+            <button type="submit" disabled={busy || !editing.name.trim()}>{tr("שמירת תחנה", "Save station", "Сохранить станцию", "حفظ المحطة")}</button>
+            <button type="button" className="secondary-action" disabled={busy} onClick={() => setEditing(null)}>{tr("ביטול", "Cancel", "Отмена", "إلغاء")}</button>
+          </form>
+        ) : null}
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false, true)}>
           {tr("קישור קבוע לתחנה", "Get station link", "Постоянная ссылка станции", "رابط دائم للمحطة")}
         </button>
