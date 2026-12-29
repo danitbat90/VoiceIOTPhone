@@ -4,7 +4,7 @@ import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { loadStaffOrderEntry } from "./guestExperience.js";
-import { readGuestCartLines, submitGuestLiveCart } from "./guestLiveCart.js";
+import { readGuestCartLines, readGuestLiveCart, submitGuestLiveCart } from "./guestLiveCart.js";
 import { advancePreparationTask, approveGuestOrderLine, closeUnpaidSeat, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
   billedQuantity,
@@ -355,6 +355,84 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   assert.equal((await submitStaffOrder(db, staff, correct)).orderId, finalRound.orderId);
   assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).items.find((item) => item.id === softDrink).available, false);
   await assert.rejects(submitStaffOrder(db, staff, { ...correct, idempotencyKey: "staff-sold-out-round" }), /unavailable/i);
+});
+
+emulatorTest("mixed-order drink timing offers and accepts only courses that exist", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const managerUid = (await db.collection("users").where("restaurantId", "==", place.restaurantId).limit(1).get()).docs[0].id;
+  const dish = {};
+  for (const [name, courseType] of [["Salad", "starter"], ["Pasta", "main"], ["Sorbet", "dessert"], ["Lemonade", "drink"]]) {
+    dish[name] = await addDish(db, place, name, { courseType });
+  }
+  const guest = anonymous(id("guest"));
+  const other = anonymous(id("guest"));
+  const sessionId = (await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" })).session.id;
+  await performGuestJoin(db, other, { publicToken: place.token, displayName: "Ben" });
+  const scope = { sessionId, authUid: guest.uid, restaurant: { id: place.restaurantId }, branch: { id: place.branchId } };
+  const line = (name, extra = {}) => ({ lineId: name, menuItemId: dish[name], quantity: 1, modifierOptionIds: [], notes: "", ...extra });
+  const draft = (lines, who = guest) => saveGuestDraftCart(db, who, { sessionId, lines });
+  const send = (drinkTiming, who = guest) => submitGuestOrder(db, who, { sessionId, idempotencyKey: id("timing-key"), ...(drinkTiming ? { drinkTiming } : {}) });
+  const offered = async (lines) => {
+    await draft(lines);
+    return (await readGuestLiveCart(db, scope)).drinkTimingOptions;
+  };
+  const tasksOf = async (orderId) => (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs;
+  const drinkOf = async (orderId) => (await tasksOf(orderId)).map((doc) => doc.data()).find((task) => task.isDrink);
+  const orderCount = async () => (await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size;
+  const unavailable = { code: "failed-precondition", message: "That course is unavailable. Review drink timing." };
+
+  const staff = { uid: managerUid, token: { firebase: { sign_in_provider: "password" } } };
+  const menu = (await loadStaffOrderEntry(db, staff, { sessionId })).items;
+  assert.equal(menu.find((item) => item.id === dish.Salad).course, "starter");
+  assert.equal(menu.find((item) => item.id === dish.Pasta).course, "main");
+  assert.equal(menu.find((item) => item.id === dish.Sorbet).course, undefined);
+  assert.equal(menu.find((item) => item.id === dish.Lemonade).course, undefined);
+
+  assert.deepEqual(await offered([line("Pasta"), line("Lemonade")]), ["NOW", "WITH_MAINS"]);
+  await assert.rejects(send("WITH_STARTERS"), unavailable);
+  await assert.rejects(send("WITH_DESSERT"), { code: "invalid-argument" });
+  assert.equal(await orderCount(), 0);
+  assert.equal((await readGuestCartLines(db, scope)).length, 2);
+  assert.deepEqual(await offered([line("Salad"), line("Lemonade")]), ["NOW", "WITH_STARTERS"]);
+  assert.deepEqual(await offered([line("Salad"), line("Pasta"), line("Lemonade")]), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+  assert.deepEqual(await offered([line("Pasta", { shared: true, allocationMode: "ALL" }), line("Lemonade")]), ["NOW"]);
+  assert.deepEqual(await offered([line("Sorbet"), line("Lemonade")]), ["NOW"]);
+  const dessert = await send();
+  assert.equal((await drinkOf(dessert.orderId)).serviceTiming, "NOW");
+
+  await draft([line("Pasta"), line("Lemonade")]);
+  const mixed = await send("WITH_MAINS");
+  assert.equal((await drinkOf(mixed.orderId)).serviceOrderId, mixed.orderId);
+  assert.equal((await drinkOf(mixed.orderId)).status, "HELD");
+
+  assert.deepEqual(await offered([line("Salad"), line("Lemonade")]), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+  await draft([line("Salad")], other);
+  const foreign = await send(undefined, other);
+  assert.deepEqual(await offered([line("Lemonade")]), ["NOW", "WITH_MAINS"]);
+  await draft([line("Lemonade", { drinkTiming: "WITH_MAINS", serviceOrderId: foreign.orderId })]);
+  await assert.rejects(send(), unavailable);
+
+  await draft([line("Lemonade", { drinkTiming: "WITH_MAINS" })]);
+  const main = (await tasksOf(mixed.orderId)).find((doc) => doc.data().course === "main");
+  await advancePreparationTask(db, managerUid, { taskId: main.id, status: "READY" });
+  await advancePreparationTask(db, managerUid, { taskId: main.id, status: "SERVED" });
+  const before = await orderCount();
+  await assert.rejects(send(), unavailable);
+  const live = await submitGuestLiveCart(db, scope, guest, { guestConfirmed: true, guestUtterance: "yes, send the order" }, submitGuestOrder);
+  assert.equal(live.sentToKitchen, false);
+  assert.equal(live.drinkCourseUnavailable, true);
+  assert.deepEqual(live.drinkTimingOptions, ["NOW"]);
+  assert.equal(await orderCount(), before);
+  assert.equal((await readGuestCartLines(db, scope))[0].drinkTiming, "WITH_MAINS");
+  await draft([line("Lemonade", { drinkTiming: "NOW" })]);
+  assert.equal((await drinkOf((await send()).orderId)).serviceTiming, "NOW");
+
+  await draft([line("Salad")]);
+  const cancelled = await send();
+  await db.collection("orders").doc(cancelled.orderId).update({ status: "CANCELLED" });
+  assert.deepEqual(await offered([line("Lemonade")]), ["NOW"]);
+  await assert.rejects(send("WITH_STARTERS"), unavailable);
 });
 
 emulatorTest("course release then manager approval both unlock a held drink, and unpaid rejection updates the bill", async () => {

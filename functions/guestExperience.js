@@ -38,7 +38,7 @@ import {
   updateGuestLiveCartQuantity,
 } from "./guestLiveCart.js";
 import { assertStaffOrderRole, submitGuestOrder } from "./phoneOrdering.js";
-import { activeFoodCourses, guestCourseTasks } from "./drinkTiming.js";
+import { activeFoodCourses, foodCourse, guestCourseTasks } from "./drinkTiming.js";
 import { menuItemIsAlcohol } from "./alcohol.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
 import { assertBranchStock } from "./branchStock.js";
@@ -402,6 +402,8 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     const setting = settingByItem.get(item.id);
     const stock = resolveGuestStock(item, setting);
     if (stock.hidden) continue;
+    const drink = menuItemIsAlcohol(item, categoryById) || ["drink", "drinks", "beverage"].includes(String(item.courseType ?? "").toLowerCase().trim());
+    const course = drink ? null : foodCourse(item.courseType);
     projected.push({
       id: String(item.id),
       categoryId: String(category.id),
@@ -419,7 +421,8 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       allergens: publicTags(item.allergens),
       mayContain: publicTags(item.mayContain),
       allergenDataStatus: publicVerification(item.allergenDataStatus),
-      isDrink: menuItemIsAlcohol(item, categoryById) || ["drink", "drinks", "beverage"].includes(String(item.courseType ?? "").toLowerCase().trim()),
+      isDrink: drink,
+      ...(course ? { course } : {}),
     });
   }
   projected.sort((a, b) => a.name.localeCompare(b.name));
@@ -769,6 +772,7 @@ async function applyGuestChatOrderActions(db, auth, scope, result, data, event, 
   let orderSubmitted = false;
   let orderConfirmationRequested = false;
   let needsDrinkTiming = false;
+  let drinkCourseUnavailable = false;
   const validateLine = (tx, rawLine) => canonicalGuestLine(tx, db, scope, rawLine);
   for (const action of actions) {
     if (!action || typeof action !== "object") continue;
@@ -804,6 +808,7 @@ async function applyGuestChatOrderActions(db, auth, scope, result, data, event, 
       needsDrinkTiming = !orderSubmitted && Array.isArray(submitted?.drinkTimingOptions);
       if (!orderSubmitted && !needsDrinkTiming) fail("failed-precondition", "Review the cart before sending.");
       if (needsDrinkTiming) orderConfirmationRequested = true;
+      if (needsDrinkTiming && submitted.drinkCourseUnavailable) drinkCourseUnavailable = true;
     }
   }
   const unsentCart = await readGuestCartLines(db, scope);
@@ -811,6 +816,7 @@ async function applyGuestChatOrderActions(db, auth, scope, result, data, event, 
     unsentCart,
     orderSubmitted,
     needsDrinkTiming,
+    drinkCourseUnavailable,
     orderConfirmationRequested: orderConfirmationRequested && !orderSubmitted && unsentCart.length > 0,
   };
 }
@@ -948,7 +954,16 @@ async function answerGuestTurn(db, auth, data, deps, scope, question, language, 
           fr: "Quand servir les boissons ? Choisissez le moment et confirmez la commande.",
           es: "¿Cuándo servimos las bebidas? Elige el momento y confirma el pedido.",
         };
-        result = { ...result, reply: prompts[language] ?? prompts.en };
+        const stalePrompts = {
+          he: "המנה שנבחרה לתזמון המשקה כבר לא זמינה, וההזמנה לא נשלחה. בחרו תזמון אחר ואשרו את ההזמנה.",
+          en: "The course chosen for your drink is no longer available, so the order was not sent. Choose another timing and confirm the order.",
+          ru: "Выбранный для напитка курс больше недоступен, заказ не отправлен. Выберите другое время и подтвердите заказ.",
+          ar: "الطبق المختار لتوقيت المشروب لم يعد متاحاً، ولم يُرسل الطلب. اختر توقيتاً آخر وأكّد الطلب.",
+          fr: "Le plat choisi pour votre boisson n’est plus disponible, la commande n’a pas été envoyée. Choisissez un autre moment et confirmez la commande.",
+          es: "El plato elegido para tu bebida ya no está disponible y el pedido no se envió. Elige otro momento y confirma el pedido.",
+        };
+        const copy = applied.drinkCourseUnavailable ? stalePrompts : prompts;
+        result = { ...result, reply: copy[language] ?? copy.en };
       }
     } catch (error) {
       if (error instanceof RepeatedGuestEvent) throw error;

@@ -1,0 +1,567 @@
+# GAIA V1.2 QA Coverage
+
+Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
+Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
+Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
+
+## Test execution in this audit
+
+| Suite | Result |
+|---|---|
+| `npm run typecheck` | Passed |
+| `npm run test:contracts` | Passed: 88 firebase-data, 35 ai-providers |
+| `npm run test:frontend` | Passed: 154 guest-web, 180 manager-console |
+| `npm run test:standalone` | Passed: 26 |
+| `npm run test:functions` | Passed: 354, with 137 emulator-dependent tests skipped |
+| `npm run test:integration` | Passed: 57 Firestore security tests and 507 function tests on the emulator. A first attempt failed with security-suite setup timeouts; the rerun passed. |
+| `npm test --prefix e2e` | Passed: 90 Playwright tests in Chromium (Edge channel), including the visual and accessibility suites |
+
+`e2e/tests/timing-rejection.spec.ts` (E2E 56-58) was not run because it writes screenshots into `docs/qa/captures/timing-rejection`. Staging suites were not run.
+
+## Test execution after IMP-83 (R21)
+
+| Suite | Result |
+|---|---|
+| `npm run typecheck` | Passed |
+| `npm run test:contracts` | Passed: 88 firebase-data, 35 ai-providers |
+| `npm run test:frontend` | Passed: 161 guest-web, 181 manager-console |
+| `npm run test:standalone` | Passed: 26 |
+| `node --test functions/drinkTiming.test.js` | Passed: 11 |
+| `npm run test:functions` | Passed: 365, with 138 emulator-dependent tests skipped |
+| `npm run test:integration` | Passed: 57 Firestore security tests and 512 function tests on the emulator |
+| `e2e/tests/ordering.spec.ts` | Passed: 15 Playwright tests, including E2E 70 and 71 |
+
+The rest of the e2e suite was not completed after IMP-83. The first 11 tests of a wider run passed before that run was stopped.
+
+## Existing test inventory
+
+| Area | Location | Notes |
+|---|---|---|
+| Data contracts | `packages/firebase-data/src/*.test.ts` | Run by `test:contracts`. |
+| AI providers | `packages/ai-providers/src/*.test.ts` | Run by `test:contracts`. |
+| Guest UI | `apps/guest-web/src/*.test.ts(x)` | Component tests with mocked services. |
+| Manager UI | `apps/manager-console/src/*.test.ts(x)` | Component tests with mocked services. |
+| Localization | `packages/i18n/tests/guestMessages.test.mjs` | Run only by `test:standalone`. |
+| Cloud Functions | `functions/**/*.test.js` | Emulator-backed cases are skipped by `test:functions` and run by `test:integration`. |
+| Security rules | `tests/firebase/firestore.rules.test.ts`, `tests/firebase/menuCatalog.rules.test.ts` | Run by `test:security` and `test:integration`. |
+| Standalone | `tests/standalone/*.test.mjs` | QR export, push worker, rejection and service intent. |
+| End to end | `e2e/tests/*.spec.ts` | Runs on the local emulator stack with AI disabled. |
+| Staging | `e2e/staging/*.spec.ts` | Placeholders. |
+
+### Nature of the end-to-end suite
+
+- Callable-level only: E2E 01-16, 18, 23-27, 31, 36-41, 44-55, 62.
+- UI-driven: E2E 17, 19-22, 28-30, 32-35, 42, 43 (mocked assistant), 56-61, 67-71, `walking-skeleton.spec.ts`, `entry-regressions.spec.ts`.
+- No e2e coverage: R03, R04, R12, R14, R18, R29, R30, R49, R50, R52, R54, R59, R62, R63, R64, R66, R68, R69, R78, R81 (optional; deferred provider verification).
+- E2E 61 computes shared amounts locally instead of reading the server's shares.
+- `functions/drinkCourseLink.test.js` tests `functions/drinkCourseLink.js`, which production code does not use.
+- `e2e/tests/accessibility.spec.ts` covers only guest Join, Chat and Menu. `e2e/tests/visual.spec.ts` covers those screens and the manager floor at 768 px and above.
+
+### CI gaps
+
+- `.github/workflows/ci.yml` runs typecheck, contracts, frontend, `test:functions`, security and build. It does not run `test:integration`, `test:standalone` or e2e.
+- `functions/package.json` `test` omits `demoCheckout.test.js`, `drinkCourseLink.test.js` and `paymentFailureAlerts.test.js`.
+- `scripts/menuImageOverrides.test.mjs` is not wired to any script.
+
+## Cross-restaurant isolation verification
+
+One Firebase project supports multiple independent restaurants. The initial pilot starts with one restaurant, which does not change this architecture. Restaurant-level isolation and authorization are mandatory V1 requirements across Firestore Security Rules, Cloud Functions, callables and queries. Owner and Shift Manager permissions are scoped to their authorized restaurant, and only an approved platform-level role may act across restaurants. IMP-01 (P0) fixes cross-restaurant staff changes, and QA-01 adds cross-restaurant negative tests with at least two restaurants in the same project.
+
+## Payment verification scope
+
+1. **Core V1 payment requirements (mandatory):** R38 shared bill and table-wide payment notifications, R39 payment selection, R40 payment locks, R41 payment configuration, R42 cash collection, R43 cash correction, R44 Demo Card in demo/test environments, R45 payment recovery, R46 receipt and goodbye, and R47 paid-to-clear lifecycle. Cash is the mandatory real payment method and works without PayPlus. The default-OFF PayPlus toggle (IMP-82) and its verification (QA-23) are also mandatory V1 work.
+2. **Preserved PayPlus implementation:** the existing hosted checkout, signed webhook, reconciliation, owner setting, report handling, payment-provider abstractions, configuration and tests stay in place. The preserved implementation is PARTIALLY_IMPLEMENTED and has not been verified with the provider.
+3. **Deferred PayPlus activation (OPTIONAL_DEFERRED):** R81 provider integration, sandbox validation and safe release of unpaid reservations (BLK-03), and return navigation (IMP-49). Missing PayPlus credentials or sandbox access do not block V1.
+
+**Feature toggle (required behavior, IMP-82):** the existing `restaurants.payplusPaymentsEnabled` flag, which must default to OFF. The backend enforces it through `payplusRestaurantEnabled` together with the server configuration gate `payplusEnabled`. `getGuestTableBill` hides PayPlus when it is OFF, and `createItemPaymentAccount` and `hostedCheckout` reject new PayPlus checkouts. The owner setting in `AdminSettings.tsx` and the default in `management.ts` follow the same OFF default. Payments already issued before the toggle was turned OFF can still be settled by the webhook and reconciliation. Cash uses its own `cashPaymentsEnabled` setting.
+
+Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (PayPlus toggle and cash independence), QA-24 (table-wide payment notifications). Existing PayPlus tests remain in the suite and keep running with synthetic responses. BLK-03 and the tests listed in IMP-49 are deferred until PayPlus activation.
+
+## Coverage by requirement
+
+| ID | Classification | Existing tests | Missing or incomplete coverage | QA story |
+|---|---|---|---|---|
+| R01 | PARTIALLY_IMPLEMENTED | `tests/firebase/firestore.rules.test.ts:151,157,1151`; `functions/appCheck.test.js:10`; E2E 39, 40 (callable) | Extend tenant-isolation coverage to untested collections and App Check; Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-01, IMP-04. | QA-01, BLK-05, QA-19 |
+| R02 | PARTIALLY_IMPLEMENTED | `profileRouting.test.ts:14,31`; `shiftManagerQueue.test.tsx:123`; `firestore.rules.test.ts:436`; `e2e/tests/entry-regressions.spec.ts:3` (UI) | Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-02, IMP-03, IMP-05. | QA-02 |
+| R03 | PARTIALLY_IMPLEMENTED | `functions/staffAccounts.test.js:66,109,144`; `navigationGuard.test.tsx:496` | Send staff invitations by email; Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-01, IMP-03. | BLK-01, QA-02 |
+| R04 | PARTIALLY_IMPLEMENTED | `AuditHistory.test.tsx:34,54`; `auditHistory.test.ts:5`; `firestore.rules.test.ts:1064,1093`; `shiftManagerQueue.test.tsx:134` | Tests for the implementation change, listed in IMP-06. | - |
+| R05 | IMPLEMENTED_AND_VERIFIED | `functions/tableSession.test.js:658,725,794`; E2E 03, 36 (callable); `walking-skeleton.spec.ts:3` (UI) | None required. | - |
+| R06 | PARTIALLY_IMPLEMENTED | `functions/tableSession.test.js:121,166,264`; `JoinTableScreen.test.tsx:92`; E2E 02 (callable) | Verify QR, NFC and iOS audio unlock on real phones. Plus tests for the implementation changes in IMP-14. | QA-04 |
+| R07 | PARTIALLY_IMPLEMENTED | `JoinTableScreen.test.tsx:48,76`; E2E 04 (callable); `entry-regressions.spec.ts:14` (UI); E2E 33-35 (UI) | Verify QR, NFC and iOS audio unlock on real phones. Plus tests for the implementation changes in IMP-07. | QA-04 |
+| R08 | PARTIALLY_IMPLEMENTED | `functions/tableSession.test.js:368,614`; E2E 28 (UI); E2E 37 (callable); `firestore.rules.test.ts:1412` | Tests for the implementation change, listed in IMP-08, IMP-09, IMP-57. | - |
+| R09 | PARTIALLY_IMPLEMENTED | `packages/i18n/tests/guestMessages.test.mjs:29,43`; `GuestExperience.test.tsx:117`; `functions/menuTranslations.test.js:92`; E2E 33-35 (UI) | Verify guest journeys in Russian, Spanish and French and Hebrew RTL. Plus tests for the implementation changes in IMP-08, IMP-10, IMP-11, IMP-72. | QA-03 |
+| R10 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:143,310,1013,2538`; E2E 43 (UI, mocked assistant) | Tests for the implementation change, listed in IMP-12, IMP-13. | - |
+| R11 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1490,1539,2999`; `geminiLive.test.ts:99`; E2E 44, 45 (callable) | Verify push-to-talk and mute on supported mobile devices. Plus tests for the implementation changes in IMP-15, IMP-16. | QA-05 |
+| R12 | PARTIALLY_IMPLEMENTED | `functions/guestExperience.test.js:1482,1658,1700`; `functions/guestChatRows.test.js:12`; `firestore.rules.test.ts:679` | Verify scheduled transcript cleanup in a deployed environment. Plus tests for the implementation changes in IMP-16, IMP-20. | BLK-02 |
+| R13 | PARTIALLY_IMPLEMENTED | `functions/agent/conversationEvalMatrix.test.js:161,392`; `functions/guestExperience.test.js:952,1737`; E2E 43 (UI, mocked) | Run a live-model evaluation of Gaia ordering and grounding. Plus tests for the implementation changes in IMP-11, IMP-17, IMP-18. | QA-06 |
+| R14 | PARTIALLY_IMPLEMENTED | `functions/guestExperience.test.js:915`; `functions/agent/knowledgeSearch.test.js:11` | Run a live-model evaluation of Gaia ordering and grounding. Plus tests for the implementation changes in IMP-19. | QA-06 |
+| R15 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:704,2464,3021`; `guestMenuBrowse.test.ts:111`; E2E 67 (UI) | Verify menu, stock and order submission through the guest UI. Plus tests for the implementation changes in IMP-23, IMP-24. | QA-07 |
+| R16 | IMPLEMENTED_AND_VERIFIED | `GuestExperience.test.tsx:670,2506,2655,2684,2769,2841,2893,2959`; `functions/phoneOrdering.test.js:858,1086`; `functions/agent/canonicalOrder.test.js:23`; E2E 68 (UI) | None required. | - |
+| R17 | PARTIALLY_IMPLEMENTED | `functions/guestAllergens.test.js:41`; `GuestExperience.test.tsx:2443`; `functions/agent/safety.test.js:123`; E2E 59 (UI); E2E 12 (callable) | Tests for the implementation change, listed in IMP-25, IMP-70. | - |
+| R18 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:936,1008`; `functions/guestExperience.test.js:1611`; `management.stock.test.ts:5`; `firestore.rules.test.ts:473` | Verify menu, stock and order submission through the guest UI. Plus tests for the implementation changes in IMP-21, IMP-77. | QA-07 |
+| R19 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:763,1281,2769`; E2E 10 (callable); E2E 28 (UI) | Verify menu, stock and order submission through the guest UI. Plus tests for the implementation changes in IMP-26. | QA-07 |
+| R20 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:824`; E2E 09, 41 (callable); E2E 42 (UI) | Verify menu, stock and order submission through the guest UI. Plus tests for the implementation changes in IMP-27. | QA-07 |
+| R21 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/drinkTiming.test.js`; `functions/phoneOrdering.test.js` (mixed-order drink timing); `functions/guestExperience.test.js`; `GuestExperience.test.tsx`; `StaffOrderEntry.test.tsx`; E2E 05 (callable); E2E 70, 71 (UI); E2E 56 (UI, not run in this audit) | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-83. | QA-08 |
+| R22 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:373,932,1104`; `functions/guestExperience.test.js:1566`; E2E 57 (UI, not run in this audit) | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-29. | QA-08 |
+| R23 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:873`; `functions/phoneOrdering.test.js:360`; E2E 06-08 (callable). `functions/drinkCourseLink.test.js` covers an unused module. | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-28. | QA-08 |
+| R24 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI) | Tests for the implementation change, listed in IMP-17, IMP-22, IMP-27, IMP-55. | - |
+| R25 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:435`; `FloorPanel.test.tsx:176`; E2E 11, 12 (callable); E2E 60 (UI) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-30. | QA-09 |
+| R26 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:706`; `functions/alcohol.test.js:5,22`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-33. | QA-09 |
+| R27 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:593`; `GuestExperience.test.tsx:329,373`; `StaffOrderEntry.test.tsx:106`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-34. | QA-09 |
+| R28 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:644`; `ApprovalsBoard.test.tsx:123`; `guestRejection.test.ts:25`; E2E 60 (UI); E2E 58 (UI, not run in this audit) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-31. | QA-09 |
+| R29 | PARTIALLY_IMPLEMENTED | `functions/branchIncidents.test.js:24,101`; `functions/managerPush.test.js:19,43`; `GuestExperience.test.tsx:1031` | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-32. | QA-09 |
+| R30 | PARTIALLY_IMPLEMENTED | `GuestTableView.test.tsx:133,496,842`; `functions/guestTableView.test.js:127`; E2E 58 (UI, not run in this audit) | Verify shared ordering and splits across multiple guest devices. Plus tests for the implementation changes in IMP-35. | QA-10 |
+| R31 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/phoneOrdering.test.js:919`; `functions/guestTableView.test.js:567`; E2E 61 (UI; computes shares locally); E2E 50 (callable) | Verify shared ordering and splits across multiple guest devices. | QA-10 |
+| R32 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:50,75`; `functions/phoneOrdering.test.js:304`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-36. | QA-11 |
+| R33 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:106,166,190`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-37. | QA-11 |
+| R34 | PARTIALLY_IMPLEMENTED | `GuestServiceScreen.test.tsx:28,82`; `functions/guestExperience.test.js:867`; `tests/standalone/chatServiceIntent.test.mjs`; E2E 15, 16 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
+| R35 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:1775`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-40, IMP-42. | QA-12 |
+| R36 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-38. | QA-12 |
+| R37 | PARTIALLY_IMPLEMENTED | `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable) | Verify service requests and complaints through the rendered screens. Plus tests for the implementation changes in IMP-39, IMP-41. | QA-12 |
+| R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3063,3123`; `functions/phoneFloor.test.js:177`; E2E 50 (callable) | Verify the shared bill, cash and clearing flows in the browser; Verify table-wide payment notifications across guest devices. Plus tests for the implementation changes in IMP-24, IMP-46. | QA-13, QA-24 |
+| R39 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1571,2235`; `guestBillSummary.test.ts:58`; E2E 19 (UI) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-50. | QA-13 |
+| R40 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-39, IMP-43, IMP-44, IMP-47. | QA-13 |
+| R41 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86` | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-24, IMP-82, IMP-51. | QA-13, QA-23 |
+| R42 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:993,1045`; `GuestExperience.test.tsx:1755`; `RunnersBoard.test.tsx:33`; E2E 25 (callable); E2E 61 (UI request only) | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-40. | QA-13, QA-23 |
+| R43 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1571`; `RunnersBoard.test.tsx:33,62`; E2E 49 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-52. | QA-13 |
+| R44 | IMPLEMENTED_AND_VERIFIED | `functions/demoCheckout.test.js:6` (integration only); `functions/phoneFloor.test.js:693,740`; E2E 19-22 (UI) | None required. | - |
+| R45 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:436,1843`; `functions/branchIncidents.test.js:15`; `functions/paymentFailureAlerts.test.js` (integration only); E2E 21, 22 (UI) | Verify the shared bill, cash and clearing flows in the browser; Run the full test suite in CI. Plus tests for the implementation changes in IMP-53. Deferred until PayPlus activation: BLK-03, IMP-49. | QA-13, QA-19 |
+| R46 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:412,1685,1936`; E2E 19 (UI); E2E 38 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-54. Deferred until PayPlus activation: IMP-49. | QA-13 |
+| R47 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable) | Verify the shared bill, cash and clearing flows in the browser. Plus tests for the implementation changes in IMP-09, IMP-45, IMP-48, IMP-74. | QA-13 |
+| R48 | PARTIALLY_IMPLEMENTED | `functions/stationDevices.test.js:78,107`; `StationPairing.test.tsx:98`; `StationConsole.test.tsx:65`; E2E 30 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-03, IMP-63. | QA-15 |
+| R49 | IMPLEMENTED_TESTS_MISSING | No direct kiosk tests. `KitchenBoard.test.tsx:134` covers only the connection label. | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
+| R50 | PARTIALLY_IMPLEMENTED | `StationConsole.test.tsx:132,165`; `KitchenBoard.test.tsx:80`; `StationLine.test.tsx:45`; `functions/stationNoteTranslations.test.js:7` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-58. | QA-15 |
+| R51 | IMPLEMENTED_TESTS_INCOMPLETE | `StationConsole.test.tsx:105,157`; `StationRecoveryAlerts.test.tsx:12`; `functions/managerPush.test.js:32`; E2E 29 (UI) | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
+| R52 | IMPLEMENTED_TESTS_INCOMPLETE | `gaiaSettings.test.ts:5`; `stationTickets.test.ts:45,79`; `functions/branchIncidents.test.js:43,85` | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
+| R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-38, IMP-55, IMP-56. | QA-15 |
+| R54 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55. | QA-15 |
+| R55 | PARTIALLY_IMPLEMENTED | `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-59. | QA-15 |
+| R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-38, IMP-57, IMP-60. | QA-15 |
+| R57 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable) | Verify station workflows through the rendered tablets; Verify the bounded table-clearing Undo in the browser. Plus tests for the implementation changes in IMP-61. | QA-15, QA-25 |
+| R58 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:98,312,527`; `functions/seating.test.js:94`; `walking-skeleton.spec.ts:67` (UI) | Verify station workflows through the rendered tablets. | QA-15 |
+| R59 | PARTIALLY_IMPLEMENTED | `SeatingBoard.test.tsx:106,164,181,296`; `functions/seating.test.js:292,562,736` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-62. | QA-15 |
+| R60 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:397,447`; `SeatingBoard.test.tsx:251`; E2E 54, 55 (callable) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57, IMP-74. | QA-15 |
+| R61 | PARTIALLY_IMPLEMENTED | `shiftManagerQueue.test.tsx:152`; `approvalQueue.test.ts:52`; `functions/branchIncidents.test.js:24`; `walking-skeleton.spec.ts:3` (UI) | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-02, IMP-56, IMP-66, IMP-67. | QA-16 |
+| R62 | BLOCKED | `functions/managerPush.test.js:7,19,32,56`; `tests/standalone/managerPushWorker.test.mjs:41` | Enable and verify Shift Manager Web Push on a real phone. | BLK-04 |
+| R63 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx:139`; `functions/endOfDayMath.test.js:196` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-28, IMP-44, IMP-48, IMP-64, IMP-68. | QA-16 |
+| R64 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139` | Verify the Shift Manager console and corrections in the browser. Plus tests for the implementation changes in IMP-45, IMP-48, IMP-65, IMP-68. | QA-16 |
+| R65 | PARTIALLY_IMPLEMENTED | `RestaurantOperations.test.tsx:102,255`; E2E 67, 68 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-21, IMP-69, IMP-70, IMP-71. | QA-17 |
+| R66 | PARTIALLY_IMPLEMENTED | `functions/menuTranslations.test.js:78,92,112,137`; `tests/firebase/menuCatalog.rules.test.ts:61` | Verify owner administration end to end. Plus tests for the implementation changes in IMP-72. | QA-17 |
+| R67 | PARTIALLY_IMPLEMENTED | `StationPairing.test.tsx:52,71,98`; `functions/stationDevices.test.js:78`; E2E 69 (UI) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-02, IMP-55, IMP-73, IMP-74. | QA-17 |
+| R68 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:141,425`; `functions/tableManagement.test.js:13`; `functions/seating.test.js:798`; `firestore.rules.test.ts:1603` | Verify owner administration end to end. | QA-17 |
+| R69 | PARTIALLY_IMPLEMENTED | `TableEntryCard.test.tsx:145,231,254`; `navigationGuard.test.tsx:333`; `functions/tableSession.test.js:808`; `tests/standalone/qrExport.test.mjs` | Verify owner administration end to end. Plus tests for the implementation changes in IMP-75. | QA-17 |
+| R70 | PARTIALLY_IMPLEMENTED | `AdminSettings.test.tsx:16,55,118`; `gaiaSettings.test.ts:5`; E2E 16 (callable) | Verify owner administration end to end. Plus tests for the implementation changes in IMP-76. | QA-17 |
+| R71 | IMPLEMENTED_TESTS_INCOMPLETE | `ThemeSettings.test.tsx:61`; `palettes.test.ts:53`; `firestore.rules.test.ts:750`; E2E 32 (UI) | Verify theme selection and restaurant switching. | QA-22 |
+| R72 | IMPLEMENTED_TESTS_INCOMPLETE | `e2e/tests/visual.spec.ts:7`; `SeatingBoard.test.tsx:572` | Verify guest journeys in Russian, Spanish and French and Hebrew RTL; Verify responsive layouts across all screens. | QA-03, QA-20 |
+| R73 | PARTIALLY_IMPLEMENTED | `e2e/tests/accessibility.spec.ts:7`; `GuestExperience.test.tsx:175,190`; `SeatingBoard.test.tsx:296` | Extend accessibility verification to all screens. Plus tests for the implementation changes in IMP-79. | QA-21 |
+| R74 | PARTIALLY_IMPLEMENTED | `RestaurantOperations.test.tsx:83`; `GuestExperience.test.tsx:824`; E2E 29, 42 (UI); E2E 37 (callable) | Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-05, IMP-43, IMP-80. | BLK-05, QA-19 |
+| R75 | PARTIALLY_IMPLEMENTED | `functions/endOfDayMath.test.js:15,79,103`; `EndOfDayReport.test.tsx:72`; `endOfDayCsv.test.ts:78`; E2E 38 (callable) | Verify the end-of-day report in the browser. Plus tests for the implementation changes in IMP-78. | QA-18 |
+| R76 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/endOfDayMath.test.js:9,112,137,160`; E2E 38 (callable) | Verify the end-of-day report in the browser. | QA-18 |
+| R77 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/endOfDayReport.test.js:66`; `EndOfDayReport.test.tsx:72`; E2E 38 (callable) | Verify the end-of-day report in the browser. | QA-18 |
+| R78 | PARTIALLY_IMPLEMENTED | `functions/endOfDayMath.test.js:196,214`; `functions/endOfDayReport.test.js:251`; `endOfDayCsv.test.ts:58` | Verify the end-of-day report in the browser. Plus tests for the implementation changes in IMP-77. | QA-18 |
+| R80 | PARTIALLY_IMPLEMENTED | `AdminSettings.test.tsx:16`; `firestore.rules.test.ts:136,830`; `functions/phoneFloor.test.js:225,845`; E2E 23 (callable) | Tests for the implementation change, listed in IMP-47, IMP-81. | - |
+| R81 | OPTIONAL_DEFERRED | `functions/phoneFloor.test.js:436,576,613`; `functions/payments/payplus.test.js:15,48`; `GuestExperience.test.tsx:1936,2064`; `AdminSettings.test.tsx:86`; `management.paymentProvider.test.ts:109`. `e2e/staging/payplus.spec.ts` is a placeholder. | Verify the PayPlus toggle and independent cash payments. Plus tests for the implementation changes in IMP-04, IMP-82. Deferred until PayPlus activation: BLK-03, IMP-49. | QA-23 |
+
+## Required QA work
+
+### QA-01 – Extend tenant-isolation coverage to untested collections and App Check
+
+- **Requirements:** R01
+- **Implementation under test:** `firestore.rules`; `functions/index.js`; `functions/appCheck.js`
+- **Existing coverage:** `tests/firebase/firestore.rules.test.ts` covers the main collections. `modifierGroups`, `agentCommands`, `agentRuns`, `idempotency`, `internalNotes` and most server-only collections have no denial test.
+- **Uncovered scenarios:** Untested collections, no check that every exported callable enforces App Check, and no systematic cross-restaurant negative coverage of callables and queries.
+- **Required test type:** Security tests in `tests/firebase/firestore.rules.test.ts`; cross-restaurant callable and query integration tests in `functions/`; unit test in `functions/appCheck.test.js`. Expected: all denials hold and every callable is covered.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given an owner of restaurant A, when reading or writing `modifierGroups` of restaurant B, then access is denied.
+  - Given an authenticated guest or manager, when reading `cashCounts`, `paymentFailureIncidents`, `payplusReceipts`, `managerPushSubscriptions`, `branchServiceRoutes` or `guestEvents`, then access is denied.
+  - Given the exported callables in `functions/index.js`, when inspected by a test, then each one enforces App Check outside the emulator.
+  - Given restaurants A and B in the same Firebase project, when an owner or shift manager of A reads, lists, creates, updates or deletes B's documents in each restaurant-owned collection, then access is denied.
+  - Given an owner or shift manager of A, when they call each restaurant-scoped callable with B's restaurant, branch, table, session, order or task identifiers, then the call is denied and B's data is unchanged.
+  - Given a query issued for restaurant A, when it runs, then it returns no documents of restaurant B.
+  - Given a Platform Admin, when they access either restaurant, then only the approved platform-level operations succeed.
+- **Dependencies:** IMP-01
+
+### QA-02 – Verify the staff-account lifecycle in the browser
+
+- **Requirements:** R03, R02
+- **Implementation under test:** `apps/manager-console/src/ControlDashboard.tsx`; `apps/manager-console/src/InviteAccept.tsx`; `functions/staffAccounts.js`
+- **Existing coverage:** `functions/staffAccounts.test.js` covers the backend; `navigationGuard.test.tsx:496` covers part of the UI. No e2e exists.
+- **Uncovered scenarios:** Invite redemption, resend rotation, UI role change and shift-manager exclusion from admin screens are not exercised in a browser.
+- **Required test type:** New UI e2e spec under `e2e/tests/`. Expected: the journey passes on the emulator stack.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given an owner creates an invite, when the invitee redeems it in a new browser, then they sign in with the invited role.
+  - Given an invite was resent, when the old link is opened, then redemption fails.
+  - Given a signed-in shift manager, when navigating, then no Admin setup screen is reachable.
+- **Dependencies:** IMP-01
+
+### QA-03 – Verify guest journeys in Russian, Spanish and French and Hebrew RTL
+
+- **Requirements:** R09, R72
+- **Implementation under test:** `e2e/tests/resilience.spec.ts`; `e2e/viewports.ts`; `packages/i18n/src/locales.ts`
+- **Existing coverage:** E2E 33-35 cover only he, en and ar through join and refresh. `visual.spec.ts` pairs each viewport with one language.
+- **Uncovered scenarios:** ru, es and fr journeys and RTL on Table, Bill, Pay and Service screens are unverified.
+- **Required test type:** UI e2e tests. Expected: localized labels, correct `dir`, no horizontal overflow.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given each of ru, es and fr, when a guest joins, orders and opens Bill, then all labels are in that language and direction is LTR.
+  - Given he and ar, when opening Table, My order, Bill, Pay and Service requests, then direction is RTL and no content overflows.
+  - Given a language switch with items in the cart, when applied, then cart and payment state are preserved.
+- **Dependencies:** IMP-10
+
+### QA-04 – Verify QR, NFC and iOS audio unlock on real phones
+
+- **Requirements:** R06, R07
+- **Implementation under test:** `apps/guest-web/src/JoinTableScreen.tsx`; `apps/guest-web/src/firebaseGuest.ts`; `functions/tableSession.js` `guestTableEntryPath`
+- **Existing coverage:** `apps/guest-web/src/firebaseGuest.ts` `preparePlayback` (165) is called on Join. No physical-device run is recorded in `docs/qa/MANUAL_QA_CHECKLIST.md`.
+- **Uncovered scenarios:** Physical QR/NFC scanning and iOS Safari audio unlock are unverified.
+- **Required test type:** Manual device testing on iOS Safari and Android Chrome. Evidence: device, OS, browser version and result per case.
+- **Evidence:** a manual test record listing device, OS, browser version, date and result per case.
+- **Expected results:**
+  - Given a printed table QR and an NFC tag with the same link, when scanned on iOS and Android, then the correct table opens.
+  - Given iOS Safari, when the guest taps Join, then Gaia's spoken reply is audible.
+- **Dependencies:** None
+
+### QA-05 – Verify push-to-talk and mute on supported mobile devices
+
+- **Requirements:** R11
+- **Implementation under test:** `apps/guest-web/src/useGuestChatVoice.ts`; `packages/ai-providers/src/geminiLive.ts`
+- **Existing coverage:** Existing tests simulate voice tools (`e2e/tests/resilience.spec.ts:134,160`).
+- **Uncovered scenarios:** Mute, release behavior and real speech on phones are unverified.
+- **Required test type:** Add a mute-toggle component test; manual device testing on iOS and Android in Hebrew and English.
+- **Evidence:** committed tests and a passing run on the audited commit or later; a manual test record listing device, OS, browser version, date and result per case.
+- **Expected results:**
+  - Given iOS Safari and Android Chrome, when the guest holds the mic and speaks an order, then the transcript appears and the item is added to the unsent cart.
+  - Given mute is on, when Gaia replies, then no audio plays; unmuting restores speech.
+  - Given the restaurant disables voice, when the guest opens chat, then the mic is unavailable.
+- **Dependencies:** IMP-15, IMP-16
+
+### QA-06 – Run a live-model evaluation of Gaia ordering and grounding
+
+- **Requirements:** R13, R14
+- **Implementation under test:** `functions/agent/`; `scripts/test-gemini-live-smoke.mjs`; `.cursor/skills/ai-waiter/SKILL.md`
+- **Existing coverage:** `functions/agent/conversationEvalMatrix.test.js` runs offline. E2E 43 mocks the assistant and the e2e venues disable AI.
+- **Uncovered scenarios:** No recorded live-model evaluation on the current build.
+- **Required test type:** Live-model evaluation against a staging or local stack with AI enabled. Evidence: recorded prompts, replies and pass/fail per case.
+- **Evidence:** a report of each prompt, the reply and the pass/fail result, with the model and commit.
+- **Expected results:**
+  - Given a fixed menu fixture, when the live model receives ordering, recommendation, allergy and out-of-menu prompts in each language, then every named dish exists and prices match the backend.
+  - Given an ambiguous request, when processed, then Gaia asks for clarification and does not mutate the cart.
+- **Dependencies:** IMP-18, IMP-17
+
+### QA-07 – Verify menu, stock and order submission through the guest UI
+
+- **Requirements:** R15, R18, R19, R20
+- **Implementation under test:** `e2e/tests/ordering.spec.ts`; `e2e/tests/menu-stations.spec.ts`
+- **Existing coverage:** Most ordering e2e tests in `e2e/tests/ordering.spec.ts` call backend functions directly.
+- **Uncovered scenarios:** Rendered stock updates, failed submission and recovery, and My order with mixed sent and unsent lines are not covered.
+- **Required test type:** New UI e2e tests. Expected: visible state matches backend state.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a guest menu is open, when the shift manager sets a dish Out of stock in the Menu tab, then the guest sees it greyed and cannot add it.
+  - Given a submission fails, when the guest retries after recovery, then exactly one order exists.
+  - Given sent and unsent items, when My order opens, then both states are visible.
+- **Dependencies:** IMP-24, IMP-21, IMP-26, IMP-27
+
+### QA-08 – Verify drink timing from guest choice to the Bar board
+
+- **Requirements:** R21, R22, R23
+- **Implementation under test:** `e2e/tests/timing-rejection.spec.ts`; `apps/manager-console/src/KitchenBoard.tsx`
+- **Existing coverage:** `e2e/tests/timing-rejection.spec.ts` covers guest choices and writes captures into `docs/qa/captures/timing-rejection`.
+- **Uncovered scenarios:** No rendered Bar verification of timed drinks; no browser check that unavailable courses are hidden; the existing spec writes into the docs tree.
+- **Required test type:** Extend the UI e2e spec and move capture output.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a guest chooses With Mains, when the kitchen marks the mains Ready, then the Bar board shows the drink under With Mains.
+  - Given the timing spec runs, when it captures screenshots, then they are written to the test output directory.
+  - Given a guest adds a main and a drink with no earlier active starter, when the cart opens, then only Now and With Mains are shown.
+  - Given an earlier active course is served while the guest's cart still holds that timing, when the guest sends, then a clear timing message is shown and the cart is kept.
+- **Dependencies:** IMP-28, IMP-55, IMP-83
+
+### QA-09 – Verify approval edge cases across guest, manager and station screens
+
+- **Requirements:** R25, R26, R27, R28, R29
+- **Implementation under test:** `e2e/tests/floor.spec.ts`; `e2e/tests/p0-r17-r28-r31.spec.ts`; `functions/phoneOrdering.test.js`
+- **Existing coverage:** E2E 11-13 and 31 are callable-level; E2E 60 covers rejection in the UI.
+- **Uncovered scenarios:** Kitchen allergy display, alcohol rejection and reset, mixed shared quantities, rendered alternatives and custom reminders are uncovered.
+- **Required test type:** UI e2e and integration tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given an approved allergy item, when Kitchen renders it, then the guest and approving manager are shown.
+  - Given the first alcohol is rejected, when another alcohol is ordered, then it is held again; a new visit also requires approval.
+  - Given two personal and two shared units of one item, when submitted, then quantity approval applies.
+  - Given a safe alternative exists, when an item is rejected, then Chat shows that alternative.
+  - Given a custom reminder interval, when it elapses, then manager and guest both see the reminder.
+- **Dependencies:** IMP-30, IMP-31, IMP-32
+
+### QA-10 – Verify shared ordering and splits across multiple guest devices
+
+- **Requirements:** R30, R31
+- **Implementation under test:** `e2e/tests/p0-r17-r28-r31.spec.ts`; `functions/payments/allocations.js`; `apps/guest-web/src/GuestTableView.tsx`
+- **Existing coverage:** E2E 61 computes 1334/1333/1333 locally; E2E 50 is callable-level.
+- **Uncovered scenarios:** Server-computed shares in the UI, split editing from Bill, the nudge and staff-entered diners are unverified.
+- **Required test type:** UI e2e with multiple browser contexts.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given three guests and a ₪40 shared dish, when the bill renders, then the server shares shown sum to 4000 agorot.
+  - Given a guest changes the split from Bill, when saved, then every guest sees the new split.
+  - Given one share is paid, when another guest tries to edit the split, then editing is locked.
+  - Given one diner is still choosing after others confirmed, when chat opens, then that diner alone is nudged.
+  - Given a staff-entered diner, when the table view renders, then they appear as a separate diner.
+- **Dependencies:** IMP-35
+
+### QA-11 – Verify Staff order entry end to end in the browser
+
+- **Requirements:** R32, R33
+- **Implementation under test:** `apps/manager-console/src/StaffOrderEntry.tsx`; `e2e/tests/`
+- **Existing coverage:** E2E 14 is callable-level; `StaffOrderEntry.test.tsx` mocks the backend.
+- **Uncovered scenarios:** Rendered submission with options and allergies is uncovered.
+- **Required test type:** New UI e2e test.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a shift manager, when they enter an order with a required option and an allergy, then the item is held for approval and appears for that diner in Table and Bill.
+  - Given a retry after a network error, when resubmitted, then one order and one diner exist.
+- **Dependencies:** IMP-36, IMP-37
+
+### QA-12 – Verify service requests and complaints through the rendered screens
+
+- **Requirements:** R34, R35, R36, R37
+- **Implementation under test:** `e2e/tests/floor.spec.ts`; `e2e/tests/corrections.spec.ts`
+- **Existing coverage:** E2E 15, 16 and 51-53 are callable-level.
+- **Uncovered scenarios:** Rendered service entry, live Done updates and the complaint-to-remake journey are uncovered.
+- **Required test type:** New UI e2e tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a guest opens service requests from Menu and requests water, when a runner taps Done, then the guest sees Done.
+  - Given a guest reports a cold dish and accepts a remake, when processed, then Runners, the manager queue and Kitchen each show the corresponding item.
+  - Given the manager prices the remake in Approvals, when saved, then the guest bill reflects the choice.
+- **Dependencies:** IMP-40, IMP-42, IMP-38, IMP-39, IMP-41
+
+### QA-13 – Verify the shared bill, cash and clearing flows in the browser
+
+- **Requirements:** R38, R39, R40, R41, R42, R43, R45, R46, R47
+- **Implementation under test:** `e2e/tests/payment.spec.ts`; `e2e/tests/corrections.spec.ts`
+- **Existing coverage:** Most payment e2e tests in `e2e/tests/payment.spec.ts` are callable-level; only E2E 19-22 drive the UI.
+- **Uncovered scenarios:** Remaining balance, runner cash collection and undo, method switching, reordering and clearing are not rendered.
+- **Required test type:** New UI e2e tests with multiple browser contexts.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given two guests, when one pays for the other, then both see the same totals and the expanded diner card shows who paid.
+  - Given a guest requests cash, when a runner taps the card, then the bill, manager console and report show the cash.
+  - Given the runner undoes that cash from Done, when processed, then the balance and request return.
+  - Given a guest cancels a cash request, when they choose another method, then payment succeeds once.
+  - Given a decline, when the guest switches to cash, then the manager incident appears and later clears.
+  - Given the table is fully paid and served, when a runner clears it, then Hostess shows Free.
+  - Given no payment method is enabled, when Pay opens, then the no-methods message is shown.
+  - Given the PayPlus toggle is OFF, when these journeys run, then cash payment, undo and clearing complete without PayPlus.
+- **Dependencies:** IMP-46, IMP-50, IMP-43, IMP-44, IMP-53, IMP-48
+
+### QA-23 – Verify the PayPlus toggle and independent cash payments
+
+- **Requirements:** R41, R42, R81
+- **Implementation under test:** `apps/guest-web/src/GuestExperience.tsx`; `apps/manager-console/src/AdminSettings.tsx`; `functions/payments/payplus.js`; `functions/phoneFloor.js`
+- **Existing coverage:** `functions/phoneFloor.test.js:613` covers the owner flag at the backend level. `apps/guest-web/src/GuestExperience.test.tsx:2064` covers an existing reservation after checkout is hidden.
+- **Uncovered scenarios:** No rendered journey covers the default-OFF toggle, a cash-only flow without PayPlus configuration, or switching the toggle ON.
+- **Required test type:** UI e2e and integration tests using synthetic PayPlus responses. No provider credentials are required.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a default restaurant and no PayPlus configuration, when a guest opens Pay, then only the enabled methods are shown and a cash payment completes.
+  - Given synthetic PayPlus configuration and an unset toggle, when a guest opens Pay, then PayPlus is absent.
+  - Given the owner enables the toggle with synthetic PayPlus configuration, when the guest reloads Pay, then the PayPlus action appears and cash remains available.
+  - Given the owner disables the toggle, when the guest reloads Pay, then PayPlus disappears and cash still completes.
+  - Given the toggle is OFF, when a direct `payplusCheckout` call is made, then it is rejected.
+- **Dependencies:** IMP-82
+
+### QA-24 – Verify table-wide payment notifications across guest devices
+
+- **Requirements:** R38
+- **Implementation under test:** `apps/guest-web/src/GuestExperience.tsx:370-392,1403-1409`; `apps/guest-web/src/guestBillCards.ts` `paymentCoveredNames`; `apps/guest-web/src/useGuestBill.ts`; `functions/phoneOrdering.js:348`
+- **Existing coverage:** `apps/guest-web/src/GuestExperience.test.tsx:3063` checks one uninvolved participant with mocked data, and line 3123 checks that another table is not notified.
+- **Uncovered scenarios:** No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
+- **Required test type:** UI e2e with three guest browser contexts and one context at another table.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given three guests at one table, when guest A pays cash for guest B, then A, B and C each see a notice naming A as payer and B as covered.
+  - Given guest C is on Chat or Menu, when the payment is recorded, then C still sees the notice.
+  - Given a guest at another table, when that payment is recorded, then that guest sees no notice.
+  - Given the bill refreshes again without a new payment, when rendered, then no duplicate notice appears.
+  - Given a guest was offline during a payment, when they reconnect, then the notice for that payment appears.
+  - Given Hebrew and Arabic, when the notice renders, then it is localized and right-to-left.
+- **Dependencies:** IMP-46
+
+### QA-14 – Verify kiosk behavior, outages and timers on station tablets
+
+- **Requirements:** R49, R51, R52
+- **Implementation under test:** `apps/manager-console/src/StationConsole.tsx`; `apps/manager-console/src/useStationChime.ts`; `apps/manager-console/src/StationRecoveryAlerts.tsx`; `functions/stationDevices.js`
+- **Existing coverage:** `apps/manager-console/src/StationConsole.tsx` and `apps/manager-console/src/useStationChime.ts` implement kiosk behavior without direct tests. E2E 29 covers one tablet's reconnect.
+- **Uncovered scenarios:** Wake Lock, fullscreen, chimes, multi-tablet outages and live timer changes are unverified.
+- **Required test type:** Component tests for kiosk controls; UI e2e for outage and timers; manual Android tablet verification.
+- **Evidence:** committed tests and a passing run on the audited commit or later; a manual test record listing device, OS, browser version, date and result per case.
+- **Expected results:**
+  - Given an Android tablet in Chrome, when the station opens, then fullscreen and Wake Lock keep the screen on through a shift-length session.
+  - Given a new ticket or a red timer, when it occurs, then one chime plays; reconnecting does not chime for old tickets.
+  - Given Wake Lock or sound is unavailable, when the station loads, then work remains usable and recovery is indicated.
+  - Given two runner tablets, when one disconnects, then the station stays online; when both disconnect for 60 seconds, the manager console alerts.
+  - Given the owner saves a new timer threshold, when the tablet refreshes, then the new threshold applies.
+- **Dependencies:** None
+
+### QA-15 – Verify station workflows through the rendered tablets
+
+- **Requirements:** R48, R50, R53, R54, R55, R56, R57, R58, R59, R60
+- **Implementation under test:** `e2e/tests/floor.spec.ts`; `e2e/tests/menu-stations.spec.ts`; `e2e/fixtures.ts`
+- **Existing coverage:** E2E 17, 29, 30 and 69 drive station UI; many runner and seating checks are callable-level.
+- **Uncovered scenarios:** Bar board, shared runner list, Done-strip undo, Hostess flows, RTL order and link replacement are not rendered.
+- **Required test type:** New UI e2e tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a Bar tablet, when a drink is readied and undone, then the runner pickup appears and disappears.
+  - Given two runner tablets, when one completes a pickup or service job, then it leaves both lists; undo restores it. Clearing undo follows QA-25.
+  - Given Hebrew and Arabic, when cards render, then the oldest is on the right; in English it is on the left.
+  - Given a Hostess tablet, when a party is added, seated and moved, then the map and station badges update.
+  - Given a persistent link is replaced, when the old tablet reloads, then access ends and the new link shows pending work.
+- **Dependencies:** IMP-55, IMP-59, IMP-61, IMP-62, IMP-57
+
+### QA-25 – Verify the bounded table-clearing Undo in the browser
+
+- **Requirements:** R57
+- **Implementation under test:** `functions/seating.js` `performClearTable`; `apps/manager-console/src/RunnersBoard.tsx`; `apps/manager-console/src/SeatingBoard.tsx:838`; collections `tables`, `tableSessions`, `auditLogs`
+- **Existing coverage:** `functions/seating.test.js:314,350` covers the server rules. `apps/manager-console/src/RunnersBoard.test.tsx:89` covers clearing only.
+- **Uncovered scenarios:** No component or browser test covers clearing undo before a new seating, rejection after a new seating, or the manager correction.
+- **Required test type:** UI e2e with runner and manager browser contexts, plus a direct stale callable check.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given a runner cleared a table and no new session was opened, when the runner undoes the clearing from Done, then the table returns to Needs clearing for the same closed visit and the visit stays closed.
+  - Given a new session was opened at that table, when the runner views Done, then the old clearing is no longer offered; a stale undo call is rejected by the server.
+  - Given that new session, when the branch Shift Manager records a clearing correction with a reason, then the correction is audited, the old visit stays closed, and the new session's guests, orders and balances are unchanged.
+  - Given a runner or owner, when they attempt the manager correction, then it is denied.
+  - Given the same undo or correction is repeated, when processed, then it has one effect.
+- **Dependencies:** None
+
+### QA-16 – Verify the Shift Manager console and corrections in the browser
+
+- **Requirements:** R61, R63, R64
+- **Implementation under test:** `e2e/tests/`; `apps/manager-console/src/ManagerQueue.tsx`; `apps/manager-console/src/FloorPanel.tsx`
+- **Existing coverage:** Only `walking-skeleton.spec.ts:3` touches the console in e2e.
+- **Uncovered scenarios:** Area counts, stock changes, corrections and seat closure are not exercised in a browser.
+- **Required test type:** New UI e2e tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given incidents in two areas, when the console loads, then area and Approvals counts match.
+  - Given the Menu tab, when stock is changed, then the guest menu reflects it.
+  - Given an edit, void or comp, when confirmed with a reason, then bill, station and audit log agree.
+  - Given an unpaid seat is closed, when the report opens, then the closed seat is listed.
+- **Dependencies:** IMP-65, IMP-66, IMP-67, IMP-64, IMP-68
+
+### QA-17 – Verify owner administration end to end
+
+- **Requirements:** R65, R66, R67, R68, R69, R70
+- **Implementation under test:** `e2e/tests/menu-stations.spec.ts`; `e2e/tests/entry-regressions.spec.ts`
+- **Existing coverage:** E2E 67-69 cover archiving, options and custom stations. Most admin coverage is component-level.
+- **Uncovered scenarios:** Dish editing, translation, table layout, QR replacement and settings effects are not exercised in a browser.
+- **Required test type:** New UI e2e tests; stub the translation provider for deterministic output.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given the owner edits a dish price, when saved, then a guest sees the new price.
+  - Given a Hebrew dish is saved, when an English guest joins, then the translated dish is shown.
+  - Given a table is created in a custom area and placed, when saved, then Hostess shows the same layout and the table has a QR.
+  - Given a QR is replaced, when the old link is opened, then it fails.
+  - Given settings are saved, when guests and stations load, then each changed value takes effect.
+- **Dependencies:** IMP-69, IMP-70, IMP-72, IMP-73, IMP-75, IMP-76
+
+### QA-18 – Verify the end-of-day report in the browser
+
+- **Requirements:** R75, R76, R77, R78
+- **Implementation under test:** `apps/manager-console/src/EndOfDayReport.tsx`; `functions/endOfDayReport.js`; `functions/endOfDaySettlements.js`
+- **Existing coverage:** E2E 38 is callable-level; `EndOfDayReport.test.tsx` mocks data.
+- **Uncovered scenarios:** Filter changes, download, count history, repeat seatings and recorded settlement inclusion are unverified in the UI.
+- **Required test type:** UI e2e and integration tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given payments in morning and dinner, when the shift filter changes, then only that shift's totals appear.
+  - Given Download is tapped, when the file is produced, then it matches the displayed report.
+  - Given a cash count was saved and a later reversal occurs, when the report reloads, then the saved count and its history remain attributable.
+  - Given a fixture of a live PayPlus settlement, when reported, then it is included in sales; sandbox settlements are excluded. No provider access is required.
+  - Given two visits at one table in a day, when reported, then that physical table is counted once and the guests of both visits are counted.
+- **Dependencies:** IMP-78, IMP-77
+
+### QA-19 – Run the full test suite in CI
+
+- **Requirements:** R01, R45, R74
+- **Implementation under test:** `.github/workflows/ci.yml`; `package.json`; `functions/package.json`
+- **Existing coverage:** `.github/workflows/ci.yml` omits `test:integration`, `test:standalone` and e2e. `functions/package.json` `test` omits `demoCheckout.test.js`, `drinkCourseLink.test.js` and `paymentFailureAlerts.test.js`. `scripts/menuImageOverrides.test.mjs` is not wired.
+- **Uncovered scenarios:** Emulator-backed backend tests and several unit files are skipped by CI.
+- **Required test type:** CI configuration change verified by one green pipeline run.
+- **Evidence:** a green CI run that executes every listed suite.
+- **Expected results:**
+  - Given a pull request, when CI runs, then integration, standalone and e2e suites execute.
+  - Given `npm run test:functions`, when run, then every `functions/**/*.test.js` file is included.
+  - Given a new test file is added, when CI runs, then an unwired test file is detected.
+- **Dependencies:** None
+
+### QA-20 – Verify responsive layouts across all screens
+
+- **Requirements:** R72
+- **Implementation under test:** `e2e/tests/visual.spec.ts`; `e2e/viewports.ts`; `apps/guest-web/src/styles.css`; `apps/manager-console/src/styles.css`
+- **Existing coverage:** `e2e/tests/visual.spec.ts` checks only guest Join, Chat and Menu and the manager floor at 768 px and above. `docs/qa/DEFECT_LOG.md` notes clipped timing chips at 390x844.
+- **Uncovered scenarios:** Bill, Pay, Table, stations and owner screens lack layout coverage.
+- **Required test type:** Extend visual e2e checks; manual review on one phone and one tablet.
+- **Evidence:** committed tests and a passing run on the audited commit or later; a manual test record listing device, OS, browser version, date and result per case.
+- **Expected results:**
+  - Given each guest screen at 320-430 px, when rendered, then no content overflows or is covered.
+  - Given station screens in tablet portrait and landscape, when filled with a peak queue, then every card is reachable.
+  - Given owner screens on a phone, when used, then forms and dialogs are fully operable.
+  - Given a rotation or zoom during entry, when applied, then the draft is preserved.
+- **Dependencies:** None
+
+### QA-21 – Extend accessibility verification to all screens
+
+- **Requirements:** R73
+- **Implementation under test:** `e2e/tests/accessibility.spec.ts`
+- **Existing coverage:** `e2e/tests/accessibility.spec.ts` covers only guest Join, Chat and Menu.
+- **Uncovered scenarios:** Other screens have no automated or manual accessibility checks.
+- **Required test type:** Extend automated accessibility e2e; manual keyboard and screen-reader pass.
+- **Evidence:** committed tests and a passing run on the audited commit or later; a manual test record listing device, OS, browser version, date and result per case.
+- **Expected results:**
+  - Given each screen, when navigated by keyboard, then every control is reachable with visible focus.
+  - Given each preset theme, when rendered, then text meets contrast requirements.
+  - Given an allergy warning on a station tablet, when viewed from two metres, then it is readable.
+- **Dependencies:** IMP-79
+
+### QA-22 – Verify theme selection and restaurant switching
+
+- **Requirements:** R71
+- **Implementation under test:** `apps/manager-console/src/ThemeSettings.tsx`; `apps/manager-console/src/useRestaurantTheme.ts`; `packages/i18n/src/ThemeProvider.tsx`
+- **Existing coverage:** E2E 32 sets the palette through the backend. `packages/i18n/src/ThemeProvider.tsx:70` caches the last palette.
+- **Uncovered scenarios:** Saving from the owner UI and switching restaurants are unverified.
+- **Required test type:** UI e2e and component tests.
+- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Expected results:**
+  - Given the owner saves a theme, when guest and station screens are open, then they adopt it.
+  - Given an owner switches restaurants, when the second loads, then only its palette is used.
+  - Given a save fails, when the error appears, then the previous theme is restored.
+- **Dependencies:** None
+
+## Manual device verification
+
+| Area | Devices | Story |
+|---|---|---|
+| QR and NFC scanning, audio unlock | iOS Safari, Android Chrome | QA-04 |
+| Push-to-talk and mute | iOS Safari, Android Chrome | QA-05 |
+| Kiosk, Wake Lock and chimes | Android tablet | QA-14 |
+| Web Push | Android and iOS installed PWA | BLK-04 |
+| Responsive layout | Phone and tablet | QA-20 |
+| Accessibility and allergy readability | Keyboard, screen reader, station tablet | QA-21 |
+
+No physical-device results are recorded in `docs/qa/MANUAL_QA_CHECKLIST.md`.
+
+## External integration verification
+
+| Integration | Current evidence | Needed | Story |
+|---|---|---|---|
+| PayPlus (optional, deferred) | Synthetic responses only | Sandbox approval, decline, cancellation and timeout before PayPlus activation; not required for V1 | BLK-03 (deferred) |
+| Gemini AI waiter | Offline evaluation matrix | Live-model evaluation | QA-06 |
+| Firebase Cloud Messaging | Unit tests | Real push delivery | BLK-04 |
+| Cloud Scheduler cleanup | Emulator tests | Deployed job run | BLK-02 |
+| Email invitations | None | Delivery to a test inbox | BLK-01 |
+| Deployed Firebase staging | Placeholder suite | Staging acceptance journeys | BLK-05 |

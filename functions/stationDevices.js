@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 function fail(code, message) { throw new TableSessionError(code, message); }
 export const STATION_OFFLINE_MS = 60_000;
@@ -19,12 +20,14 @@ export function deviceMatches(device, mode, restaurantId, branchId) {
     && device.restaurantId === restaurantId && device.branchId === branchId);
 }
 
-function assertManager(auth, profile, restaurantId, branchId) {
+function assertManager(auth, account, restaurantId, branchId) {
+  const profile = staffProfileFor(account, restaurantId);
   if (!auth?.uid || auth.token?.firebase?.sign_in_provider === "anonymous"
     || !["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(profile?.role)
     || !callerCanOperate(profile, restaurantId, branchId)) {
     fail("permission-denied", "A manager for this branch is required.");
   }
+  return profile;
 }
 
 export async function createStationInvite(db, auth, data) {
@@ -51,7 +54,10 @@ export async function createStationInvite(db, auth, data) {
       preparation ? tx.get(db.collection("preparationStations").doc(stationId)) : null,
       tx.get(linkRef),
     ]);
-    assertManager(auth, profile.data(), restaurantId, branchId);
+    const manager = assertManager(auth, profile.data(), restaurantId, branchId);
+    if (replace && manager.role !== "RESTAURANT_OWNER") {
+      fail("permission-denied", "Only a restaurant owner can replace a station link.");
+    }
     if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false || (preparation
       && (station.data()?.restaurantId !== restaurantId || station.data()?.branchId !== branchId))) {
       fail("failed-precondition", "This station is unavailable.");

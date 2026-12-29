@@ -382,7 +382,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
       ) : tab === "stations" && shiftConsole ? (
         <>
         <ShiftStations restaurantId={restaurantId} branchId={branchId} locale={locale} copy={copy} onOpen={openTab} onError={(message) => setFlash(message)} />
-          <StationPairing key={branchId} restaurantId={restaurantId} branchId={branchId} locale={locale} />
+          <StationPairing key={branchId} allowReplace={profile.role === "RESTAURANT_OWNER" && profile.restaurantIds.includes(restaurantId)} restaurantId={restaurantId} branchId={branchId} locale={locale} />
         </>
       ) : tab === "operations" ? (
         <div className="manager-operations">
@@ -451,16 +451,18 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
                   );
                   const saveStock = (stockStatus: MenuStockStatus, stockLeft: number | null) => {
                     if (operationsLocked || !navigator.onLine) return;
+                    const shiftStock = profile.role === "SHIFT_MANAGER";
+                    const inherited = shiftStock ? undefined : current;
                     void setMenuItemBranchStock(getDb(), {
                       restaurantId,
                       branchId,
                       menuItemId: item.id,
                       stockStatus,
                       stockLeft,
-                      preparationTimeMin: current?.preparationTimeMin ?? item.preparationTimeMin,
-                      preparationTimeMax: current?.preparationTimeMax ?? item.preparationTimeMax,
-                      additionalDelayMinutes: current?.additionalDelayMinutes ?? 0,
-                    }).catch((error) => setFlash(error instanceof Error ? error.message : t.manager.actionFailed));
+                      preparationTimeMin: inherited?.preparationTimeMin ?? item.preparationTimeMin,
+                      preparationTimeMax: inherited?.preparationTimeMax ?? item.preparationTimeMax,
+                      additionalDelayMinutes: inherited?.additionalDelayMinutes ?? 0,
+                    }, shiftStock ? { exists: Boolean(storedBranch) } : undefined).catch((error) => setFlash(error instanceof Error ? error.message : t.manager.actionFailed));
                   };
                   return (
                     <article className="resource-card" key={item.id}>

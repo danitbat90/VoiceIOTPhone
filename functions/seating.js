@@ -2,6 +2,7 @@ import { activeDevice, deviceMatches } from "./stationDevices.js";
 import { Timestamp } from "firebase-admin/firestore";
 import { orderGrossMinor } from "./phoneOrdering.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
+import { staffProfileFor } from "./staffMemberships.js";
 import { JOIN_ATTEMPTS, openTableSessionWithinTransaction, parseGuestLimit, staffMaySeat, TableSessionError } from "./tableSession.js";
 
 function fail(code, message) {
@@ -101,9 +102,10 @@ export async function performUpdateGuestLimit(db, staffUid, data) {
   const guestLimit = parseGuestLimit(data?.guestLimit);
   const tableRef = db.collection("tables").doc(tableId);
   return db.runTransaction(async (tx) => {
-    const [profile, tableSnap] = await Promise.all([staffProfile(db, staffUid, tx), tx.get(tableRef)]);
+    const [account, tableSnap] = await Promise.all([staffProfile(db, staffUid, tx), tx.get(tableRef)]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
+    const profile = staffProfileFor(account, table.restaurantId);
     if (!canSeat(profile, table)) fail("permission-denied", "Caller cannot update this table.");
     const sessionId = typeof table.activeTableSessionId === "string" ? table.activeTableSessionId : "";
     if (!sessionId) fail("failed-precondition", "This table does not have an open session.");
@@ -152,9 +154,10 @@ export async function performClearTable(db, staffUid, data) {
   const sessionId = normalizeDocId(data?.clearingSessionId, "clearingSessionId");
   const tableRef = db.collection("tables").doc(tableId);
   return db.runTransaction(async (tx) => {
-    const [profile, tableSnap] = await Promise.all([staffProfile(db, staffUid, tx), tx.get(tableRef)]);
+    const [account, tableSnap] = await Promise.all([staffProfile(db, staffUid, tx), tx.get(tableRef)]);
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
+    const profile = staffProfileFor(account, table.restaurantId);
     if (!canSeat(profile, table) && !deviceMatches(profile, "RUNNERS", table.restaurantId, table.branchId)) {
       fail("permission-denied", "Caller cannot clear this table.");
     }
@@ -224,10 +227,12 @@ export async function performClearTable(db, staffUid, data) {
       // Historical tickets may only have a subtotal. Live line totals account for partial cancellations.
       return sum + (order.lines?.length ? orderGrossMinor(order) : Number(order.subtotalMinor ?? 0));
     }, 0);
+    // A recovered exceptional closure keeps its original balance at closure for history.
+    const recovery = session.closureType === "EXCEPTIONAL" && session.exceptionalRecovery ? session.exceptionalRecovery : null;
     if (table.clearingOutstandingMinor !== 0 || session.outstandingMinor !== 0
-      || (session.outstandingAtCloseMinor ?? 0) !== 0 || (session.reservedMinor ?? 0) !== 0
+      || (!recovery && (session.outstandingAtCloseMinor ?? 0) !== 0) || (session.reservedMinor ?? 0) !== 0
       || (session.grossTotalMinor ?? 0) !== (session.paidMinor ?? 0)
-      || gross + (session.serviceChargeMinor ?? 0) !== (session.paidMinor ?? 0)
+      || gross + (session.serviceChargeMinor ?? 0) + (recovery?.adjustmentMinor ?? 0) !== (session.paidMinor ?? 0)
       || (session.activeTaskCount ?? 0) !== 0
       || records.orders.some((doc) => unfinished(doc) || (doc.data().outstandingMinor ?? 0) !== 0)
       || records.preparationTasks.some(unfinished)
@@ -420,13 +425,14 @@ export async function performMoveTable(db, staffUid, data) {
   const visits = db.collection("tableSessions");
   const openAt = (id) => visits.where("tableId", "==", id).where("status", "==", "OPEN").limit(2);
   const result = await db.runTransaction(async (tx) => {
-    const [profile, source, destination] = await Promise.all([
+    const [account, source, destination] = await Promise.all([
       staffProfile(db, staffUid, tx), tx.get(tables.doc(fromTableId)), tx.get(tables.doc(toTableId)),
     ]);
     const from = source.data();
     const to = destination.data();
     if (!from || !to) fail("not-found", "Table does not exist.");
     const { restaurantId, branchId } = from;
+    const profile = staffProfileFor(account, restaurantId);
     if (!canSeat(profile, from) || !sameBranch(to, restaurantId, branchId)) {
       fail("permission-denied", "Choose tables in the same authorized branch.");
     }
@@ -514,9 +520,10 @@ async function clearingSince(db, tableId, table, restaurantId, branchId) {
 }
 
 export async function performGetSeatingBoard(db, staffUid, data) {
-  const profile = await staffProfile(db, staffUid);
+  const account = await staffProfile(db, staffUid);
   const restaurantId = normalizeDocId(data?.restaurantId, "restaurantId");
   const branchId = normalizeDocId(data?.branchId, "branchId");
+  const profile = staffProfileFor(account, restaurantId);
   const scopeTable = { restaurantId, branchId };
   if (deviceMatches(profile, "RUNNERS", restaurantId, branchId)) {
     await assertBranch(db, restaurantId, branchId);
@@ -730,11 +737,11 @@ export async function performSaveFloorPlan(db, staffUid, data) {
       fail("permission-denied", "An active staff profile is required.");
     }
     if (!branchSnap.exists) fail("not-found", "Branch does not exist.");
-    const profile = userSnap.data();
     const restaurantId = branchSnap.data().restaurantId;
     if (typeof restaurantId !== "string" || restaurantId.length === 0) {
       fail("failed-precondition", "The table hierarchy is inconsistent.");
     }
+    const profile = staffProfileFor(userSnap.data(), restaurantId);
     if (!mayEditFloor(profile, restaurantId)) {
       fail("permission-denied", "Caller cannot edit this floor plan.");
     }

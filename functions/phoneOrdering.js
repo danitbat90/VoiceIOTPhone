@@ -2,7 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { approvalReminderDue } from "./branchIncidents.js";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branchStock.js";
-import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
+import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_COURSE_UNAVAILABLE, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
 import { callerCanOperate } from "./agent/canonicalOrder.js";
 import { guestAllergenSelection } from "./guestAllergens.js";
 import { payplusEnvironment, payplusRestaurantEnabled } from "./payments/payplus.js";
@@ -12,6 +12,7 @@ import { linkDrink } from "./courseLinks.js";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { applySubmitAllocations, assertCartAllocations, groupSubmitLines, sharedFields } from "./sharedDrafts.js";
 import { TableSessionError } from "./tableSession.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,80}$/;
 const STATION_NAME = /^.{1,40}$/u;
@@ -47,11 +48,12 @@ function assertAnonymous(auth) {
 async function requireStaff(db, uid, restaurantId, branchId) {
   if (!uid) fail("unauthenticated", "Staff authentication is required.");
   const snap = await db.collection("users").doc(uid).get();
-  if (!snap.exists || !["RESTAURANT_OWNER", "SHIFT_MANAGER", "PLATFORM_ADMIN"].includes(snap.data().role)
-    || !callerCanOperate(snap.data(), restaurantId, branchId)) {
+  const profile = snap.exists ? staffProfileFor(snap.data(), restaurantId) : null;
+  if (!profile || !["RESTAURANT_OWNER", "SHIFT_MANAGER", "PLATFORM_ADMIN"].includes(profile.role)
+    || !callerCanOperate(profile, restaurantId, branchId)) {
     fail("permission-denied", "Caller cannot manage this branch.");
   }
-  return snap.data();
+  return profile;
 }
 
 function audit(tx, db, { restaurantId, branchId, actorId, role, action, detail }) {
@@ -451,7 +453,8 @@ export async function submitGuestOrder(db, auth, data) {
   return submitOrder(db, auth.uid, data);
 }
 
-export function assertStaffOrderRole(profile, session) {
+export function assertStaffOrderRole(account, session) {
+  const profile = staffProfileFor(account, session.restaurantId);
   if (!["RESTAURANT_OWNER", "SHIFT_MANAGER"].includes(profile?.role)
     || !callerCanOperate(profile, session.restaurantId, session.branchId)) {
     fail("permission-denied", "Caller cannot enter orders for this branch.");
@@ -497,7 +500,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         tx.get(db.collection("users").doc(staff.uid)),
         tx.get(db.collection("tables").doc(session.tableId)),
       ]);
-      staffProfile = profile.data();
+      staffProfile = staffProfileFor(profile.data(), session.restaurantId);
       assertStaffOrderRole(staffProfile, session);
       if (!table.exists || (!idemSnap.exists && table.data().activeTableSessionId !== sessionId)
         || table.data().restaurantId !== session.restaurantId || table.data().branchId !== session.branchId) {
@@ -519,6 +522,7 @@ async function submitOrder(db, participantId, data, staff = null) {
       return { orderId: existing.id, alreadySubmitted: true, grossTotalMinor: Number(session.grossTotalMinor ?? 0) };
     }
     if (session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    if (participant?.unpaidClosed === true) fail("failed-precondition", "This seat was closed. Ask a manager for help.");
     const fromCart = !staff && data?.shared !== true;
     if (fromCart && data?.cartVersion && !cartSnap.updateTime?.isEqual(data.cartVersion)) {
       fail("failed-precondition", "The draft changed. Review it before sending.");
@@ -527,6 +531,11 @@ async function submitOrder(db, participantId, data, staff = null) {
     const memberIds = new Set(membersSnap.docs.map((doc) => doc.id));
     const parsedLines = cartLines(staff || data?.shared === true ? data?.lines : (cartSnap.exists ? cartSnap.data().lines : []));
     const lines = applySubmitAllocations(parsedLines, data, memberIds);
+    const closedIds = membersSnap.docs.filter((doc) => doc.data().unpaidClosed === true).map((doc) => doc.id).sort();
+    if (lines.some((line) => line.shared === true && line.allocationMode === "SUBSET"
+      && asArray(line.allocationParticipantIds).some((id) => closedIds.includes(id)))) {
+      fail("failed-precondition", "A shared dish cannot include a closed seat.");
+    }
     const submitGroups = groupSubmitLines(lines);
     if (staff?.createParticipant && participant) fail("already-exists", "This diner already exists.");
     if (staff?.createParticipant && Number.isInteger(session.guestLimit) && session.guestLimit > 0) {
@@ -673,9 +682,9 @@ async function submitOrder(db, participantId, data, staff = null) {
       .filter((task) => task.restaurantId === session.restaurantId && task.branchId === session.branchId);
     const ownCourses = guestCourseTasks(priorOrders, priorTasks, participantId);
     const activeCourses = activeFoodCourses(ownCourses);
-    const timingOptions = drinkTimingOptions(built, activeCourses);
     const builtById = new Map(built.map((line) => [line.lineId, line]));
     const sourceById = new Map(lines.map((line) => [line.lineId, line]));
+    const timingOptions = drinkTimingOptions(lines.map((line) => ({ ...line, ...builtById.get(line.lineId) })), activeCourses);
     const quantityByItem = new Map();
     for (const line of built) quantityByItem.set(line.menuItemId, (quantityByItem.get(line.menuItemId) ?? 0) + line.quantity);
     if ([...quantityByItem.values()].some((count) => count > 3) && data?.quantityConfirmed !== true) {
@@ -695,6 +704,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         if (!isDrink(line)) continue;
         const source = sourceById.get(line.lineId);
         const timing = source.drinkTiming ?? drinkTiming ?? (timingOptions.length === 1 ? "NOW" : null);
+        if (timing && !timingOptions.includes(timing)) fail("failed-precondition", DRINK_COURSE_UNAVAILABLE);
         if (!timingOptions.includes(timing)) fail("failed-precondition", "Choose an available drink timing before sending.");
         const link = linkDrink(timing, participantId, orderRef.id, groupBuilt, priorOrders, priorTasks,
           source.serviceOrderId ?? data?.serviceOrderId);
@@ -725,6 +735,7 @@ async function submitOrder(db, participantId, data, staff = null) {
           shared: true,
           allocationMode: group.allocation.allocationMode,
           allocationParticipantIds: group.allocation.allocationParticipantIds,
+          ...(group.allocation.allocationMode === "ALL" && closedIds.length ? { excludedParticipantIds: closedIds } : {}),
         } : {}),
       };
       const taskWrites = [];

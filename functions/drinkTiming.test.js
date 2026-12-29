@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  activeFoodCourses,
   applyExplicitDrinkTiming,
+  guestCourseTasks,
   resolveSubmittedDrinkTiming,
   spokenDrinkTiming,
   courseForDrinkTiming,
@@ -33,7 +35,55 @@ describe("drink timing helpers", () => {
   it("does not offer a completed or unrelated course", () => {
     assert.deepEqual(drinkTimingOptions([{ course: "drink" }], []), ["NOW"]);
     assert.deepEqual(drinkTimingOptions([{ course: "drink" }], ["main"]), ["NOW", "WITH_MAINS"]);
-    assert.deepEqual(drinkTimingOptions([{ course: "main" }, { course: "drink" }], []), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main" }, { course: "drink" }], []), ["NOW", "WITH_MAINS"]);
+  });
+
+  it("offers only courses present in the current or an earlier active order", () => {
+    const drink = { course: "drink" };
+    const starter = { course: "starter" };
+    const main = { course: "main" };
+    assert.deepEqual(drinkTimingOptions([main], ["starter"]), []);
+    assert.deepEqual(drinkTimingOptions([starter, drink], []), ["NOW", "WITH_STARTERS"]);
+    assert.deepEqual(drinkTimingOptions([starter, main, drink], []), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "Mains" }, drink], []), ["NOW", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([main, drink], ["starter"]), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "dessert" }, drink], []), ["NOW"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "dessert" }, drink], ["main"]), ["NOW", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main", alcohol: true }, drink], []), ["NOW"]);
+  });
+
+  it("counts only food submitted in the same order as each drink", () => {
+    const shared = { shared: true, allocationMode: "ALL", allocationParticipantIds: [] };
+    assert.deepEqual(drinkTimingOptions([{ course: "main", ...shared }, { course: "drink" }], []), ["NOW"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main", ...shared }, { course: "drink", ...shared }], []), ["NOW", "WITH_MAINS"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main" }, { course: "drink" }, { course: "drink", ...shared }], []), ["NOW"]);
+    const subset = (ids) => ({ shared: true, allocationMode: "SUBSET", allocationParticipantIds: ids });
+    assert.deepEqual(drinkTimingOptions([{ course: "starter", ...subset(["b", "a"]) }, { course: "drink", ...subset(["a", "b"]) }], []),
+      ["NOW", "WITH_STARTERS"]);
+  });
+
+  it("ignores served, cancelled, shared and other diners' courses", () => {
+    const orders = [
+      { id: "served", participantAuthUid: "ada" },
+      { id: "cancelled", participantAuthUid: "ada", status: "CANCELLED" },
+      { id: "voided", participantAuthUid: "ada" },
+      { id: "table", participantAuthUid: "ada", shared: true },
+      { id: "other", participantAuthUid: "ben" },
+      { id: "active", participantAuthUid: "ada" },
+    ];
+    const task = (orderId, course, status = "PENDING", extra = {}) => ({ orderId, course, status, primaryComponent: true, ...extra });
+    const tasks = [
+      task("served", "starter", "SERVED"), task("cancelled", "starter"), task("voided", "starter", "CANCELLED"),
+      task("table", "starter"), task("other", "starter"), task("active", "starter", "PENDING", { isDrink: true }),
+      task("active", "dessert"), task("active", "main"),
+    ];
+    assert.deepEqual(activeFoodCourses(guestCourseTasks(orders, tasks, "ada")), ["main"]);
+  });
+
+  it("keeps a stale submit-level choice unresolved instead of sending Now", () => {
+    const drinks = [{ lineId: "lemon", course: "drink" }];
+    assert.equal(resolveSubmittedDrinkTiming(drinks, ["NOW"], "WITH_MAINS").unresolved.length, 1);
+    assert.equal(resolveSubmittedDrinkTiming(drinks, ["NOW"], undefined).fallback, "NOW");
   });
 });
 

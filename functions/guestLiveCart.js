@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
-import { activeFoodCourses, applyExplicitDrinkTiming, drinkTimingOptions, guestCourseTasks, isDrink, resolveSubmittedDrinkTiming } from "./drinkTiming.js";
+import { activeFoodCourses, applyExplicitDrinkTiming, drinkTimingOptions, DRINK_COURSE_UNAVAILABLE, guestCourseTasks, isDrink, resolveSubmittedDrinkTiming } from "./drinkTiming.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import {
@@ -401,24 +401,35 @@ export async function submitGuestLiveCart(db, scope, auth, rawArgs, submitOrder)
   const drinkTimingOptions = await timingOptionsForCart(db, scope, described);
   const drinks = described.lines.filter(isDrink);
   const { fallback: drinkTiming, unresolved } = resolveSubmittedDrinkTiming(drinks, drinkTimingOptions, rawArgs.drinkTiming);
+  const reviewTiming = (options, pending, stale) => ({
+    ok: false,
+    sentToKitchen: false,
+    drinkTimingOptions: options,
+    unresolvedDrinkLineIds: pending.map((line) => line.lineId),
+    ...(stale ? { drinkCourseUnavailable: true } : {}),
+    instruction: (stale ? "The chosen course is no longer available. " : "")
+      + "Nothing has been sent. Ask the guest to choose timing for each unresolved drink and save each exact line through set_drink_timing. Review the full cart and wait for explicit final confirmation.",
+  });
   if (unresolved.length) {
-    return {
-      ok: false,
-      sentToKitchen: false,
-      drinkTimingOptions,
-      unresolvedDrinkLineIds: unresolved.map((line) => line.lineId),
-      instruction: "Nothing has been sent. Ask the guest to choose timing for each unresolved drink and save each exact line through set_drink_timing. Review the full cart and wait for explicit final confirmation.",
-    };
+    return reviewTiming(drinkTimingOptions, unresolved, unresolved.some((line) => line.drinkTiming ?? drinkTiming));
   }
   const version = snap.updateTime;
   const cartKey = createHash("sha256").update(`${snap.ref.path}:${version.seconds}:${version.nanoseconds}`).digest("hex");
-  const submitted = await submitOrder(db, auth, {
-    sessionId: scope.sessionId,
-    idempotencyKey: `live${cartKey}`,
-    cartVersion: version,
-    quantityConfirmed: rawArgs.quantityConfirmed === true,
-    ...(drinks.length && drinkTiming ? { drinkTiming } : {}),
-  });
+  let submitted;
+  try {
+    submitted = await submitOrder(db, auth, {
+      sessionId: scope.sessionId,
+      idempotencyKey: `live${cartKey}`,
+      cartVersion: version,
+      quantityConfirmed: rawArgs.quantityConfirmed === true,
+      ...(drinks.length && drinkTiming ? { drinkTiming } : {}),
+    });
+  } catch (error) {
+    if (error?.message !== DRINK_COURSE_UNAVAILABLE) throw error;
+    const options = await timingOptionsForCart(db, scope, described);
+    const stale = drinks.filter((line) => line.serviceOrderId || !options.includes(line.drinkTiming ?? drinkTiming));
+    return reviewTiming(options, stale.length ? stale : drinks, true);
+  }
   const timings = new Set(drinks.map((line) => line.drinkTiming ?? drinkTiming));
   return {
     ok: true,

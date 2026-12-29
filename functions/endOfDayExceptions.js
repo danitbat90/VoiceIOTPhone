@@ -1,4 +1,5 @@
 import { synthetic } from "./endOfDaySettlements.js";
+import { hasStaffMemberships, staffMembership } from "./staffMemberships.js";
 
 const kinds = new Map([
   ["ORDER_ADJUSTED", "VOID"], ["ORDER_LINE_VOIDED", "VOID"],
@@ -39,9 +40,14 @@ export async function reportExceptions(logs, scope, lookup, millisOf) {
     scopedRows("preparationTasks", exceptions.map((row) => row.detail?.taskId)),
     scopedRows("orders", exceptions.filter((row) => row.action === "ORDER_LINE_REJECTED").map((row) => row.detail?.orderId)),
   ]);
-  const names = new Map(profiles.filter((profile) =>
-    (profile.restaurantId === scope.restaurantId && profile.branchId === scope.branchId)
-    || (profile.role === "RESTAURANT_OWNER" && profile.restaurantIds?.includes(scope.restaurantId)))
+  const names = new Map(profiles.filter((profile) => {
+    if (hasStaffMemberships(profile)) {
+      const membership = staffMembership(profile, scope.restaurantId);
+      return membership?.role === "RESTAURANT_OWNER" || membership?.branchId === scope.branchId;
+    }
+    return (profile.restaurantId === scope.restaurantId && profile.branchId === scope.branchId)
+      || (profile.role === "RESTAURANT_OWNER" && profile.restaurantIds?.includes(scope.restaurantId));
+  })
     .map((profile) => [profile.id, profile.displayName]));
   const priced = new Set(exceptions.filter((row) => row.action === "REMAKE_PRICED")
     .map((row) => row.detail?.remakeId).filter(Boolean));
@@ -49,6 +55,8 @@ export async function reportExceptions(logs, scope, lookup, millisOf) {
   for (const row of exceptions) {
     const detail = row.detail ?? {};
     if (row.action === "REMAKE_REQUESTED" && priced.has(detail.remakeId)) continue;
+    // The original exceptional closure already reported this balance.
+    if (row.action === "UNPAID_SEAT_CLOSED" && detail.recovery === true) continue;
     const kind = kinds.get(row.action);
     const linked = tasks.get(detail.taskId);
     const task = linked?.orderId === detail.orderId ? linked : null;

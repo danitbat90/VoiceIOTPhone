@@ -17,7 +17,7 @@ vi.mock("firebase/functions", () => ({
         ...(submit.mock.calls.length > 1 ? [{ id: "staff-created-diner", displayName: "Ada", activeFoodCourses: [] }] : []),
       ],
       items: [
-        { id: "soup", name: "Soup", price: 30, available: true, modifierGroups: [] },
+        { id: "soup", name: "Soup", price: 30, available: true, course: "starter", modifierGroups: [] },
         { id: "juice", name: "Juice", price: 10, isDrink: true, available: true, modifierGroups: [] },
       ],
       ...override,
@@ -158,6 +158,40 @@ it("does not send mixed drinks until each drink has an explicit timing", async (
       expect.objectContaining({ menuItemId: "juice", drinkTiming: "WITH_MAINS" }),
     ]);
     expect(submit.mock.calls[0][0].lines[1].drinkTiming).not.toBe("NOW");
+  } finally {
+    close();
+  }
+});
+
+it("offers only drink timing backed by an existing course and explains a stale choice", async () => {
+  const { host, root, click, change, onSubmitted, close, send } = setup();
+  const select = (index: number) => host.querySelectorAll("select")[index];
+  const offered = () => [...select(2).options].map((option) => option.value);
+  try {
+    await act(async () => root.render(<StaffOrderEntry sessionId="a" locale="en" onSubmitted={onSubmitted} />));
+    await click("Order for a diner without a phone");
+    await change(select(0), "second");
+    await change(select(1), "soup");
+    await click("Add to order");
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(offered()).toEqual(["", "NOW", "WITH_STARTERS"]);
+    await change(select(2), "WITH_STARTERS");
+    menuOverride.mockReturnValue({ items: [
+      { id: "soup", name: "Soup", price: 30, available: true, modifierGroups: [] },
+      { id: "juice", name: "Juice", price: 10, isDrink: true, available: true, modifierGroups: [] },
+    ] });
+    submit.mockRejectedValueOnce(Object.assign(new Error("That course is unavailable. Review drink timing."), { code: "functions/failed-precondition" }));
+    await click("Confirm and send");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("The course chosen for this drink is no longer available. Choose another timing.");
+    expect(offered()).toEqual(["", "NOW"]);
+    expect(send()?.disabled).toBe(true);
+    await change(select(0), "first");
+    await change(select(1), "soup");
+    await click("Add to order");
+    await change(select(1), "juice");
+    await click("Add to order");
+    expect(offered()).toEqual(["", "NOW", "WITH_MAINS"]);
   } finally {
     close();
   }

@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { translateText } from "./providers/translation/index.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 export const MENU_CACHE_LANGUAGES = ["he", "en", "ru", "ar", "es", "fr"];
 export const MENU_TRANSLATION_TARGETS = ["en", "ru", "ar", "es", "fr"];
@@ -47,7 +48,7 @@ async function requireMenuOwner(db, uid, restaurantId) {
   if (!uid) fail("unauthenticated", "Sign in is required.");
   if (!restaurantId) fail("invalid-argument", "restaurantId is required.");
   const snap = await db.collection("users").doc(uid).get();
-  const profile = snap.exists ? snap.data() : null;
+  const profile = snap.exists ? staffProfileFor(snap.data(), restaurantId) : null;
   if (!profile || profile.active !== true) fail("permission-denied", "Only a restaurant owner can cache menu translations.");
   if (profile.role === "PLATFORM_ADMIN") return profile;
   if (profile.role === "RESTAURANT_OWNER" && Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(restaurantId)) {

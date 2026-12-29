@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { test, expect } from "../fixtures";
-import { code, diner, entry, line, open, stationActor, task, visit } from "../journey";
+import { code, diner, entry, line, open, phone, stationActor, task, visit } from "../journey";
 
 test.use({ dishes: ["starter", "main", "dessert", "drink"] });
 
@@ -74,6 +74,66 @@ test("08 R22 R23 later round links to that guest's earlier food only", async ({ 
   const main = await task(gaia, food.orderId, "main");
   await manager.call("advancePreparationTask", { taskId: main.id, status: "READY" });
   expect((await drink.get()).get("status")).toBe("PENDING");
+});
+
+test("70 R21 mixed cart hides unavailable courses and explains a stale choice", async ({ gaia }) => {
+  const { manager } = await open(gaia);
+  const page = await phone(gaia);
+  const nav = page.getByRole("navigation");
+  const add = async (name: string, category: string) => {
+    await nav.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: category, exact: true }).click();
+    const card = page.locator(".guest-item").filter({ hasText: name });
+    await card.getByRole("button", { name: /Add$/ }).click();
+    await expect(card.getByRole("group", { name: "Quantity" })).toBeVisible();
+  };
+  const chips = page.locator(".guest-drink-timing button");
+  const confirm = page.getByRole("button", { name: "Confirm and send" });
+
+  await add("Pasta", "Mains");
+  await add("Lemonade", "Drinks");
+  await nav.getByRole("button", { name: /Bill/ }).click();
+  await expect(chips).toHaveText(["Now", "With mains"]);
+  await gaia.capture(page, "r21-main-and-drink");
+  await chips.filter({ hasText: "Now" }).click();
+  await confirm.click();
+  await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(1);
+  const first = (await gaia.rows("orders").get()).docs[0];
+
+  await add("Lemonade", "Drinks");
+  await nav.getByRole("button", { name: /Bill/ }).click();
+  await expect(chips).toHaveText(["Now", "With mains"]);
+  await chips.filter({ hasText: "With mains" }).click();
+  await expect(confirm).toBeEnabled();
+  const main = await task(gaia, first.id, "main");
+  await manager.call("advancePreparationTask", { taskId: main.id, status: "READY" });
+  await manager.call("advancePreparationTask", { taskId: main.id, status: "SERVED" });
+  await expect(page.locator(".guest-drink-timing")).toContainText("The course chosen for your drink is no longer available.", { timeout: 15_000 });
+  await expect(chips).toHaveText(["Now"]);
+  await expect(confirm).toBeDisabled();
+  await gaia.capture(page, "r21-stale-choice");
+  await chips.filter({ hasText: "Now" }).click();
+  await confirm.click();
+  await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(2);
+});
+
+test("71 R21 Hebrew mixed cart shows only available drink timing", async ({ gaia }) => {
+  await open(gaia);
+  const page = await gaia.scan("he");
+  await gaia.join(page, "דנה", "עברית");
+  await expect(page.locator("main")).toHaveAttribute("dir", "rtl");
+  const cart = gaia.rows("draftCarts");
+  const session = (await gaia.rows("tableSessions").get()).docs[0];
+  const guest = (await session.ref.collection("participants").get()).docs[0];
+  await cart.firestore.doc(`draftCarts/${session.id}_${guest.id}`).set({
+    restaurantId: gaia.restaurantId, branchId: gaia.branchId, tableSessionId: session.id, tableId: gaia.tableId, authUid: guest.id,
+    lines: [line(gaia, "main"), line(gaia, "drink")],
+  });
+  await page.reload();
+  await page.locator("#guest-display-name, #guest-chat").first().waitFor();
+  if (await page.locator("#guest-display-name").isVisible()) await page.locator('.guest-join-card button[type="submit"]').click();
+  await expect(page.locator(".guest-drink-timing button")).toHaveText(["עכשיו", "עם המנות העיקריות"]);
+  await gaia.capture(page, "r21-hebrew");
 });
 
 test("09 R20 R24 all food courses release while another diner is choosing", async ({ gaia }) => {

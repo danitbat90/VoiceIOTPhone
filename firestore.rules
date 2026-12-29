@@ -34,21 +34,59 @@ service cloud.firestore {
       return activeUser() && profile().role == 'PLATFORM_ADMIN';
     }
 
+    // Per-restaurant memberships are written only by the staff-account callables.
+    function membershipOf(restaurantId) {
+      let memberships = profile().get('memberships', {});
+      return memberships is map && restaurantId.size() > 0 && memberships.get(restaurantId, null) is map
+        ? memberships[restaurantId]
+        : {};
+    }
+
     function ownsRestaurant(restaurantId) {
       return restaurantId is string
         && activeUser()
-        && profile().role == 'RESTAURANT_OWNER'
-        && profile().get('restaurantIds', []) is list
-        && restaurantId in profile().get('restaurantIds', []);
+        && (profile().get('memberships', null) is map
+          ? (membershipOf(restaurantId).get('role', '') == 'RESTAURANT_OWNER'
+            && membershipOf(restaurantId).get('active', false) == true)
+          : (profile().role == 'RESTAURANT_OWNER'
+            && profile().get('restaurantIds', []) is list
+            && restaurantId in profile().get('restaurantIds', [])));
+    }
+
+    function soleRestaurant(ids) {
+      return ids is list && ids.size() == 1 ? ids[0] : null;
+    }
+
+    function memberShiftBranch(restaurantId) {
+      let membership = membershipOf(restaurantId);
+      return membership.get('role', '') == 'SHIFT_MANAGER' && membership.get('active', false) == true
+        ? membership.get('branchId', null)
+        : null;
     }
 
     function managesBranch(restaurantId, branchId) {
       return restaurantId is string
         && branchId is string
         && activeUser()
-        && profile().role == 'SHIFT_MANAGER'
-        && profile().get('restaurantId', null) == restaurantId
-        && profile().get('branchId', null) == branchId;
+        && ((profile().role == 'SHIFT_MANAGER'
+            && profile().get('restaurantId', null) == restaurantId
+            && profile().get('branchId', null) == branchId)
+          || memberShiftBranch(restaurantId) == branchId);
+    }
+
+    // Shift-manager writes follow the membership of this restaurant whenever
+    // the account stores memberships.
+    function shiftManagesBranch(restaurantId, branchId) {
+      return restaurantId is string
+        && branchId is string
+        && restaurantId.size() > 0
+        && branchId.size() > 0
+        && activeUser()
+        && (profile().get('memberships', null) is map
+          ? memberShiftBranch(restaurantId) == branchId
+          : (profile().role == 'SHIFT_MANAGER'
+            && profile().get('restaurantId', null) == restaurantId
+            && profile().get('branchId', null) == branchId));
     }
 
     function canReadRestaurant(restaurantId) {
@@ -57,7 +95,8 @@ service cloud.firestore {
           || ownsRestaurant(restaurantId)
           || (activeUser()
             && profile().role == 'SHIFT_MANAGER'
-            && profile().get('restaurantId', null) == restaurantId));
+            && profile().get('restaurantId', null) == restaurantId)
+          || (activeUser() && memberShiftBranch(restaurantId) is string));
     }
 
     function canOperate(restaurantId, branchId) {
@@ -285,33 +324,40 @@ service cloud.firestore {
       // Own profile: signedIn only so bootstrap works even before/without a Firestore users doc.
       allow get: if signedIn() && request.auth.uid == uid;
 
+      // Owners may read another profile directly only when it holds no other
+      // restaurant's membership. listRestaurantStaff serves the scoped view.
       allow get: if isAdmin()
-        || (resource.data.get('role', '') == 'SHIFT_MANAGER' && ownsRestaurant(resource.data.get('restaurantId', '')))
-        || (activeUser()
-          && profile().role == 'RESTAURANT_OWNER'
-          && resource.data.get('role', '') == 'RESTAURANT_OWNER'
-          && resource.data.get('restaurantIds', []) is list
-          && resource.data.get('restaurantIds', []).hasAny(profile().get('restaurantIds', [])));
+        || (!resource.data.keys().hasAny(['memberships', 'membershipRestaurantIds'])
+          && ((resource.data.get('role', '') == 'SHIFT_MANAGER'
+              && resource.data.get('restaurantIds', []) == []
+              && ownsRestaurant(resource.data.get('restaurantId', '')))
+            || (resource.data.get('role', '') == 'RESTAURANT_OWNER'
+              && resource.data.get('restaurantId', null) == null
+              && ownsRestaurant(soleRestaurant(resource.data.get('restaurantIds', []))))));
       // Owner membership lists go through listRestaurantStaff. Client queries cannot
       // prove restaurantIds.hasAny() for every matching user document.
       allow list: if isAdmin()
         || (resource.data.get('role', '') == 'SHIFT_MANAGER' && ownsRestaurant(resource.data.get('restaurantId', '')));
 
-      allow create: if (isAdmin() && request.resource.data.role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER'])
-        || (branchStaffCreate(request.resource.data)
-          && (isAdmin() || ownsRestaurant(request.resource.data.restaurantId)));
+      // Restaurant owners manage staff only through the staff-account callables.
+      allow create: if isAdmin()
+        && ((request.resource.data.role in ['PLATFORM_ADMIN', 'RESTAURANT_OWNER']
+            && !request.resource.data.keys().hasAny(['memberships', 'membershipRestaurantIds']))
+          || branchStaffCreate(request.resource.data));
 
-      // Owner membership changes require a trusted transaction checking every
-      // affected restaurant's last owner. Keep profiles for historical attribution.
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'updatedAt'])
+      // Owner and multi-restaurant membership changes require a trusted
+      // transaction scoped to one restaurant and checking its last owner.
+      // Keep profiles for historical attribution.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'updatedAt'])
         && request.resource.data.active is bool
         && request.resource.data.updatedAt == request.time
+        && !resource.data.keys().hasAny(['memberships', 'membershipRestaurantIds'])
         && ((resource.data.role == 'SHIFT_MANAGER'
-            && (isAdmin() || ownsRestaurant(resource.data.restaurantId))
             && get(/databases/$(database)/documents/branches/$(resource.data.branchId)).data.restaurantId
               == resource.data.restaurantId)
-          || (isAdmin() && resource.data.role == 'PLATFORM_ADMIN' && request.auth.uid != uid)
-          || (isAdmin() && !validRole(resource.data.role) && request.resource.data.active == false));
+          || (resource.data.role == 'PLATFORM_ADMIN' && request.auth.uid != uid)
+          || (!validRole(resource.data.role) && request.resource.data.active == false));
       allow delete: if false;
     }
 
@@ -355,12 +401,12 @@ service cloud.firestore {
           && request.resource.data.restaurantId == resource.data.restaurantId
           && request.resource.data.get('estimatedWaitMinutes', 0) >= 0
           && validKitchenStatus(request.resource.data.get('kitchenStatus', 'OPEN')))
-        || (managesBranch(resource.data.restaurantId, branchId)
+        || (shiftManagesBranch(resource.data.restaurantId, branchId)
           && request.resource.data.restaurantId == resource.data.restaurantId
           && request.resource.data.get('estimatedWaitMinutes', 0) >= 0
           && validKitchenStatus(request.resource.data.get('kitchenStatus', 'OPEN'))
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'orderingEnabled', 'kitchenStatus', 'estimatedWaitMinutes', 'weeklyHours', 'updatedAt'
+            'orderingEnabled', 'kitchenStatus', 'estimatedWaitMinutes', 'updatedAt'
           ]));
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
@@ -507,9 +553,24 @@ service cloud.firestore {
     }
 
     match /menuItemBranchSettings/{settingId} {
+      function branchStockFields() {
+        return ['available', 'stockStatus', 'stockLeft', 'updatedAt'];
+      }
+
+      function validShiftStock(data) {
+        return data.available is bool
+          && validMenuStock(data)
+          && data.updatedAt == request.time;
+      }
+
+      function inheritedPreparation(item, field) {
+        return item.get(field, null) == null ? 0 : item[field];
+      }
+
       allow get: if canGetByRestaurantBranch(resource.data);
       allow list: if canListByRestaurant(resource.data);
-      allow create: if canOperate(request.resource.data.restaurantId, request.resource.data.branchId)
+      allow create: if (isAdmin() || ownsRestaurant(request.resource.data.restaurantId))
+        && canOperate(request.resource.data.restaurantId, request.resource.data.branchId)
         && request.resource.data.available is bool
         && request.resource.data.preparationTimeMin >= 0
         && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
@@ -519,7 +580,31 @@ service cloud.firestore {
           == request.resource.data.restaurantId
         && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
           == request.resource.data.restaurantId;
-      allow update: if canOperate(resource.data.restaurantId, resource.data.branchId)
+      // A shift manager may only set stock. The preparation fields a new
+      // document needs are inherited unchanged from the dish.
+      allow create: if shiftManagesBranch(request.resource.data.restaurantId, request.resource.data.branchId)
+        && request.resource.data.menuItemId is string
+        && request.resource.data.menuItemId.size() > 0
+        && settingId == request.resource.data.branchId + '_' + request.resource.data.menuItemId
+        && request.resource.data.keys().difference(branchStockFields().toSet()).hasOnly([
+          'restaurantId', 'branchId', 'menuItemId', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes'
+        ])
+        && validShiftStock(request.resource.data)
+        && get(/databases/$(database)/documents/branches/$(request.resource.data.branchId)).data.restaurantId
+          == request.resource.data.restaurantId
+        && get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data.restaurantId
+          == request.resource.data.restaurantId
+        && request.resource.data.preparationTimeMin is number
+        && request.resource.data.preparationTimeMax is number
+        && request.resource.data.preparationTimeMin >= 0
+        && request.resource.data.preparationTimeMax >= request.resource.data.preparationTimeMin
+        && request.resource.data.preparationTimeMin
+          == inheritedPreparation(get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data, 'preparationTimeMin')
+        && request.resource.data.preparationTimeMax
+          == inheritedPreparation(get(/databases/$(database)/documents/menuItems/$(request.resource.data.menuItemId)).data, 'preparationTimeMax')
+        && request.resource.data.additionalDelayMinutes == 0;
+      allow update: if (isAdmin() || ownsRestaurant(resource.data.restaurantId))
+        && canOperate(resource.data.restaurantId, resource.data.branchId)
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.branchId == resource.data.branchId
         && request.resource.data.menuItemId == resource.data.menuItemId
@@ -531,6 +616,11 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'available', 'stockStatus', 'stockLeft', 'preparationTimeMin', 'preparationTimeMax', 'additionalDelayMinutes', 'updatedAt'
         ]);
+      allow update: if shiftManagesBranch(resource.data.restaurantId, resource.data.branchId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(branchStockFields())
+        && validShiftStock(request.resource.data)
+        && get(/databases/$(database)/documents/branches/$(resource.data.branchId)).data.restaurantId
+          == resource.data.restaurantId;
       allow delete: if isAdmin() || ownsRestaurant(resource.data.restaurantId);
     }
 

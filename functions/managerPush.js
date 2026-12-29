@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { loadBranchIncidents } from "./branchIncidents.js";
 import { STATION_OFFLINE_MS } from "./stationDevices.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 const COLLECTION = "managerPushSubscriptions";
 const LEASE_MS = 16 * 60 * 60 * 1000;
@@ -18,7 +19,8 @@ export function managerPushEnabled(env = process.env) {
     && env.FUNCTIONS_EMULATOR !== "true" && !String(env.GCLOUD_PROJECT ?? "").startsWith("demo-");
 }
 
-export function mayReceiveManagerPush(profile, scope) {
+export function mayReceiveManagerPush(account, scope) {
+  const profile = staffProfileFor(account, scope.restaurantId);
   return profile?.active === true && profile.role === "SHIFT_MANAGER"
     && profile.restaurantId === scope.restaurantId && profile.branchId === scope.branchId;
 }

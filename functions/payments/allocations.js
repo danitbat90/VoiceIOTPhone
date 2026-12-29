@@ -23,9 +23,18 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
+function payableUnits(item) {
+  return Math.max(0, Number(item.quantity ?? 0) - Number(item.quantityCancelled ?? 0));
+}
+
+function sharedAmount(line) {
+  return [line, ...asArray(line.modifiers)].reduce((sum, item) => sum + Number(item.unitPriceMinor ?? 0) * payableUnits(item), 0);
+}
+
 export function sharesFor(order, line, participantIds) {
   if (!order.shared) return [];
-  if (line.shares?.length) return line.shares;
+  // A split is frozen only once a share is claimed; an all-open split follows the remaining quantity.
+  if (line.shares?.length && line.shares.some((share) => share.status !== "OPEN")) return line.shares;
   const roster = [...new Set(asArray(participantIds).map((id) => String(id ?? "").trim()).filter(Boolean))];
   let ids;
   if (order.allocationMode === "SUBSET") {
@@ -35,10 +44,10 @@ export function sharesFor(order, line, participantIds) {
     }
     ids.sort();
   } else {
-    ids = [...roster].sort();
+    const excluded = new Set(asArray(order.excludedParticipantIds));
+    ids = roster.filter((id) => !excluded.has(id)).sort();
   }
-  const amount = [line, ...(line.modifiers ?? [])].reduce((sum, item) => sum
-    + Number(item.unitPriceMinor ?? 0) * (item.quantity - (item.quantityCancelled ?? 0)), 0);
+  const amount = sharedAmount(line);
   const status = line.quantityPaid ? "PAID" : line.quantityReserved ? "RESERVED" : "OPEN";
   return ids.map((participantId, index) => ({
     participantId, status,
@@ -46,11 +55,11 @@ export function sharesFor(order, line, participantIds) {
   }));
 }
 
-function syncShareCounters(line) {
+export function syncShareCounters(line) {
   const paid = line.shares.every((share) => share.status === "PAID");
   const locked = line.shares.every((share) => share.status !== "OPEN");
   for (const item of [line, ...(line.modifiers ?? [])]) {
-    const units = item.quantity - (item.quantityCancelled ?? 0);
+    const units = payableUnits(item);
     item.quantityPaid = paid ? units : 0;
     item.quantityReserved = locked && !paid ? units : 0;
   }
@@ -58,13 +67,17 @@ function syncShareCounters(line) {
 }
 
 export function claimShares(order, line, participantIds, selection, status) {
-  if (selection.optionId || !line || line.quantityCancelled || line.quantityReserved || line.quantityPaid) {
+  if (selection.optionId || !line || payableUnits(line) < 1 || line.quantityReserved || line.quantityPaid) {
     blocked("That shared dish is unavailable.");
   }
-  line.shares = sharesFor(order, line, participantIds);
+  const shares = sharesFor(order, line, participantIds);
+  if (shares.reduce((sum, share) => sum + Number(share.amountMinor ?? 0), 0) !== sharedAmount(line)) {
+    blocked("The split changed. Refresh the bill.");
+  }
+  line.shares = shares;
   const selected = line.shares.filter((share) => share.status === "OPEN"
     && (!selection.shareParticipantId || share.participantId === selection.shareParticipantId));
-  if (!selected.length || (selection.shareParticipantId ? selection.quantity !== 1 : selection.quantity !== line.quantity)) {
+  if (!selected.length || Number(selection.quantity) !== (selection.shareParticipantId ? 1 : payableUnits(line))) {
     blocked("The split changed. Refresh the bill.");
   }
   const chosen = selected.map((share) => {

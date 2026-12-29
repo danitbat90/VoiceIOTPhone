@@ -3,6 +3,7 @@ import { shiftBounds, summarizeEndOfDay, zonedDayWindow } from "./endOfDayMath.j
 import { realReceipt, synthetic } from "./endOfDaySettlements.js";
 import { reportExceptions } from "./endOfDayExceptions.js";
 import { TableSessionError } from "./tableSession.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NOTE_MAX = 200;
@@ -46,7 +47,7 @@ async function loadScope(db, uid, data, allowCurrent = false) {
   if (!restaurantId || !branchId || restaurantId.includes("/") || branchId.includes("/")
     || (!DATE.test(date) && !(allowCurrent && data?.date == null))) fail("invalid-argument", "A restaurant, branch, and date are required.");
   if (!["ALL", "MORNING", "DINNER"].includes(shift)) fail("invalid-argument", "Shift is not valid.");
-  const profile = await profileOf(db, uid);
+  const profile = staffProfileFor(await profileOf(db, uid), restaurantId);
   if (!canReadReport(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot view this report.");
   const [restaurantSnap, branchSnap] = await Promise.all([
     db.collection("restaurants").doc(restaurantId).get(),

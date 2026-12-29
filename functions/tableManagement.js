@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
+import { staffProfileFor } from "./staffMemberships.js";
 import { canonicalTableLabel, parseManagedTableSettings, canManageTableStructure } from "./tableManagementRules.js";
 
 const fail = (code, message) => { throw new TableSessionError(code, message); };
@@ -28,11 +29,12 @@ export async function manageTable(db, uid, action, input) {
   const tableRef = action === "create" ? db.collection("tables").doc() : db.collection("tables").doc(docId(input?.tableId));
   const settings = action === "delete" ? null : parseManagedTableSettings(input);
   return db.runTransaction(async (tx) => {
-    const profile = (await tx.get(db.collection("users").doc(docId(uid)))).data();
+    const account = (await tx.get(db.collection("users").doc(docId(uid)))).data();
     const current = action === "create" ? null : (await tx.get(tableRef)).data();
     if (action !== "create" && !current) fail("not-found", "Table not found.");
     const branchId = docId(current?.branchId ?? input?.branchId);
     const restaurantId = docId(current?.restaurantId ?? input?.restaurantId);
+    const profile = staffProfileFor(account, restaurantId);
     if (!profile?.active || (profile.role !== "PLATFORM_ADMIN"
       && (profile.role !== "RESTAURANT_OWNER" || !Array.isArray(profile.restaurantIds) || !profile.restaurantIds.includes(restaurantId)))) {
       fail("permission-denied", "Owner access is required for this restaurant.");

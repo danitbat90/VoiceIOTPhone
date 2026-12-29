@@ -393,9 +393,14 @@ export async function setSharedDishAllocation(db, auth, data) {
     if (mode === "SUBSET" && requestedIds.some((id) => !memberIds.has(id))) {
       fail("invalid-argument", "Allocation includes a guest who is not at this table.");
     }
+    const closedIds = membersSnap.docs.filter((doc) => doc.data().unpaidClosed === true).map((doc) => doc.id).sort();
+    if (closedIds.includes(auth.uid) || (mode === "SUBSET" && requestedIds.some((id) => closedIds.includes(id)))) {
+      fail("failed-precondition", "A shared dish cannot include a closed seat.");
+    }
     tx.update(orderRef, {
       allocationMode: mode,
       allocationParticipantIds: mode === "ALL" ? [] : requestedIds,
+      ...(closedIds.length ? { excludedParticipantIds: mode === "ALL" ? closedIds : [] } : {}),
       allocationVersion: Number(order.allocationVersion ?? 0) + 1,
       updatedAt: FieldValue.serverTimestamp(),
     });

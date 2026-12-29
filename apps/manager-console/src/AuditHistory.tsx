@@ -88,6 +88,7 @@ export function AuditHistory({
       TABLE_SESSION_OPENED: ["ביקור בשולחן נפתח", "Table visit opened", "Визит за столом открыт", "تم فتح زيارة الطاولة"],
       TABLE_SESSION_CLOSED_NORMAL: ["ביקור בשולחן נסגר", "Table visit closed", "Визит за столом закрыт", "تم إغلاق زيارة الطاولة"],
       TABLE_SESSION_CLOSED_EXCEPTIONAL: ["ביקור בשולחן נסגר באופן חריג", "Table visit closed exceptionally", "Визит за столом закрыт исключительно", "أُغلقت زيارة الطاولة بشكل استثنائي"],
+      EXCEPTIONAL_CLOSURE_RECOVERED: ["סגירה חריגה טופלה", "Exceptional closure resolved", "Исключительное закрытие разрешено", "تمت معالجة الإغلاق الاستثنائي"],
       TABLE_ENTRY_TOKEN_ISSUED: ["קישור כניסה לשולחן הונפק", "Table entry link issued", "Ссылка входа к столу выдана", "تم إصدار رابط دخول الطاولة"],
       TABLE_ENTRY_TOKEN_DISABLED: ["קישור כניסה לשולחן בוטל", "Table entry link disabled", "Ссылка входа к столу отключена", "تم تعطيل رابط دخول الطاولة"],
       TABLE_ENTRY_TOKEN_REPLACED: ["קישור כניסה לשולחן הוחלף", "Table entry link replaced", "Ссылка входа к столу заменена", "تم استبدال رابط دخول الطاولة"],

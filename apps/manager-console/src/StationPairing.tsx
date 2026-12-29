@@ -79,8 +79,9 @@ function defaultServices(): StationPairingServices {
   };
 }
 
-export function StationPairing({ restaurantId, branchId, locale, services, allowCreate = false }: {
+export function StationPairing({ restaurantId, branchId, locale, services, allowCreate = false, allowReplace = false }: {
   allowCreate?: boolean;
+  allowReplace?: boolean;
   restaurantId: string;
   branchId: string;
   locale: string;
@@ -134,6 +135,7 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
   }, [showQr, link]);
 
   async function create(replace: boolean, persistent = false) {
+    if (replace && !allowReplace) return;
     if (replace && !api.confirm(tr(
       "להחליף את קישור התחנה? הטאבלטים הנוכחיים יאבדו גישה. הכרטיסים נשארים על הלוח.",
       "Replace this station link? Current tablets will lose access. Tickets stay on the board.",
@@ -224,14 +226,16 @@ export function StationPairing({ restaurantId, branchId, locale, services, allow
         <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(false)}>
           {tr("צור קישור חד פעמי", "Create one-time link", "Создать одноразовую ссылку", "إنشاء رابط لمرة واحدة")}
         </button>
-        <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true, !link || persistentLink)}>
+        {allowReplace ? <button type="button" className="secondary-action" disabled={busy || (requiresStation && !stationId)} onClick={() => void create(true, !link || persistentLink)}>
           {tr("החלפת קישור תחנה", "Replace station link", "Заменить ссылку станции", "استبدال رابط المحطة")}
-        </button>
+        </button> : null}
         {link ? <>
           <label>{persistentLink ? tr("כתובת התחנה, תקפה עד להחלפה", "Station address, valid until replaced", "Адрес станции, действителен до замены", "عنوان المحطة، صالح حتى الاستبدال") : tr("קישור לטאבלט תקף ל-10 דקות", "Tablet link valid for 10 minutes", "Ссылка действительна 10 минут", "رابط الجهاز صالح لـ 10 دقائق")}
             <input value={link} readOnly onFocus={(event) => event.currentTarget.select()} />
           </label>
-          {persistentLink ? <small>{tr("יש לשתף רק עם טאבלטים מורשים. החליפו את הקישור אם נחשף.", "Share only with authorized tablets. Replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Замените ссылку при её раскрытии.", "شارك فقط مع الأجهزة المصرح بها. استبدل الرابط إذا تسرّب.")}</small> : null}
+          {persistentLink ? <small>{allowReplace
+            ? tr("יש לשתף רק עם טאבלטים מורשים. החליפו את הקישור אם נחשף.", "Share only with authorized tablets. Replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Замените ссылку при её раскрытии.", "شارك فقط مع الأجهزة المصرح بها. استبدل الرابط إذا تسرّب.")
+            : tr("יש לשתף רק עם טאבלטים מורשים. אם הקישור נחשף, בקשו מבעל המסעדה להחליף אותו.", "Share only with authorized tablets. Ask the restaurant owner to replace the link if it is exposed.", "Передавайте ссылку только разрешённым планшетам. Если ссылка раскрыта, попросите владельца ресторана заменить её.", "شارك فقط مع الأجهزة المصرح بها. إذا تسرّب الرابط، اطلب من مالك المطعم استبداله.")}</small> : null}
           <button type="button" className="secondary-action" onClick={() => void api.copyText(link).then(() => setCopied(true)).catch(() => setError(tr("אפשר להעתיק ידנית מהשדה", "Copy the link from the field.", "Скопируйте ссылку из поля.", "انسخ الرابط من الحقل يدوياً.")))}>
             {copied ? tr("הועתק", "Copied", "Скопировано", "تم النسخ") : tr("העתק קישור", "Copy link", "Копировать", "نسخ الرابط")}
           </button>

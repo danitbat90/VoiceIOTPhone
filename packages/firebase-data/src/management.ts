@@ -38,6 +38,7 @@ import type {
   MenuCategory,
   MenuStockStatus,
   RestaurantProfile,
+  StaffMembership,
   TableProfile,
   TableArea,
   TableSettings,
@@ -53,9 +54,41 @@ function isAccountRole(value: unknown): value is AccountRole {
   return value === "PLATFORM_ADMIN" || value === "RESTAURANT_OWNER" || value === "SHIFT_MANAGER";
 }
 
+function mapStaffMemberships(value: unknown): StaffMembership[] | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return Object.entries(value as Record<string, unknown>).flatMap(([restaurantId, raw]): StaffMembership[] => {
+    if (!restaurantId || restaurantId.includes("/") || !raw || typeof raw !== "object") return [];
+    const entry = raw as Record<string, unknown>;
+    if (entry.role !== "RESTAURANT_OWNER" && entry.role !== "SHIFT_MANAGER") return [];
+    const branchId = entry.role === "SHIFT_MANAGER" && typeof entry.branchId === "string" && entry.branchId ? entry.branchId : null;
+    return [{ restaurantId, role: entry.role, branchId, active: entry.active === true }];
+  });
+}
+
+/**
+ * Console contexts available to an account. Owned restaurants share one owner
+ * context; each shift-manager membership is its own context. Every context is
+ * a single-role profile, so existing screens keep their usual checks.
+ */
+export function staffProfileContexts(profile: UserProfile): UserProfile[] {
+  const { memberships, ...account } = profile;
+  if (!memberships || profile.role === "PLATFORM_ADMIN") return [profile];
+  const active = profile.active ? memberships.filter((row) => row.active) : [];
+  const owned = active.filter((row) => row.role === "RESTAURANT_OWNER").map((row) => row.restaurantId);
+  const contexts: UserProfile[] = owned.length
+    ? [{ ...account, role: "RESTAURANT_OWNER", active: true, restaurantIds: owned, restaurantId: null, branchId: null }]
+    : [];
+  for (const row of active) {
+    if (row.role === "SHIFT_MANAGER" && row.branchId) {
+      contexts.push({ ...account, role: "SHIFT_MANAGER", active: true, restaurantIds: [], restaurantId: row.restaurantId, branchId: row.branchId });
+    }
+  }
+  return contexts;
+}
+
 function mapUser(uid: string, data: Record<string, unknown>): UserProfile | null {
   if (!isAccountRole(data.role)) return null;
-  return {
+  const profile: UserProfile = {
     uid,
     role: data.role,
     displayName: String(data.displayName ?? ""),
@@ -67,6 +100,12 @@ function mapUser(uid: string, data: Record<string, unknown>): UserProfile | null
     restaurantId: data.restaurantId ? String(data.restaurantId) : null,
     branchId: data.branchId ? String(data.branchId) : null,
   };
+  const memberships = data.role === "PLATFORM_ADMIN" ? null : mapStaffMemberships(data.memberships);
+  if (!memberships) return profile;
+  const [primary] = staffProfileContexts({ ...profile, memberships });
+  return primary
+    ? { ...primary, memberships }
+    : { ...profile, active: false, restaurantIds: [], restaurantId: null, branchId: null, memberships };
 }
 
 function storedDayCutoff(value: unknown) {
@@ -192,6 +231,24 @@ function mapTable(id: string, data: Record<string, unknown>): TableProfile {
 export async function getUserProfile(db: Firestore, uid: string): Promise<UserProfile | null> {
   const snap = await getDoc(doc(db, "users", uid));
   return snap.exists() ? mapUser(uid, snap.data()) : null;
+}
+
+/** Live account profile. Only server-confirmed snapshots are reported. */
+export function subscribeUserProfile(
+  db: Firestore,
+  uid: string,
+  onChange: (profile: UserProfile | null) => void,
+  onError: (error: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, "users", uid),
+    { includeMetadataChanges: true },
+    (snap) => {
+      if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+      onChange(snap.exists() ? mapUser(uid, snap.data()) : null);
+    },
+    onError,
+  );
 }
 
 export async function getRestaurantProfile(
@@ -744,7 +801,15 @@ export async function setMenuItemBranchStock(
     preparationTimeMax: number;
     additionalDelayMinutes: number;
   },
+  stockOnly?: { exists: boolean },
 ): Promise<void> {
+  if (stockOnly?.exists) {
+    await updateDoc(
+      doc(db, "menuItemBranchSettings", `${input.branchId}_${input.menuItemId}`),
+      { ...stockWrite(input), updatedAt: serverTimestamp() },
+    );
+    return;
+  }
   if (input.preparationTimeMin < 0 || input.preparationTimeMax < input.preparationTimeMin) {
     throw new Error("Maximum preparation time must be greater than or equal to the minimum.");
   }

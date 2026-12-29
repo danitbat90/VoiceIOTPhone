@@ -14,6 +14,7 @@ interface Item {
   stockStatus?: "AVAILABLE" | "LIMITED" | "OUT_OF_STOCK" | "HIDDEN";
   stockLeft?: number;
   isDrink?: boolean;
+  course?: "starter" | "main";
   modifierGroups: Array<{
     id: string;
     name: string;
@@ -121,10 +122,15 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
       return count >= Math.max(group.required ? 1 : 0, group.minSelections) && count <= group.maxSelections;
     });
   const validOptions = item && validSelection(item, options);
-  const timingOptions = lines.some((line) => line.isDrink) ? timingValues.filter((value) =>
-    value === "NOW" || lines.some((line) => !line.isDrink)
-    || participant?.activeFoodCourses.includes(value === "WITH_STARTERS" ? "starter" : "main")
-  ) : [];
+  const cartCourses = lines.flatMap((line) => {
+    const entry = line.isDrink ? undefined : menuItems.find((candidate) => candidate.id === line.menuItemId);
+    return entry?.course && entry.isDrink !== true ? [entry.course as string] : [];
+  });
+  const timingOptions = lines.some((line) => line.isDrink) ? timingValues.filter((value) => {
+    if (value === "NOW") return true;
+    const course = value === "WITH_STARTERS" ? "starter" : "main";
+    return cartCourses.includes(course) || Boolean(participant?.activeFoodCourses.includes(course));
+  }) : [];
   const totals = new Map<string, { name: string; quantity: number }>();
   for (const line of lines) {
     totals.set(line.menuItemId, { name: line.name, quantity: (totals.get(line.menuItemId)?.quantity ?? 0) + line.quantity });
@@ -246,7 +252,11 @@ function SessionOrder({ sessionId, locale, onSubmitted }: Props) {
       // After a lost response, retry the same request before allowing edits. A
       // successful first attempt may already have consumed the remaining stock.
       setUnresolvedAttempt(!definitive);
-      setError(cause instanceof Error ? cause.message : "Order unavailable");
+      const message = cause instanceof Error ? cause.message : "Order unavailable";
+      setError(message.includes("That course is unavailable. Review drink timing.")
+        ? tr("המנה שנבחרה לתזמון המשקה כבר לא זמינה. בחרו תזמון אחר.", "The course chosen for this drink is no longer available. Choose another timing.",
+          "Выбранный для напитка курс больше недоступен. Выберите другое время.", "الطبق المختار لتوقيت المشروب لم يعد متاحاً. اختر توقيتاً آخر.")
+        : message);
       setReload((value) => value + 1);
     } finally {
       setBusy(false);

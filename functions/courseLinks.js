@@ -1,4 +1,4 @@
-import { courseOf, isDrink } from "./drinkTiming.js";
+import { courseOf, DRINK_COURSE_UNAVAILABLE, isDrink } from "./drinkTiming.js";
 import { TableSessionError } from "./tableSession.js";
 import { FieldValue } from "firebase-admin/firestore";
 
@@ -20,13 +20,13 @@ function courseState(tasks, orderId, course) {
 export function linkDrink(timing, participantId, newOrderId, lines, orders, tasks, requestedOrderId) {
   if (timing === "NOW") return { serviceTiming: timing, releaseAt: "NOW" };
   const course = timing === "WITH_STARTERS" ? "starter" : "main";
-  const current = lines.some((line) => !isDrink(line) && line.course === course);
+  const current = lines.some((line) => !isDrink(line) && courseOf(line.course) === course);
   const prior = orders.filter((order) => !order.shared && diner(order) === participantId
     && (!requestedOrderId || requestedOrderId === order.id)
     && courseState(tasks, order.id, course).active)
     .sort((a, b) => submittedAt(b) - submittedAt(a) || b.id.localeCompare(a.id));
   const serviceOrderId = current && !requestedOrderId ? newOrderId : prior[0]?.id;
-  if (!serviceOrderId) throw new TableSessionError("failed-precondition", "That course is unavailable. Review drink timing.");
+  if (!serviceOrderId) throw new TableSessionError("failed-precondition", DRINK_COURSE_UNAVAILABLE);
   return {
     serviceTiming: timing,
     serviceOrderId,

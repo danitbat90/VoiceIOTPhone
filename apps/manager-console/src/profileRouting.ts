@@ -27,3 +27,39 @@ export function routeForProfile(
 
   return { kind: "INVALID", reason: "This platform profile has an unsupported role." };
 }
+
+/** Identifies one console context: the owner dashboard or one restaurant's shift console. */
+export function profileContextKey(profile: Pick<UserProfile, "role" | "restaurantId">): string {
+  return profile.role === "SHIFT_MANAGER" ? `manager:${profile.restaurantId ?? ""}` : "owner";
+}
+
+/** Changes whenever the effective permissions of a context change. */
+export function profileAccessKey(profile: UserProfile): string {
+  return JSON.stringify([profile.uid, profile.role, profile.active, [...profile.restaurantIds].sort(), profile.restaurantId, profile.branchId]);
+}
+
+export function profileCoversRestaurant(profile: UserProfile, restaurantId: string): boolean {
+  if (profile.role === "SHIFT_MANAGER") return profile.restaurantId === restaurantId;
+  if (profile.role === "RESTAURANT_OWNER") return profile.restaurantIds.includes(restaurantId);
+  return profile.role === "PLATFORM_ADMIN";
+}
+
+/**
+ * Chooses the context to show after the account changes. The selected
+ * restaurant keeps priority under its current role. Otherwise another
+ * still-authorized context is used, or null when none remains.
+ */
+export function refreshedProfileContext(
+  contexts: UserProfile[],
+  current: UserProfile,
+  selectedRestaurantId: string | null,
+): UserProfile | null {
+  const usable = contexts.filter((context) => context.active && routeForProfile(context).kind !== "INVALID");
+  if (!usable.length) return null;
+  const restaurantId = current.role === "SHIFT_MANAGER" ? current.restaurantId : selectedRestaurantId;
+  if (restaurantId) {
+    const same = usable.find((context) => profileCoversRestaurant(context, restaurantId));
+    if (same) return same;
+  }
+  return usable.find((context) => profileContextKey(context) === profileContextKey(current)) ?? usable[0];
+}

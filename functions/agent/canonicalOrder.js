@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { staffProfileFor } from "../staffMemberships.js";
 
 function array(value) { return Array.isArray(value) ? value : []; }
 function money(value) { return Math.round(Number(value) * 100) / 100; }
 
-export function callerCanOperate(profile, restaurantId, branchId) {
+export function callerCanOperate(account, restaurantId, branchId) {
+  const profile = staffProfileFor(account, restaurantId);
   if (!profile || profile.active !== true) return false;
   if (profile.role === "PLATFORM_ADMIN") return true;
   if (profile.role === "RESTAURANT_OWNER") return array(profile.restaurantIds).includes(restaurantId);

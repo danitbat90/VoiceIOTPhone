@@ -328,7 +328,7 @@ describe("guest experience", () => {
 
   it("requires explicit mixed drink timing and aggregated quantity review; retries only the same order", async () => {
     const mixed = { ...menu, items: [
-      { ...menu.items[0], available: true },
+      { ...menu.items[0], available: true, course: "starter" as const },
       { ...menu.items[0], id: "drink", isDrink: true, name: "Tea", available: true },
     ] };
     const keys: string[] = [];
@@ -933,7 +933,7 @@ describe("guest experience", () => {
     const mixed: GuestMenuResult = {
       ...menu,
       items: [
-        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], available: true, course: "main", modifierGroups: [] },
         { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
         { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
       ],
@@ -1071,7 +1071,7 @@ describe("guest experience", () => {
     const mixed: GuestMenuResult = {
       ...menu,
       items: [
-        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], available: true, course: "main", modifierGroups: [] },
         { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
         { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
       ],
@@ -1105,7 +1105,7 @@ describe("guest experience", () => {
     const mixed: GuestMenuResult = {
       ...menu,
       items: [
-        { ...menu.items[0], available: true, modifierGroups: [] },
+        { ...menu.items[0], available: true, course: "main", modifierGroups: [] },
         { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
         { ...menu.items[0], id: "wine", name: "Wine", available: true, isDrink: true, modifierGroups: [] },
       ],
@@ -1219,6 +1219,88 @@ describe("guest experience", () => {
     const send = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Confirm and send");
     await act(async () => { send?.click(); });
     expect(timing).toBe("NOW");
+  });
+
+  const timingMenu: GuestMenuResult = {
+    ...menu,
+    items: [
+      { ...menu.items[0], id: "salad", name: "Salad", available: true, course: "starter", modifierGroups: [] },
+      { ...menu.items[0], id: "pasta", name: "Pasta", available: true, course: "main", modifierGroups: [] },
+      { ...menu.items[0], id: "sorbet", name: "Sorbet", available: true, modifierGroups: [] },
+      { ...menu.items[0], id: "lemonade", name: "Lemonade", available: true, isDrink: true, modifierGroups: [] },
+    ],
+  };
+  const timingBill = (activeFoodCourses: Array<"starter" | "main">): GuestTableBill => ({
+    currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0, paidMinor: 0, outstandingMinor: 0,
+    orders: [], activeFoodCourses,
+  });
+  async function renderTimingCart(ids: string[], options: {
+    bill?: () => GuestTableBill;
+    drink?: Partial<GuestCartLine>;
+    submit?: GuestServices["submitOrder"];
+  } = {}) {
+    const state = { saved: ids.map((menuItemId): GuestCartLine => ({
+      lineId: menuItemId, menuItemId, quantity: 1, notes: "", modifierOptionIds: [],
+      ...(menuItemId === "lemonade" ? options.drink : {}),
+    })) };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: timingMenu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => timingMenu, ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0, unsentCart: state.saved }),
+      saveDraftCart: async (_, next) => { state.saved = next; },
+      loadBill: async () => options.bill?.() ?? timingBill([]),
+      submitOrder: options.submit ?? (async () => ({ orderId: "round", grossTotalMinor: 6400 })),
+    }} />);
+    await click("Review");
+    return state;
+  }
+  const timingChips = () => [...(host?.querySelectorAll(".guest-drink-timing button") ?? [])].map((node) => node.textContent);
+
+  it.each([
+    ["a main and a lemonade", ["pasta", "lemonade"], [], ["Now", "With mains"]],
+    ["a starter and a drink", ["salad", "lemonade"], [], ["Now", "With starters"]],
+    ["a starter, a main and a drink", ["salad", "pasta", "lemonade"], [], ["Now", "With starters", "With mains"]],
+    ["a main, a drink and an earlier active starter", ["pasta", "lemonade"], ["starter"], ["Now", "With starters", "With mains"]],
+    ["a dessert and a drink", ["sorbet", "lemonade"], [], []],
+  ] as const)("offers only available drink timing for %s", async (_name, ids, active, expected) => {
+    await renderTimingCart([...ids], { bill: () => timingBill([...active]) });
+    expect(timingChips()).toEqual(expected);
+  });
+
+  it("explains a stale drink timing and keeps the cart until the guest chooses again", async () => {
+    let active: Array<"starter" | "main"> = ["main"];
+    const sent: Array<string | undefined> = [];
+    const state = await renderTimingCart(["lemonade"], {
+      bill: () => timingBill(active),
+      drink: { drinkTiming: "WITH_MAINS" },
+      submit: async (_id, _key, timing) => {
+        sent.push(timing);
+        if (timing === "WITH_MAINS") {
+          active = [];
+          throw Object.assign(new Error("That course is unavailable. Review drink timing."), { code: "functions/failed-precondition" });
+        }
+        return { orderId: "round", grossTotalMinor: 3200 };
+      },
+    });
+    await click("Confirm and send");
+    expect(host?.querySelector("[role=alert]")?.textContent).toContain("The course chosen for your drink is no longer available.");
+    expect(state.saved[0].drinkTiming).toBe("WITH_MAINS");
+    expect(timingChips()).toEqual(["Now"]);
+    expect(button("Confirm and send").disabled).toBe(true);
+    await click("Now");
+    await click("Confirm and send");
+    expect(sent).toEqual(["WITH_MAINS", "NOW"]);
+  });
+
+  it("asks again when a saved course reference is no longer active", async () => {
+    const state = await renderTimingCart(["lemonade"], {
+      bill: () => ({ ...timingBill(["main"]), activeCourseTargets: [{ orderId: "newer", course: "main" }] }),
+      drink: { drinkTiming: "WITH_MAINS", serviceOrderId: "served" },
+    });
+    expect(host?.querySelector(".guest-drink-timing")?.textContent).toContain("no longer available");
+    expect(button("Confirm and send").disabled).toBe(true);
+    await click("With mains");
+    expect(state.saved[0].serviceOrderId).toBeUndefined();
+    expect(button("Confirm and send").disabled).toBe(false);
   });
 
   it("keeps the chosen drink timing when the guest confirms in chat", async () => {

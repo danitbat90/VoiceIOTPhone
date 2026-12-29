@@ -4,7 +4,7 @@ import { reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 import { applyCard, parseCard, resolveCard } from "./preparationCard.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
-import { assertPayable, claimShares, isHeld, moveAllocation } from "./payments/allocations.js";
+import { assertPayable, claimShares, isHeld, lineHeld, moveAllocation, sharesFor } from "./payments/allocations.js";
 import { approveDemoCharge, assertNoCardSecrets, resolvePaymentProvider } from "./payments/providers.js";
 import { assertDemoCheckoutAllowed, parseDemoAttempt } from "./demoCheckout.js";
 import {
@@ -17,8 +17,9 @@ import {
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
-import { applyWriteOff } from "./floorCorrections.js";
+import { applyWriteOff, recoverExceptionalClosure } from "./floorCorrections.js";
 import { runnerCashIdentity } from "./runnerFloorIdentity.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 export {
   adjustSubmittedOrderLine,
@@ -68,7 +69,8 @@ function isPlatformAdmin(profile) {
   return profile.role === "PLATFORM_ADMIN";
 }
 
-function isFloor(profile, restaurantId, branchId) {
+function isFloor(callerProfile, restaurantId, branchId) {
+  const profile = staffProfileFor(callerProfile, restaurantId);
   return isPlatformAdmin(profile)
     || isOwner(profile, restaurantId)
     || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
@@ -138,10 +140,77 @@ function componentOf(order, lineId, optionId) {
 function settleRemainder(tx, visit, amount) {
   assertPayable(visit);
   if (amount !== Number(visit.session.sharedPayableMinor)) {
-    if (visit.orders.some((order) => order.shared)) fail("failed-precondition", "Select the exact shares to cover.");
-    return [];
+    fail("failed-precondition", "Select the guests or items this payment covers.");
   }
   const { chosen } = claimSelection(visit, openRemainderSelections(visit), "quantityPaid");
+  for (const order of visit.orders) tx.update(order.ref, { lines: order.lines, updatedAt: FieldValue.serverTimestamp() });
+  return chosen;
+}
+
+/** Open, unheld units and shares that a manual payment can settle. */
+function payableItems(visit) {
+  const items = [];
+  for (const order of nonCancelled(visit.orders)) {
+    for (const line of asArray(order.lines)) {
+      const lineId = String(line.lineId ?? "");
+      const open = availableQuantity(line);
+      if (!lineId || !Number.isInteger(open) || open < 1 || lineHeld(visit.tasks, order.id, lineId)) continue;
+      const name = String(line.nameSnapshot ?? "");
+      if (order.shared) {
+        let shares;
+        try { shares = sharesFor(order, line, visit.participantIds); }
+        catch (error) {
+          if (error instanceof TableSessionError) continue;
+          throw error;
+        }
+        for (const share of shares) {
+          if (share.status !== "OPEN" || !(share.amountMinor > 0)) continue;
+          items.push({ orderId: order.id, lineId, shareParticipantId: share.participantId, participantId: share.participantId,
+            name, quantity: 1, unitMinor: share.amountMinor });
+        }
+        continue;
+      }
+      const targets = pricedTargets(order, lineId, "");
+      const quantity = Math.min(...targets.map((target) => availableQuantity(target.component)));
+      const unitMinor = targets.reduce((sum, target) => sum + target.unitPriceMinor, 0);
+      if (!Number.isInteger(quantity) || quantity < 1 || unitMinor <= 0) continue;
+      items.push({ orderId: order.id, lineId, participantId: order.beneficiaryParticipantId ?? order.participantAuthUid ?? null,
+        name, quantity, unitMinor });
+    }
+  }
+  return items;
+}
+
+function manualCashSelections(visit, selections, participantIds) {
+  if (selections.length && participantIds.length) fail("invalid-argument", "Select either guests or items.");
+  if (!participantIds.length) return selections;
+  const guests = new Set(participantIds.map((id) => String(id ?? "").trim()));
+  const chosen = payableItems(visit).filter((item) => guests.has(item.participantId));
+  if ([...guests].some((id) => !chosen.some((item) => item.participantId === id))) {
+    fail("failed-precondition", "A selected guest has nothing left to pay.");
+  }
+  return chosen.map(({ orderId, lineId, quantity, shareParticipantId }) => ({
+    orderId, lineId, quantity, ...(shareParticipantId ? { shareParticipantId } : {}),
+  }));
+}
+
+function hasOpenCharges(visit) {
+  return nonCancelled(visit.orders).some((order) => asArray(order.lines).some((line) => {
+    if (order.shared && line.shares?.length) return line.shares.some((share) => share.status === "OPEN" && share.amountMinor > 0);
+    const targets = pricedTargets(order, String(line.lineId ?? ""), "") ?? [{ component: line, unitPriceMinor: Number(line.unitPriceMinor ?? 0) }];
+    return targets.some((target) => availableQuantity(target.component) > 0 && target.unitPriceMinor > 0);
+  }));
+}
+
+function settleSelection(tx, visit, selections, amount) {
+  if (selections.some((selection) => selection?.optionId)) fail("invalid-argument", "Select the whole dish, including its options.");
+  const payable = Number(visit.session.sharedPayableMinor ?? 0);
+  const { chosen, fullSelectionPriceMinor } = claimSelection(visit, selections, "quantityPaid");
+  // Settling every remaining unit also settles the rest of the bill, such as a service charge.
+  const expected = hasOpenCharges(visit) ? Math.min(fullSelectionPriceMinor, payable) : payable;
+  if (fullSelectionPriceMinor <= 0 || expected <= 0 || amount !== expected) {
+    fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
+  }
   for (const order of visit.orders) tx.update(order.ref, { lines: order.lines, updatedAt: FieldValue.serverTimestamp() });
   return chosen;
 }
@@ -281,7 +350,8 @@ async function advanceCard(db, uid, data) {
       loadVisit(tx, db, card.sessionId), tx.get(db.collection("users").doc(uid)), tx.get(db.collection("stationDevices").doc(uid)),
     ]);
     const { restaurantId, branchId } = visit.session;
-    const manager = staff.data()?.active === true && isFloor(staff.data(), restaurantId, branchId);
+    const staffProfile = staffProfileFor(staff.data(), restaurantId);
+    const manager = staffProfile?.active === true && isFloor(staffProfile, restaurantId, branchId);
     const device = manager ? null : activeDevice(deviceSnap);
     if (!manager && (!device || !sameBranch(device, restaurantId, branchId))) {
       fail("permission-denied", "Caller cannot operate this station.");
@@ -293,7 +363,7 @@ async function advanceCard(db, uid, data) {
       fail("failed-precondition", "This visit is no longer active.");
     }
     const now = FieldValue.serverTimestamp();
-    const role = manager ? staff.data().role : "STATION_DEVICE";
+    const role = manager ? staffProfile.role : "STATION_DEVICE";
     const before = rows.map((task) => task.status);
     applyCard(tx, rows, card, log.id, now);
     for (const orderId of new Set(rows.map((task) => task.orderId))) {
@@ -326,7 +396,7 @@ export async function advancePreparationTask(db, uid, data) {
   if (!taskId || !["PENDING", "IN_PROGRESS", "READY", "SERVED", "CANCELLED"].includes(status)) {
     fail("invalid-argument", "Task status is not valid.");
   }
-  const profile = await profileOf(db, uid, ["KITCHEN", "BAR", "RUNNERS"]);
+  const callerProfile = await profileOf(db, uid, ["KITCHEN", "BAR", "RUNNERS"]);
   const moved = await db.runTransaction(async (tx) => {
     const taskRef = db.collection("preparationTasks").doc(taskId);
     const taskSnap = await tx.get(taskRef);
@@ -334,6 +404,7 @@ export async function advancePreparationTask(db, uid, data) {
     const task = taskSnap.data();
     const restaurantId = task.restaurantId;
     const branchId = task.branchId;
+    const profile = staffProfileFor(callerProfile, restaurantId);
     const current = String(task.status ?? "");
     const priorStatus = task.priorStatus === "PENDING" || task.priorStatus === "IN_PROGRESS" ? task.priorStatus : "";
     const recalling = status === "READY" && current === "SERVED";
@@ -386,6 +457,8 @@ export async function advancePreparationTask(db, uid, data) {
       fail("failed-precondition", "Mark the linked course ready before serving it.");
     }
     if (cancelling) {
+      const reason = String(data?.reason ?? "").trim();
+      if (!reason || reason.length > 200) fail("invalid-argument", "A reason is required.");
       const [lineId, optionId] = String(task.orderComponentId ?? "").split(":");
       const line = componentOf(order, lineId, "");
       const component = componentOf(order, lineId, optionId || "");
@@ -431,7 +504,7 @@ export async function advancePreparationTask(db, uid, data) {
         actorId: uid,
         role: profile.role,
         action: "ORDER_ADJUSTED",
-        detail: { taskId, orderId: order.id, cancelledAmountMinor: cancellingAmount },
+        detail: { taskId, orderId: order.id, cancelledAmountMinor: cancellingAmount, reason },
       });
     }
     if (recalling && order.status === "SERVED") {
@@ -520,15 +593,16 @@ function approvalDecision(data) {
 }
 
 export async function approveGuestOrderLine(db, uid, data) {
-  const profile = await profileOf(db, uid);
+  const callerProfile = await profileOf(db, uid);
   const sessionId = String(data?.sessionId ?? "").trim();
   const taskId = String(data?.taskId ?? "").trim();
   if (!sessionId || sessionId.includes("/") || !taskId || taskId.includes("/")) fail("invalid-argument", "A session and task are required.");
   const { rejected, reason } = approvalDecision(data);
-  const approvedByName = String(profile.displayName ?? "").trim() || null;
+  const approvedByName = String(callerProfile.displayName ?? "").trim() || null;
   const approved = await db.runTransaction(async (tx) => {
     const visit = await loadVisit(tx, db, sessionId);
     const { restaurantId, branchId } = visit.session;
+    const profile = staffProfileFor(callerProfile, restaurantId);
     const selected = visit.tasks.find((task) => task.id === taskId && task.primaryComponent);
     if (!selected) fail("not-found", "The order item was not found.");
     const manager = isPlatformAdmin(profile) || isOwner(profile, restaurantId)
@@ -652,6 +726,26 @@ async function doneCashRequests(db, restaurantId, branchId, sessions) {
   }).sort((a, b) => b.completedAtMs - a.completedAtMs);
 }
 
+async function stuckTables(db, restaurantId, branchId) {
+  const tables = await db.collection("tables").where("restaurantId", "==", restaurantId)
+    .where("branchId", "==", branchId).where("seatingStatus", "==", "NEEDS_CLEARING").get();
+  const clearing = tables.docs.filter((doc) => !doc.data().activeTableSessionId && doc.data().clearingSessionId);
+  const closed = await Promise.all(clearing.map((doc) => db.collection("tableSessions").doc(doc.data().clearingSessionId).get()));
+  return closed.flatMap((doc, index) => {
+    const row = doc.data();
+    if (!row || row.status !== "CLOSED" || row.closureType !== "EXCEPTIONAL" || row.exceptionalRecovery
+      || row.tableId !== clearing[index].id || !sameVisit(row, { restaurantId, branchId })) return [];
+    return [{
+      sessionId: doc.id,
+      tableLabel: String(row.tableLabel ?? ""),
+      outstandingMinor: Number(row.outstandingMinor ?? 0),
+      activeTaskCount: Number(row.activeTaskCount ?? 0),
+      reason: String(row.exceptionalReason ?? ""),
+      currency: String(row.currency || "ILS"),
+    }];
+  });
+}
+
 const serviceModes = ["RUNNERS", "KITCHEN", "BAR", "HOSTESS"];
 function serviceTarget(request) {
   if (request?.targetStation === "PREPARATION" && request.targetStationId) return "PREPARATION";
@@ -692,7 +786,7 @@ export async function getStationServiceQueue(db, uid, data) {
 export async function getBranchFloor(db, uid, data) {
   const restaurantId = String(data?.restaurantId ?? "").trim();
   const branchId = String(data?.branchId ?? "").trim();
-  const profile = await profileOf(db, uid, ["RUNNERS"]);
+  const profile = staffProfileFor(await profileOf(db, uid, ["RUNNERS"]), restaurantId);
   if (!deviceMatches(profile, "RUNNERS", restaurantId, branchId) && !isFloor(profile, restaurantId, branchId)) fail("permission-denied", "Caller cannot view this floor.");
   const [sessions, settings] = await Promise.all([
     db.collection("tableSessions").where("restaurantId", "==", restaurantId).where("branchId", "==", branchId).where("status", "==", "OPEN").get(),
@@ -769,7 +863,9 @@ export async function getBranchFloor(db, uid, data) {
       paymentFailures,
     };
   }));
+  const canRecover = isPlatformAdmin(profile) || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId));
   return {
+    stuckTables: canRecover ? await stuckTables(db, restaurantId, branchId) : [],
     serviceRequests: sessionRows.flatMap((row) => row.serviceRequests),
     doneServiceRequests: sessionRows.flatMap((row) => row.doneServiceRequests),
     cashRequests: sessionRows.flatMap((row) => row.cashRequests),
@@ -802,13 +898,14 @@ export async function completeGuestServiceRequest(db, uid, data) {
   if (!sessionId || !requestId || [sessionId, requestId].some((id) => /[/]/.test(id) || id === "." || id === "..")) {
     fail("invalid-argument", "A session and request are required.");
   }
-  const profile = await profileOf(db, uid, serviceModes);
+  const callerProfile = await profileOf(db, uid, serviceModes);
   const session = db.collection("tableSessions").doc(sessionId);
   const request = session.collection("serviceRequests").doc(requestId);
   let authUid = "";
   const completed = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
+    const profile = staffProfileFor(callerProfile, row?.restaurantId);
     if (!row || (!deviceMatchesRequest(profile, requestSnap.data(), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) fail("permission-denied", "Caller cannot operate this table.");
     if (!requestSnap.exists) fail("not-found", "Service request was not found.");
     authUid = String(requestSnap.data().authUid ?? "");
@@ -831,13 +928,14 @@ export async function recallGuestServiceRequest(db, uid, data) {
   if (!sessionId || !requestId || [sessionId, requestId].some((id) => /[/]/.test(id) || id === "." || id === "..")) {
     fail("invalid-argument", "A session and request are required.");
   }
-  const profile = await profileOf(db, uid, serviceModes);
+  const callerProfile = await profileOf(db, uid, serviceModes);
   const session = db.collection("tableSessions").doc(sessionId);
   const request = session.collection("serviceRequests").doc(requestId);
   let authUid = "";
   const recalled = await db.runTransaction(async (tx) => {
     const [sessionSnap, requestSnap] = await Promise.all([tx.get(session), tx.get(request)]);
     const row = sessionSnap.data();
+    const profile = staffProfileFor(callerProfile, row?.restaurantId);
     if (!row || row.status !== "OPEN" || (!deviceMatchesRequest(profile, requestSnap.data(), row.restaurantId, row.branchId) && !isFloor(profile, row.restaurantId, row.branchId))) {
       fail("permission-denied", "Caller cannot operate this table.");
     }
@@ -862,7 +960,7 @@ export async function getTableFloor(db, uid, data) {
   const sessionSnap = await db.collection("tableSessions").doc(sessionId).get();
   if (!sessionSnap.exists) fail("not-found", "This table session was not found.");
   const session = sessionSnap.data();
-  const profile = await profileOf(db, uid);
+  const profile = staffProfileFor(await profileOf(db, uid), session.restaurantId);
   if (!isFloor(profile, session.restaurantId, session.branchId)) fail("permission-denied", "Caller cannot view this table.");
   const canReadAllergy = isPlatformAdmin(profile) || isOwner(profile, session.restaurantId) || profile.role === "SHIFT_MANAGER";
   const [ordersSnap, tasksSnap, accountsSnap, paymentsSnap, intentsSnap, disclosures, participantsSnap, requestsSnap, failureRows] = await Promise.all([
@@ -879,7 +977,32 @@ export async function getTableFloor(db, uid, data) {
   const row = (doc) => ({ id: doc.id, ...doc.data() });
   const allergyNotes = new Map((disclosures?.docs ?? []).map(row).filter((entry) => sameVisit(entry, session))
     .map((entry) => [entry.id, entry.allergyText]));
+  const billing = {
+    orders: ordersSnap.docs.map(row).filter((order) => sameVisit(order, session)),
+    tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)),
+    participantIds: participantsSnap.docs.map((doc) => doc.id),
+  };
+  let cashItems = [];
+  let cashItemsCoverAll = false;
+  if (session.status === "OPEN") {
+    try {
+      cashItems = payableItems(billing);
+      // Price a copy so the response still shows the stored order state.
+      const copy = { ...billing, orders: billing.orders.map((order) => ({ ...order, lines: JSON.parse(JSON.stringify(asArray(order.lines))) })) };
+      if (cashItems.length) {
+        claimSelection(copy, cashItems.map(({ orderId, lineId, quantity, shareParticipantId }) => ({
+          orderId, lineId, quantity, ...(shareParticipantId ? { shareParticipantId } : {}),
+        })), "quantityPaid");
+        cashItemsCoverAll = !hasOpenCharges(copy);
+      }
+    } catch (error) {
+      if (!(error instanceof TableSessionError)) throw error;
+      cashItemsCoverAll = false;
+    }
+  }
   return {
+    cashItems,
+    cashItemsCoverAll,
     session: {
       sessionId,
       status: session.status,
@@ -977,6 +1100,7 @@ export async function getTableFloor(db, uid, data) {
       participantId: doc.id,
       displayName: String(doc.data().displayName ?? ""),
       unpaidClosed: doc.data().unpaidClosed === true,
+      ...(doc.data().unpaidClosed === true ? { unpaidMinor: Number(doc.data().unpaidMinor ?? 0) } : {}),
     })),
     remakes: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session) && task.remake === true && task.primaryComponent === true).map((task) => ({
       remakeId: task.remakeId,
@@ -1296,12 +1420,25 @@ export async function recordStaffPayment(db, uid, data) {
   if (intentId && (intentId.includes("/") || method !== "CASH")) {
     fail("invalid-argument", "A guest cash request must be settled using its own item account and cash.");
   }
-  const profile = await profileOf(db, uid, ["RUNNERS"]);
+  const selections = asArray(data?.selections);
+  const participantIds = asArray(data?.participantIds);
+  const allocated = selections.length > 0 || participantIds.length > 0;
+  if ((data?.selections != null && !Array.isArray(data.selections)) || (data?.participantIds != null && !Array.isArray(data.participantIds))
+    || (allocated && (intentId || accountId))) {
+    fail("invalid-argument", "A payment selection is only valid for manual cash.");
+  }
+  const fingerprint = intentId || accountId ? null : JSON.stringify([
+    Number(data?.billAmountMinor),
+    selections.map((row) => [row?.orderId, row?.lineId, row?.optionId ?? null, row?.shareParticipantId ?? null, Number(row?.quantity)]),
+    participantIds.map(String),
+  ]);
+  const callerProfile = await profileOf(db, uid, ["RUNNERS"]);
   const sessionRef = db.collection("tableSessions").doc(sessionId);
   const idemRef = sessionRef.collection("idempotency").doc(key);
   const recorded = await db.runTransaction(async (tx) => {
     const idemSnap = await tx.get(idemRef);
     const visit = await loadVisit(tx, db, sessionId);
+    const profile = staffProfileFor(callerProfile, visit.session.restaurantId);
     const failureRows = await loadSessionPaymentFailures(tx, db, sessionId);
     if (!(intentId && method === "CASH" && deviceMatches(profile, "RUNNERS", visit.session.restaurantId, visit.session.branchId)) && !isFloor(profile, visit.session.restaurantId, visit.session.branchId)) fail("permission-denied", "Caller cannot record payment.");
     const intentSnap = intentId ? await tx.get(db.collection("paymentIntents").doc(intentId)) : null;
@@ -1320,6 +1457,9 @@ export async function recordStaffPayment(db, uid, data) {
       return { paymentId: intent.paymentId, outstandingMinor: Number(visit.session.outstandingMinor ?? 0), alreadyRecorded: true };
     }
     const prior = idempotent(idemSnap, uid, "paymentId");
+    if (prior?.fingerprint && prior.fingerprint !== fingerprint) {
+      fail("failed-precondition", "This request key has already been used for a different payment.");
+    }
     if (prior?.paymentId) return { paymentId: prior.paymentId, alreadyRecorded: true };
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     visit.session.id = sessionId;
@@ -1375,7 +1515,9 @@ export async function recordStaffPayment(db, uid, data) {
       if (billAmountMinor <= 0 || billAmountMinor > Number(visit.session.sharedPayableMinor ?? 0)) {
         fail("failed-precondition", "That amount is above the remaining shared bill.");
       }
-      coverage = settleRemainder(tx, visit, billAmountMinor);
+      coverage = allocated
+        ? settleSelection(tx, visit, manualCashSelections(visit, selections, participantIds), billAmountMinor)
+        : settleRemainder(tx, visit, billAmountMinor);
       paidMinor += billAmountMinor;
     }
     const tips = Number(visit.session.paymentsWithTipsCount ?? 0) + (tipAmountMinor > 0 ? 1 : 0);
@@ -1418,7 +1560,7 @@ export async function recordStaffPayment(db, uid, data) {
       action: "PAYMENT_RECORDED",
       detail: { paymentId: paymentRef.id, billAmountMinor, tipAmountMinor, method },
     });
-    tx.set(idemRef, { authUid: uid, paymentId: paymentRef.id, createdAt: FieldValue.serverTimestamp() });
+    tx.set(idemRef, { authUid: uid, paymentId: paymentRef.id, ...(fingerprint ? { fingerprint } : {}), createdAt: FieldValue.serverTimestamp() });
     return { paymentId: paymentRef.id, outstandingMinor: projection.outstandingMinor, alreadyRecorded: false };
   });
   await touchGuestTableView(db, sessionId);
@@ -1442,7 +1584,7 @@ export async function reverseRunnerCashPayment(db, uid, data) {
     const [staff, device, original] = await Promise.all([
       tx.get(db.collection("users").doc(uid)), tx.get(db.collection("stationDevices").doc(uid)), tx.get(paymentRef),
     ]);
-    const profile = staff.data();
+    const profile = staffProfileFor(staff.data(), restaurantId);
     const runner = deviceMatches(activeDevice(device), "RUNNERS", restaurantId, branchId);
     if (!runner && !(profile?.active && (isOwner(profile, restaurantId)
       || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId))))) {
@@ -1467,6 +1609,12 @@ export async function reverseRunnerCashPayment(db, uid, data) {
       || payment.billAmountMinor !== account.billAmountMinor || session.paidMinor < payment.billAmountMinor) {
       fail("failed-precondition", "The visit or payment changed. Manager intervention is required.");
     }
+    const members = await tx.get(sessionRef.collection("participants"));
+    const closedSeats = new Set(members.docs.filter((doc) => doc.data().unpaidClosed === true).map((doc) => doc.id));
+    if (closedSeats.has(account.participantAuthUid) || asArray(account.lines).some((entry) => {
+      const order = visit.orders.find((row) => row.id === entry.orderId);
+      return closedSeats.has(entry.shareParticipantId || order?.beneficiaryParticipantId || order?.participantAuthUid);
+    })) fail("failed-precondition", "A closed seat's payment cannot be reversed.");
     for (const entry of account.lines) moveAllocation(visit, entry, "PAID", "RESERVED");
     const replacement = db.collection("paymentIntents").doc();
     const now = FieldValue.serverTimestamp();
@@ -2002,7 +2150,7 @@ export async function cancelItemPaymentAccount(db, actor, data) {
     } else if (!profile || !isFloor(profile, account.restaurantId, account.branchId)) {
       fail("permission-denied", "Caller cannot cancel this account.");
     } else {
-      role = profile.role;
+      role = staffProfileFor(profile, account.restaurantId).role;
       actorId = actor.uid;
     }
     return releaseReservedAccount(tx, db, accountRef, account, actorId, role);
@@ -2067,7 +2215,7 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
     } else if (!profile || !isFloor(profile, intent.restaurantId, intent.branchId)) {
       fail("permission-denied", "Caller cannot cancel this payment request.");
     } else {
-      role = profile.role;
+      role = staffProfileFor(profile, intent.restaurantId).role;
       actorId = actor.uid;
     }
     const visit = await loadVisit(tx, db, intent.tableSessionId);
@@ -2128,7 +2276,7 @@ export async function closeItemPaymentAccount(db, uid, data) {
       restaurantId: account.restaurantId,
       branchId: account.branchId,
       actorId: uid,
-      role: profile.role,
+      role: staffProfileFor(profile, account.restaurantId).role,
       action: "ITEM_PAYMENT_ACCOUNT_CLOSED",
       detail: { accountId },
     });
@@ -2139,24 +2287,20 @@ export async function closeItemPaymentAccount(db, uid, data) {
 export async function closeTableSession(db, uid, data) {
   const sessionId = String(data?.sessionId ?? "").trim();
   const mode = String(data?.mode ?? "").trim();
-  const reason = String(data?.reason ?? "").trim();
-  if (!sessionId || !["NORMAL", "EXCEPTIONAL"].includes(mode)) fail("invalid-argument", "Session and closure mode are required.");
-  const profile = await profileOf(db, uid, ["HOSTESS"]);
+  if (mode === "EXCEPTIONAL") fail("failed-precondition", "A table cannot be closed with a balance. Close each unpaid seat instead.");
+  if (mode === "RECOVER_EXCEPTIONAL") return recoverExceptionalClosure(db, uid, data);
+  if (!sessionId || mode !== "NORMAL") fail("invalid-argument", "Session and closure mode are required.");
+  const callerProfile = await profileOf(db, uid, ["HOSTESS"]);
   return db.runTransaction(async (tx) => {
     const visit = await loadVisit(tx, db, sessionId);
+    const profile = staffProfileFor(callerProfile, visit.session.restaurantId);
     if (visit.session.status === "CLOSED" && visit.session.autoSettled && mode === "NORMAL"
       && (deviceMatches(profile, "HOSTESS", visit.session.restaurantId, visit.session.branchId)
         || isSeatingStaff(profile, visit.session.restaurantId, visit.session.branchId))) {
       return { sessionId, status: "CLOSED", outstandingMinor: 0 };
     }
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
-    if (mode === "EXCEPTIONAL") {
-      const shiftManagerHere = profile.role === "SHIFT_MANAGER" && sameBranch(profile, visit.session.restaurantId, visit.session.branchId);
-      if (!isPlatformAdmin(profile) && !shiftManagerHere) {
-        fail("permission-denied", "Caller cannot close a table with a balance.");
-      }
-      if (reason.length < 3 || reason.length > 200) fail("invalid-argument", "Exceptional closure requires a reason.");
-    } else if (!deviceMatches(profile, "HOSTESS", visit.session.restaurantId, visit.session.branchId) && !isSeatingStaff(profile, visit.session.restaurantId, visit.session.branchId)) {
+    if (!deviceMatches(profile, "HOSTESS", visit.session.restaurantId, visit.session.branchId) && !isSeatingStaff(profile, visit.session.restaurantId, visit.session.branchId)) {
       fail("permission-denied", "Caller cannot close this table.");
     }
     const outstandingMinor = Number(visit.session.outstandingMinor ?? 0);
@@ -2164,16 +2308,14 @@ export async function closeTableSession(db, uid, data) {
       || visit.intents.some((intent) => intent.status === "OPEN") || visit.session.reservedMinor > 0) {
       fail("failed-precondition", "Resolve outstanding holds and reservations before closing.");
     }
-    if (mode === "NORMAL") {
-      const ordersOpen = visit.orders.some((order) => order.status !== "SERVED" && order.status !== "CANCELLED");
-      const tasksOpen = visit.tasks.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY");
-      const reserved = visit.accounts.some((account) => account.status === "RESERVED");
-      if (outstandingMinor !== 0) {
-        fail("failed-precondition", "An outstanding balance prevents closing this table session.");
-      }
-      if (ordersOpen || tasksOpen || reserved) {
-        fail("failed-precondition", "Open orders prevent closing this table session.");
-      }
+    const ordersOpen = visit.orders.some((order) => order.status !== "SERVED" && order.status !== "CANCELLED");
+    const tasksOpen = visit.tasks.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY");
+    const reserved = visit.accounts.some((account) => account.status === "RESERVED");
+    if (outstandingMinor !== 0) {
+      fail("failed-precondition", "An outstanding balance prevents closing this table session.");
+    }
+    if (ordersOpen || tasksOpen || reserved) {
+      fail("failed-precondition", "Open orders prevent closing this table session.");
     }
     const table = visit.tableSnap.data();
     if (!table || !sameVisit(table, visit.session) || table.activeTableSessionId !== sessionId) {
@@ -2182,7 +2324,7 @@ export async function closeTableSession(db, uid, data) {
     tx.update(visit.sessionRef, {
       status: "CLOSED",
       closureType: mode,
-      exceptionalReason: mode === "EXCEPTIONAL" ? reason : null,
+      exceptionalReason: null,
       closedByUid: uid,
       outstandingAtCloseMinor: outstandingMinor,
       closedAt: FieldValue.serverTimestamp(),
@@ -2200,8 +2342,8 @@ export async function closeTableSession(db, uid, data) {
       branchId: visit.session.branchId,
       actorId: uid,
       role: profile.role,
-      action: mode === "NORMAL" ? "TABLE_SESSION_CLOSED_NORMAL" : "TABLE_SESSION_CLOSED_EXCEPTIONAL",
-      detail: { sessionId, outstandingMinor, ...(mode === "EXCEPTIONAL" ? { reason } : {}) },
+      action: "TABLE_SESSION_CLOSED_NORMAL",
+      detail: { sessionId, outstandingMinor },
     });
     return { sessionId, status: "CLOSED", outstandingMinor };
   });

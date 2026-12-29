@@ -36,7 +36,7 @@ import { GuestServiceScreen, submittedBillDishes } from "./GuestServiceScreen";
 import { chatServiceIntent, type ChatServiceIntent } from "./chatServiceIntent";
 import { GuestTableAllocationEditor, GuestTableView } from "./GuestTableView";
 import { groundedSafeAlternative } from "./guestRejection";
-import { matchNamedDrinkTiming } from "./guestDrinkTiming";
+import { availableDrinkTimings, drinkCourseUnavailable, matchNamedDrinkTiming, staleCourseTarget } from "./guestDrinkTiming";
 import { useGuestTableView } from "./useGuestTableView";
 import {
   blankDraft,
@@ -1121,17 +1121,16 @@ export function GuestExperience({
   const menu = flow.step === "ready" ? flow.menu : null;
   const cartItems = cart.map((line) => menu?.items.find((item) => item.id === line.menuItemId));
   const hasDrinks = cartItems.some((item) => item?.isDrink === true);
-  const mixedOrder = cartItems.some((item) => item && item.isDrink !== true);
   const timingLabels = [
     ["NOW", t.guest.drinkNow],
     ["WITH_STARTERS", t.guest.drinkWithStarters],
     ["WITH_MAINS", t.guest.drinkWithMains],
   ] as const;
-  const priorTimingChoices = timingLabels.filter(([timing]) => timing === "NOW"
-    || bill?.activeFoodCourses?.includes(timing === "WITH_STARTERS" ? "starter" : "main"));
-  const drinkTimingChoices = !hasDrinks ? [] : mixedOrder ? timingLabels : priorTimingChoices;
+  const offeredTimings = availableDrinkTimings(cart, cartItems, bill?.activeFoodCourses);
+  const drinkTimingChoices = timingLabels.filter(([timing]) => offeredTimings.includes(timing));
   const drinkLines = cart.filter((_, index) => cartItems[index]?.isDrink);
-  const availableTiming = (line: GuestCartLine) => drinkTimingChoices.find(([choice]) => line.drinkTiming === choice)?.[0];
+  const availableTiming = (line: GuestCartLine) => staleCourseTarget(line, bill?.activeCourseTargets)
+    ? undefined : drinkTimingChoices.find(([choice]) => line.drinkTiming === choice)?.[0];
   const staleTiming = drinkLines.some((line) => line.drinkTiming && !availableTiming(line));
   const automaticNow = !staleTiming && drinkTimingChoices.length === 1 && !billUnavailable && (bill || !services.loadBill);
   const timingRequired = hasDrinks && !automaticNow && drinkLines.some((line) => !availableTiming(line));
@@ -1158,7 +1157,7 @@ export function GuestExperience({
     const next = cart.map((line, index) => {
       if (!cartItems[index]?.isDrink || (lineId && line.lineId !== lineId)) return line;
       const changed = { ...line, drinkTiming: timing };
-      if (line.drinkTiming !== timing) delete changed.serviceOrderId;
+      delete changed.serviceOrderId;
       return changed;
     });
     setSavingTiming(true);
@@ -1188,6 +1187,7 @@ export function GuestExperience({
   const drinkTimingShortcut = drinkTimingChoices.length > 1 || staleTiming ? (
     <div className="guest-drink-timing" role="group" aria-label={perDrinkTimingNeeded ? t.guest.drinkTimingAll : t.guest.drinkTiming}>
       <p>{perDrinkTimingNeeded ? t.guest.drinkTimingAll : t.guest.drinkTiming}</p>
+      {staleTiming && !billUnavailable && (bill || !services.loadBill) && orderError !== labels.drinkCourseUnavailable ? <p role="status">{labels.drinkCourseUnavailable}</p> : null}
       {drinkTimingChoices.map(([timing, label]) => (
         <button key={timing} type="button" className="guest-chip"
           disabled={timingBusy}
@@ -1272,8 +1272,8 @@ export function GuestExperience({
       setCheckedCart(null);
       setCart([]);
       await refreshBill();
-    } catch {
-      setOrderError(labels.submitFailed);
+    } catch (error) {
+      setOrderError(drinkCourseUnavailable(error) ? labels.drinkCourseUnavailable : labels.submitFailed);
       await refreshBill();
     } finally {
       cartRevision.current++;

@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { publicRestaurantThemeId } from "./restaurantTheme.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const ENTRY_ACTIONS = new Set(["issue", "disable", "enable", "revoke"]);
@@ -99,13 +100,15 @@ function writeTableEntryAudit(tx, db, profile, table, tableId, staffUid, action,
   });
 }
 
-function staffMayManageTable(profile, table) {
+function staffMayManageTable(account, table) {
+  const profile = staffProfileFor(account, table.restaurantId);
   return profile?.active === true && profile.role === "RESTAURANT_OWNER"
     && Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(table.restaurantId);
 }
 
 /** Seating is separate from QR administration. Kitchen staff cannot seat. */
-export function staffMaySeat(profile, table) {
+export function staffMaySeat(account, table) {
+  const profile = staffProfileFor(account, table?.restaurantId);
   if (!profile || profile.active !== true) return false;
   if (profile.role === "PLATFORM_ADMIN") return true;
   if (profile.role === "RESTAURANT_OWNER") {
@@ -414,7 +417,7 @@ export async function openTableSessionWithinTransaction(tx, db, staffUid, data) 
     if (!tableSnap.exists) fail("not-found", "Table does not exist.");
     const table = tableSnap.data();
     const device = userSnap.exists ? null : activeDevice(deviceSnap, "HOSTESS");
-    const profile = userSnap.data() ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
+    const profile = staffProfileFor(userSnap.data(), table.restaurantId) ?? (device ? { ...device, role: "STATION_DEVICE" } : null);
     if (!deviceMatches(device, "HOSTESS", table.restaurantId, table.branchId) && !staffMaySeat(profile, table)) fail("permission-denied", "Caller cannot open this table.");
     if (table.active === false) fail("failed-precondition", "This table is not accepting guests.");
     const restaurantId = typeof table.restaurantId === "string" ? table.restaurantId : "";
@@ -535,7 +538,7 @@ export async function performIssueTableEntryToken(db, staffUid, data) {
     if (branch.data()?.restaurantId !== table.restaurantId) fail("failed-precondition", "The table hierarchy is inconsistent.");
 
     const now = Timestamp.now();
-    const profile = userSnap.data();
+    const profile = staffProfileFor(userSnap.data(), table.restaurantId);
     if (action === "issue") {
       const publicToken = generateTableEntryToken();
       tx.update(tableRef, { publicToken, publicTokenState: "ACTIVE", updatedAt: now });

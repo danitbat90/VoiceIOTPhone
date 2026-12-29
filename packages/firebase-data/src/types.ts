@@ -4,6 +4,14 @@ export type AccountRole = "PLATFORM_ADMIN" | "RESTAURANT_OWNER" | "SHIFT_MANAGER
 /** Historical actor values and station display contexts, never provisionable roles. */
 export type UserRole = AccountRole | "HOSTESS" | "WAITER" | "KITCHEN_EMPLOYEE";
 
+/** Independent staff membership of one account in one restaurant. */
+export interface StaffMembership {
+  restaurantId: string;
+  role: "RESTAURANT_OWNER" | "SHIFT_MANAGER";
+  branchId: string | null;
+  active: boolean;
+}
+
 export interface UserProfile {
   uid: string;
   role: UserRole;
@@ -13,6 +21,8 @@ export interface UserProfile {
   restaurantIds: string[];
   restaurantId: string | null;
   branchId: string | null;
+  /** Present only for accounts whose staff access differs per restaurant. */
+  memberships?: StaffMembership[];
 }
 
 export interface RestaurantProfile {

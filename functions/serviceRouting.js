@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
+import { staffProfileFor } from "./staffMemberships.js";
 
 const kinds = ["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF", "BILL", "MISSING_ITEM", "RETURN_DISH", "COLD", "WRONG", "OTHER"];
 const standard = ["RUNNERS", "BAR", "KITCHEN", "HOSTESS"];
@@ -15,7 +16,7 @@ export async function configureBranchServiceRoutes(db, uid, input) {
     const [user, branch, current] = await Promise.all([
       tx.get(db.collection("users").doc(uid)), tx.get(db.collection("branches").doc(branchId)), tx.get(ref),
     ]);
-    const profile = user.data();
+    const profile = staffProfileFor(user.data(), restaurantId);
     if (profile?.active !== true || !(profile.role === "PLATFORM_ADMIN"
       || profile.role === "RESTAURANT_OWNER" && profile.restaurantIds?.includes(restaurantId))) fail("permission-denied", "Owner access required.");
     if (branch.data()?.restaurantId !== restaurantId || branch.data()?.active === false) fail("failed-precondition", "Branch unavailable.");

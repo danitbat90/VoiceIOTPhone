@@ -1415,7 +1415,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
 
   const review = await call("get_order_draft", {});
   assert.equal(review.cart.lines.length, 2);
-  assert.deepEqual(review.drinkTimingOptions, ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
+  assert.deepEqual(review.drinkTimingOptions, ["NOW", "WITH_MAINS"]);
 
   const tooSoon = await call("submit_order", { guestConfirmed: true, guestUtterance: "אני רוצה עוד מנה" });
   assert.equal(tooSoon.ok, false);

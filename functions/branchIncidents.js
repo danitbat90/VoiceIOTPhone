@@ -1,3 +1,5 @@
+import { staffProfileFor } from "./staffMemberships.js";
+
 const millis = (value) => {
   const n = typeof value?.toMillis === "function" ? value.toMillis() : Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -145,7 +147,7 @@ export async function readBranchIncidents(db, uid, input) {
   if (!uid) fail("unauthenticated", "Staff authentication is required.");
   const scope = { restaurantId: String(input?.restaurantId ?? "").trim(), branchId: String(input?.branchId ?? "").trim() };
   if (Object.values(scope).some((id) => !id || id === "." || id === ".." || id.includes("/"))) fail("invalid-argument", "Restaurant and branch are required.");
-  const profile = (await db.collection("users").doc(uid).get()).data();
+  const profile = staffProfileFor((await db.collection("users").doc(uid).get()).data(), scope.restaurantId);
   if (!profile?.active || !(profile.role === "PLATFORM_ADMIN"
     || (profile.role === "RESTAURANT_OWNER" && Array.isArray(profile.restaurantIds) && profile.restaurantIds.includes(scope.restaurantId))
     || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, scope)))) fail("permission-denied", "Caller cannot view these incidents.");

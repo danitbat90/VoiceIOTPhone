@@ -1,4 +1,5 @@
 export const DRINK_TIMINGS = ["NOW", "WITH_STARTERS", "WITH_MAINS"];
+export const DRINK_COURSE_UNAVAILABLE = "That course is unavailable. Review drink timing.";
 
 export function courseOf(value) {
   const course = String(value ?? "").trim().toLowerCase();
@@ -17,7 +18,22 @@ export function guestCourseTasks(orders, tasks, uid) {
     && (order.beneficiaryParticipantId || order.participantAuthUid) === uid
   ).map((order) => order.id));
   return tasks.filter((task) => ids.has(task.orderId) && task.primaryComponent
-    && ["starter", "main"].includes(courseOf(task.course)));
+    && !task.isDrink && !task.serviceOrderId && foodCourse(task.course));
+}
+
+/** Only starters and mains can anchor a course-timed drink. */
+export function foodCourse(value) {
+  const course = courseOf(value);
+  return course === "starter" || course === "main" ? course : null;
+}
+
+// Mirrors groupSubmitLines: a drink can only link to food in its own submitted order.
+function submitGroupKey(line) {
+  if (line.shared !== true) return "personal";
+  const mode = line.allocationMode === "ALL" || line.allocationMode === "SUBSET" ? line.allocationMode : "";
+  const ids = mode === "SUBSET" && Array.isArray(line.allocationParticipantIds)
+    ? [...new Set(line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean))].sort() : [];
+  return `shared:${mode}:${ids.join(",")}`;
 }
 
 export function activeFoodCourses(tasks) {
@@ -26,10 +42,16 @@ export function activeFoodCourses(tasks) {
 }
 
 export function drinkTimingOptions(lines, activeCourses) {
-  if (!lines.some(isDrink)) return [];
-  if (lines.some((line) => !isDrink(line))) return [...DRINK_TIMINGS];
-  return DRINK_TIMINGS.filter((timing) => timing === "NOW"
-    || activeCourses.includes(timing === "WITH_STARTERS" ? "starter" : "main"));
+  const drinks = lines.filter(isDrink);
+  if (!drinks.length) return [];
+  const groups = new Set(drinks.map(submitGroupKey));
+  const current = new Set(lines.filter((line) => !isDrink(line) && foodCourse(line.course))
+    .map((line) => `${submitGroupKey(line)}|${foodCourse(line.course)}`));
+  return DRINK_TIMINGS.filter((timing) => {
+    const course = courseForDrinkTiming(timing);
+    return !course || activeCourses.includes(course)
+      || [...groups].every((group) => current.has(`${group}|${course}`));
+  });
 }
 
 export function courseForDrinkTiming(timing) {
@@ -101,14 +123,16 @@ export function applyExplicitDrinkTiming(lines, described, options, choice) {
   return lines.map((line) => {
     if (line.lineId !== lineId) return line;
     const next = { ...line, drinkTiming };
-    if (line.drinkTiming !== drinkTiming) delete next.serviceOrderId;
+    delete next.serviceOrderId;
     return next;
   });
 }
 
 /** A single submit-level option is not authorization for several unresolved drinks. */
 export function resolveSubmittedDrinkTiming(drinks, options, requested) {
-  const fallback = options.length === 1 ? options[0] : drinks.length === 1 ? requested : null;
+  // A stale explicit choice must be reviewed, never replaced by Now.
+  const stale = Boolean(requested) && !options.includes(requested);
+  const fallback = stale ? requested : options.length === 1 ? options[0] : drinks.length === 1 ? requested : null;
   return {
     fallback,
     unresolved: drinks.filter((line) => !options.includes(line.drinkTiming ?? fallback)),

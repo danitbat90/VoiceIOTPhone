@@ -23,7 +23,7 @@ import {
   type WeeklyOperatingHours,
 } from "@voice-iot-waiter/firebase-data";
 import { useI18n, type Locale } from "@voice-iot-waiter/i18n";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { entryQrSvg } from "./entryQr";
 import { downloadBytes, tableQrPdf, tableQrSheetSvg } from "./qrPdf";
@@ -49,6 +49,8 @@ type RestaurantRole = "RESTAURANT_OWNER" | "SHIFT_MANAGER";
 interface Props {
   profile: UserProfile;
   onOpenBranch: (target: { restaurantId: string; branchId: string; tab?: "kitchen" }) => void;
+  onSelectRestaurant?: (restaurantId: string, droppedRestaurantId?: string) => void;
+  initialRestaurantId?: string;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -74,12 +76,15 @@ function kitchenStatusLabel(status: KitchenStatus, locale: Locale): string {
   return dashboardCopy(locale, "פתוח", "Open", "Открыто", "مفتوح");
 }
 
-export function ControlDashboard({ profile, onOpenBranch }: Props) {
+export function ControlDashboard({ profile, onOpenBranch, onSelectRestaurant, initialRestaurantId }: Props) {
   const { locale, dir, t } = useI18n();
   const labels = platformLabels(locale);
   const requestNavigation = useRequestNavigation();
   const [restaurants, setRestaurants] = useState<RestaurantProfile[]>([]);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(initialRestaurantId ?? "");
+  const selectedRef = useRef(selectedId);
+  selectedRef.current = selectedId;
+  const droppedRef = useRef<string | undefined>(undefined);
   const [branchRows, setBranches] = useState<BranchProfile[]>([]);
   const [tableRows, setTables] = useState<TableProfile[]>([]);
   const [seatingBranchId, setSeatingBranchId] = useState("");
@@ -99,6 +104,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       profile,
       (rows) => {
         setRestaurants(rows);
+        if (selectedRef.current && !rows.some((row) => row.id === selectedRef.current)) droppedRef.current = selectedRef.current;
         setSelectedId((current) =>
           current && rows.some((row) => row.id === current) ? current : (rows[0]?.id ?? ""),
         );
@@ -106,6 +112,12 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
       (err) => setError(err.message),
     );
   }, [profile]);
+
+  useEffect(() => {
+    const dropped = droppedRef.current;
+    droppedRef.current = undefined;
+    if (selectedId || dropped) onSelectRestaurant?.(selectedId, dropped);
+  }, [onSelectRestaurant, selectedId]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -460,7 +472,7 @@ export function ControlDashboard({ profile, onOpenBranch }: Props) {
                       </div>
                     </div>
                     {profile.role === "RESTAURANT_OWNER" && selected ? (
-                      <StationPairing allowCreate key={branch.id} restaurantId={selected.id} branchId={branch.id} locale={locale} />
+                      <StationPairing allowCreate allowReplace={profile.restaurantIds.includes(selected.id)} key={branch.id} restaurantId={selected.id} branchId={branch.id} locale={locale} />
                     ) : null}
                     <BranchOperationsForm
                       key={`${branch.id}-${branch.orderingEnabled}-${branch.kitchenStatus}-${branch.estimatedWaitMinutes}-${JSON.stringify(branch.weeklyHours)}`}

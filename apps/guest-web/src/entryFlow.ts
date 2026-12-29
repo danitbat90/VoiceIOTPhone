@@ -75,6 +75,8 @@ export interface GuestMenuItem {
   modifierGroups?: GuestMenuModifierGroup[];
   dietaryTags?: string[];
   isDrink?: boolean;
+  /** Present only for food that can anchor a course-timed drink. */
+  course?: "starter" | "main";
   allergens?: string[];
   mayContain?: string[];
   allergenDataStatus?: "UNKNOWN" | "PARTIAL" | "VERIFIED";
@@ -256,6 +258,7 @@ export interface GuestTableBill {
   }>;
   canStartMains?: boolean;
   activeFoodCourses?: Array<"starter" | "main">;
+  activeCourseTargets?: Array<{ orderId: string; course: "starter" | "main" }>;
   currency: string;
   grossItemsMinor: number;
   serviceChargeMinor: number;

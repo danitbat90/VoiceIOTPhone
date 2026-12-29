@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { TableSessionError } from "./tableSession.js";
+import { hasStaffMemberships, staffMembership, staffMembershipFields, staffMemberships, staffProfileFor } from "./staffMemberships.js";
 
 function fail(code, message) { throw new TableSessionError(code, message); }
 
@@ -19,7 +20,8 @@ function assertStaffCaller(auth) {
   }
 }
 
-function canManageStaff(profile, restaurantId) {
+function canManageStaff(account, restaurantId) {
+  const profile = staffProfileFor(account, restaurantId);
   return profile?.active === true && (
     profile.role === "PLATFORM_ADMIN"
     || (profile.role === "RESTAURANT_OWNER"
@@ -46,38 +48,50 @@ function publicInvite(id, invite) {
   };
 }
 
-async function loadCaller(db, uid) {
+async function loadCaller(db, uid, restaurantId) {
   const snap = await db.collection("users").doc(uid).get();
-  return snap.exists ? snap.data() : null;
+  return snap.exists ? staffProfileFor(snap.data(), restaurantId) : null;
 }
 
-async function restaurantOrFail(db, restaurantId) {
-  const snap = await db.collection("restaurants").doc(restaurantId).get();
+async function callerInTransaction(tx, db, uid, restaurantId, message) {
+  const snap = await tx.get(db.collection("users").doc(uid));
+  const profile = snap.exists ? staffProfileFor(snap.data(), restaurantId) : null;
+  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", message);
+  return profile;
+}
+
+function assertRestaurant(snap) {
   if (!snap.exists || snap.data()?.active === false) fail("failed-precondition", "This restaurant is unavailable.");
-  return snap.data();
 }
 
-async function branchOrFail(db, restaurantId, branchId) {
-  const snap = await db.collection("branches").doc(branchId).get();
+function assertBranch(snap, restaurantId) {
   if (!snap.exists || snap.data()?.restaurantId !== restaurantId || snap.data()?.active === false) {
     fail("failed-precondition", "This branch is unavailable.");
   }
-  return snap.data();
 }
 
-async function emailTaken(db, email) {
-  const users = await db.collection("users").where("email", "==", email).limit(1).get();
+async function emailTaken(tx, db, email) {
+  const users = await tx.get(db.collection("users").where("email", "==", email).limit(1));
   if (!users.empty) return true;
-  const invites = await db.collection("staffInvites").where("email", "==", email).where("status", "==", "PENDING").limit(5).get();
+  const invites = await tx.get(db.collection("staffInvites").where("email", "==", email).where("status", "==", "PENDING").limit(5));
   return invites.docs.some((doc) => !inviteExpired(doc.data()));
 }
 
-async function activeOwners(db, restaurantId) {
-  const snap = await db.collection("users")
-    .where("role", "==", "RESTAURANT_OWNER")
-    .where("restaurantIds", "array-contains", restaurantId)
-    .get();
-  return snap.docs.filter((doc) => doc.data().active === true);
+async function otherActiveOwners(tx, db, restaurantId, uid) {
+  const [legacy, members] = await Promise.all([
+    tx.get(db.collection("users").where("role", "==", "RESTAURANT_OWNER").where("restaurantIds", "array-contains", restaurantId)),
+    tx.get(db.collection("users").where("membershipRestaurantIds", "array-contains", restaurantId)),
+  ]);
+  const owners = new Map([...legacy.docs, ...members.docs].map((doc) => [doc.id, doc]));
+  return [...owners.values()].filter((doc) => {
+    const membership = staffMembership(doc.data(), restaurantId);
+    return doc.id !== uid && doc.data().active === true && membership?.role === "RESTAURANT_OWNER" && membership.active;
+  });
+}
+
+/** Shared write that serializes staff changes within one restaurant. */
+function staffRevision() {
+  return { staffRevision: FieldValue.increment(1) };
 }
 
 function writeAudit(tx, db, entry) {
@@ -106,19 +120,23 @@ export async function createStaffInvite(db, auth, data) {
     || (role === "SHIFT_MANAGER" && !branchId)) {
     fail("invalid-argument", "Enter a name, email, role, and branch when inviting a shift manager.");
   }
-  const profile = await loadCaller(db, auth.uid);
-  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can invite staff.");
-  await restaurantOrFail(db, restaurantId);
-  if (role === "SHIFT_MANAGER") await branchOrFail(db, restaurantId, branchId);
-  if (await emailTaken(db, email)) fail("failed-precondition", "That email already has access or a pending invitation.");
-
   const token = randomBytes(32).toString("hex");
   const inviteId = digest(token);
   const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_TTL_MS);
   await db.runTransaction(async (tx) => {
+    const profile = await callerInTransaction(tx, db, auth.uid, restaurantId, "Only a restaurant owner can invite staff.");
+    const restaurantRef = db.collection("restaurants").doc(restaurantId);
     const inviteRef = db.collection("staffInvites").doc(inviteId);
-    const existing = await tx.get(inviteRef);
+    const [restaurant, branch, existing] = await Promise.all([
+      tx.get(restaurantRef),
+      role === "SHIFT_MANAGER" ? tx.get(db.collection("branches").doc(branchId)) : null,
+      tx.get(inviteRef),
+    ]);
+    assertRestaurant(restaurant);
+    if (branch) assertBranch(branch, restaurantId);
+    if (await emailTaken(tx, db, email)) fail("failed-precondition", "That email already has access or a pending invitation.");
     if (existing.exists) fail("failed-precondition", "Could not create the invitation.");
+    tx.update(restaurantRef, staffRevision());
     tx.create(inviteRef, {
       restaurantId,
       branchId: role === "SHIFT_MANAGER" ? branchId : null,
@@ -144,16 +162,14 @@ export async function createStaffInvite(db, auth, data) {
   return { inviteId, token, expiresAtMs: expiresAt.toMillis(), email, role, branchId: branchId || null };
 }
 
-function publicStaff(uid, user) {
+function publicStaff(uid, user, membership) {
   return {
     uid,
-    role: user.role,
+    role: membership.role,
     displayName: String(user.displayName ?? ""),
     email: String(user.email ?? ""),
-    active: user.active === true,
-    restaurantIds: Array.isArray(user.restaurantIds) ? user.restaurantIds.filter((id) => typeof id === "string") : [],
-    restaurantId: user.restaurantId ?? null,
-    branchId: user.branchId ?? null,
+    active: user.active === true && membership.active,
+    ...staffScope(membership.role, membership.restaurantId, membership.branchId),
   };
 }
 
@@ -161,14 +177,19 @@ export async function listRestaurantStaff(db, auth, data) {
   assertStaffCaller(auth);
   const restaurantId = cleanId(data?.restaurantId);
   if (!restaurantId) fail("invalid-argument", "Select a restaurant.");
-  const profile = await loadCaller(db, auth.uid);
+  const profile = await loadCaller(db, auth.uid, restaurantId);
   if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can view staff.");
-  const [owners, managers] = await Promise.all([
+  const [owners, managers, members] = await Promise.all([
     db.collection("users").where("restaurantIds", "array-contains", restaurantId).where("role", "==", "RESTAURANT_OWNER").get(),
     db.collection("users").where("restaurantId", "==", restaurantId).where("role", "==", "SHIFT_MANAGER").get(),
+    db.collection("users").where("membershipRestaurantIds", "array-contains", restaurantId).get(),
   ]);
   const byId = new Map();
-  for (const doc of [...owners.docs, ...managers.docs]) byId.set(doc.id, publicStaff(doc.id, doc.data()));
+  for (const doc of [...owners.docs, ...managers.docs, ...members.docs]) {
+    const user = doc.data();
+    const membership = staffMembership(user, restaurantId);
+    if (membership) byId.set(doc.id, publicStaff(doc.id, user, membership));
+  }
   return { users: [...byId.values()].sort((a, b) => a.displayName.localeCompare(b.displayName)) };
 }
 
@@ -176,7 +197,7 @@ export async function listStaffInvites(db, auth, data) {
   assertStaffCaller(auth);
   const restaurantId = cleanId(data?.restaurantId);
   if (!restaurantId) fail("invalid-argument", "Select a restaurant.");
-  const profile = await loadCaller(db, auth.uid);
+  const profile = await loadCaller(db, auth.uid, restaurantId);
   if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can view invitations.");
   const snap = await db.collection("staffInvites").where("restaurantId", "==", restaurantId).where("status", "==", "PENDING").get();
   return {
@@ -192,13 +213,11 @@ export async function resendStaffInvite(db, auth, data) {
   const restaurantId = cleanId(data?.restaurantId);
   const inviteId = typeof data?.inviteId === "string" && /^[a-f0-9]{64}$/.test(data.inviteId) ? data.inviteId : "";
   if (!restaurantId || !inviteId) fail("invalid-argument", "Select a pending invitation.");
-  const profile = await loadCaller(db, auth.uid);
-  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can resend invitations.");
-
   const token = randomBytes(32).toString("hex");
   const nextId = digest(token);
   const expiresAt = Timestamp.fromMillis(Date.now() + INVITE_TTL_MS);
   const invite = await db.runTransaction(async (tx) => {
+    const profile = await callerInTransaction(tx, db, auth.uid, restaurantId, "Only a restaurant owner can resend invitations.");
     const currentRef = db.collection("staffInvites").doc(inviteId);
     const current = await tx.get(currentRef);
     const row = current.data();
@@ -238,9 +257,8 @@ export async function cancelStaffInvite(db, auth, data) {
   const restaurantId = cleanId(data?.restaurantId);
   const inviteId = typeof data?.inviteId === "string" && /^[a-f0-9]{64}$/.test(data.inviteId) ? data.inviteId : "";
   if (!restaurantId || !inviteId) fail("invalid-argument", "Select a pending invitation.");
-  const profile = await loadCaller(db, auth.uid);
-  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can cancel invitations.");
   await db.runTransaction(async (tx) => {
+    const profile = await callerInTransaction(tx, db, auth.uid, restaurantId, "Only a restaurant owner can cancel invitations.");
     const ref = db.collection("staffInvites").doc(inviteId);
     const snap = await tx.get(ref);
     const row = snap.data();
@@ -315,6 +333,16 @@ export async function redeemStaffInvite(db, authAdmin, data) {
       if (!row || row.status !== "PENDING" || inviteExpired(row)) {
         fail("failed-precondition", "This invitation is invalid, expired, or cancelled.");
       }
+      const restaurantRef = db.collection("restaurants").doc(row.restaurantId);
+      const [restaurant, branch] = await Promise.all([
+        tx.get(restaurantRef),
+        row.role === "SHIFT_MANAGER" && cleanId(row.branchId) ? tx.get(db.collection("branches").doc(row.branchId)) : null,
+      ]);
+      assertRestaurant(restaurant);
+      if (row.role === "SHIFT_MANAGER") {
+        if (!branch) fail("failed-precondition", "This branch is unavailable.");
+        assertBranch(branch, row.restaurantId);
+      }
       const scope = staffScope(row.role, row.restaurantId, row.branchId);
       tx.create(db.collection("users").doc(created.uid), {
         role: row.role,
@@ -325,12 +353,13 @@ export async function redeemStaffInvite(db, authAdmin, data) {
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
-      if (row.role === "RESTAURANT_OWNER") {
-        tx.update(db.collection("restaurants").doc(row.restaurantId), {
+      tx.update(restaurantRef, {
+        ...staffRevision(),
+        ...(row.role === "RESTAURANT_OWNER" ? {
           ownerIds: FieldValue.arrayUnion(created.uid),
           updatedAt: FieldValue.serverTimestamp(),
-        });
-      }
+        } : {}),
+      });
       tx.update(inviteRef, {
         status: "REDEEMED",
         redeemedUid: created.uid,
@@ -353,15 +382,38 @@ export async function redeemStaffInvite(db, authAdmin, data) {
   return { email: invite.email, uid: created.uid };
 }
 
-async function loadManagedUser(db, restaurantId, uid) {
-  const snap = await db.collection("users").doc(uid).get();
-  if (!snap.exists) fail("not-found", "This account does not exist.");
-  const user = snap.data();
-  const belongs = user.role === "SHIFT_MANAGER"
-    ? user.restaurantId === restaurantId
-    : user.role === "RESTAURANT_OWNER" && Array.isArray(user.restaurantIds) && user.restaurantIds.includes(restaurantId);
-  if (!belongs) fail("permission-denied", "This account is outside the restaurant.");
-  return user;
+async function loadManagedUser(tx, db, auth, restaurantId, uid, message) {
+  const profile = await callerInTransaction(tx, db, auth.uid, restaurantId, message);
+  const userRef = db.collection("users").doc(uid);
+  const restaurantRef = db.collection("restaurants").doc(restaurantId);
+  const [userSnap, restaurantSnap] = await Promise.all([tx.get(userRef), tx.get(restaurantRef)]);
+  if (!userSnap.exists) fail("not-found", "This account does not exist.");
+  const user = userSnap.data();
+  const memberships = staffMemberships(user);
+  const membership = memberships.get(restaurantId);
+  if (!membership) fail("permission-denied", "This account is outside the restaurant.");
+  if (!restaurantSnap.exists) fail("failed-precondition", "This restaurant is unavailable.");
+  return { profile, userRef, user, memberships, membership, restaurantRef, restaurant: restaurantSnap.data() };
+}
+
+/** Writes one restaurant's membership and leaves every other membership as it was. */
+function membershipUpdate(user, memberships, next) {
+  if (!hasStaffMemberships(user) && memberships.size === 1) {
+    return {
+      role: next.role,
+      active: next.active,
+      ...staffScope(next.role, next.restaurantId, next.branchId),
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+  }
+  const updated = new Map(memberships);
+  updated.set(next.restaurantId, next);
+  return { ...staffMembershipFields(updated), updatedAt: FieldValue.serverTimestamp() };
+}
+
+function auditScope(membership) {
+  const scope = staffScope(membership.role, membership.restaurantId, membership.branchId);
+  return { role: membership.role, branchId: scope.branchId, restaurantIds: scope.restaurantIds };
 }
 
 export async function changeStaffRole(db, auth, data) {
@@ -373,49 +425,37 @@ export async function changeStaffRole(db, auth, data) {
   if (!restaurantId || !uid || !STAFF_ROLES.includes(role) || (role === "SHIFT_MANAGER" && !branchId)) {
     fail("invalid-argument", "Select an account, role, and branch when needed.");
   }
-  const profile = await loadCaller(db, auth.uid);
-  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can change staff roles.");
-  if (role === "SHIFT_MANAGER") await branchOrFail(db, restaurantId, branchId);
 
   await db.runTransaction(async (tx) => {
-    const userRef = db.collection("users").doc(uid);
-    const restaurantRef = db.collection("restaurants").doc(restaurantId);
-    const [userSnap, restaurantSnap] = await Promise.all([tx.get(userRef), tx.get(restaurantRef)]);
-    if (!userSnap.exists) fail("not-found", "This account does not exist.");
-    const user = userSnap.data();
-    const belongs = user.role === "SHIFT_MANAGER"
-      ? user.restaurantId === restaurantId
-      : user.role === "RESTAURANT_OWNER" && Array.isArray(user.restaurantIds) && user.restaurantIds.includes(restaurantId);
-    if (!belongs) fail("permission-denied", "This account is outside the restaurant.");
-    if (user.role === role && (role !== "SHIFT_MANAGER" || user.branchId === branchId)) return;
+    const { profile, userRef, user, memberships, membership, restaurantRef, restaurant } =
+      await loadManagedUser(tx, db, auth, restaurantId, uid, "Only a restaurant owner can change staff roles.");
+    if (role === "SHIFT_MANAGER") assertBranch(await tx.get(db.collection("branches").doc(branchId)), restaurantId);
+    if (membership.role === role && (role !== "SHIFT_MANAGER" || membership.branchId === branchId)) return;
 
-    if (user.role === "RESTAURANT_OWNER" && user.active === true && role !== "RESTAURANT_OWNER") {
-      const owners = await tx.get(db.collection("users")
-        .where("role", "==", "RESTAURANT_OWNER")
-        .where("restaurantIds", "array-contains", restaurantId));
-      if (owners.docs.filter((doc) => doc.data().active === true).length <= 1) {
-        fail("failed-precondition", "The last active owner cannot be changed.");
-      }
+    if (membership.role === "RESTAURANT_OWNER" && membership.active && role !== "RESTAURANT_OWNER"
+      && !(await otherActiveOwners(tx, db, restaurantId, uid)).length) {
+      fail("failed-precondition", "The last active owner cannot be changed.");
     }
 
-    const before = { role: user.role, branchId: user.branchId ?? null, restaurantIds: user.restaurantIds ?? [] };
-    const scope = staffScope(role, restaurantId, branchId);
-    tx.update(userRef, { role, ...scope, updatedAt: FieldValue.serverTimestamp() });
-    const ownerIds = Array.isArray(restaurantSnap.data()?.ownerIds) ? restaurantSnap.data().ownerIds : [];
+    const next = { restaurantId, role, branchId: role === "SHIFT_MANAGER" ? branchId : null, active: membership.active };
+    tx.update(userRef, membershipUpdate(user, memberships, next));
+    const ownerIds = Array.isArray(restaurant.ownerIds) ? restaurant.ownerIds : [];
+    const restaurantUpdate = staffRevision();
     if (role === "RESTAURANT_OWNER" && !ownerIds.includes(uid)) {
-      tx.update(restaurantRef, { ownerIds: FieldValue.arrayUnion(uid), updatedAt: FieldValue.serverTimestamp() });
+      Object.assign(restaurantUpdate, { ownerIds: FieldValue.arrayUnion(uid), updatedAt: FieldValue.serverTimestamp() });
     }
-    if (user.role === "RESTAURANT_OWNER" && role !== "RESTAURANT_OWNER") {
-      tx.update(restaurantRef, { ownerIds: FieldValue.arrayRemove(uid), updatedAt: FieldValue.serverTimestamp() });
+    if (membership.role === "RESTAURANT_OWNER" && role !== "RESTAURANT_OWNER") {
+      Object.assign(restaurantUpdate, { ownerIds: FieldValue.arrayRemove(uid), updatedAt: FieldValue.serverTimestamp() });
     }
+    tx.update(restaurantRef, restaurantUpdate);
     writeAudit(tx, db, {
       restaurantId,
-      branchId: branchId || user.branchId || "",
+      branchId: branchId || membership.branchId || "",
       actorId: auth.uid,
       actorName: cleanName(profile.displayName) || auth.uid,
       role: profile.role,
       action: "STAFF_ROLE_CHANGED",
-      detail: { uid, email: user.email, before, after: { role, branchId: scope.branchId, restaurantIds: scope.restaurantIds } },
+      detail: { uid, email: user.email ?? "", before: auditScope(membership), after: auditScope(next) },
     });
   });
   return { ok: true };
@@ -427,33 +467,33 @@ export async function setStaffActive(db, auth, data) {
   const uid = cleanId(data?.uid);
   const active = data?.active;
   if (!restaurantId || !uid || typeof active !== "boolean") fail("invalid-argument", "Select an account to update.");
-  const profile = await loadCaller(db, auth.uid);
-  if (!canManageStaff(profile, restaurantId)) fail("permission-denied", "Only a restaurant owner can change staff access.");
-  const user = await loadManagedUser(db, restaurantId, uid);
-  if (user.active === active) return { ok: true };
 
   await db.runTransaction(async (tx) => {
-    const userRef = db.collection("users").doc(uid);
-    const snap = await tx.get(userRef);
-    if (!snap.exists) fail("not-found", "This account does not exist.");
-    if (snap.data().role === "RESTAURANT_OWNER" && snap.data().active === true && active === false) {
-      const owners = await tx.get(db.collection("users")
-        .where("role", "==", "RESTAURANT_OWNER")
-        .where("restaurantIds", "array-contains", restaurantId));
-      if (owners.docs.filter((doc) => doc.data().active === true).length <= 1) {
-        fail("failed-precondition", "The last active owner cannot be deactivated.");
-      }
+    const { profile, userRef, user, memberships, membership, restaurantRef } =
+      await loadManagedUser(tx, db, auth, restaurantId, uid, "Only a restaurant owner can change staff access.");
+    if (membership.active === active) return;
+
+    if (membership.role === "RESTAURANT_OWNER" && membership.active && active === false
+      && !(await otherActiveOwners(tx, db, restaurantId, uid)).length) {
+      fail("failed-precondition", "The last active owner cannot be deactivated.");
     }
-    tx.update(userRef, { active, updatedAt: FieldValue.serverTimestamp() });
+
+    const next = { ...membership, active };
+    const update = !hasStaffMemberships(user) && memberships.size === 1
+      ? { active, updatedAt: FieldValue.serverTimestamp() }
+      : membershipUpdate(user, memberships, next);
+    tx.update(userRef, update);
+    tx.update(restaurantRef, staffRevision());
     writeAudit(tx, db, {
       restaurantId,
-      branchId: snap.data().branchId ?? "",
+      branchId: membership.branchId ?? "",
       actorId: auth.uid,
       actorName: cleanName(profile.displayName) || auth.uid,
       role: profile.role,
       action: active ? "STAFF_REACTIVATED" : "STAFF_DEACTIVATED",
-      detail: { uid, email: snap.data().email, before: { active: snap.data().active === true }, after: { active } },
+      detail: { uid, email: user.email ?? "", before: { active: membership.active }, after: { active } },
     });
   });
   return { ok: true };
 }
+
