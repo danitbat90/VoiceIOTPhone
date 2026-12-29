@@ -1,5 +1,19 @@
-import { expect, test } from "../fixtures";
-import { code, diner, entry, open, task, visit } from "../journey";
+import type { Actor } from "../client";
+import { managerUrl } from "../emulator";
+import { expect, test, type Gaia } from "../fixtures";
+import { code, diner, entry, open, scope, task, visit } from "../journey";
+
+/** Pairs a Runner tablet from a callable invite, independent of the station settings form. */
+async function runnerTablet(gaia: Gaia, manager: Actor) {
+  const { secret } = await manager.call("createStationInvite", { ...scope(gaia), stationId: "", mode: "RUNNERS" });
+  const page = await gaia.scan("en");
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto(`${managerUrl}#station=${secret}`);
+  await page.getByRole("button", { name: "English" }).click();
+  await page.getByRole("button", { name: "Connect this tablet" }).click();
+  await page.locator(".station-board").waitFor({ timeout: 40_000 });
+  return page;
+}
 
 test.describe("IMP-57 moved visit", () => {
   test.use({ dishes: ["starter"], extraTable: true });
@@ -13,7 +27,7 @@ test.describe("IMP-57 moved visit", () => {
     await helper.order(["starter"]);
     await helper.call("requestGuestService", { sessionId, kind: "WATER" });
     const { intentId } = await helper.cash();
-    const runner = await gaia.station("runners");
+    const runner = await runnerTablet(gaia, manager);
     const board = runner.locator(".station-board");
     const jobs = runner.locator(".station-list .station-job");
     await expect(jobs).toHaveCount(2);
@@ -67,7 +81,7 @@ test.describe("IMP-56 runner transitions", () => {
 
   test("IMP-56 runner serve and undo keep one card for the task", async ({ gaia }, info) => {
     const { manager, guest } = await visit(gaia);
-    const runner = await gaia.station("runners");
+    const runner = await runnerTablet(gaia, manager);
     await runner.getByRole("button", { name: "English", exact: true }).click();
     const food = await task(gaia, (await guest.order(["starter"])).orderId);
     await manager.call("advancePreparationTask", { taskId: food.id, status: "READY" });

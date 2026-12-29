@@ -162,7 +162,7 @@ describe("IMP-56 Ready to Served", () => {
     expect(view()).toEqual(["a:SERVED:v2"]);
   });
 
-  // Firestore delivers each listener in its own macrotask, so this gap is rendered.
+  // Firestore dispatches each listener in its own timer, so this intermediate state can be rendered.
   it.fails("KNOWN DEFECT keeps the task visible when the live removal arrives before served history", async () => {
     await mount(<Probe />);
     const ready = task("a");

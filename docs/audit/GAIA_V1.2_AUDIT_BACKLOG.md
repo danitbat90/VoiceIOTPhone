@@ -113,8 +113,8 @@ Implementation stories include the unit or integration tests for their own chang
 | BLK-03 | Deferred (P0 at activation) | Blocked | Bills and Payments | R81, R45 | Validate PayPlus in sandbox and release unpaid reservations safely |
 | IMP-49 | Deferred (P1 at activation) | Implementation | Bills and Payments | R81, R45, R46 | Return guests from PayPlus to their bill and receipt |
 | IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to (IMPLEMENTED_NOT_TESTED) |
-| IMP-56 | P1 | Implementation | Station Screens | R53, R61 | Bound preparation-task subscriptions to live work (IMPLEMENTED_NOT_TESTED) |
-| IMP-57 | P1 | Implementation | Station Screens | R60, R56, R08 | Keep moved guests connected and badge all moved runner jobs (IMPLEMENTED_NOT_TESTED) |
+| IMP-56 | P1 | Implementation | Station Screens | R53, R61 | Bound preparation-task subscriptions to live work (FOCUSED_QA_FAILED) |
+| IMP-57 | P1 | Implementation | Station Screens | R60, R56, R08 | Keep moved guests connected and badge all moved runner jobs (FOCUSED_QA_PASSED) |
 | QA-14 | P1 | QA-only | Station Screens | R49, R51, R52 | Verify kiosk behavior, outages and timers on station tablets |
 | IMP-58 | P2 | Implementation | Station Screens | R50 | Align guest-note translation and preserve station state on language change |
 | IMP-59 | P2 | Implementation | Station Screens | R55 | Allow Ready undo when a linked drink is already claimed |
@@ -1074,7 +1074,16 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Live voice context is added to the server-locked Gemini system instruction. With retention on, it comes from this guest's own retained thread. With retention off, it comes only from verified `voiceTurns` held in page memory. Context is limited to the last 10 turns, de-duplicated by turn id, and signed turns expire after 4 hours. The instruction tells Gaia not to repeat earlier replies or act on them.
 - `firebaseGuest.ts` keeps the turns in memory only, keyed by guest uid and session. A speech failure still leaves the written reply in place.
 - Modified files: `functions/guestVoiceTurn.js` (new), `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `apps/guest-web/src/firebaseGuest.ts`, `apps/guest-web/src/useGuestChatVoice.ts`.
-- Assumptions and risks: the same guest can replay their own signed reply during the 5-minute window. Rotating `GEMINI_API_KEY` invalidates outstanding proofs. With retention off, a page reload drops the context. `executeGuestLiveVoiceTool` does not recheck `aiConfig.enabled`, so a live session opened before AI was disabled keeps working until it ends. Replies over 4000 characters get no proof. No tests were added or run; guest-web typecheck passed.
+- Assumptions and risks: the same guest can replay their own signed reply during the 5-minute window. Rotating `GEMINI_API_KEY` invalidates outstanding proofs. With retention off, a page reload drops the context. `executeGuestLiveVoiceTool` does not recheck `aiConfig.enabled`, so a live session opened before AI was disabled keeps working until it ends. Replies over 4000 characters get no proof.
+
+**Focused QA:**
+- Result: remains IMPLEMENTED_NOT_TESTED because of the open defect below.
+- Tests added: 24 (11 emulator tests in `functions/guestExperience.test.js`, 5 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 8 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests.
+- Tests passed: 23 acceptance tests, both shared tests and 12 related existing `guestExperience.test.js` tests. `IMP-16 C2` records the defect as observed behavior.
+- Acceptance criteria: AC1, AC2 and AC4 passed. AC3 passed for a new live session. With storage off, no question, reply or proof was found in any recorded Firestore write, including retry and error paths. Tampered, expired, malformed and foreign-scope proofs were refused, and a valid proof still required an authenticated, seated guest on an open visit.
+- Defect: `executeGuestLiveVoiceTool` never checks `aiConfig.enabled`. After AI is disabled during a live session, `get_order_draft`, `get_submitted_order_status`, `search_menu`, `add_order_item` and `submit_order` still succeed. A seated guest who never opened a live session can also call it while AI is off.
+- Known limitations: the same guest can replay their own proof for 5 minutes; a reload drops context when storage is off; context text is cut to 600 characters; the server takes the last 10 supplied turns before filtering; with storage on, context follows the retention window instead of 4 hours; an idempotent retry with storage off gets no proof.
+- Environment: Firestore emulator, mocked Gemini and TTS, jsdom. No browser, real device or live model check.
 
 **User Story:**
 
@@ -1126,7 +1135,17 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 - Each order line and each remake is a separate entry. Quantity comes from the preparation task, so paid or partially paid units appear once. Remakes show their own status and billing state, and the extra remake billing line is not listed twice.
 - A failed or timed-out lookup returns `verified: false` and Gaia says it cannot verify the status. An empty successful lookup says nothing has been sent yet. Replies cover Hebrew, English, Russian, Arabic, Spanish and French.
 - Modified files: `functions/guestOrderStatus.js` (new), `functions/agent/orderStatus.js` (new), `functions/agent/tools.js`, `functions/agent/provider.js`, `functions/agent/safety.js`, `functions/providers/agent/gemini.js`, `functions/providers/realtime/gemini.js`, `functions/guestExperience.js`, `functions/guestLiveCart.js`.
-- Assumptions and risks: Live voice and unrecognized typed phrasings depend on the model calling the tool. A question about one dish returns the whole list. A plain order review while the cart has items still shows the cart. An option prepared at another station does not hold back the dish's Ready or Served status. Legacy tasks without `primaryComponent` show as unverifiable. Option names use the stored kitchen language. Orders and tasks are read separately. More than 100 orders or 80 dishes makes the lookup unverifiable. No tests were added or run; typecheck passed.
+- Assumptions and risks: Live voice and unrecognized typed phrasings depend on the model calling the tool. A question about one dish returns the whole list. A plain order review while the cart has items still shows the cart. An option prepared at another station does not hold back the dish's Ready or Served status. Legacy tasks without `primaryComponent` show as unverifiable. Option names use the stored kitchen language. Orders and tasks are read separately. More than 100 orders or 80 dishes makes the lookup unverifiable.
+
+**Focused QA:**
+- Result: remains IMPLEMENTED_NOT_TESTED because of the open defects below.
+- Tests added: 43 (41 emulator tests in `functions/guestExperience.test.js`, 1 in `apps/guest-web/src/firebaseGuest.voiceTurn.test.ts`, 1 in `apps/guest-web/src/GuestExperience.voiceTurn.test.tsx`), plus 2 shared IMP-16/17 emulator tests.
+- Tests passed: 41 acceptance tests, both shared tests and 12 related existing `guestExperience.test.js` tests. `IMP-17 D1` and `IMP-17 F4` record the defects as observed behavior.
+- Acceptance criteria: AC2 and AC3 passed. AC1 passed for recognized phrases in all six languages and for a model call that cites the status evidence. All 18 status mappings, remakes, payment cases and the 100-order and 80-dish limits behaved as specified. A 70-dish lookup used 146 document reads in 10 operations, all scoped to the visit.
+- Defect: on unrecognized typed phrasing, an unsupported model status claim reaches the guest when the model calls no tool, cites only `get_order_draft`, or calls `get_submitted_order_status` and then cites `get_order_draft` instead. `SERVER_BACKFILLED_EVIDENCE` and the condition in `functions/agent/safety.js` let the claim through.
+- Defect: orders and tasks are read separately. If a remake is charged between the reads, the result is `verified: true` and the remake's billing state is omitted.
+- Known limitations: live voice and unrecognized typed phrasing depend on the model calling the tool; several review patterns in `functions/agent/orderStatus.js` are unreachable because `isOrderReviewRequest` rejects them, such as "What have I ordered?", "What did we order?", "מה הזמנו?" and "our order"; natural Spanish, French and Arabic "what did I order" questions are unrecognized; the 100-order limit counts shared visit orders the guest does not take part in; the participants read has no query limit; plus the assumptions listed above.
+- Environment: Firestore emulator, scripted Gemini responses, jsdom. No browser or live model check.
 
 **User Story:**
 
@@ -3768,7 +3787,15 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_FAILED
+
+**Focused QA:**
+- Automated: 23 new tests passed and 3 failed; 44 related existing tests passed. Browser: 1 new Playwright test on a Runner tablet passed.
+- Passed: bounded live, served-history, approval and remake queries; listener counts; 15-minute window and replacement handoff; cleanup; isolation; IMP-55 routing; settled Serve and Undo Serve.
+- Defect: `usePreparationFeed.ts` `merged` and `watch` drop a task between listeners when the removing listener delivers first, on Serve and on Undo Serve.
+- Defect: the same merge keeps no version watermark, so an older served version reappears after the newer live version has left and before history catches up.
+- Open performance gap: the `allergyDisclosures` subscription in `ApprovalsBoard.tsx` is bounded only by restaurant and branch.
+- Untested: production composite index enforcement, and Kitchen, Bar and Approvals in a browser.
 
 **Implementation notes:**
 - Each station feed subscribes, without a limit, to `preparationTasks` in `HELD`, `PENDING`, `IN_PROGRESS` and `READY`, scoped by `restaurantId`, `branchId` and `preparationStationId`. `READY` stays in this set because Runners still have to serve it.
@@ -3819,7 +3846,14 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** IMPLEMENTED_NOT_TESTED
+**Status:** FOCUSED_QA_PASSED
+
+**Focused QA:**
+- Automated: 16 new tests and 37 related existing tests passed. Browser: 1 new Playwright test passed in English and Hebrew.
+- Passed: idempotent resume of the moved visit, direct backend denial for another phone, restaurant and branch isolation, ended visits, repeated moves, and Moved badges on open service and cash jobs including after cash undo.
+- Privacy: only the caller's own seated visit is returned.
+- Performance risk: `findMovedVisit` reads every open visit in the branch on each preview and each resume.
+- Separate backlog gaps: jobs created after the move, the service and cash Done strips, and `getStationServiceQueue` have no Moved badge.
 
 **Implementation notes:**
 - `performMoveTable` records every earlier table in `tableSessions.previousTableIds`.
