@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  isActivePreparationTask, LIVE_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS,
+  isActivePreparationTask, LIVE_PREPARATION_STATUSES, STATION_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS,
   showsAllergyIndicator, UNDECIDED_REMAKE_STATUSES,
 } from "./preparationTasks";
 import { recentRunnerPickups } from "./runnerJobs";
@@ -24,6 +24,7 @@ describe("preparation task visibility", () => {
 
 describe("IMP-56 preparation query scope", () => {
   it("keeps unfinished work live and excludes completed and cancelled tasks", () => {
+    expect(STATION_PREPARATION_STATUSES).toEqual(["PENDING", "IN_PROGRESS", "READY"]);
     expect(LIVE_PREPARATION_STATUSES).toEqual(["HELD", "PENDING", "IN_PROGRESS", "READY"]);
     expect(UNDECIDED_REMAKE_STATUSES).toEqual([...LIVE_PREPARATION_STATUSES, "SERVED"]);
     expect(UNDECIDED_REMAKE_STATUSES).not.toContain("CANCELLED");

@@ -246,7 +246,9 @@ export interface PaySelection {
 export interface GuestTableBill {
   participants?: Array<{ id: string; displayName: string }>;
   sharedDraftsEnabled?: boolean;
-  heldItems?: { name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
+  visitAllergens?: string[];
+  visitHasUnverifiedAllergy?: boolean;
+  heldItems?: { reminderOrdinal?: number; name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
   rejectedItems?: { name: string; menuItemId?: string; notCharged?: boolean; rejectedReason?: string | null }[];
   hasHeldItems?: boolean;
   voiceEnabled?: boolean;

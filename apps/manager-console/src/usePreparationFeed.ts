@@ -4,7 +4,7 @@ import { httpsCallable } from "firebase/functions";
 import { DEFAULT_STATION_TIMERS, subscribeRestaurantProfile, type PreparationStationType, type StationTimers } from "@voice-iot-waiter/firebase-data";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { effectiveStationType, type StationTask } from "./stationTickets";
-import { LIVE_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS } from "./preparationTasks";
+import { STATION_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS } from "./preparationTasks";
 
 interface Station { id: string; name: string; stationType?: PreparationStationType | null }
 interface Feed { scope: string; tasks: StationTask[]; stations: Station[]; state: "loading" | "live" | "stale" }
@@ -152,7 +152,7 @@ export function usePreparationFeed(restaurantId: string, branchId: string, devic
         const tasksRef = collection(getDb(), "preparationTasks");
         // Unfinished work is never limited.
         stops.push(watch(`live:${station.id}`, query(tasksRef, ...scoped(),
-          where("status", "in", LIVE_PREPARATION_STATUSES))));
+          where("status", "in", STATION_PREPARATION_STATUSES))));
         if (!servedHistory) continue;
         const historyQuery = () => query(tasksRef, ...scoped(), where("status", "==", "SERVED"),
           where("servedAt", ">=", new Date(Date.now() - SERVED_HISTORY_SECONDS * 1000)));

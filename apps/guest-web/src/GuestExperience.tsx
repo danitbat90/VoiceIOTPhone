@@ -2171,11 +2171,12 @@ export function GuestExperience({
           sent={submittedInChat || Boolean(!billUnavailable && bill?.orders.some(order => order.status !== "DRAFT" && order.status !== "CANCELLED"
             && (order.guestId === viewerId || order.shared)))}
           heldItems={(bill?.heldItems ?? []).map((item) => {
-            const alternative = item.approvalRejected ? groundedSafeAlternative({
+            const hasVisitContext = Array.isArray(bill?.visitAllergens) && bill?.visitHasUnverifiedAllergy === false;
+            const alternative = item.approvalRejected && hasVisitContext ? groundedSafeAlternative({
               menuItemId: item.menuItemId,
               name: item.name,
               allergyFlag: item.allergyFlag === true,
-              guestAllergens: item.guestAllergens ?? [],
+              guestAllergens: [...(item.guestAllergens ?? []), ...(bill?.visitAllergens ?? [])],
               hasUnverifiedAllergy: item.hasUnverifiedAllergy === true
                 || (item.allergyFlag === true && !(item.guestAllergens ?? []).length),
             }, menu?.items ?? []) : null;

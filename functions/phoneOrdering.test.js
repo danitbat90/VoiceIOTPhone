@@ -491,23 +491,29 @@ emulatorTest("course release then manager approval both unlock a held drink, and
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: task("Wine").id, decision: "APPROVE" });
   assert.equal(await status("Wine"), "PENDING");
 
-  // After alcohol is approved on the visit, use manager-approval metadata so rejection still holds.
+  // Legacy metadata alone must not hold a dish. A declared allergy still requires approval.
   const rejectDish = { id: id("reject-item"), name: "Rejectable", courseType: "main", price: 15, requiresManagerApproval: true };
   await db.collection("menuItems").doc(rejectDish.id).set({
     restaurantId, branchId, menuId, categoryId, currency: "ILS", available: true, preparationStationId: stationId, ...rejectDish,
   });
   await saveGuestDraftCart(db, guest, { sessionId, lines: [cartLine(rejectDish)] });
   const rejectOrder = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-key-reject-01", drinkTiming: "NOW" });
+  const legacy = await db.collection("preparationTasks").where("orderId", "==", rejectOrder.orderId).get();
+  assert.equal(legacy.docs[0].data().status, "PENDING");
+  assert.equal(legacy.docs[0].data().approvalPending, false);
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [{ ...cartLine(rejectDish), allergyFlag: true }] });
+  const allergyOrder = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: "submit-key-reject-02", drinkTiming: "NOW" });
   const midBill = await getGuestTableBill(db, guest, { sessionId });
-  assert.equal(midBill.grossTotalMinor, 10500);
-  const rejectTasks = await db.collection("preparationTasks").where("orderId", "==", rejectOrder.orderId).get();
+  assert.equal(midBill.grossTotalMinor, 12000);
+  const rejectTasks = await db.collection("preparationTasks").where("orderId", "==", allergyOrder.orderId).get();
   const rejectTask = rejectTasks.docs.find((doc) => doc.data().primaryComponent === true);
   assert.equal(rejectTask.data().status, "HELD");
   assert.equal(rejectTask.data().approvalPending, true);
   await approveGuestOrderLine(db, managerUid, { sessionId, taskId: rejectTask.id, decision: "REJECT", reason: "Not for this table" });
   assert.equal((await rejectTask.ref.get()).data().status, "CANCELLED");
   const afterReject = await getGuestTableBill(db, guest, { sessionId });
-  assert.equal(afterReject.grossTotalMinor, 9000);
+  assert.equal(afterReject.grossTotalMinor, 10500);
+  assert.equal(afterReject.rejectedItems[0].menuItemId, rejectDish.id);
 });
 
 emulatorTest("a guest allergy flag is held until an explicit decision, then keeps the flag through course release", async () => {
@@ -765,6 +771,11 @@ emulatorTest("a multi-hold alcohol and allergy line stays held until one manager
   assert.equal((await sharedTask.ref.get()).data().status, "CANCELLED");
   const adaBill = await getGuestTableBill(db, ada, { sessionId });
   const benBill = await getGuestTableBill(db, ben, { sessionId });
+  assert.deepEqual(adaBill.visitAllergens, ["sesame"]);
+  assert.deepEqual(benBill.visitAllergens, []);
+  assert.equal(adaBill.visitHasUnverifiedAllergy, true);
+  assert.equal(benBill.visitHasUnverifiedAllergy, false);
+  assert.equal(adaBill.rejectedItems[0].menuItemId, breadId);
   assert.equal(adaBill.rejectedItems.some((item) => item.name === "Bread" && item.notCharged === true && item.rejectedReason === reason), true);
   assert.equal(benBill.rejectedItems.some((item) => item.name === "Bread" && item.notCharged === true && item.rejectedReason == null), true);
   assert.equal(adaBill.outstandingMinor, 4000);

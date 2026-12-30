@@ -1581,6 +1581,7 @@ service cloud.firestore {
         && stationDeviceData().active == true
         && stationDeviceData().restaurantId == task.restaurantId
         && stationDeviceData().branchId == task.branchId
+        && task.status in ['PENDING', 'IN_PROGRESS', 'READY', 'SERVED']
         && (stationDeviceData().mode == 'RUNNERS'
           || ((stationDeviceData().mode == 'KITCHEN' || stationDeviceData().mode == 'BAR')
             && stationDeviceData().stationId == task.preparationStationId));

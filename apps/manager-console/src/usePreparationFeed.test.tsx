@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KitchenBoard } from "./KitchenBoard";
 import { RunnersBoard } from "./RunnersBoard";
 import { usePreparationFeed } from "./usePreparationFeed";
-import { LIVE_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS } from "./preparationTasks";
+import { STATION_PREPARATION_STATUSES, SERVED_HISTORY_REFRESH_SECONDS, SERVED_HISTORY_SECONDS } from "./preparationTasks";
 
 type Row = Record<string, unknown> & { id: string };
 interface Constraint { field: string; op: string; value: unknown }
@@ -325,7 +325,7 @@ describe("IMP-56 listener scope and lifecycle", () => {
       expect(listener.query.constraints.map((c) => [c.field, c.op])).toEqual([
         ["restaurantId", "=="], ["branchId", "=="], ["preparationStationId", "=="], ["status", "in"],
       ]);
-      expect(value(listener, "status")).toEqual(LIVE_PREPARATION_STATUSES);
+      expect(value(listener, "status")).toEqual(STATION_PREPARATION_STATUSES);
     }
   });
 
@@ -351,7 +351,7 @@ describe("IMP-56 listener scope and lifecycle", () => {
     const store = [...old, task("live"), task("held", { status: "HELD" }), served(task("recent"), 2, 60)];
     await emit(liveOf(), store);
     await emit(servedOf()[0], store);
-    expect(feed.tasks.map((row) => row.id).sort()).toEqual(["held", "live", "recent"]);
+    expect(feed.tasks.map((row) => row.id).sort()).toEqual(["live", "recent"]);
   });
 
   it("replaces served history only after the new listener is confirmed by the server", async () => {

@@ -1,5 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
-import { approvalReminderDue } from "./branchIncidents.js";
+import { approvalReminderOrdinal } from "./branchIncidents.js";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
 import { applyLimitedStock, assertBranchStock, planLimitedStock } from "./branchStock.js";
 import { activeFoodCourses, courseOf, drinkTimingOptions, DRINK_COURSE_UNAVAILABLE, DRINK_TIMINGS, guestCourseTasks, isDrink } from "./drinkTiming.js";
@@ -272,20 +272,29 @@ export async function getGuestTableBill(db, auth, data) {
     return order.participantAuthUid === auth.uid || order.beneficiaryParticipantId === auth.uid;
   };
   const declaringGuest = (order) => order?.participantAuthUid === auth.uid;
+  const declarations = visitTasks.filter(task => task.primaryComponent && declaringGuest(ordersByIdEarly.get(task.orderId)));
+  bill.visitAllergens = [...new Set(declarations.flatMap(task => asArray(task.guestAllergens)))];
+  bill.visitHasUnverifiedAllergy = declarations.some(task => task.hasAllergyDisclosure === true || task.allergyText
+    || (task.allergyFlag === true && !asArray(task.guestAllergens).length));
+  const menuIdFor = (task, order) => String(task.menuItemId ||
+    asArray(order.lines).find(line => line.lineId === task.orderComponentId)?.menuItemId || "");
   const heldStatus = (task) => task.status === "HELD" || task.approvalRejected || task.courseCancelled
     || (task.approvalGranted && task.status === "PENDING");
   bill.heldItems = visitTasks.filter((task) => heldStatus(task) && task.primaryComponent && allocatedToViewer(ordersByIdEarly.get(task.orderId)))
     .map((task) => {
       const order = ordersByIdEarly.get(task.orderId);
       const mine = declaringGuest(order);
+      const reminderOrdinal = task.approvalPending === true && task.status === "HELD"
+        ? approvalReminderOrdinal(task.createdAt, restaurantSnap.data()?.approvalReminderMinutes) : 0;
       const unverified = task.hasAllergyDisclosure === true || task.allergenReview === true
         || (task.allergyFlag === true && !(Array.isArray(task.guestAllergens) && task.guestAllergens.length));
       return {
         name: task.nameSnapshot,
-        menuItemId: String(task.menuItemId ?? ""),
+        menuItemId: menuIdFor(task, order),
         approvalPending: task.approvalPending === true,
         approvalRejected: task.approvalRejected === true,
-        approvalReminderDue: task.approvalPending === true && task.status === "HELD" && approvalReminderDue(task.createdAt, restaurantSnap.data()?.approvalReminderMinutes),
+        approvalReminderDue: reminderOrdinal > 0,
+        reminderOrdinal,
         rejectedReason: mine ? (task.rejectedReason ?? null) : null,
         courseCancelled: task.courseCancelled === true,
         approvedAndSent: task.approvalGranted === true && task.status === "PENDING",
@@ -302,7 +311,7 @@ export async function getGuestTableBill(db, auth, data) {
       const order = ordersByIdEarly.get(task.orderId);
       return {
         name: String(task.nameSnapshot ?? ""),
-        menuItemId: String(task.menuItemId ?? ""),
+        menuItemId: menuIdFor(task, order),
         notCharged: true,
         rejectedReason: declaringGuest(order) ? (task.rejectedReason ?? null) : null,
       };
@@ -649,7 +658,6 @@ async function submitOrder(db, participantId, data, staff = null) {
         allergyFlag: line.allergyFlag === true,
         guestAllergens: line.guestAllergens ?? [],
         ...(line.allergyText ? { allergyText: line.allergyText } : {}),
-        allergenReview: item.requiresManagerApproval === true,
         preparationStationId: itemStationId,
         modifiers,
       });
@@ -694,7 +702,7 @@ async function submitOrder(db, participantId, data, staff = null) {
     }
     const stockWrites = planLimitedStock(built, items, branchSettings);
     const needsApproval = (line) => (line.alcohol && session.alcoholApproved !== true)
-      || line.allergenReview || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
+      || line.allergyFlag === true || quantityByItem.get(line.menuItemId) > 3;
     const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
     const createdOrders = [];
     const pendingWrites = [];
@@ -748,7 +756,7 @@ async function submitOrder(db, participantId, data, staff = null) {
           course: line.course,
           isDrink: isDrink(line),
           ...(links.get(line.lineId) ?? { releaseAt: "NOW", serviceTiming: "NOW" }),
-          allergenReview: line.allergenReview,
+          menuItemId: line.menuItemId,
           alcoholApproval,
           approvalPending,
           allergyFlag: line.allergyFlag === true,

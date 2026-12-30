@@ -27,6 +27,15 @@ The earlier IMP-55 and IMP-56 tables below describe previous runs. Four manager-
 - The IMP-02 run used local Firestore and passed all 57 security and 660 Functions tests with zero skips. The earlier isolated E5 failure did not recur.
 - The full browser stack was blocked by unavailable local emulator ports 4400, 4500 and 8080. Separate Edge component checks used simulated data. No deployed environment was verified.
 
+## IMP-30 to IMP-32 and QA-09 local verification
+
+- IMP-30 Station reads allow PENDING, IN_PROGRESS, READY and SERVED. Managers retain HELD access. Firestore tests verify rejection of held reads and visibility after release.
+- IMP-31 The bill resolves menu IDs from the task or the original order line and includes the viewer’s own visit-wide allergy context. Alternatives exclude declared allergens and unknown disclosures. Legacy requiresManagerApproval alone no longer holds orders.
+- IMP-32 The console uses server reminder ordinals for the configured interval. The manager and guest notices refresh at each new interval and clear after a decision.
+- QA-09 Five Edge Playwright cases passed against local Auth, Firestore and Functions and both apps. They cover Kitchen allergy identities, repeat alcohol rejection and visit reset, mixed quantities, safe Chat alternatives and reminders at 4, 5 and 10 minutes followed by resolution.
+
+57 Firestore rules tests, 26 ordering and incident tests, 87 guest tests, 15 manager tests and 4 preparation tests passed. Both app type checks passed.
+
 ## IMP-66 to IMP-68 local verification
 
 - IMP-66 The manager serves the selected versioned ready batch. A retry leaves one audit record and no duplicate runner work.
@@ -252,11 +261,11 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R22 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:373,932,1104`; `functions/guestExperience.test.js:1566`; E2E 57 (UI, not run in this audit) | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-29. | QA-08 |
 | R23 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:873`; `functions/phoneOrdering.test.js:360`; E2E 06-08 (callable). `functions/drinkCourseLink.test.js` covers an unused module. | Verify drink timing from guest choice to the Bar board. Plus tests for the implementation changes in IMP-28. | QA-08 |
 | R24 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI); `IMP-17` tests in `functions/guestExperience.test.js` | Tests for the implementation change, listed in IMP-22, IMP-27, IMP-55 (FOCUSED_QA_PASSED). Verify live-model behavior in QA-06. | - |
-| R25 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:435`; `FloorPanel.test.tsx:176`; E2E 11, 12 (callable); E2E 60 (UI) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-30. | QA-09 |
-| R26 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:706`; `functions/alcohol.test.js:5,22`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-33. | QA-09 |
-| R27 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:593`; `GuestExperience.test.tsx:329,373`; `StaffOrderEntry.test.tsx:106`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-34. | QA-09 |
-| R28 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:644`; `ApprovalsBoard.test.tsx:123`; `guestRejection.test.ts:25`; E2E 60 (UI); E2E 58 (UI, not run in this audit) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-31. | QA-09 |
-| R29 | PARTIALLY_IMPLEMENTED | `functions/branchIncidents.test.js:24,101`; `functions/managerPush.test.js:19,43`; `GuestExperience.test.tsx:1031` | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-32. | QA-09 |
+| R25 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:435`; `FloorPanel.test.tsx:176`; E2E 11, 12 (callable); E2E 60 (UI) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-30 (FOCUSED_QA_PASSED). | QA-09 (FOCUSED_QA_PASSED) |
+| R26 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:706`; `functions/alcohol.test.js:5,22`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-33. | QA-09 (FOCUSED_QA_PASSED) |
+| R27 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:593`; `GuestExperience.test.tsx:329,373`; `StaffOrderEntry.test.tsx:106`; E2E 31 (callable) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-34. | QA-09 (FOCUSED_QA_PASSED) |
+| R28 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:644`; `ApprovalsBoard.test.tsx:123`; `guestRejection.test.ts:25`; E2E 60 (UI); E2E 58 (UI, not run in this audit) | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-31 (FOCUSED_QA_PASSED). | QA-09 (FOCUSED_QA_PASSED) |
+| R29 | PARTIALLY_IMPLEMENTED | `functions/branchIncidents.test.js:24,101`; `functions/managerPush.test.js:19,43`; `GuestExperience.test.tsx:1031` | Verify approval edge cases across guest, manager and station screens. Plus tests for the implementation changes in IMP-32 (FOCUSED_QA_PASSED). | QA-09 (FOCUSED_QA_PASSED) |
 | R30 | PARTIALLY_IMPLEMENTED | `GuestTableView.test.tsx:133,496,842`; `functions/guestTableView.test.js:127`; E2E 58 (UI, not run in this audit) | Verify shared ordering and splits across multiple guest devices. Plus tests for the implementation changes in IMP-35. | QA-10 |
 | R31 | IMPLEMENTED_TESTS_INCOMPLETE | `functions/phoneOrdering.test.js:919`; `functions/guestTableView.test.js:567`; E2E 61 (UI; computes shares locally); E2E 50 (callable) | Verify shared ordering and splits across multiple guest devices. | QA-10 |
 | R32 | PARTIALLY_IMPLEMENTED | `StaffOrderEntry.test.tsx:50,75`; `functions/phoneOrdering.test.js:304`; E2E 14 (callable) | Verify Staff order entry end to end in the browser. Plus tests for the implementation changes in IMP-36. | QA-11 |
@@ -426,21 +435,21 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
   - Given an earlier active course is served while the guest's cart still holds that timing, when the guest sends, then a clear timing message is shown and the cart is kept.
 - **Dependencies:** IMP-28, IMP-55, IMP-83
 
-### QA-09 – Verify approval edge cases across guest, manager and station screens
+### QA-09 (FOCUSED_QA_PASSED) – Verify approval edge cases across guest, manager and station screens
 
 - **Requirements:** R25, R26, R27, R28, R29
 - **Implementation under test:** `e2e/tests/floor.spec.ts`; `e2e/tests/p0-r17-r28-r31.spec.ts`; `functions/phoneOrdering.test.js`
-- **Existing coverage:** E2E 11-13 and 31 are callable-level; E2E 60 covers rejection in the UI.
-- **Uncovered scenarios:** Kitchen allergy display, alcohol rejection and reset, mixed shared quantities, rendered alternatives and custom reminders are uncovered.
+- **Existing coverage:** Five Edge Playwright cases passed against local Auth, Firestore and Functions and both apps. They cover Kitchen allergy identities, repeat alcohol rejection and visit reset, mixed quantities, safe Chat alternatives and reminders at 4, 5 and 10 minutes followed by resolution.
+- **Remaining scope:** Full regression and deployed verification.
 - **Required test type:** UI e2e and integration tests.
-- **Evidence:** committed tests and a passing run on the audited commit or later.
+- **Evidence:** Local run on e1b303ce plus working-tree updates in e2e/tests/qa-09.spec.ts. Commit verification remains pending.
 - **Expected results:**
   - Given an approved allergy item, when Kitchen renders it, then the guest and approving manager are shown.
   - Given the first alcohol is rejected, when another alcohol is ordered, then it is held again; a new visit also requires approval.
   - Given two personal and two shared units of one item, when submitted, then quantity approval applies.
   - Given a safe alternative exists, when an item is rejected, then Chat shows that alternative.
   - Given a custom reminder interval, when it elapses, then manager and guest both see the reminder.
-- **Dependencies:** IMP-30, IMP-31, IMP-32
+- **Dependencies:** IMP-30 (FOCUSED_QA_PASSED), IMP-31 (FOCUSED_QA_PASSED), IMP-32 (FOCUSED_QA_PASSED)
 
 ### QA-10 – Verify shared ordering and splits across multiple guest devices
 

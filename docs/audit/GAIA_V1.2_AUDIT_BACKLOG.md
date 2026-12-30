@@ -76,10 +76,10 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-83 | P1 | Implementation | Drink Timing | R21 | Offer only drink timing options backed by an existing course (FOCUSED_QA_PASSED) |
 | IMP-29 | P2 | Implementation | Drink Timing | R22 | Accept natural typed timing answers and clarify ambiguous ones |
 | QA-08 | P2 | QA-only | Drink Timing | R21, R22, R23 | Verify drink timing from guest choice to the Bar board |
-| IMP-30 | P1 | Implementation | Approvals | R25 | Hide held tasks from station devices at the data layer |
-| IMP-31 | P1 | Implementation | Approvals | R28 | Ground rejection alternatives and remove the legacy fourth hold |
-| IMP-32 | P2 | Implementation | Approvals | R29 | Use the configured approval reminder interval everywhere |
-| QA-09 | P2 | QA-only | Approvals | R25, R26, R27, R28, R29 | Verify approval edge cases across guest, manager and station screens |
+| IMP-30 | P1 | Implementation | Approvals | R25 | Hide held tasks from station devices at the data layer (FOCUSED_QA_PASSED) |
+| IMP-31 | P1 | Implementation | Approvals | R28 | Ground rejection alternatives and remove the legacy fourth hold (FOCUSED_QA_PASSED) |
+| IMP-32 | P2 | Implementation | Approvals | R29 | Use the configured approval reminder interval everywhere (FOCUSED_QA_PASSED) |
+| QA-09 | P2 | QA-only | Approvals | R25, R26, R27, R28, R29 | Verify approval edge cases across guest, manager and station screens (FOCUSED_QA_PASSED) |
 | IMP-33 | P3 | Implementation | Approvals | R26 | Honor the owner's explicit alcohol setting |
 | IMP-34 | P3 | Implementation | Approvals | R27 | Let Gaia double-check large quantities in chat and voice |
 | CLR-03 | P3 | Product clarification | Approvals | R28 | Clarify whether a rejection reason is mandatory |
@@ -2053,7 +2053,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Station reads allow PENDING, IN_PROGRESS, READY and SERVED. Managers retain HELD access. Firestore tests verify rejection of held reads and visibility after release.
 
 **User Story:**
 
@@ -2061,10 +2063,10 @@ As a shift manager,
 I want held items to be unreadable by station tablets,
 So that unapproved allergy items never reach preparation.
 
-**Current State:**
+**Baseline before implementation:**
 `firestore.rules` `canReadStationTask` (1488) lets station devices read held tasks; only `stationTickets.ts:82` hides them.
 
-**Gap:**
+**Original gap:**
 Held-task visibility is enforced only in the UI.
 
 **Acceptance Criteria:**
@@ -2095,7 +2097,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The bill resolves menu IDs from the task or the original order line and includes the viewer’s own visit-wide allergy context. Alternatives exclude declared allergens and unknown disclosures. Legacy requiresManagerApproval alone no longer holds orders.
 
 **User Story:**
 
@@ -2103,10 +2107,10 @@ As a guest,
 I want a safe alternative based on all my declared allergies,
 So that I am not offered an unsafe dish.
 
-**Current State:**
+**Baseline before implementation:**
 `functions/phoneOrdering.js:281` reads `menuItemId`, which tasks do not store. `apps/guest-web/src/guestRejection.ts:14-23` considers only the rejected item's allergens. `functions/phoneOrdering.js:641` adds a `requiresManagerApproval` hold.
 
-**Gap:**
+**Original gap:**
 Alternatives rely on name matching and partial allergy context, and a fourth approval type exists.
 
 **Acceptance Criteria:**
@@ -2137,7 +2141,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** The console uses server reminder ordinals for the configured interval. The manager and guest notices refresh at each new interval and clear after a decision.
 
 **User Story:**
 
@@ -2145,10 +2151,10 @@ As a shift manager,
 I want to be re-alerted at the configured interval,
 So that pending approvals are not forgotten.
 
-**Current State:**
+**Baseline before implementation:**
 `apps/manager-console/src/ApprovalsBoard.tsx:350` uses a fixed 180 seconds. `apps/manager-console/src/ManagerQueue.tsx:239` shows a static banner.
 
-**Gap:**
+**Original gap:**
 The console does not consistently follow or repeat the configured reminder.
 
 **Acceptance Criteria:**
@@ -2179,7 +2185,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Five Edge Playwright cases passed against local Auth, Firestore and Functions and both apps. They cover Kitchen allergy identities, repeat alcohol rejection and visit reset, mixed quantities, safe Chat alternatives and reminders at 4, 5 and 10 minutes followed by resolution.
 
 **User Story:**
 
@@ -2187,10 +2195,10 @@ As a QA engineer,
 I want coverage of remaining approval scenarios,
 So that approval gates hold in every path.
 
-**Current State:**
+**Baseline before implementation:**
 E2E 11-13 and 31 are callable-level; E2E 60 covers rejection in the UI.
 
-**Gap:**
+**Original gap:**
 Kitchen allergy display, alcohol rejection and reset, mixed shared quantities, rendered alternatives and custom reminders are uncovered.
 
 **Acceptance Criteria:**

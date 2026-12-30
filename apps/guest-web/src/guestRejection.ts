@@ -35,8 +35,7 @@ export function groundedSafeAlternative(
   },
   menuItems: GuestMenuItem[],
 ): GuestMenuItem | null {
-  const rejectedItem = menuItems.find((item) => item.id === rejected.menuItemId)
-    ?? menuItems.find((item) => item.name === rejected.name);
+  const rejectedItem = menuItems.find((item) => item.id === rejected.menuItemId);
   if (!rejectedItem) return null;
   // A rejection without its verified allergy context cannot justify an alternative.
   // Free-text disclosures cannot be matched to the menu's predefined allergen codes.

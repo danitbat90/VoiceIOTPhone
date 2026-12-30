@@ -982,7 +982,7 @@ describe("phone waiter phase 1 access", () => {
         }),
         setDoc(doc(db, "preparationTasks/task-allergy-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a",
-          preparationStationId: "station-a", status: "PENDING", allergyText: "Free text allergy",
+          preparationStationId: "station-a", status: "HELD", approvalPending: true, allergyFlag: true, allergyText: "Free text allergy",
         }),
         setDoc(doc(db, "allergyDisclosures/task-a"), {
           restaurantId: "restaurant-a", branchId: "branch-a", tableSessionId: "session-a", allergyText: "Pending review",
@@ -1149,8 +1149,20 @@ describe("phone waiter phase 1 access", () => {
     await assertSucceeds(getDoc(doc(runner, "preparationTasks/task-bar-a")));
     await assertFails(getDoc(doc(runner, "payments/payment-a")));
     await assertFails(getDoc(doc(revoked, "preparationTasks/task-a")));
-    await assertSucceeds(getDocs(query(collection(device, "preparationTasks"),
-      where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"), where("preparationStationId", "==", "station-a"))));
+    const stationTasks = query(collection(device, "preparationTasks"),
+      where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"), where("preparationStationId", "==", "station-a"));
+    await assertFails(getDocs(stationTasks));
+    await assertFails(getDocs(query(stationTasks, where("status", "==", "HELD"))));
+    await assertFails(getDoc(doc(device, "preparationTasks/task-allergy-a")));
+    await assertFails(getDoc(doc(runner, "preparationTasks/task-allergy-a")));
+    const live = query(stationTasks, where("status", "in", ["PENDING", "IN_PROGRESS", "READY"]));
+    const before = await assertSucceeds(getDocs(live));
+    expect(before.docs.map(row => row.id)).toEqual(["task-a"]);
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), "preparationTasks/task-allergy-a"), { status: "PENDING", approvalPending: false });
+    });
+    const after = await assertSucceeds(getDocs(live));
+    expect(after.docs.find(row => row.id === "task-allergy-a")?.data().allergyFlag).toBe(true);
     await assertFails(getDocs(query(collection(device, "preparationTasks"),
       where("restaurantId", "==", "restaurant-a"), where("branchId", "==", "branch-a"))));
   });

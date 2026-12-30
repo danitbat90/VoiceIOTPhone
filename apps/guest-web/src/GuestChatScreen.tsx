@@ -110,7 +110,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onOpenService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
-  heldItems: { name: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
+  heldItems: { reminderOrdinal?: number; name: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
   onConfirm?: () => void;
   drinkTimingControls?: ReactNode;
   cashReview?: ReactNode;
@@ -191,7 +191,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}
           </p> : null}
           {heldItems.filter((item) => item.approvalPending && item.approvalReminderDue && !item.approvalRejected).map((item, index) => (
-            <p key={`notice-${index}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
+            <p key={`notice-${index}-${item.reminderOrdinal ?? 1}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
           ))}
         </div>
       </div>

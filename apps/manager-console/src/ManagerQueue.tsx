@@ -105,6 +105,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
   const copy = shiftCopy(locale);
   const floorAlerts = [...new Set(incidents.flatMap((incident) => incident.kinds))];
   const reminders = incidents.filter((incident) => incident.reminderDue);
+  const reminderKey = reminders.map(incident => incident.id + ":" + incident.reminderOrdinal).sort().join("|");
   const tableAlerts: Record<string, string[]> = {};
   const incidentCounts: Record<string, number> = {};
   for (const incident of incidents) {
@@ -259,7 +260,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
         </p>
       ) : null}
       {reminders.length > 0 ? (
-        <p className="flash" role="status">
+        <p key={reminderKey} className="flash" role="status">
           {mq("עדיין ממתינים אישורים. בדקו את תור האישורים.", "Approvals are still waiting. Check the approval queue.", "Подтверждения всё ещё ждут. Откройте очередь.", "لا تزال الموافقات بانتظاركم. راجعوا قائمة الموافقات.")}
         </p>
       ) : null}
@@ -370,7 +371,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
           <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={focusedSession} />
         </>
       ) : tab === "approvals" ? (
-        <ApprovalsBoard restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} focusedSession={focusedSession} />
+        <ApprovalsBoard reminderIds={reminders.map(incident => incident.id.replace(/^approval:/, ""))} restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} focusedSession={focusedSession} />
       ) : tab === "kitchen" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="kitchen" stationId={station?.id} stationTitle={station?.name} />
       ) : tab === "bar" ? (

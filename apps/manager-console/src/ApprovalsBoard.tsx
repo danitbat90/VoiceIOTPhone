@@ -83,6 +83,7 @@ export function ApprovalsBoard({
   role = "SHIFT_MANAGER",
   onCount,
   focusedSession,
+  reminderIds = [],
 }: {
   restaurantId: string;
   branchId: string;
@@ -91,6 +92,7 @@ export function ApprovalsBoard({
   role?: string;
   onCount?: (count: number) => void;
   focusedSession?: string;
+  reminderIds?: string[];
 }) {
   const language = locale ?? (he ? "he" : "en");
   const [allergyNotes, setAllergyNotes] = useState<Record<string, string>>({});
@@ -355,7 +357,7 @@ export function ApprovalsBoard({
       <div className="station-list">
         {waiting === 0 ? <div className="empty"><strong>{approvalsCopy(language, "אין ממתינים", "Nothing is waiting", "Нет ожидающих", "لا يوجد منتظرون")}</strong></div> : null}
         {[...queue].sort((a,b) => Number(b.sessionId === focusedSession) - Number(a.sessionId === focusedSession)).map((item) => (
-          <article key={item.taskId} className={item.kinds.includes("allergy") ? "station-job is-red" : item.ageSeconds >= 180 ? "station-job is-orange" : "station-job"}>
+          <article key={item.taskId} className={item.kinds.includes("allergy") ? "station-job is-red" : reminderIds.includes(item.taskId) ? "station-job is-orange" : "station-job"}>
             <span className="station-job-main">
               <strong>{item.tableLabel}{item.guestName ? ` · ${item.guestName}` : ""}</strong>
               <span>{item.quantity} × {item.name}</span>

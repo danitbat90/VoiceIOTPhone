@@ -45,11 +45,11 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 | R22 | Guest and staff — synchronized drink timing | PARTIALLY_IMPLEMENTED | IMP-29, QA-08 |
 | R23 | Backend and Bar — scheduled release | PARTIALLY_IMPLEMENTED | IMP-28, QA-08 |
 | R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17 (FOCUSED_QA_PASSED), IMP-22, IMP-27, IMP-55 (FOCUSED_QA_PASSED) |
-| R25 | Shift Manager — allergy approval | PARTIALLY_IMPLEMENTED | CLR-01, IMP-30, QA-09 |
-| R26 | Shift Manager — first alcohol | PARTIALLY_IMPLEMENTED | QA-09, IMP-33 |
-| R27 | Guest, staff and Shift Manager — quantity approval | PARTIALLY_IMPLEMENTED | QA-09, IMP-34 |
-| R28 | Shift Manager — approval decisions | PARTIALLY_IMPLEMENTED | IMP-31, QA-09, CLR-03 |
-| R29 | Owner, Shift Manager and Guest — approval reminders | PARTIALLY_IMPLEMENTED | IMP-32, QA-09 |
+| R25 | Shift Manager — allergy approval | PARTIALLY_IMPLEMENTED | CLR-01, IMP-30 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED) |
+| R26 | Shift Manager — first alcohol | PARTIALLY_IMPLEMENTED | QA-09 (FOCUSED_QA_PASSED), IMP-33 |
+| R27 | Guest, staff and Shift Manager — quantity approval | PARTIALLY_IMPLEMENTED | QA-09 (FOCUSED_QA_PASSED), IMP-34 |
+| R28 | Shift Manager — approval decisions | PARTIALLY_IMPLEMENTED | IMP-31 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED), CLR-03 |
+| R29 | Owner, Shift Manager and Guest — approval reminders | PARTIALLY_IMPLEMENTED | IMP-32 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED) |
 | R30 | Guest — Table view | PARTIALLY_IMPLEMENTED | IMP-35, QA-10 |
 | R31 | Guest — For the table and split allocation | IMPLEMENTED_TESTS_INCOMPLETE | QA-10 |
 | R32 | Authorized staff — Staff order entry | PARTIALLY_IMPLEMENTED | IMP-36, CLR-04, QA-11 |
@@ -376,7 +376,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/phoneOrdering.js:685,734-823`; `functions/phoneFloor.js` `approveGuestOrderLine` (522); `ApprovalsBoard.tsx:354-363`; `StationLine.tsx:95-100`; `firestore.rules` `canReadStationTask` (1488)
 - **Existing automated tests:** `functions/phoneOrdering.test.js:435`; `FloorPanel.test.tsx:176`; E2E 11, 12 (callable); E2E 60 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Prevent station devices from reading held tasks. Stories: CLR-01, IMP-30, QA-09.
+- **Remaining work:** Station access passed local checks. Resolve CLR-01 and verify the deployed rules. Stories: CLR-01, IMP-30 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R26 – Shift Manager — first alcohol
@@ -387,7 +387,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/alcohol.js` `menuItemIsAlcohol` (52); `functions/phoneOrdering.js:637,732`; `functions/phoneFloor.js:590-605`; `RestaurantOperations.tsx:1652`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:706`; `functions/alcohol.test.js:5,22`; E2E 31 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Honor the owner's explicit alcohol setting. Stories: QA-09, IMP-33.
+- **Remaining work:** Honor the owner's explicit alcohol setting. Stories: QA-09 (FOCUSED_QA_PASSED), IMP-33.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R27 – Guest, staff and Shift Manager — quantity approval
@@ -398,7 +398,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/phoneOrdering.js:679-686,744`; `GuestExperience.tsx:1141-1148,1227-1232`; `StaffOrderEntry.tsx:132,210`; `functions/guestLiveCart.js:419`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:593`; `GuestExperience.test.tsx:329,373`; `StaffOrderEntry.test.tsx:106`; E2E 31 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Let Gaia double-check quantity through chat and voice. Stories: QA-09, IMP-34.
+- **Remaining work:** Let Gaia double-check quantity through chat and voice. Stories: QA-09 (FOCUSED_QA_PASSED), IMP-34.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R28 – Shift Manager — approval decisions
@@ -409,7 +409,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/phoneFloor.js` `approvalDecision` (509), `approveGuestOrderLine` (522); `ApprovalsBoard.tsx:296`; `guestRejection.ts` `groundedSafeAlternative` (26); `functions/phoneOrdering.js:281,641`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:644`; `ApprovalsBoard.test.tsx:123`; `guestRejection.test.ts:25`; E2E 60 (UI); E2E 58 (UI, not run in this audit)
 - **Manual evidence:** `docs/qa/DEFECT_LOG.md` records QA-06 closed on 2026-12-19.
-- **Remaining work:** Remove the legacy hold, ground alternatives on item IDs and all declared allergens, and clarify whether a rejection reason is mandatory. Stories: IMP-31, QA-09, CLR-03.
+- **Remaining work:** Clarify whether a rejection reason is mandatory. The legacy hold and alternative fixes passed local tests. Stories: IMP-31 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED), CLR-03.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R29 – Owner, Shift Manager and Guest — approval reminders
@@ -420,7 +420,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/branchIncidents.js` `approvalReminderOrdinal` (9); `AdminSettings.tsx:323`; `ManagerQueue.tsx:239-263`; `ApprovalsBoard.tsx:350`; `functions/managerPush.js:96-102`; `GuestChatScreen.tsx:193`
 - **Existing automated tests:** `functions/branchIncidents.test.js:24,101`; `functions/managerPush.test.js:19,43`; `GuestExperience.test.tsx:1031`
 - **Manual evidence:** None documented.
-- **Remaining work:** Use the configured interval everywhere and re-alert in the console. Stories: IMP-32, QA-09.
+- **Remaining work:** Configured reminders passed locally. Verify in the deployed environment. Stories: IMP-32 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R30 – Guest — Table view

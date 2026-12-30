@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalReminderDue, collectBranchIncidents, readBranchIncidents } from "./branchIncidents.js";
+import { approvalReminderOrdinal, approvalReminderDue, collectBranchIncidents, readBranchIncidents } from "./branchIncidents.js";
 
 const scope = { restaurantId: "r1", branchId: "b1" };
 const session = { ...scope, id: "s1", tableId: "t1", tableLabel: "1", status: "OPEN" };
@@ -68,6 +68,9 @@ test("untrusted cross-branch rows and timestamp-less work never raise a false la
     failures: [task("paid", { status: "RESOLVED", createdAt: old })] });
   assert.deepEqual(result.incidents, []);
   assert.equal(approvalReminderDue(undefined, 3, nowMs), false);
+  assert.equal(approvalReminderDue(nowMs - 240_000, 5, nowMs), false);
+  assert.equal(approvalReminderDue(nowMs - 300_000, 5, nowMs), true);
+  assert.equal(approvalReminderOrdinal(nowMs - 600_000, 5, nowMs), 2);
   assert.equal(approvalReminderDue(nowMs - 180_000, 0, nowMs), true);
   assert.equal(approvalReminderDue(nowMs - 179_999, 3, nowMs), false);
 });

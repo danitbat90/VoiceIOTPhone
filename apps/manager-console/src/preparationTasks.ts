@@ -1,5 +1,8 @@
 /** Every unfinished preparation state. READY stays here because Runners still have to serve it. */
-export const LIVE_PREPARATION_STATUSES = ["HELD", "PENDING", "IN_PROGRESS", "READY"];
+export const STATION_PREPARATION_STATUSES = ["PENDING", "IN_PROGRESS", "READY"];
+
+/** Manager approval queries must also include work waiting for release. */
+export const LIVE_PREPARATION_STATUSES = ["HELD", ...STATION_PREPARATION_STATUSES];
 
 /** States in which an unpriced remake still waits for a pricing decision. */
 export const UNDECIDED_REMAKE_STATUSES = [...LIVE_PREPARATION_STATUSES, "SERVED"];
