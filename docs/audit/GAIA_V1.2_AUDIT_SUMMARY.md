@@ -1,9 +1,21 @@
 # GAIA V1.2 Audit Summary
 
-Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
+Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Local verification update (30 December 2026): ZIP baseline `eeed675` plus IMP-08 and IMP-15. Earlier local checks used `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+
+V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+
+Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+
+## Changes on 136027f
+
+- **Guest entry and chat (IMP-09 to IMP-14).** Closed visits show a read-only payment summary. Closed tables retry previews every five seconds. Guests see localized errors, translated menu labels, context-sensitive quick replies and corrected chat order statuses.
+- **Gaia and privacy (IMP-18 to IMP-20).** Gaia identifies as an AI assistant, uses verified menu facts for recommendations and answers restaurant questions with a scoped FAQ fallback. The chat notice reflects the effective transcript policy.
+- **Menu and ordering (IMP-23, IMP-26, IMP-27).** Search spans categories. The cart bar totals unsent items only. Review separates locked items from editable drafts and Bill displays the shared balance. Submission failures retain the draft and retry key.
+- **Approvals and table view (IMP-33 to IMP-35).** Explicit alcohol settings take precedence. Large quantities require renewed confirmation after changes. Shared submissions count for their sender. Approval and timing badges are visible, and the nudge is limited to one per visit and diner in the same tab.
+- **Payments (IMP-51 to IMP-54).** Existing cash requests remain collectible after cash is disabled. Managers can reverse earlier payments with an audited reason. Failure alerts follow affected quantities and shares. Gaia adds one goodbye per settled payment for the payer and covered diners.
 
 ## Guest entry and voice on eeed675
 
@@ -76,12 +88,14 @@ One Firebase project supports multiple independent restaurants. The initial pilo
 **Feature toggle (required behavior, IMP-82):** the existing `restaurants.payplusPaymentsEnabled` flag, which must default to OFF. The backend enforces it through `payplusRestaurantEnabled` together with the server configuration gate `payplusEnabled`. `getGuestTableBill` hides PayPlus when it is OFF, and `createItemPaymentAccount` and `hostedCheckout` reject new PayPlus checkouts. The owner setting in `AdminSettings.tsx` and the default in `management.ts` follow the same OFF default. Payments already issued before the toggle was turned OFF can still be settled by the webhook and reconciliation. Cash uses its own `cashPaymentsEnabled` setting.
 
 ## Local story status
+Earlier runs on prior working trees:
+
 Local unit and type checks passed. The IMP-02 integration run passed all 57 security and 660 Functions tests without skips. The full browser rerun was blocked by unavailable emulator ports. Local Edge component checks passed for IMP-02, IMP-05 and IMP-46. Full acceptance remains open.
 
 - Local batch on e1b303ce passed 257 manager tests, manager type checking and two targeted Firestore integration cases. All six Playwright cases in e2e/tests/qa-16.spec.ts passed in Edge against the local Auth, Firestore and Functions emulators and both Vite apps on e1b303ce with the working-tree changes. The cases cover two areas, guest stock, edit, void, comp and the closed seat report. The run took 1.3 minutes.
 - QA-09 passed locally. Five Edge Playwright cases passed against local Auth, Firestore and Functions and both apps. They cover Kitchen allergy identities, repeat alcohol rejection and visit reset, mixed quantities, safe Chat alternatives and reminders at 4, 5 and 10 minutes followed by resolution.
-- 41 of 82 implementation stories have code changes. All 41 passed focused checks. Full acceptance remains open.
-- 41 implementation stories remain open. No story is marked fully verified by this update. The full Definition of Done includes regression and browser checks.
+- 60 of 82 implementation stories passed focused checks (73.2%). Full acceptance remains open.
+- 22 mandatory implementation stories remain open. No story is marked fully verified by this update. The full Definition of Done includes regression and browser checks.
 - See QA coverage for the local run and outstanding evidence.
 
 ## Backlog size
@@ -126,17 +140,17 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 
 ## Recommended execution order
 
-1. **Implemented in the working tree, pending full acceptance:** IMP-02 (FOCUSED_QA_PASSED), IMP-77 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), IMP-83 (FOCUSED_QA_PASSED), IMP-01 (FOCUSED_QA_PASSED), IMP-03 (FOCUSED_QA_PASSED), IMP-05 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), IMP-38 (FOCUSED_QA_PASSED), IMP-39 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-16 (FOCUSED_QA_PASSED), IMP-17 (FOCUSED_QA_PASSED), IMP-66 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED), IMP-30 (FOCUSED_QA_PASSED), IMP-31 (FOCUSED_QA_PASSED), IMP-32 (FOCUSED_QA_PASSED), IMP-07 (FOCUSED_QA_PASSED), IMP-08 (FOCUSED_QA_PASSED), IMP-15 (FOCUSED_QA_PASSED), IMP-21 (FOCUSED_QA_PASSED), IMP-22 (FOCUSED_QA_PASSED), IMP-28 (FOCUSED_QA_PASSED), IMP-29 (FOCUSED_QA_PASSED), IMP-41 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-69 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED), IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), IMP-50 (FOCUSED_QA_PASSED).
+1. **Focused checks passed, pending full acceptance:** IMP-01, IMP-02, IMP-03, IMP-05, IMP-07, IMP-08, IMP-09, IMP-10, IMP-11, IMP-12, IMP-13, IMP-14, IMP-15, IMP-16, IMP-17, IMP-18, IMP-19, IMP-20, IMP-21, IMP-22, IMP-23, IMP-26, IMP-27, IMP-28, IMP-29, IMP-30, IMP-31, IMP-32, IMP-33, IMP-34, IMP-35, IMP-38, IMP-39, IMP-40, IMP-41, IMP-42, IMP-43, IMP-44, IMP-45, IMP-46, IMP-47, IMP-48, IMP-50, IMP-51, IMP-52, IMP-53, IMP-54, IMP-55, IMP-56, IMP-57, IMP-64, IMP-65, IMP-66, IMP-67, IMP-68, IMP-69, IMP-70, IMP-77, IMP-82, IMP-83.
 2. **Resolve product clarifications in parallel with the first fixes:** CLR-01, CLR-03, CLR-04, CLR-05, CLR-06, CLR-07.
 3. **Secure cross-restaurant isolation:** complete QA-01.
 4. **Fix P0 payment integrity and balance correctness:** complete full-system regression and the Definition of Done for IMP-43, IMP-44, IMP-65, IMP-45 and IMP-64.
 5. **Fix P0 allergy and remake correctness:** complete full-system regression and the Definition of Done for IMP-38 and IMP-39.
 6. **Fix P0 station routing and order visibility:** verify the rendered tablets in QA-15.
 7. **Bring the full test suite into CI:** QA-19.
-8. **Complete P1 implementation work and the prerequisites of P1 verification:** IMP-18, IMP-53.
+8. **P1 implementation prerequisites:** IMP-18 and IMP-53 passed focused checks. Continue with the related verification.
 9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-23, QA-24, QA-14.
-10. **Deliver P2 implementation and verification:** IMP-04, IMP-06, QA-02, IMP-09, IMP-10, IMP-11, IMP-12, IMP-13, QA-03, QA-04, IMP-19, IMP-23, IMP-24, IMP-25, IMP-26, IMP-27, QA-07, IMP-35, IMP-36, IMP-37, QA-10, QA-11, IMP-51, IMP-52, IMP-58, IMP-59, IMP-60, IMP-61, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
-11. **Finish P3 items:** IMP-14, IMP-20, IMP-33, IMP-34, IMP-54, IMP-63, QA-22.
+10. **Deliver P2 implementation and verification:** IMP-04, IMP-06, QA-02, QA-03, QA-04, IMP-24, IMP-25, QA-07, IMP-36, IMP-37, QA-10, QA-11, IMP-58, IMP-59, IMP-60, IMP-61, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
+11. **Finish P3 items:** IMP-63, QA-22.
 12. **Complete blocked work as each external dependency becomes available (start arranging these now):** BLK-01, BLK-02, BLK-04, BLK-05.
 13. **Before activating PayPlus (outside V1):** BLK-03, IMP-49.
 

@@ -1,5 +1,5 @@
 import { normalizeMenuText, rankMenuItems } from "./menuSearch.js";
-import { menuDisplayName } from "./menuNames.js";
+import { localizedNameValues, menuDisplayName } from "./menuNames.js";
 import { englishAddCommand, splitDishCount, uncertainOrder } from "./orderUtterance.js";
 
 function asArray(value) {
@@ -81,6 +81,7 @@ export function assistantAskedToConfirmOrder(text) {
     "תרצו שאוסיף", "תרצי שאוסיף", "תרצה שאוסיף", "תרצו להוסיף", "תרצי להוסיף", "תרצה להוסיף",
     "שאוסיף אותה", "שאוסיף אותו", "שאוסיף את זה", "אוסיף אותה להזמנה", "אוסיף אותו להזמנה",
     "כתבו תוסיף", "add it",
+    "¿quieres que lo añada", "añadir a tu pedido", "ajouter à votre commande", "هل أضيف", "добавить в заказ",
     "should i add", "add this to your order", "add these to your order", "shall i add", "go ahead and add",
     "אוסיף לך", "מוסיף לך", "להוסיף לך", "confirm and add",
   ].some((needle) => value.includes(needle))) return true;
@@ -206,11 +207,12 @@ export function matchModifierOption(guestText, modifierGroups) {
   const candidates = [];
   for (const group of asArray(modifierGroups)) {
     for (const option of asArray(group.options)) {
-      candidates.push({ group, option });
+      if (option.available !== false) candidates.push({ group, option });
     }
   }
 
   for (const candidate of candidates) {
+    if (localizedNameValues(candidate.option.localizedNames).some(name => normalizeMenuText(name) === value)) return candidate;
     const name = normalizeMenuText(candidate.option.name);
     if (name === value || name.includes(value) || value.includes(name)) return candidate;
   }

@@ -124,7 +124,7 @@ describe("IMP-16 guest chat voice UI", () => {
   it("IMP-16 C5 keeps the ordinary message for other voice failures", async () => {
     await render("en", { startVoice: async () => { throw new Error("Microphone is unavailable."); }, stopVoice: async () => undefined });
     await hold();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Microphone is unavailable.");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(MESSAGES.en.guest.voiceFailed);
     expect(mic().getAttribute("aria-pressed")).toBe("false");
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "@voice-iot-waiter/i18n";
 import { isPrivateLanHostname } from "@voice-iot-waiter/firebase-data/emulatorHost";
 import type { GuestChatMessage, GuestJoinResult, GuestServices, GuestVoiceHandlers, GuestVoiceVisual } from "./entryFlow";
@@ -25,7 +25,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   /** One hold is one exchange. Echo during the reply must not open a second turn. */
   const utteranceOpenRef = useRef(false);
   const latest = useRef({ rememberLiveLine, reviewSubmission });
-  useEffect(() => { latest.current = { rememberLiveLine, reviewSubmission }; });
+  useLayoutEffect(() => { latest.current = { rememberLiveLine, reviewSubmission }; });
 
   function speakAssistant(sessionId: string) {
     if (mutedRef.current) return;
@@ -36,7 +36,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
     if (error instanceof Error && ["NotAllowedError", "PermissionDeniedError"].includes(error.name)) return t.guest.voiceFailed;
     const message = error instanceof Error ? error.message : "";
     if (message.startsWith("AI_DISABLED")) return t.guest.assistantUnavailable;
-    return message || t.guest.voiceFailed;
+    return t.guest.voiceFailed;
   }
 
   async function stopVoice() {
@@ -50,7 +50,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
     try {
       await services.stopVoice?.();
     } catch (error) {
-      setOrderError(error instanceof Error ? error.message : t.guest.voiceFailed);
+      setOrderError(voiceError(error));
     }
   }
 

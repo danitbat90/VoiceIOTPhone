@@ -92,7 +92,7 @@ test("70 R21 mixed cart hides unavailable courses and explains a stale choice", 
 
   await add("Pasta", "Mains");
   await add("Lemonade", "Drinks");
-  await nav.getByRole("button", { name: /Bill/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(chips).toHaveText(["Now", "With mains"]);
   await gaia.capture(page, "r21-main-and-drink");
   await chips.filter({ hasText: "Now" }).click();
@@ -101,7 +101,7 @@ test("70 R21 mixed cart hides unavailable courses and explains a stale choice", 
   const first = (await gaia.rows("orders").get()).docs[0];
 
   await add("Lemonade", "Drinks");
-  await nav.getByRole("button", { name: /Bill/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(chips).toHaveText(["Now", "With mains"]);
   await chips.filter({ hasText: "With mains" }).click();
   await expect(confirm).toBeEnabled();

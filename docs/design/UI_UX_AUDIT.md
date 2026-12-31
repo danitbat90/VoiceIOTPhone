@@ -2,7 +2,11 @@
 
 Date: 2026-12-19. Uncommitted `feature/gaia-v1.2-product-completion` tree. Evidence is local Edge captures under `e2e/test-results/visual/`. This audit does not grant visual acceptance.
 
-## What the current captures show
+## Package checkpoint on 136027f
+
+The guest UI now separates Review and Bill, displays locked items and localized submission failures, and shows privacy, approval and timing states. Chat includes quick replies and payment goodbyes. The manager floor includes a reason dialog for cash reversals. The [QA coverage report](../audit/GAIA_V1.2_QA_COVERAGE.md) records component checks. The captures below document the earlier visual review. New visual acceptance remains pending.
+
+## What the earlier captures show
 
 - 320 Hebrew chat shows Water, Napkins, Staff, and More.
 - 360 English chat shows the same shortcuts on forest-gold dark.

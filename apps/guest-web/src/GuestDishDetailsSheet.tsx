@@ -118,7 +118,7 @@ export function GuestDishDetailsSheet({
           <DishPhoto src={item.imageUrl} alt={title} />
           <div className="guest-dish-copy">
             <h2 id={titleId} tabIndex={-1}>{title}</h2>
-            {item.description ? <p>{item.description}</p> : null}
+            {item.description ? <p>{item.localizedDescriptions?.[locale] || item.description}</p> : null}
             {allergenTags.length ? <p className="guest-dish-allergens-data">{t.guest.dishAllergens(allergenTags.map((id) => t.guest.allergenLabels[id as keyof typeof t.guest.allergenLabels] ?? id).join(", "))}</p> : null}
             {allergenStatus === "partial" ? <p className="guest-tag is-warning">{t.guest.allergensPartial}</p> : null}
             {allergenStatus === "unverified" ? <p className="guest-tag is-warning">{t.guest.allergensUnverified}</p> : null}
@@ -141,7 +141,7 @@ export function GuestDishDetailsSheet({
           return (
             <fieldset key={group.id} className="guest-dish-group" disabled={out || busy}>
               <legend className="guest-dish-group-head">
-                <span>{group.name || t.guest.options}</span>
+                <span>{menuDisplayName(group.name, group.localizedNames, locale) || t.guest.options}</span>
                 <span className="guest-dish-badge">{badge}</span>
               </legend>
               <div className={rule.control === "choice" ? "guest-dish-choices" : "guest-dish-checks"}>
@@ -160,7 +160,7 @@ export function GuestDishDetailsSheet({
                         disabled={out || option.available === false}
                         onClick={() => choose(group.id, option.id)}
                       >
-                        <span>{option.name}</span>
+                        <span>{menuDisplayName(option.name, option.localizedNames, locale)}</span>
                         {price ? <span className="guest-dish-extra">+{price}</span> : null}
                         {on ? <span aria-hidden="true">✓</span> : null}
                       </button>
@@ -178,7 +178,7 @@ export function GuestDishDetailsSheet({
                     >
                       <span className="guest-dish-check-copy">
                         <span className="guest-dish-tick" aria-hidden="true">{on ? "✓" : ""}</span>
-                        <span>{option.name}</span>
+                        <span>{menuDisplayName(option.name, option.localizedNames, locale)}</span>
                       </span>
                       {price ? <span className="guest-dish-extra">+{price}</span> : null}
                     </button>

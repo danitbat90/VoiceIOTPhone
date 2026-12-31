@@ -64,10 +64,11 @@ const shakshuka = item({
 const menu = { categories, items: [salmon, hummus, red, malt, secret, shakshuka] };
 
 describe("guest menu browse", () => {
-  it("searches dish names and descriptions inside the selected category", () => {
+  it("IMP-23 searches across categories and restores the selected category when cleared", () => {
     expect(visibleMenuItems(menu, { query: "tahini", categoryId: null, vegOnly: false, hiddenAllergens: [] }).map((row) => row.id)).toEqual(["hummus"]);
     expect(visibleMenuItems(menu, { query: "HUMMUS", categoryId: null, vegOnly: false, hiddenAllergens: [] }).map((row) => row.id)).toEqual(["hummus"]);
-    expect(visibleMenuItems(menu, { query: "oak", categoryId: "starters", vegOnly: false, hiddenAllergens: [] })).toEqual([]);
+    expect(visibleMenuItems(menu, { query: "oak", categoryId: "starters", vegOnly: false, hiddenAllergens: [] }).map(row => row.id)).toEqual(["malt"]);
+    expect(visibleMenuItems(menu, { query: " ", categoryId: "starters", vegOnly: false, hiddenAllergens: [] }).map(row => row.id)).not.toContain("malt");
     expect(visibleMenuItems(menu, { query: "oak", categoryId: "alcohol", vegOnly: false, hiddenAllergens: [] }).map((row) => row.id)).toEqual(["malt"]);
   });
 

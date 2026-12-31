@@ -563,7 +563,9 @@ async function submitOrder(db, participantId, data, staff = null) {
     const branch = branchSnap.data();
     const restaurant = await tx.get(db.collection("restaurants").doc(session.restaurantId));
     if (!restaurant.exists || !operatingAvailable(restaurant.data(), branch)) {
-      fail("failed-precondition", "Ordering is not currently available.");
+      const error = new TableSessionError("failed-precondition", "Ordering is not currently available.");
+      error.orderFailure = { reason: "ORDERING_UNAVAILABLE" };
+      throw error;
     }
 
     const itemIds = [...new Set(lines.map((line) => line.menuItemId))];
@@ -669,7 +671,11 @@ async function submitOrder(db, participantId, data, staff = null) {
       if (station.restaurantId !== session.restaurantId || station.branchId !== session.branchId) {
         fail("failed-precondition", "A preparation station belongs to another branch.");
       }
-      if (station.status !== "ACTIVE") fail("failed-precondition", `${station.name || "A station"} is not accepting new orders.`);
+      if (station.status !== "ACTIVE") {
+        const error = new TableSessionError("failed-precondition", `${station.name || "A station"} is not accepting new orders.`);
+        error.orderFailure = { reason: "STATION_PAUSED" };
+        throw error;
+      }
       stations.set(snap.id, station);
     }
     for (const line of built) {

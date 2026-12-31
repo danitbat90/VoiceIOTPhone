@@ -130,6 +130,54 @@ describe("guest table view", () => {
     });
   }
 
+  it("IMP-35 shows shared approval and a timed drink without a sent badge", async () => {
+    const timed: GuestTableView = {
+      ...view,
+      sharedItems: [{ ...view.sharedItems[0], status: "HELD", approvalPending: true }],
+      participants: [{ ...view.participants[0], dishes: [{
+        ...view.participants[0].dishes[0], name: "Tea", status: "HELD", waitingForTiming: true,
+      }] }],
+    };
+    await renderGuest(<TableView view={timed} loading={false} error={false} locale="en"
+      t={(await import("@voice-iot-waiter/i18n")).MESSAGES.en} busy={false}
+      onRetry={() => undefined} onSaveAllocation={() => undefined} onAddDish={() => undefined} viewerId="ada" />);
+    expect(host?.querySelector(".guest-shared-card .guest-hold-badge")?.textContent).toBe("Waiting for manager");
+    await act(async () => { host!.querySelector<HTMLButtonElement>("button.guest-person")!.click(); });
+    expect(host?.querySelector(".guest-order-card .guest-status-badge")?.textContent).toBe("Waiting for timing");
+  });
+
+  it("IMP-35 remembers the nudge on reload only for the same visit and diner", async () => {
+    sessionStorage.clear();
+    const menu: GuestMenuResult = {
+      restaurantName: "Harbor House", branchName: "Port", tableLabel: "12", currency: "ILS",
+      empty: true, categories: [], items: [], messages: [],
+    };
+    const show = async (id: string, viewer: string, submitted = false) => {
+      const joined: GuestJoinResult = { session: { id, tableLabel: "12", restaurantName: "Harbor House",
+        branchName: "Port", status: "OPEN" }, menu };
+      const services: GuestServices = {
+        ensureAnonymous: async () => undefined, join: async () => joined, loadMenu: async () => menu,
+        ask: async () => { throw Error(); }, viewerId: () => viewer,
+        loadTableView: async () => ({ ...view, sessionId: id, participants: view.participants.map(person => ({
+          ...person, status: person.id === viewer && !submitted ? "CHOOSING" : "SENT",
+        })) }),
+      };
+      await renderGuest(<GuestExperience joinedVisit={joined} services={services} openChatOnEntry />);
+      const nudged = host!.textContent!.includes("Others have confirmed");
+      await act(async () => { root!.unmount(); });
+      host!.remove();
+      root = null;
+      host = null;
+      return nudged;
+    };
+    expect(await show("shared", "ada", true)).toBe(false);
+    expect(await show("visit", "ada")).toBe(true);
+    expect(await show("visit", "ada")).toBe(false);
+    expect(await show("visit", "ben")).toBe(true);
+    expect(await show("next", "ada")).toBe(true);
+    sessionStorage.clear();
+  });
+
   it("renders participants, held items, shared dishes, and course progress", async () => {
     await renderGuest(
       <TableView
@@ -916,8 +964,8 @@ describe("guest table actions", () => {
     const menuButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Menu");
     await act(async () => { menuButton?.click(); });
     expect(host.textContent).toContain("Bread");
-    const bill = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Bill"));
-    await act(async () => { bill?.click(); });
+    const review = [...host.querySelectorAll("button")].find((button) => button.textContent === "Review");
+    await act(async () => { review?.click(); });
     expect(host.textContent).toContain("For the table · Ada");
   });
 });

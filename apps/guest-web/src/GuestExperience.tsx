@@ -30,6 +30,7 @@ import { useGuestChatVoice } from "./useGuestChatVoice";
 import { cashPaymentIntent, type CashPaymentIntent } from "./cashPaymentIntent";
 import { GuestChatScreen, GuestChatMute } from "./GuestChatScreen";
 import { DemoCardForm } from "./DemoCardForm";
+import { shownModifiers } from "./GuestDinerBill";
 import { GuestDishCard } from "./GuestDishCard";
 import { GuestDishDetailsSheet } from "./GuestDishDetailsSheet";
 import { GuestServiceScreen, submittedBillDishes } from "./GuestServiceScreen";
@@ -207,6 +208,10 @@ function chatDraftLines(
     if (quantity < 1) return [];
     const item = menu?.items.find((candidate) => candidate.id === line.menuItemId);
     const detail = matchingOrderLine(order, line);
+    const optionNames = selectedOptionNames(item, line.modifierOptionIds, locale);
+    const modifiers = optionNames.length ? optionNames : detail?.modifiers
+      ?.filter(option => line.modifierOptionIds.includes(option.optionId))
+      .map(option => option.optionName) ?? [];
     const name = unsentLineName(line, menu?.items ?? [], order, locale);
     if (!name) return [];
     const currency = item?.currency || menu?.currency || order?.currency || "ILS";
@@ -226,6 +231,7 @@ function chatDraftLines(
       id: line.lineId || line.menuItemId,
       name,
       note: [
+        modifiers.join(", "),
         line.shared && sharedLabel(line),
         line.allergyFlag ? allergyHold : null,
         line.notes,
@@ -287,7 +293,8 @@ export function GuestExperience({
   const sending = useRef(false);
   const paying = useRef(false);
   const cartRevision = useRef(0);
-  const [orderOpen, setOrderOpen] = useState(false);
+  const [orderPage, setOrderPage] = useState<"review" | "bill" | null>(null);
+  const orderOpen = orderPage !== null;
   const [orderError, setOrderError] = useState<string | null>(null);
   const { bill, billUnavailable, refreshBill } = useGuestBill(services, sessionId, flow.step === "ready" && !submitting);
   const canDraftShared = Boolean(services.saveDraftCart && (!services.loadBill || (bill && !billUnavailable && bill.sharedDraftsEnabled !== false)));
@@ -314,7 +321,6 @@ export function GuestExperience({
   }>(null);
   const payplusSandbox = bill?.checkout?.environment !== "production";
   const [receiptOpen, setReceiptOpen] = useState(false);
-  const cashGoodbyes = useRef(new Set<string>());
   const [addingId, setAddingId] = useState<string | null>(null);
   const [dishSheet, setDishSheet] = useState<null | { itemId: string; lineId?: string }>(null);
   const [dishError, setDishError] = useState<string | null>(null);
@@ -367,6 +373,7 @@ export function GuestExperience({
   const cashCheckout = Boolean(services.requestPayment && bill && bill.cashEnabled !== false);
   const sharedPayableMinor = Math.max(0, bill?.sharedPayableMinor ?? bill?.outstandingMinor ?? 0);
   const viewerId = services.viewerId?.() ?? null;
+  const sentOrders = billedOrders.filter(ticket => viewerId && ticket.guestId === viewerId && ticket.status !== "DRAFT");
   const paymentScope = JSON.stringify([sessionId, viewerId]);
   const paymentHistory = useRef<{ scope: string; ids: Set<string> } | null>(null);
   const [paymentUpdate, setPaymentUpdate] = useState<{ scope: string; ids: string[] } | null>(null);
@@ -384,20 +391,35 @@ export function GuestExperience({
         if (!fresh.length && retained.length === existing.length) return current;
         return { scope: paymentScope, ids: [...retained, ...fresh] };
       });
-      for (const payment of visible) {
-        const receiptKey = JSON.stringify([sessionId, payment.paymentId]);
-        if (payment.method === "CASH" && !ids.has(payment.paymentId) && !cashGoodbyes.current.has(receiptKey)
-          && (payment.payerId === viewerId || payment.coverage.some((line) => line.guestId === viewerId))) {
-          cashGoodbyes.current.add(receiptKey);
-          noteOrderChange(labels.goodbye);
-        }
-      }
     } else {
       setPaymentUpdate(null);
     }
     for (const payment of visible) ids.add(payment.paymentId);
     paymentHistory.current = { scope: paymentScope, ids };
   }, [bill, billUnavailable, paymentScope, viewerId]);
+  const addGoodbyes = useCallback((paymentIds: string[]) => {
+    if (!paymentIds.length) return;
+    setMessages(current => {
+      const seen = new Set(current.map(message => message.goodbyeKey));
+      const additions: GuestChatMessage[] = [];
+      for (const id of paymentIds) {
+        const goodbyeKey = JSON.stringify([paymentScope, id]);
+        if (seen.has(goodbyeKey)) continue;
+        seen.add(goodbyeKey);
+        additions.push({
+          role: "ASSISTANT", text: labels.goodbye, goodbyeKey,
+          menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false,
+        });
+      }
+      return additions.length ? [...current, ...additions] : current;
+    });
+  }, [paymentScope, labels.goodbye]);
+  useEffect(() => {
+    if (!viewerId || !bill || billUnavailable) return;
+    const covered = (bill.payments ?? []).filter(payment => payment.payerId === viewerId
+      || payment.coverage.some(line => line.guestId === viewerId));
+    addGoodbyes(covered.map(payment => payment.paymentId));
+  }, [bill, billUnavailable, viewerId, addGoodbyes, messages]);
   const participants = tableState.view?.participants;
   const shouldNudge = participants?.some((person) => person.id === viewerId && person.status === "CHOOSING")
     && participants.some((person) => person.id !== viewerId && person.status !== "CHOOSING");
@@ -406,6 +428,13 @@ export function GuestExperience({
     if (!shouldNudge || !chatOpen || nudged.current === paymentScope || submittedInChat
       || tableState.view?.sessionId !== sessionId || tableState.error || tableState.loading || billUnavailable) return;
     nudged.current = paymentScope;
+    const key = `gaia:order-nudge:${paymentScope}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch {
+      // The in-memory guard still applies when browser storage is unavailable.
+    }
     noteOrderChange(labels.nudge);
   }, [shouldNudge, chatOpen, submittedInChat, tableState.error, tableState.loading, tableState.view?.sessionId, sessionId, paymentScope, billUnavailable, labels.nudge]);
   const figures = bill ? billFigures(bill) : null;
@@ -428,7 +457,7 @@ export function GuestExperience({
     || (receiptOpen && receipt?.paymentId && !bill.payments?.some(p => p.paymentId === receipt.paymentId)));
   const payBlocked = submitting || billUnavailable || Boolean(staleTarget || editingSplit);
   const checkoutView = receiptOpen && receipt ? "receipt" : cardPay ? "demo" : payMethod ? "method" : "bill";
-  const surface = orderOpen ? checkoutView : serviceOpen ? "service" : chatOpen ? "chat" : tableOpen ? "table" : "menu";
+  const surface = orderPage === "review" ? "review" : orderOpen ? checkoutView : serviceOpen ? "service" : chatOpen ? "chat" : tableOpen ? "table" : "menu";
   const previousSurface = useRef(surface);
   const returnTo = useRef<"menu" | "chat">("menu");
   const paymentOpener = useRef<string | null>(null);
@@ -444,13 +473,13 @@ export function GuestExperience({
     if (previousSurface.current === surface) return;
     const from = previousSurface.current;
     previousSurface.current = surface;
-    if (surface === "bill" && (from === "chat" || from === "menu")) returnTo.current = from;
+    if ((surface === "bill" || surface === "review") && (from === "chat" || from === "menu")) returnTo.current = from;
     const restored = surface === "bill" && paymentOpener.current
       ? document.querySelector<HTMLElement>(`#guest-order [data-pay-action="${paymentOpener.current}"]`) : null;
     if (surface === "bill") paymentOpener.current = null;
     const focusTarget = restored ?? document.querySelector<HTMLElement>(orderOpen ? "#guest-order h2, #guest-order h3"
         : serviceOpen ? ".guest-service h2" : from === "service" && chatOpen ? ".guest-chat-actions button:last-child"
-        : from === "service" ? ".guest-chip.is-service" : from === "bill" && !chatOpen ? ".guest-cartbar button"
+        : from === "service" ? ".guest-chip.is-service" : (from === "bill" || from === "review") && !chatOpen ? ".guest-cartbar button"
         : ".guest-topnav [aria-pressed=true]");
     if (focusTarget) {
       if (focusTarget.tagName.startsWith("H")) focusTarget.tabIndex = -1;
@@ -533,7 +562,7 @@ export function GuestExperience({
     setDemoDeclined(false);
     const covered = payMethod?.covered ?? bill.accounts?.find((entry) => entry.accountId === paid.accountId)?.lines.map(accountLabel) ?? [];
     try {
-      await services.completeCheckout(sessionId, {
+      const result = await services.completeCheckout(sessionId, {
         providerId: "demo", last4, billAmountMinor: paid.amountMinor, selections: paid.selections, accountId: paid.accountId,
         ...(simulateFailure ? { simulateFailure: true } : {}),
       }, checkoutAttempt.get([sessionId, paid, bill.paidMinor, simulateFailure]));
@@ -546,9 +575,9 @@ export function GuestExperience({
       setPayMethod(null);
       setSplitQty({});
       setBillPayMode(null);
+      if (result?.paymentId) addGoodbyes([result.paymentId]);
       setReceipt({ amountMinor: paid.amountMinor, currency: bill.currency, last4, method: "DEMO_CARD", covered, payer: joinedVisit.displayName });
       setReceiptOpen(true);
-      noteOrderChange(labels.goodbye);
     } catch (cause) {
       if (simulateFailure && cause instanceof Error && /^Simulated payment declined\./i.test(cause.message)) {
         checkoutAttempt.reset();
@@ -679,7 +708,14 @@ export function GuestExperience({
   const { voiceVisual, muted, held, setHolding, toggleMute, speakAssistant, startVoice, stopVoice } =
     useGuestChatVoice({ services, setOrderError, setChatOpen, rememberLiveLine, refreshVisit,
       reviewSubmission: () => ({ blocked: submitBlocked || cart.length === 0, drinkTiming: drinkTimingForCart, quantityConfirmed: largeItems.length > 0 && quantityChecked }) });
-  const voiceAllowed = bill?.voiceEnabled !== false;
+  const closed = bill?.sessionStatus === "CLOSED";
+  const voiceAllowed = !closed && bill?.voiceEnabled !== false;
+  useEffect(() => {
+    if (closed) {
+      services.stopSpeech?.();
+      void services.stopVoice?.();
+    }
+  }, [closed, services]);
   useEffect(() => {
     if (!voiceAllowed && mode === "voice") {
       setMode("text");
@@ -687,9 +723,25 @@ export function GuestExperience({
     }
   }, [voiceAllowed, mode, stopVoice]);
 
+  function answerQuantityCheck(text: string) {
+    if (!largeItems.length || timingRequired || savingTiming || submitting || addingId || editingSplit
+      || chatComplaint || chatCashIntent || messages.at(-1)?.addConfirmation || messages.at(-1)?.quickReplies?.length) return false;
+    const answer = text.trim().replace(/[.!?؟。]+$/u, "").toLowerCase();
+    const yes = /^(?:yes|כן|да|نعم|sí|si|oui)$/u.test(answer);
+    const no = /^(?:no|לא|нет|لا|non)$/u.test(answer);
+    if ((!yes && !no) || (yes && quantityChecked)) return false;
+    setCheckedCart(yes ? cartIdentity : null);
+    setOrderError(null);
+    return true;
+  }
+
   function rememberLiveLine(role: GuestChatMessage["role"], text: string, turn: number, final = true, turnId?: string | null) {
     if (!text.trim()) return;
     if (role === "GUEST") {
+      if (final && answerQuantityCheck(text)) {
+        setMessages(current => placeLiveChatLine(current, role, text, turn));
+        return;
+      }
       const service = final ? chatServiceIntent(text) : null;
       if (service && !handledVoiceServiceTurns.current.has(turn)) {
         handledVoiceServiceTurns.current.add(turn);
@@ -823,7 +875,7 @@ export function GuestExperience({
         if (forTheTable) {
           noteOrderChange(t.guest.shareAskPrompt);
           setSharingDish(false);
-          setOrderOpen(true);
+          setOrderPage("review");
           setEditingSplit(line.lineId);
         }
         return true;
@@ -844,12 +896,12 @@ export function GuestExperience({
       }
       addLineAttempt.reset();
       setOrderOverride(next);
-      setOrderOpen(true);
+      setOrderPage("review");
       setChatOpen(false);
       confirmAdded(item, false);
       return true;
     } catch (error) {
-      const message = !forTheTable && error instanceof Error ? error.message : t.guest.orderFailed;
+      const message = t.guest.orderFailed;
       setDishError(message);
       setOrderError(message);
       return false;
@@ -892,7 +944,7 @@ export function GuestExperience({
           noteOrderChange(t.guest.updatedDishQuantity(name, target.quantity - 1));
         }
       } catch (error) {
-        setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+        setOrderError(t.guest.orderFailed);
       } finally {
         setAddingId(null);
       }
@@ -950,7 +1002,7 @@ export function GuestExperience({
       const name = cartLineLabel(line);
       noteOrderChange(nextQuantity < 1 ? t.guest.removedDish(name) : t.guest.updatedDishQuantity(name, nextQuantity));
     } catch (error) {
-      setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+      setOrderError(t.guest.orderFailed);
     } finally {
       setAddingId(null);
     }
@@ -1083,6 +1135,13 @@ export function GuestExperience({
       setDraft("");
       return;
     }
+    if (answerQuantityCheck(text)) {
+      setDraft("");
+      setChatNotice(null);
+      setMessages(current => [...current, { role: "GUEST", text, menuInformationUnavailable: false,
+        orderingUnavailable: false, assistantUnavailable: false }]);
+      return;
+    }
     if (cart.length && (submitBlocked || largeItems.length) && /^(?:yes|confirm|send|confirm and send|כן|אישור|שליחה|да|подтвердить|نعم|تأكيد|sí|confirmar|oui|confirmer)[.!?]*$/iu.test(text)) {
       if (submitBlocked) setOrderError(timingRequired ? t.guest.drinkTiming : labels.quantityCheck);
       else {
@@ -1124,6 +1183,8 @@ export function GuestExperience({
       setMessages((current) => [...current, {
         role: "ASSISTANT",
         text: answer.sessionClosed ? t.guest.sessionClosed : answer.reply,
+        quickReplies: answer.quickReplies,
+        addConfirmation: answer.addConfirmation,
         menuInformationUnavailable: answer.sessionClosed ? false : answer.menuInformationUnavailable,
         orderingUnavailable: answer.sessionClosed ? false : answer.orderingUnavailable,
         assistantUnavailable: answer.sessionClosed ? false : answer.assistantUnavailable,
@@ -1164,6 +1225,7 @@ export function GuestExperience({
   const largeItems = [...new Set(cart.map((line) => line.menuItemId))]
     .map((id) => ({ id, quantity: itemCartQuantity(cart, id) })).filter(({ quantity }) => quantity > 3);
   const cartIdentity = JSON.stringify(cart);
+  useLayoutEffect(() => { setCheckedCart(null); }, [sessionId, cartIdentity]);
   const quantityChecked = checkedCart === cartIdentity;
   const submitBlocked = Boolean(submitting || chatBusy || addingId || savingTiming || timingRequired || editingSplit
     || (!canDraftShared && cart.some(line => line.shared))
@@ -1252,7 +1314,9 @@ export function GuestExperience({
     <input type="checkbox" checked={quantityChecked} disabled={submitting}
       onChange={(event) => { setOrderError(null); setCheckedCart(event.target.checked ? cartIdentity : null); }} />
     <span>{labels.quantityCheck}: {largeItems.map(({ id, quantity }) =>
-      `${quantity} × ${cartLineLabel(cart.find((line) => line.menuItemId === id)!)}`).join(", ")}</span>
+      `${quantity} × ${cartLineLabel(cart.find((line) => line.menuItemId === id)!)}`).join(", ")}
+      {chatOpen && !quantityChecked && !timingRequired && <small> {labels.quantityQuestion}</small>}
+    </span>
   </label> : null;
   const orderChecks = <>
     {drinkTimingShortcut}
@@ -1264,6 +1328,7 @@ export function GuestExperience({
   </>;
   const order = orderOverride ?? menu?.order ?? null;
   const visitId = flow.step === "ready" || flow.step === "menu" ? flow.visit.session.id : null;
+  const legacyOrder = !bill && order && order.status !== "CANCELLED" && order.items.length > 0 ? order : null;
 
   useEffect(() => {
     setHiddenAllergens([]);
@@ -1295,9 +1360,31 @@ export function GuestExperience({
       setSubmittedInChat(true);
       setCheckedCart(null);
       setCart([]);
+      if (orderPage === "review") setOrderPage("bill");
       await refreshBill();
     } catch (error) {
-      setOrderError(drinkCourseUnavailable(error) ? labels.drinkCourseUnavailable : labels.submitFailed);
+      const details = (error as { details?: { reason?: string; menuItemId?: string } } | null)?.details;
+      const message = error instanceof Error ? error.message : "";
+      const unavailable = cart.find(line => {
+        if (details?.reason === "ITEM_UNAVAILABLE") return line.menuItemId === details.menuItemId;
+        const item = menu?.items.find(candidate => candidate.id === line.menuItemId);
+        return item && message === `${item.name} is unavailable.`;
+      });
+      if (drinkCourseUnavailable(error)) {
+        setOrderError(labels.drinkCourseUnavailable);
+      } else if (unavailable) {
+        setOrderError(`${cartLineLabel(unavailable)} · ${t.guest.dishOutOfStock}`);
+        await services.loadMenu(sessionId, locale).then(updated => {
+          setFlow(current => current.step === "ready" && current.visit.session.id === sessionId
+            ? { ...current, menu: { ...updated, messages: current.menu.messages } } : current);
+        }).catch(() => undefined);
+      } else if (details?.reason === "STATION_PAUSED" || message.endsWith(" is not accepting new orders.")) {
+        setOrderError(labels.stationPaused);
+      } else if (details?.reason === "ORDERING_UNAVAILABLE" || message === "Ordering is not currently available.") {
+        setOrderError(labels.orderingUnavailable);
+      } else {
+        setOrderError(labels.submitFailed);
+      }
       await refreshBill();
     } finally {
       cartRevision.current++;
@@ -1310,16 +1397,7 @@ export function GuestExperience({
   const canOrder = Boolean(visit && (services.addOrderLine || services.saveDraftCart));
   const draftCount = cartItemCount(cart);
   const draftTotal = menu ? cartTotalAmount(cart, menu.items) : null;
-  const orderCount = order?.status === "CANCELLED" ? 0 : order?.items.reduce((sum, line) => sum + (line.quantity || 0), 0) ?? 0;
-  const billCount = bill?.orders.reduce((sum, ticket) => sum + billedTicketCount(ticket), 0) ?? 0;
-  const barCount = draftCount > 0 ? draftCount : orderCount > 0 ? orderCount : billCount;
-  const barTotalLabel = draftCount > 0
-    ? (draftTotal !== null && menu ? formatMenuPrice(draftTotal, menu.currency, locale) : null)
-    : orderCount > 0 && order
-      ? formatMenuPrice(order.subtotal, order.currency, locale)
-      : billCount > 0 && bill
-        ? formatMenuPrice(bill.grossTotalMinor / 100, bill.currency, locale)
-        : null;
+  const barTotalLabel = draftTotal !== null && menu ? formatMenuPrice(draftTotal, menu.currency, locale) : null;
   const categoryChoices = menu
     ? topLevelCategories(menu.categories).filter((category) => categoryDishCount(menu.items, menu.categories, category.id) > 0)
     : [];
@@ -1419,16 +1497,43 @@ export function GuestExperience({
     setMode("text");
     void stopVoice();
     setChatOpen(false);
-    setOrderOpen(true);
+    setOrderPage("bill");
     if (intent === "remainder") reviewRemainder();
     else if (intent === "mine") reviewMyPayment();
   }
 
   const closeOrder = () => {
     leavePayment();
-    setOrderOpen(false);
+    setOrderPage(null);
     setChatOpen(returnTo.current === "chat");
   };
+
+  if (closed) {
+    const payments = bill?.payments?.filter(payment => viewerId &&
+      (payment.payerId === viewerId || payment.coverage.some(row => row.guestId === viewerId)));
+    return (
+      <main className="guest-shell" dir={dir}>
+        <h1 role="alert">{t.guest.visitEnded}</h1>
+        {payments?.map(payment => (
+          <article className="guest-receipt" key={payment.paymentId}>
+            <h2>{t.guest.receiptTitle}</h2>
+            <p>{priceMinor(payment.amountMinor)}</p>
+            <p>{labels.paidBy}: <bdi>{payment.payerName || guestName(payment.payerId)}</bdi></p>
+            <ul>{payment.coverage.map((row, index) => (
+              <li key={index}>{row.quantity} × {shownDishName(row.name, menu?.items ?? [], locale)} · {priceMinor(row.amountMinor)}</li>
+            ))}</ul>
+          </article>
+        ))}
+        {!payments?.length && receipt && (
+          <article className="guest-receipt">
+            <h2>{t.guest.receiptTitle}</h2>
+            <p>{priceMinor(receipt.amountMinor)}</p>
+            <ul>{receipt.covered.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          </article>
+        )}
+      </main>
+    );
+  }
 
   return (
     <main className="guest-shell" dir={dir} data-guest-screen={screen} data-mode={mode} data-chat-open={chatOpen} data-compact={compact ? "true" : "false"} data-tabbar={menu && !orderOpen ? "true" : "false"}>
@@ -1462,7 +1567,7 @@ export function GuestExperience({
       {menu && visit ? (
         <nav className="guest-topnav" aria-label={t.guest.menuTitle}>
           <button type="button" aria-pressed={chatOpen} onClick={() => {
-            setOrderOpen(false);
+            setOrderPage(null);
             setTableOpen(false);
             setSharingDish(false);
             setServiceOpen(false);
@@ -1473,7 +1578,7 @@ export function GuestExperience({
           </button>
           <button type="button" aria-pressed={!chatOpen && !orderOpen && !tableOpen && !serviceOpen} onClick={() => {
             setChatOpen(false);
-            setOrderOpen(false);
+            setOrderPage(null);
             setTableOpen(false);
             setSharingDish(false);
             setServiceOpen(false);
@@ -1486,7 +1591,7 @@ export function GuestExperience({
           </button>
           <button type="button" aria-pressed={tableOpen} onClick={() => {
             setChatOpen(false);
-            setOrderOpen(false);
+            setOrderPage(null);
             setSharingDish(false);
             setServiceOpen(false);
             setMode("text");
@@ -1496,7 +1601,7 @@ export function GuestExperience({
           >
             {t.guest.navTable}
           </button>
-          <button type="button" className="guest-order-toggle" aria-pressed={orderOpen} onClick={() => {
+          <button type="button" className="guest-order-toggle" aria-pressed={orderPage === "bill"} onClick={() => {
             if (orderOpen && checkoutView !== "bill") {
               leavePayment();
               return;
@@ -1508,7 +1613,7 @@ export function GuestExperience({
             setMode("text");
             void stopVoice();
             if (!orderOpen) void refreshVisit(visit.session.id);
-            setOrderOpen((open) => !open);
+            setOrderPage(orderPage === "bill" ? null : "bill");
           }}
           >
             {t.guest.navBill}
@@ -1528,7 +1633,7 @@ export function GuestExperience({
           onOpenChat={() => {
             setServiceOpen(false);
             setTableOpen(false);
-            setOrderOpen(false);
+            setOrderPage(null);
             setSharingDish(false);
             setChatOpen(true);
           }}
@@ -1550,7 +1655,7 @@ export function GuestExperience({
             setSharingDish(true);
             setTableOpen(false);
             setChatOpen(false);
-            setOrderOpen(false);
+            setOrderPage(null);
           } : undefined}
         />
       ) : null}
@@ -1608,7 +1713,7 @@ export function GuestExperience({
                     setServiceOpen(true);
                     setChatOpen(false);
                     setTableOpen(false);
-                    setOrderOpen(false);
+                    setOrderPage(null);
                     setSharingDish(false);
                   }}
                 >
@@ -1710,7 +1815,7 @@ export function GuestExperience({
       ) : null}
 
       {menu && orderOpen ? (
-        <section className="guest-order" id="guest-order" tabIndex={-1} data-step={checkoutView}
+        <section className="guest-order" id="guest-order" tabIndex={-1} data-step={surface}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || submitting) return;
             if (cardPay && payMethod) setCardPay(null);
@@ -1770,16 +1875,16 @@ export function GuestExperience({
             </section>
           ) : <>
             <div className="guest-order-head">
-              <h2 tabIndex={-1}>{cart.length || !billedOrders.length ? t.guest.yourOrder : t.guest.tableBill}</h2>
+              <h2 tabIndex={-1}>{orderPage === "review" ? t.guest.tableView.myOrder : t.guest.tableBill}</h2>
               <button type="button" className="guest-sheet-close" aria-label={t.guest.closeChat} onClick={closeOrder}>×</button>
             </div>
-              {cart.length > 0 ? (
+              {orderPage === "review" && cart.length > 0 ? (
                 <fieldset className="guest-draft" disabled={submitting || savingTiming || Boolean(addingId) || chatBusy}>
                   <legend>{t.guest.unsentCart}</legend>
                   <ul>
                     {cart.map((line) => {
                       const lineItem = menu.items.find((candidate) => candidate.id === line.menuItemId);
-                      const optionNames = selectedOptionNames(lineItem, line.modifierOptionIds);
+                      const optionNames = selectedOptionNames(lineItem, line.modifierOptionIds, locale);
                       const cap = lineItem ? quantityCap(lineItem) : 20;
                       const itemQty = itemCartQuantity(cart, line.menuItemId);
                       const unit = lineItem ? lineUnitPrice(lineItem, line) : null;
@@ -1882,9 +1987,40 @@ export function GuestExperience({
                   ) : null}
                 </fieldset>
               ) : null}
-              {bill && (billedOrders.length > 0 || (bill.rejectedItems ?? []).length > 0 || bill.accounts?.some(account => account.status === "RESERVED" && account.participantAuthUid === viewerId)) ? (
+              {orderPage === "review" && sentOrders.length > 0 && (
+                <section aria-label={labels.sentLocked}>
+                  <h3>{labels.sentLocked}</h3>
+                  <p>{labels.sentChanges}</p>
+                  <ul>
+                    {sentOrders.flatMap(ticket => ticket.lines.filter(line => line.quantity > 0).map((line, index) => (
+                      <li key={`${ticket.orderId}:${line.lineId ?? index}`} className="guest-unsent-line" data-status="sent">
+                        <span>
+                          {ticket.shared && <strong>{t.guest.forTheTable}</strong>}
+                          {line.quantity} × {shownDishName(line.name, menu.items, locale)}
+                          {line.modifiers.length > 0 && <em className="guest-line-note">{shownModifiers(line.name, line.modifiers, menu.items, locale).join(", ")}</em>}
+                        </span>
+                        <span>{labels.sentLocked}</span>
+                      </li>
+                    )))}
+                  </ul>
+                </section>
+              )}
+              {orderPage === "review" ? (
+                legacyOrder ? (
+                  <section aria-label={legacyOrder.status === "DRAFT" ? t.guest.unsentCart : labels.sentLocked}>
+                    <h3>{legacyOrder.status === "DRAFT" ? t.guest.unsentCart : labels.sentLocked}</h3>
+                    {legacyOrder.status !== "DRAFT" && <p>{labels.sentChanges}</p>}
+                    <ul>{legacyOrder.items.map(line => (
+                      <li key={line.lineId}>
+                        {line.quantity} × {shownDishName(line.name, menu.items, locale, line.menuItemId)}
+                        <bdi>{formatMenuPrice(line.lineTotal, legacyOrder.currency, locale)}</bdi>
+                      </li>
+                    ))}</ul>
+                  </section>
+                ) : cart.length === 0 && !sentOrders.length && <p>{t.guest.orderEmpty}</p>
+              ) :
+              bill && (billedOrders.length > 0 || (bill.rejectedItems ?? []).length > 0 || bill.accounts?.some(account => account.status === "RESERVED" && account.participantAuthUid === viewerId)) ? (
                 <>
-                  {cart.length ? <h3>{t.guest.tableBill}</h3> : null}
                   {figures ? (
                     <section className="guest-bill-summary" aria-label={t.guest.tableBill}>
                       <p className="guest-bill-figures" aria-live="polite">
@@ -2058,8 +2194,8 @@ export function GuestExperience({
                             try {
                               await services.cancelReservation?.(account.accountId);
                               await refreshBill();
-                            } catch (error) {
-                              setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+                            } catch {
+                              setOrderError(labels.unconfirmed);
                             } finally {
                               setSubmitting(false);
                             }
@@ -2083,8 +2219,8 @@ export function GuestExperience({
                               await services.cancelCashRequest?.(request.intentId);
                               setCheckoutNotice(null);
                               await refreshBill();
-                            } catch (error) {
-                              setOrderError(error instanceof Error ? error.message : t.guest.orderFailed);
+                            } catch {
+                              setOrderError(labels.unconfirmed);
                             } finally {
                               setSubmitting(false);
                             }
@@ -2117,17 +2253,7 @@ export function GuestExperience({
                     ) : null}
                   </ul>
                 </>
-              ) : !bill && order && order.status !== "CANCELLED" && order.items.length > 0 ? (
-                <ul>
-                  {order.items.map((line) => (
-                    <li key={line.lineId}>
-                      <span>{line.quantity} × {shownDishName(line.name, menu?.items ?? [], locale, line.menuItemId)}</span>
-                      <span>{formatMenuPrice(line.lineTotal, order.currency, locale)}</span>
-                    </li>
-                  ))}
-                  <li><strong>{formatMenuPrice(order.subtotal, order.currency, locale)}</strong></li>
-                </ul>
-              ) : cart.length === 0 ? <p>{t.guest.orderEmpty}</p> : null}
+              ) : <p>{t.guest.orderEmpty}</p>}
             </>}
         </section>
       ) : null}
@@ -2157,7 +2283,7 @@ export function GuestExperience({
               setChatOpen(true);
               setTableOpen(false);
               setServiceOpen(false);
-              setOrderOpen(false);
+              setOrderPage(null);
               setMode("text");
               void stopVoice();
               setDraft(t.guest.askGaiaPrompt(name));
@@ -2169,10 +2295,11 @@ export function GuestExperience({
 
       {flow.step === "ready" && visit && !serviceOpen && (chatOpen || mode === "voice") ? (
         <GuestChatScreen
+          transcriptPrivacy={menu?.transcriptPrivacy}
           displayName={visit.displayName}
           held={held}
           sent={submittedInChat || Boolean(!billUnavailable && bill?.orders.some(order => order.status !== "DRAFT" && order.status !== "CANCELLED"
-            && (order.guestId === viewerId || order.shared)))}
+            && viewerId && order.guestId === viewerId))}
           heldItems={(bill?.heldItems ?? []).map((item) => {
             const hasVisitContext = Array.isArray(bill?.visitAllergens) && bill?.visitHasUnverifiedAllergy === false;
             const alternative = item.approvalRejected && hasVisitContext ? groundedSafeAlternative({
@@ -2200,7 +2327,7 @@ export function GuestExperience({
               {submittedBillDishes(bill, viewerId).map(dish => <label key={`${dish.orderId}:${dish.lineId}`}>
                 <input type="radio" name="chat-complaint-dish" value={`${dish.orderId}:${dish.lineId}`}
                   checked={remakeChoice === `${dish.orderId}:${dish.lineId}`} onChange={event => setRemakeChoice(event.target.value)} />
-                {dish.name}
+                {shownDishName(dish.name, menu?.items ?? [], locale)}
               </label>)}
             </fieldset> : <p>{labels.remakeDishEmpty}</p>}
             <button type="button" className="guest-secondary" disabled={!remakeChoice || chatBusy || billUnavailable}
@@ -2230,7 +2357,7 @@ export function GuestExperience({
             setServiceOpen(true);
             setChatOpen(false);
             setTableOpen(false);
-            setOrderOpen(false);
+            setOrderPage(null);
             setMode("text");
             void stopVoice();
           }}
@@ -2247,13 +2374,13 @@ export function GuestExperience({
             setMode("text");
             void stopVoice();
             void refreshVisit(visit.session.id);
-            setOrderOpen(true);
+            setOrderPage("review");
           }}
         />
       ) : null}
 
       {menu && visit && !serviceOpen && !orderOpen && !chatOpen && !tableOpen ? (
-        <aside className={barCount > 0 ? "guest-cartbar" : "guest-cartbar is-empty"} aria-live="polite">
+        <aside className={draftCount > 0 ? "guest-cartbar" : "guest-cartbar is-empty"} aria-live="polite">
           <p className="guest-cartbar-summary">
             <span className="guest-cartbar-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18">
@@ -2261,8 +2388,8 @@ export function GuestExperience({
                 <path fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" d="M9 7V5.5A3 3 0 0 1 12 2.5 3 3 0 0 1 15 5.5V7" />
               </svg>
             </span>
-            {barCount > 0
-              ? t.guest.cartSummary(barCount, barTotalLabel ?? "–")
+            {draftCount > 0
+              ? t.guest.cartSummary(draftCount, barTotalLabel ?? "–")
               : t.guest.cartEmptyBar}
           </p>
           <button
@@ -2271,7 +2398,7 @@ export function GuestExperience({
               setChatOpen(false);
               setTableOpen(false);
               if (!orderOpen) void refreshVisit(visit.session.id);
-              setOrderOpen(true);
+              setOrderPage("review");
             }}
           >
             {t.guest.reviewOrder}

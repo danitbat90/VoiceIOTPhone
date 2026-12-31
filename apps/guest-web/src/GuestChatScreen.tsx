@@ -13,12 +13,12 @@ const copy = {
 } as const;
 
 const privacyCopy = {
-  he: "הצ'אט פרטי. אודיו גולמי לא נשמר. תמלילים נשמרים רק אם המסעדה מפעילה שמירה, ורק למשך חלון השמירה שלה.",
-  en: "This chat is private. Raw microphone audio is not stored. Transcripts are kept only when the restaurant enables retention, and then only for its retention window.",
-  ru: "Этот чат личный. Сырой звук микрофона не сохраняется. Расшифровки хранятся только если ресторан включил хранение, и только в пределах его срока.",
-  ar: "هذه الدردشة خاصة. لا يُحفظ صوت الميكروفون الخام. تُحفظ النصوص فقط إذا فعّل المطعم الاحتفاظ، ولمدة الاحتفاظ لديه فقط.",
-  es: "Este chat es privado. El audio del micrófono no se guarda. Las transcripciones se conservan solo si el restaurante activa la retención, y solo durante su plazo.",
-  fr: "Cette discussion est privée. L’audio brut du micro n’est pas conservé. Les transcriptions ne sont conservées que si le restaurant active la rétention, et seulement pendant sa durée.",
+  he: ["הצ׳אט פרטי. אודיו גולמי לא נשמר.", "המסעדה אינה שומרת תמלילים.", "המסעדה שומרת תמלילים למשך {days} ימים."],
+  en: ["This chat is private. Raw microphone audio is not stored.", "The restaurant does not store transcripts.", "The restaurant stores transcripts for {days} days."],
+  ru: ["Это личный чат. Запись с микрофона не хранится.", "Ресторан не хранит расшифровки.", "Ресторан хранит расшифровки. Срок хранения в днях — {days}."],
+  ar: ["هذه الدردشة خاصة. لا يُحفظ صوت الميكروفون الخام.", "لا يحتفظ المطعم بالنصوص.", "يحتفظ المطعم بالنصوص. مدة الاحتفاظ بالأيام هي {days}."],
+  es: ["Este chat es privado. El audio del micrófono no se guarda.", "El restaurante no guarda transcripciones.", "El restaurante guarda las transcripciones durante {days} días."],
+  fr: ["Cette discussion est privée. L’audio brut du micro n’est pas conservé.", "Le restaurant ne conserve pas les transcriptions.", "Le restaurant conserve les transcriptions pendant {days} jours."],
 } as const;
 
 const controls = {
@@ -58,12 +58,21 @@ function ServiceIcon({ kind }: { kind: GuestServiceKind }) {
 function heldLabel(item: {
   name: string;
   approvalPending: boolean;
+  courseCancelled?: boolean;
   approvalReminderDue?: boolean;
   approvalRejected?: boolean;
   approvedAndSent?: boolean;
   rejectedReason?: string | null;
   alternativeName?: string | null;
 }, locale: keyof typeof copy, labels: { approvalRejectedReason: (reason: string) => string; approvalRejectedAskStaff: string; approvalRejectedAlternative: (name: string) => string }) {
+  if (item.courseCancelled) {
+    const cancelled = {
+      he: "בוטל כי המנה המקושרת בוטלה", en: "cancelled because the linked course was cancelled",
+      ru: "отменён из-за отмены связанного блюда", ar: "أُلغي بسبب إلغاء الطبق المرتبط به",
+      es: "cancelado porque se canceló el plato asociado", fr: "annulé car le plat associé a été annulé",
+    };
+    return `${item.name} · ${cancelled[locale]}`;
+  }
   const status = item.approvedAndSent
     ? { he: "אושר ונשלח להכנה", en: "approved and sent", ru: "подтверждено", ar: "تمت الموافقة", es: "aprobado", fr: "validé" }
     : item.approvalRejected
@@ -92,7 +101,8 @@ export function GuestChatMute({ muted, onToggle }: { muted: boolean; onToggle: (
   </button>;
 }
 
-export function GuestChatScreen({ displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, onQuickReply, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, complaintReview, confirming, orderError }: {
+export function GuestChatScreen({ transcriptPrivacy, displayName, messages, draft, busy, notice, orderLines, onReview, onDraft, onSend, onQuickReply, held, sent, onHold, onRelease, enabledButtons, onOpenService, requestService, heldItems, onConfirm, drinkTimingControls, cashReview, complaintReview, confirming, orderError }: {
+  transcriptPrivacy?: { storeTranscripts: boolean; transcriptRetentionDays: number };
   displayName?: string;
   messages: GuestChatMessage[];
   draft: string;
@@ -110,7 +120,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onOpenService?: () => void;
   requestService?: (kind: GuestServiceKind) => Promise<void>;
-  heldItems: { reminderOrdinal?: number; name: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
+  heldItems: { courseCancelled?: boolean; reminderOrdinal?: number; name: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; alternativeName?: string | null }[];
   onConfirm?: () => void;
   drinkTimingControls?: ReactNode;
   cashReview?: ReactNode;
@@ -120,6 +130,9 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
 }) {
   const { locale, t } = useI18n();
   const [privateChat, unsentOrder, editOrder, send] = copy[locale];
+  const [privacy, disabled, enabled] = privacyCopy[locale];
+  const retention = transcriptPrivacy?.storeTranscripts === false
+    ? disabled : enabled.replace("{days}", String(transcriptPrivacy?.transcriptRetentionDays ?? 30));
   const placeholder = onHold ? t.guest.chatPlaceholderVoice : t.guest.chatPlaceholder;
   const confirm = { he: "אישור ושליחה", en: "Confirm and send", ru: "Подтвердить и отправить", ar: "تأكيد وإرسال", es: "Confirmar y enviar", fr: "Confirmer et envoyer" }[locale];
   const [, , hold, service, orderSent] = controls[locale];
@@ -149,10 +162,15 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
   }, [messages, busy, notice]);
 
   const lastMessage = messages.at(-1);
-  const quickReplies = { he: ["כן", "לא"], en: ["Yes", "No"], ru: ["Да", "Нет"], ar: ["نعم", "لا"], es: ["Sí", "No"], fr: ["Oui", "Non"] }[locale];
+  const yesNo = { he: ["כן", "לא"], en: ["Yes", "No"], ru: ["Да", "Нет"], ar: ["نعم", "لا"], es: ["Sí", "No"], fr: ["Oui", "Non"] }[locale];
+  const prompt = lastMessage?.text ?? "";
+  const confirmation = lastMessage?.addConfirmation
+    || /(?:say yes or add it|תגידו כן או כתבו תוסיף)\.?\s*$/iu.test(prompt)
+    || /(?:would you like a recommendation|shall i add .+|should i add .+|האם להוסיף .+)[?؟]\s*$/iu.test(prompt);
+  const quickReplies = lastMessage?.quickReplies?.length ? lastMessage.quickReplies : confirmation ? yesNo : [];
   const showQuickReplies = onQuickReply && !busy && !draft.trim() && !complaintReview && !cashReview && !drinkTimingControls
-    && lastMessage?.role === "ASSISTANT" && /[?؟]\s*$/.test(lastMessage.text) && !lastMessage.assistantUnavailable
-    && /(?:would you|do you|can i|shall i|is that|would that|האם|תרצה|תרצי|רוצה|хотите|желаете|هل|¿(?:quiere|quieres|te gustaría|desea)|(?:voulez-vous|souhaitez-vous))/iu.test(lastMessage.text);
+    && lastMessage?.role === "ASSISTANT" && quickReplies.length > 0 && !lastMessage.assistantUnavailable
+    && !lastMessage.menuInformationUnavailable && !lastMessage.orderingUnavailable;
   const showDock = Boolean(
     orderLines.length > 0 || heldItems.length || orderError || sent,
   );
@@ -164,7 +182,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
         <div>
           <strong>{t.brand} <span className="guest-chat-ai">AI</span></strong>
           <p>{privateChat}</p>
-          <p className="guest-note">{privacyCopy[locale]}</p>
+          <p className="guest-note">{privacy} {retention}</p>
         </div>
       </header>
 
@@ -190,7 +208,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
           {notice ? <p className="guest-error-inline" role="alert">{noticeText(notice, t)}
             {draft.trim() ? <button type="button" disabled={busy} onClick={onSend}>{t.guest.retry}</button> : null}
           </p> : null}
-          {heldItems.filter((item) => item.approvalPending && item.approvalReminderDue && !item.approvalRejected).map((item, index) => (
+          {heldItems.filter((item) => !item.courseCancelled && item.approvalPending && item.approvalReminderDue && !item.approvalRejected).map((item, index) => (
             <p key={`notice-${index}-${item.reminderOrdinal ?? 1}`} className="guest-chat-notice" role="status">{heldLabel(item, locale, t.guest.tableView)}</p>
           ))}
         </div>
@@ -225,7 +243,7 @@ export function GuestChatScreen({ displayName, messages, draft, busy, notice, or
             </section>
           ) : null}
 
-          {heldItems.filter((item) => !(item.approvalPending && item.approvalReminderDue)).map((item, index) => <p key={index} className="guest-chat-held" data-status={item.approvalRejected ? "rejected" : item.approvedAndSent ? "sent" : "waiting"} role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
+          {heldItems.filter((item) => item.courseCancelled || !(item.approvalPending && item.approvalReminderDue)).map((item, index) => <p key={index} className="guest-chat-held" data-status={item.courseCancelled ? "cancelled" : item.approvalRejected ? "rejected" : item.approvedAndSent ? "sent" : "waiting"} role="status">{heldLabel(item, locale, t.guest.tableView)}</p>)}
           {orderError ? <p className="guest-error-inline" role="alert">{orderError}</p> : null}
           {sent && !orderLines.length && !heldItems.length ? <p className="guest-status" data-status="sent" role="status">{orderSent}</p> : null}
         </div>

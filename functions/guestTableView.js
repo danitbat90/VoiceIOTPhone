@@ -54,11 +54,13 @@ function rejectedCancellation(order) {
   return order.status === "CANCELLED" && asArray(order.lines).some((line) => String(line.rejectedReason ?? "").trim());
 }
 
-/** Submitted personal orders, including a cancelled order whose lines were rejected. */
-function submittedPersonalOrders(participant, orders) {
-  return personalOrderHistory(participant, orders).filter((order) => (
-    order.status !== "DRAFT" && (order.status !== "CANCELLED" || rejectedCancellation(order))
-  ));
+/** Shared orders count for the submitting diner, not every diner splitting the bill. */
+function submittedOrders(participant, orders) {
+  return orders.filter(order => {
+    if (order.status === "DRAFT") return false;
+    if (order.shared === true) return order.status !== "CANCELLED" && order.participantAuthUid === participant.id;
+    return belongsToParticipant(participant, order) && (order.status !== "CANCELLED" || rejectedCancellation(order));
+  });
 }
 
 function primaryTasks(order, tasks) {
@@ -67,7 +69,7 @@ function primaryTasks(order, tasks) {
 
 /** Guest-facing rollup. Dish rows keep the preparation-task status unchanged. */
 export function participantStatus(participant, orders, tasks) {
-  const own = submittedPersonalOrders(participant, orders);
+  const own = submittedOrders(participant, orders);
   if (!own.length) return "CHOOSING";
   const dishes = own.flatMap((order) => primaryTasks(order, tasks));
   if (!dishes.length) return "CONFIRMED";
@@ -103,7 +105,7 @@ export function courseProgress(tasks, session) {
 /** Informational counts include every diner, regardless of when their visit began. */
 export function orderingConfirmation(participants, orders) {
   const ordering = asArray(participants);
-  const confirmed = ordering.filter((participant) => submittedPersonalOrders(participant, orders).length > 0);
+  const confirmed = ordering.filter((participant) => submittedOrders(participant, orders).length > 0);
   return { orderingGuests: ordering.length, confirmedGuests: confirmed.length };
 }
 
@@ -185,6 +187,11 @@ function unsentRows(participant, draft, orderDrafts, names) {
   return rows.filter((line) => line.quantity > 0);
 }
 
+function waitingForTiming(task) {
+  return task?.status === "HELD" && !task.approvalPending
+    && ["WITH_STARTERS", "WITH_MAINS"].includes(task.releaseAt ?? task.serviceTiming);
+}
+
 function dishRows(order, tasks, participants, names) {
   const beneficiary = String(order.beneficiaryParticipantId ?? "");
   const orderedByName = beneficiary && beneficiary !== order.participantAuthUid
@@ -210,6 +217,8 @@ function dishRows(order, tasks, participants, names) {
       allergens: asArray(item?.allergens),
       guestAllergens: [],
       allergyFlag: line.allergyFlag === true,
+      waitingForTiming: waitingForTiming(task) || (task?.status === "HELD" && !task.approvalPending
+        && !task.releaseAt && !task.serviceTiming && ["WITH_STARTERS", "WITH_MAINS"].includes(line.drinkTiming)),
       approvalPending: task?.approvalPending === true,
       approvalRejected: task?.approvalRejected === true,
       rejectedReason: task?.approvalRejected === true ? guestRejectedReason(task, line) : null,
@@ -239,7 +248,7 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
     return {
       id: participant.id,
       displayName: participant.displayName,
-      status: waiting.length && !dishes.length ? "CHOOSING" : participantStatus(participant, visitOrders, visitTasks),
+      status: participantStatus(participant, visitOrders, visitTasks),
       dishes: [...waiting, ...dishes],
     };
   });
@@ -252,7 +261,8 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       ? []
       : lines.flatMap((line) => sharesFor(order, line, members).map((share) => ({ ...share, lineId: line.lineId ?? "" })));
     const participantIds = [...new Set(shares.map((share) => share.participantId))];
-    const task = visitTasks.find((entry) => entry.orderId === order.id && entry.primaryComponent === true);
+    const primary = visitTasks.filter(entry => entry.orderId === order.id && entry.primaryComponent === true);
+    const task = primary[0];
     const imageUrl = lines.map((line) => httpsUrl(line.imageUrl)).find(Boolean) ?? null;
     return {
       orderId: order.id,
@@ -272,7 +282,9 @@ export function buildGuestTableView({ sessionId, session, participants, drafts, 
       allergyFlag: lines.some((line) => line.allergyFlag === true),
       guestAllergens: [],
       notes: "", // Free text can contain a private allergy; never publish it to other diners.
-      approvalRejected: task?.approvalRejected === true || order.status === "CANCELLED",
+      approvalPending: primary.some(entry => entry.approvalPending === true && entry.status === "HELD"),
+      waitingForTiming: primary.some(waitingForTiming),
+      approvalRejected: primary.some(entry => entry.approvalRejected === true) || order.status === "CANCELLED",
       rejectedReason: null, // Shared cards are visible to every diner; private reasons stay on Chat/Bill.
     };
   });

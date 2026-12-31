@@ -124,6 +124,24 @@ test("unsent cart lines stay listed beside dishes that were already sent", () =>
   ]);
 });
 
+test("IMP-35 attributes shared submissions to their sender and projects approval and timing", () => {
+  const { session, participants } = visitFixture();
+  const scope = { restaurantId: session.restaurantId, branchId: session.branchId };
+  const line = { lineId: "line", nameSnapshot: "Tea", quantity: 1, unitPriceMinor: 1000, modifiers: [] };
+  const shared = { ...scope, id: "shared", status: "SUBMITTED", shared: true, participantAuthUid: "ada", lines: [line] };
+  const task = { ...scope, orderId: "shared", primaryComponent: true, orderComponentId: "line", status: "HELD" };
+  const view = buildGuestTableView({ session, participants, orders: [shared], tasks: [
+    { ...task, status: "PENDING" }, { ...task, approvalPending: true },
+  ] });
+  assert.equal(view.participants.find(p => p.id === "ada").status, "SENT");
+  assert.equal(view.participants.find(p => p.id === "ben").status, "CHOOSING");
+  assert.equal(view.course.confirmedGuests, 1);
+  assert.equal(view.sharedItems[0].approvalPending, true);
+  const timed = buildGuestTableView({ session, participants, orders: [{ ...shared, shared: false }],
+    tasks: [{ ...task, isDrink: true, releaseAt: "WITH_MAINS" }] });
+  assert.equal(timed.participants[0].dishes[0].waitingForTiming, true);
+});
+
 test("a sent dish is in the kitchen while another guest is still choosing", () => {
   const { session, participants, orders, tasks } = visitFixture();
   const view = buildGuestTableView({
@@ -216,11 +234,11 @@ test("the confirmation count includes accepted orders from latecomers but not un
   assert.equal(held.course.startersFired, false);
   assert.deepEqual(orderingConfirmation(participants, orders.filter((order) => order.restaurantId === "restaurant-a")), {
     orderingGuests: 3,
-    confirmedGuests: 2,
+    confirmedGuests: 3,
   });
   assert.equal(held.course.orderingGuests, 3);
-  assert.equal(held.course.confirmedGuests, 2);
-  assert.equal(held.participants.find((person) => person.id === "ben").status, "CHOOSING");
+  assert.equal(held.course.confirmedGuests, 3);
+  assert.equal(held.participants.find((person) => person.id === "ben").status, "CONFIRMED");
 });
 
 test("a rejected dish withholds a shared manager reason unless the approval is alcohol or quantity", () => {

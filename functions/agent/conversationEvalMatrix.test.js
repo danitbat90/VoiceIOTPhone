@@ -8,6 +8,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildSocialAcknowledgementResult, isBareGreeting, isSocialCheckIn, prefetchConversationReference } from "./conversationReference.js";
+import { aiIdentityAnswer, canonicalMenuListingReply } from "./safety.js";
+import { geminiLockedLiveSetup } from "../providers/realtime/gemini.js";
 import { guestMenuUnverifiedReply } from "./guestMenuMode.js";
 import {
   completeOpenOrderPromptIfReady,
@@ -36,6 +38,28 @@ function guestContext(content, language = "he") {
     recentMessages: [{ id: "g1", role: "GUEST", content }],
   };
 }
+
+test("IMP-18 identifies Gaia in text and configures the same voice identity", () => {
+  assert.match(aiIdentityAnswer("Are you human?", "en").reply, /AI assistant/);
+  assert.match(aiIdentityAnswer("את בן אדם?", "he").reply, /בינה מלאכותית/);
+  assert.equal(aiIdentityAnswer("Can I speak to a human?", "en"), null);
+  const instructions = geminiLockedLiveSetup().systemInstruction.parts[0].text;
+  assert.match(instructions, /AI assistant/);
+  assert.match(instructions, /verified menu facts/);
+});
+
+test("IMP-18 grounds each recommendation and omits unsupported reasons", () => {
+  const question = "Can you recommend something tasty?";
+  const evidence = [
+    { name: "Soup", ingredients: ["lentils"] },
+    { name: "Salad", ingredients: ["tomatoes"] },
+    { name: "Special" },
+  ].map((facts, index) => ({ trust: "CANONICAL", evidenceId: `menu:${index}`, facts }));
+  const reply = canonicalMenuListingReply(guestContext(question, "en"), evidence, question);
+  assert.match(reply, /Soup · Includes lentils/);
+  assert.match(reply, /Salad · Includes tomatoes/);
+  assert.match(reply, /^• Special$/m);
+});
 
 function classifyLocalRoute(text) {
   if (isBareGreeting(text) || isSocialCheckIn(text)) return "SOCIAL";

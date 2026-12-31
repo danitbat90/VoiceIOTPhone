@@ -12,6 +12,7 @@ import {
   incidentRef,
   loadSessionPaymentFailures,
   paymentFailureView,
+  paymentFailureTargets,
   resolvePaymentFailures,
   writeOpenPaymentFailure,
 } from "./paymentFailureAlerts.js";
@@ -695,6 +696,17 @@ export async function approveGuestOrderLine(db, uid, data) {
   return approved;
 }
 
+function recordedPayments(snapshot, sessionId, session) {
+  return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
+    .filter(payment => payment.status === "RECORDED" && payment.tableSessionId === sessionId && sameVisit(payment, session))
+    .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0)
+      || (b.createdAt?.nanoseconds ?? 0) - (a.createdAt?.nanoseconds ?? 0) || b.id.localeCompare(a.id));
+}
+
+function latestCollection(payments) {
+  return payments.find(payment => payment.method === "CASH" && payment.intentId && payment.itemPaymentAccountId);
+}
+
 // Include the last reversible collection even after automatic settlement removes
 // its visit from the open floor. Cleared and reseated tables drop out immediately.
 async function doneCashRequests(db, restaurantId, branchId, sessions) {
@@ -707,15 +719,15 @@ async function doneCashRequests(db, restaurantId, branchId, sessions) {
   const rows = closed.filter((doc, index) => doc.exists && doc.data().autoSettled
     && doc.data().status === "CLOSED" && doc.data().tableId === clearing[index].id
     && sameVisit(doc.data(), { restaurantId, branchId }));
-  const visits = [...sessions, ...rows].filter((doc) => doc.data().lastPaymentId);
-  const payments = await Promise.all(visits.map((doc) =>
-    db.collection("payments").doc(doc.data().lastPaymentId).get()));
-  return payments.flatMap((doc, index) => {
-    const payment = doc.data();
+  const visits = [...sessions, ...rows].filter(doc => doc.data().lastPaymentId);
+  const payments = await Promise.all(visits.map(async visit => {
+    const snap = await db.collection("payments").where("tableSessionId", "==", visit.id).get();
+    return latestCollection(recordedPayments(snap, visit.id, visit.data()));
+  }));
+  return payments.flatMap((payment, index) => {
     const visit = visits[index];
-    if (!payment || payment.method !== "CASH" || payment.status !== "RECORDED" || !payment.intentId
-      || payment.tableSessionId !== visit.id || !sameVisit(payment, { restaurantId, branchId })) return [];
-    return [{ sessionId: visit.id, paymentId: doc.id, intentId: payment.intentId,
+    if (!payment) return [];
+    return [{ sessionId: visit.id, paymentId: payment.id, intentId: payment.intentId,
       tableLabel: visit.data().tableLabel ?? "", billAmountMinor: payment.billAmountMinor,
       completedAtMs: payment.createdAt?.toMillis?.() ?? 0 }];
   }).sort((a, b) => b.completedAtMs - a.completedAtMs);
@@ -1116,6 +1128,7 @@ export async function getTableFloor(db, uid, data) {
     })),
     payments: paymentsSnap.docs.map(row).filter((payment) => sameVisit(payment, session) && payment.status === "RECORDED").map((payment) => ({
       paymentId: payment.id,
+      itemPaymentAccountId: payment.itemPaymentAccountId ?? null,
       method: payment.method,
       recordingSource: payment.recordingSource,
       participantAuthUid: payment.participantAuthUid ?? null,
@@ -1447,7 +1460,7 @@ function writePayment(tx, db, {
 }
 
 export async function recordStaffPayment(db, uid, data) {
-  if (data?.action === "UNDO_CASH") return reverseRunnerCashPayment(db, uid, data);
+  if (data?.action === "UNDO_CASH" || data?.action === "REVERSE_CASH") return reverseRunnerCashPayment(db, uid, data);
   if (data?.action) fail("invalid-argument", "Unknown payment action.");
   assertCashOnly(data);
   const sessionId = String(data?.sessionId ?? "").trim();
@@ -1505,7 +1518,9 @@ export async function recordStaffPayment(db, uid, data) {
     visit.session.id = sessionId;
     let billAmountMinor = money(data?.billAmountMinor, "billAmountMinor");
     const restaurant = await tx.get(db.collection("restaurants").doc(visit.session.restaurantId));
-    if (!restaurant.exists || restaurant.data().cashPaymentsEnabled === false) fail("failed-precondition", "Cash payment is turned off.");
+    if (!restaurant.exists || (!intentId && restaurant.data().cashPaymentsEnabled === false)) {
+      fail("failed-precondition", "Cash payment is turned off.");
+    }
     const tipAmountMinor = 0;
     let coverage = [];
     let participantAuthUid = null;
@@ -1588,7 +1603,7 @@ export async function recordStaffPayment(db, uid, data) {
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     finishSettledVisit(tx, db, visit, projection, uid, profile.role, settledAccountId);
     resolvePaymentFailures(tx, failureRows, {
-      participantAuthUid,
+      visit,
       accountId: settledAccountId || null,
       all: projection.outstandingMinor === 0,
     });
@@ -1630,9 +1645,15 @@ export async function reverseRunnerCashPayment(db, uid, data) {
       || (profile.role === "SHIFT_MANAGER" && sameBranch(profile, restaurantId, branchId))))) {
       fail("permission-denied", "Only the branch runner or manager may correct this collection.");
     }
+    const managerCorrection = data.action === "REVERSE_CASH";
+    const reason = String(data.reason ?? "").trim();
+    if (managerCorrection && runner) fail("permission-denied", "Only a manager can reverse an earlier payment.");
+    if (managerCorrection && (!reason || reason.length > 200)) fail("invalid-argument", "A reason is required.");
     const payment = original.data();
     if (!payment || !sameVisit(payment, session) || payment.tableSessionId !== sessionId
-      || payment.method !== "CASH" || !payment.intentId) fail("failed-precondition", "This is not a runner collection.");
+      || payment.method !== "CASH" || (!managerCorrection && !payment.intentId)) {
+      fail("failed-precondition", "This payment cannot be reversed.");
+    }
     assertCashOnly(payment);
     if (payment.status === "REVERSED") return { paymentId, intentId: payment.replacementIntentId, alreadyReversed: true };
     const table = tableSnap.data();
@@ -1643,44 +1664,59 @@ export async function reverseRunnerCashPayment(db, uid, data) {
     const intent = visit.intents.find((row) => row.id === payment.intentId);
     assertCashOnly(intent);
     assertCashOnly(account);
-    if (!table || !sameVisit(table, session) || (!active && !canReopen) || session.lastPaymentId !== paymentId
-      || payment.status !== "RECORDED" || account?.status !== "PAID" || intent?.status !== "RECORDED"
-      || intent.paymentId !== paymentId || intent.accountId !== account.id || account.intentId !== intent.id
-      || payment.billAmountMinor !== account.billAmountMinor || session.paidMinor < payment.billAmountMinor) {
+    const payments = recordedPayments(await tx.get(db.collection("payments").where("tableSessionId", "==", sessionId)), sessionId, session);
+    const collection = Boolean(payment.intentId);
+    if (!table || !sameVisit(table, session) || (!active && (managerCorrection || !canReopen))
+      || (!managerCorrection && latestCollection(payments)?.id !== paymentId)
+      || payment.status !== "RECORDED" || session.paidMinor < payment.billAmountMinor
+      || (payment.itemPaymentAccountId && (!account || !["PAID", "CLOSED"].includes(account.status)
+        || payment.billAmountMinor !== account.billAmountMinor))
+      || (collection && (!account || intent?.status !== "RECORDED" || intent.paymentId !== paymentId
+        || intent.accountId !== account.id || account.intentId !== intent.id))) {
       fail("failed-precondition", "The visit or payment changed. Manager intervention is required.");
     }
     const members = await tx.get(sessionRef.collection("participants"));
     const closedSeats = new Set(members.docs.filter((doc) => doc.data().unpaidClosed === true).map((doc) => doc.id));
-    if (closedSeats.has(account.participantAuthUid) || asArray(account.lines).some((entry) => {
+    const coverage = asArray(account?.lines ?? payment.coverage);
+    if (!coverage.length) fail("failed-precondition", "Original payment coverage is unavailable.");
+    if (closedSeats.has(account?.participantAuthUid) || coverage.some((entry) => {
       const order = visit.orders.find((row) => row.id === entry.orderId);
       return closedSeats.has(entry.shareParticipantId || order?.beneficiaryParticipantId || order?.participantAuthUid);
     })) fail("failed-precondition", "A closed seat's payment cannot be reversed.");
-    for (const entry of account.lines) moveAllocation(visit, entry, "PAID", "RESERVED");
-    const replacement = db.collection("paymentIntents").doc();
+    if (!runner && !managerCorrection) fail("permission-denied", "Manager corrections require a reason.");
+    for (const entry of coverage) moveAllocation(visit, entry, "PAID", collection ? "RESERVED" : "OPEN");
+    const replacement = collection ? db.collection("paymentIntents").doc() : null;
     const now = FieldValue.serverTimestamp();
     const amount = payment.billAmountMinor;
-    tx.create(replacement, {
-      restaurantId, branchId, tableSessionId: sessionId, tableLabel: session.tableLabel ?? "",
-      participantAuthUid: account.participantAuthUid, guestDisplayName: intent.guestDisplayName ?? null,
-      billAmountMinor: amount, tipAmountMinor: 0, status: "OPEN", accountId: account.id,
-      replacesIntentId: intent.id, createdAt: now,
-    });
-    tx.update(original.ref, { status: "REVERSED", reversedBy: uid, reversedAt: now, replacementIntentId: replacement.id });
-    tx.update(intent.ref, { status: "REVERSED", updatedAt: now });
-    tx.update(account.ref, { status: "RESERVED", intentId: replacement.id, updatedAt: now });
+    if (replacement) {
+      tx.create(replacement, {
+        restaurantId, branchId, tableSessionId: sessionId, tableLabel: session.tableLabel ?? "",
+        participantAuthUid: account.participantAuthUid, guestDisplayName: intent.guestDisplayName ?? null,
+        billAmountMinor: amount, tipAmountMinor: 0, status: "OPEN", accountId: account.id,
+        replacesIntentId: intent.id, createdAt: now,
+      });
+      tx.update(intent.ref, { status: "REVERSED", updatedAt: now });
+      tx.update(account.ref, { status: "RESERVED", intentId: replacement.id, updatedAt: now });
+    } else if (account) {
+      tx.update(account.ref, { status: "CANCELLED", updatedAt: now });
+    }
+    tx.update(original.ref, { status: "REVERSED", reversedBy: uid, reversedAt: now,
+      replacementIntentId: replacement?.id ?? null, ...(managerCorrection ? { reversalReason: reason } : {}) });
     for (const order of visit.orders) tx.update(order.ref, { lines: order.lines, updatedAt: now });
-    // Reverse the original amount, never recalculate historic charges at today's rate.
+    const remaining = payments.find(row => row.id !== paymentId);
     tx.update(sessionRef, {
-      paidMinor: session.paidMinor - amount, reservedMinor: session.reservedMinor + amount,
-      outstandingMinor: session.outstandingMinor + amount, lastPaymentId: null, updatedAt: now,
+      paidMinor: session.paidMinor - amount, reservedMinor: session.reservedMinor + (collection ? amount : 0),
+      sharedPayableMinor: Number(session.sharedPayableMinor ?? 0) + (collection ? 0 : amount),
+      outstandingMinor: session.outstandingMinor + amount, lastPaymentId: remaining?.id ?? null, updatedAt: now,
       ...(canReopen ? { status: "OPEN", closedAt: null, closedByUid: null, closureType: null,
         autoSettled: false, outstandingAtCloseMinor: null } : {}),
     });
     if (canReopen) tx.update(tableSnap.ref, { activeTableSessionId: sessionId, seatingStatus: "SEATED",
       clearingSessionId: null, clearingOutstandingMinor: 0, updatedAt: now });
     audit(tx, db, { restaurantId, branchId, actorId: uid, role: runner ? "STATION_DEVICE" : profile.role,
-      action: "CASH_COLLECTION_REVERSED", detail: { sessionId, paymentId, amount, intentId: replacement.id, reopened: Boolean(canReopen) } });
-    return { paymentId, intentId: replacement.id, alreadyReversed: false };
+      action: "CASH_COLLECTION_REVERSED", detail: { sessionId, paymentId, amount, intentId: replacement?.id ?? null,
+        reopened: Boolean(canReopen), ...(managerCorrection ? { reason } : {}) } });
+    return { paymentId, intentId: replacement?.id ?? null, alreadyReversed: false };
   });
   await touchGuestTableView(db, sessionId);
   return result;
@@ -1770,7 +1806,7 @@ function claimSelection(visit, selections, quantityField) {
   return { chosen, fullSelectionPriceMinor };
 }
 
-function demoBillAmount(visit, auth, data, accountId, selections) {
+function declinedPayment(visit, auth, data, accountId, selections) {
   if (accountId) {
     const account = visit.accounts.find((entry) => entry.id === accountId);
     if (!account || account.status !== "RESERVED") fail("failed-precondition", "The item account is not waiting for payment.");
@@ -1780,21 +1816,23 @@ function demoBillAmount(visit, auth, data, accountId, selections) {
       fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
     }
     if (!asArray(account.lines).length) assertPayable(visit);
-    return billAmountMinor;
+    return { billAmountMinor, targets: paymentFailureTargets(visit.orders, asArray(account.lines)) };
   }
+  const preview = { ...visit, orders: visit.orders.map(order => ({ ...order, lines: structuredClone(order.lines) })) };
   if (selections.length) {
-    const priced = claimSelection(visit, selections, "quantityPaid");
+    const priced = claimSelection(preview, selections, "quantityPaid");
     const billAmountMinor = Math.min(priced.fullSelectionPriceMinor, Number(visit.session.sharedPayableMinor ?? 0));
     if (billAmountMinor <= 0 || money(data?.billAmountMinor, "billAmountMinor") !== billAmountMinor) {
       fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
     }
-    return billAmountMinor;
+    return { billAmountMinor, targets: paymentFailureTargets(visit.orders, priced.chosen) };
   }
   const billAmountMinor = money(data?.billAmountMinor, "billAmountMinor");
   if (billAmountMinor <= 0 || billAmountMinor !== Number(visit.session.sharedPayableMinor ?? 0)) {
     fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
   }
-  return billAmountMinor;
+  const { chosen } = claimSelection(preview, openRemainderSelections(preview), "quantityPaid");
+  return { billAmountMinor, targets: paymentFailureTargets(visit.orders, chosen) };
 }
 
 async function flagHostedRecovery(db, accountId, account) {
@@ -2026,7 +2064,7 @@ export async function completeGuestCheckout(db, auth, data, verified = null) {
       fail("failed-precondition", "This restaurant is not using the demo card checkout.");
     }
     if (attempt.declined) {
-      const billAmountMinor = demoBillAmount(visit, auth, data, accountId, selections);
+      const { billAmountMinor, targets } = declinedPayment(visit, auth, data, accountId, selections);
       const guestName = String(participantSnap.data().displayName ?? "").trim();
       writeOpenPaymentFailure(tx, db, incidentSnap.exists ? incidentSnap.data() : null, {
         restaurantId: visit.session.restaurantId,
@@ -2036,6 +2074,7 @@ export async function completeGuestCheckout(db, auth, data, verified = null) {
         participantAuthUid: auth.uid,
         guestName,
         accountId: accountId || null,
+        targets,
         billAmountMinor,
         outstandingMinor: Number(visit.session.outstandingMinor ?? 0),
       });
@@ -2148,7 +2187,7 @@ export async function completeGuestCheckout(db, auth, data, verified = null) {
     }
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     finishSettledVisit(tx, db, visit, projection, auth.uid, "GUEST", paidAccountId);
-    resolvePaymentFailures(tx, failureRows, { participantAuthUid: auth.uid, all: projection.outstandingMinor === 0 });
+    resolvePaymentFailures(tx, failureRows, { visit, accountId: paidAccountId, all: projection.outstandingMinor === 0 });
     audit(tx, db, {
       restaurantId: visit.session.restaurantId,
       branchId: visit.session.branchId,
@@ -2201,7 +2240,6 @@ async function releaseReservedAccount(tx, db, accountRef, account, actorId, role
     const accountId = accountRef.id;
     const guest = role === "GUEST";
     const visit = await loadVisit(tx, db, account.tableSessionId);
-    const failureRows = await loadSessionPaymentFailures(tx, db, account.tableSessionId);
     if (visit.session.status !== "OPEN" && guest) fail("failed-precondition", "This table session is not open.");
     let linkedIntent = null;
     if (account.intentId) {
@@ -2212,7 +2250,6 @@ async function releaseReservedAccount(tx, db, accountRef, account, actorId, role
     for (const order of visit.orders) tx.update(order.ref, { lines: order.lines, updatedAt: FieldValue.serverTimestamp() });
     tx.update(accountRef, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
     if (linkedIntent) tx.update(linkedIntent, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
-    resolvePaymentFailures(tx, failureRows, { participantAuthUid: account.participantAuthUid, accountId });
     applyProjection(
       tx,
       visit.sessionRef,
@@ -2259,7 +2296,6 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
       actorId = actor.uid;
     }
     const visit = await loadVisit(tx, db, intent.tableSessionId);
-    const failureRows = await loadSessionPaymentFailures(tx, db, intent.tableSessionId);
     if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     let reservedMinor = Number(visit.session.reservedMinor ?? 0);
     if (intent.accountId) {
@@ -2274,10 +2310,6 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
       reservedMinor -= Number(intent.holdMinor ?? 0);
     }
     tx.update(intentRef, { status: "CANCELLED", updatedAt: FieldValue.serverTimestamp() });
-    resolvePaymentFailures(tx, failureRows, {
-      participantAuthUid: intent.participantAuthUid,
-      accountId: intent.accountId || null,
-    });
     applyProjection(
       tx,
       visit.sessionRef,
@@ -2311,6 +2343,13 @@ export async function closeItemPaymentAccount(db, uid, data) {
     if (!isFloor(profile, account.restaurantId, account.branchId)) fail("permission-denied", "Caller cannot close this account.");
     const sessionSnap = await tx.get(db.collection("tableSessions").doc(account.tableSessionId));
     if (!sessionSnap.exists) fail("failed-precondition", "This table session was not found.");
+    if (sessionSnap.data().status === "OPEN") {
+      const payments = await tx.get(db.collection("payments").where("tableSessionId", "==", account.tableSessionId));
+      if (recordedPayments(payments, account.tableSessionId, sessionSnap.data())
+        .some(payment => payment.method === "CASH" && payment.itemPaymentAccountId === accountId)) {
+        fail("failed-precondition", "Cash accounts must remain reversible while the visit is open.");
+      }
+    }
     tx.update(accountRef, { status: "CLOSED", updatedAt: FieldValue.serverTimestamp() });
     audit(tx, db, {
       restaurantId: account.restaurantId,

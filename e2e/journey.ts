@@ -102,7 +102,7 @@ export async function review(page: Page) {
   const card = page.getByRole("listitem").filter({ hasText: "Hummus" });
   await card.getByRole("button", { name: /Add$/ }).click();
   await expect(card.getByRole("group")).toBeVisible();
-  await nav.getByRole("button", { name: /Bill/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   const confirm = page.getByRole("button", { name: "Confirm and send" });
   await expect(confirm).toBeEnabled();
   return confirm;

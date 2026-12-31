@@ -143,6 +143,7 @@ export async function loadAgentTurnContext(db, sessionId, { includeHistory = tru
       priceLevel: clampNumber(restaurant.priceLevel, 1, 4, 2),
       targetAudience: String(restaurant.targetAudience ?? ""),
       atmosphereTags: asArray(restaurant.atmosphereTags).map(String),
+      restaurantInfo: restaurant.restaurantInfo,
       defaultLanguage: String(restaurant.defaultLanguage ?? "he"),
       supportedLanguages: asArray(restaurant.supportedLanguages).map(String),
       currency: String(restaurant.currency ?? "ILS"),

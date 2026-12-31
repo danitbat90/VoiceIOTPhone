@@ -9,8 +9,9 @@ import { mapAiConfig } from "./agent/context.js";
 import { buildLiveVoiceRequiredModifierResult, isLiveVoiceCartSubmitAuthorized } from "./agent/liveVoiceOrder.js";
 import { createAgentToolRuntime, loadCatalog } from "./agent/tools.js";
 import { canonicalNamedTargetMatches } from "./agent/conversationReference.js";
+import { assistantAskedForModifierChoice, assistantAskedToConfirmOrder } from "./agent/modifierFollowUp.js";
 import { guestAddCommand } from "./agent/orderUtterance.js";
-import { restaurantInfoAnswer } from "./agent/restaurantInfo.js";
+import { resolveRestaurantInfo } from "./agent/restaurantInfo.js";
 import { resolveRestaurantTranscriptPrivacy, MS_PER_RETENTION_DAY } from "./agent/transcriptPrivacy.js";
 import { guestEvent, guestMutationDb, RepeatedGuestEvent } from "./guestEvent.js";
 import { liveVoiceContext, signGuestVoiceTurn, SPEECH_TURN_TTL_MS, verifiedContextMessages, verifyGuestVoiceTurn } from "./guestVoiceTurn.js";
@@ -23,7 +24,7 @@ import {
   guestMenuSessionClosedReply,
   guestMenuUnverifiedReply,
 } from "./agent/guestMenuMode.js";
-import { localizedFailClosedResult } from "./agent/safety.js";
+import { aiIdentityAnswer, localizedFailClosedResult } from "./agent/safety.js";
 import { guestLanguageCode, languageFromGuestText, sanitizeLocalizedNames } from "./agent/menuNames.js";
 import { liveOrderStatusResult } from "./agent/orderStatusPolicy.js";
 import { AgentProviderNotConfiguredError, runConfiguredAgentProvider } from "./providers/registry.js";
@@ -374,12 +375,14 @@ function publicModifierGroups(groups) {
     return {
       id: String(group.id),
       name: displayText(group.name),
+      localizedNames: sanitizeLocalizedNames(group.localizedNames),
       required,
       minSelections,
       maxSelections,
       options: options.filter((option) => option && option.available !== false).map((option) => ({
         id: String(option.id ?? ""),
         name: displayText(option.name),
+        localizedNames: sanitizeLocalizedNames(option.localizedNames),
         priceDelta: Number.isFinite(Number(option.priceDelta)) ? Number(option.priceDelta) : 0,
         available: true,
       })).filter((option) => option.id && option.name),
@@ -424,6 +427,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
       name: displayText(item.name),
       localizedNames: sanitizeLocalizedNames(item.localizedNames),
       description: displayText(item.description),
+      localizedDescriptions: sanitizeLocalizedNames(item.localizedDescriptions, 2000),
       price: publicPrice(item.price),
       currency: /^[A-Z]{3}$/.test(String(item.currency ?? "")) ? String(item.currency) : (scope.restaurant.currency || "ILS"),
       imageUrl: publicImageUrl(item.imageUrl),
@@ -472,6 +476,7 @@ export function projectGuestBranchMenu(scope, menus, categories, items, branchSe
     tableLabel: displayText(scope.session.tableLabel) || displayText(scope.table.label),
     currency: /^[A-Z]{3}$/.test(String(scope.restaurant.currency ?? "")) ? String(scope.restaurant.currency) : "ILS",
     themeId: publicRestaurantThemeId(scope.restaurant.themeId),
+    transcriptPrivacy: resolveRestaurantTranscriptPrivacy(scope.restaurant),
     empty: projected.length === 0,
     categories: projectedCategories,
     items: projected,
@@ -509,6 +514,8 @@ function threadMessages(snap, restaurant) {
   return storedThread(snap, restaurant).map((row) => ({
       role: row.role,
       text: String(row.text).slice(0, 1000),
+      ...(row.quickReplies?.length ? { quickReplies: row.quickReplies } : {}),
+      ...(row.addConfirmation ? { addConfirmation: true } : {}),
       menuInformationUnavailable: row.menuInformationUnavailable === true,
       orderingUnavailable: row.orderingUnavailable === true,
       assistantUnavailable: row.assistantUnavailable === true,
@@ -525,8 +532,28 @@ function publicAnswer(reply, flags = {}) {
     sessionClosed: flags.sessionClosed === true,
     unsentCart: Array.isArray(flags.unsentCart) ? flags.unsentCart : undefined,
     orderSubmitted: flags.orderSubmitted === true,
+    ...(flags.quickReplies?.length ? { quickReplies: flags.quickReplies } : {}),
+    ...(flags.addConfirmation ? { addConfirmation: true } : {}),
     ...(flags.orderConfirmationRequested === true ? { orderConfirmationRequested: true } : {}),
   };
+}
+
+function guestReplyChoices(result, reply) {
+  const groups = (result._grounding ?? []).filter(entry => entry.trust === "CANONICAL")
+    .flatMap(entry => entry.requiredChoices ?? []);
+  const question = /[?؟]\s*$/u.test(reply);
+  const normalized = reply.toLocaleLowerCase();
+  const listed = groups.filter(group => group.some(label => normalized.includes(label.toLocaleLowerCase())));
+  const choice = /(?:which|choose|pick|select|option|בחר|איזו|איזה|أي|اختر|cuál|elige|quel|choisir|выберите|какой)/iu.test(reply);
+  if (question && (assistantAskedForModifierChoice(reply) || (choice && listed.length))) {
+    const candidates = listed.length ? listed : groups;
+    if (candidates.length === 1) return { quickReplies: [...new Set(candidates[0])] };
+    return {};
+  }
+  if (assistantAskedToConfirmOrder(reply) && (question || /(?:say yes|תגידו כן|כתבו תוסיף|скажите|قل نعم|di sí|dites oui)/iu.test(reply))) {
+    return { addConfirmation: true };
+  }
+  return {};
 }
 
 /** Present grounded guest-chat replies. Cart mutations are applied separately before this. */
@@ -555,6 +582,7 @@ export function presentGuestMenuAnswer(result, language, extras = {}) {
   return publicAnswer(reply, {
     groundingStatus,
     menuInformationUnavailable,
+    ...(!menuInformationUnavailable && !extras.orderSubmitted ? guestReplyChoices(result, reply) : {}),
     unsentCart: extras.unsentCart,
     orderSubmitted: extras.orderSubmitted === true,
     orderConfirmationRequested: extras.orderConfirmationRequested === true,
@@ -706,6 +734,7 @@ function buildGuestMenuContext(scope, history, question, messageId, language, ai
     restaurant: {
       id: scope.restaurant.id,
       name: displayText(scope.restaurant.name),
+      restaurantInfo: scope.restaurant.restaurantInfo,
       conceptDescription: displayText(scope.restaurant.conceptDescription),
       cuisineTypes: Array.isArray(scope.restaurant.cuisineTypes) ? scope.restaurant.cuisineTypes.map(String) : [],
       serviceStyle: displayText(scope.restaurant.serviceStyle),
@@ -876,6 +905,8 @@ async function rememberTurn(db, scope, question, answer, event) {
         createdAtMs,
         ...(event ? { eventId: event.ref.id } : {}),
         text: answer.reply,
+        ...(answer.quickReplies?.length ? { quickReplies: answer.quickReplies } : {}),
+        ...(answer.addConfirmation ? { addConfirmation: true } : {}),
         menuInformationUnavailable: answer.menuInformationUnavailable,
         orderingUnavailable: answer.orderingUnavailable,
         assistantUnavailable: answer.assistantUnavailable,
@@ -939,7 +970,8 @@ async function answerGuestTurn(db, auth, data, deps, scope, question, language, 
     ? await readGuestLiveCart(db, scope).then((payload) => payload.cart).catch(() => null)
     : null;
   const context = buildGuestMenuContext(scope, history, question, messageId, language, aiConfig, cartState, describedCart);
-  let result = restaurantInfoAnswer(question, scope.restaurant.restaurantInfo, language);
+  let result = aiIdentityAnswer(question, language);
+  if (aiConfig.enabled && !result) result = await resolveRestaurantInfo(db, scope, question, language, aiConfig);
   if (!aiConfig.enabled) {
     result = { assistantUnavailable: true };
   } else if (!result) {
@@ -1472,7 +1504,7 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
   }
   if (!GUEST_LIVE_READ_TOOLS.has(name)) fail("permission-denied", "This Live voice tool is not allowed.");
   if (name === "search_knowledge") {
-    const info = restaurantInfoAnswer(liveToolArgs(name, rawArgs).query, scope.restaurant.restaurantInfo, scope.language);
+    const info = await resolveRestaurantInfo(db, scope, liveToolArgs(name, rawArgs).query, scope.language, aiConfig);
     if (info) return {
       trust: info.groundingStatus === "GROUNDED" ? "CANONICAL" : "UNVERIFIED",
       results: info.groundingStatus === "GROUNDED" ? [{ source: "RESTAURANT_INFO", content: info.reply }] : [],

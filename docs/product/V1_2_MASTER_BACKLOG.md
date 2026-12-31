@@ -1,6 +1,6 @@
 # GAIA V1.2 master backlog
 
-> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the current local build based on `eeed675`. The baseline and counts below describe the earlier checkpoint.
+> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the package based on `136027f` with local changes through IMP-54. Focused checks passed for 60 of 82 V1 implementation stories, with 22 open. The baseline and counts below describe the earlier checkpoint.
 
 This backlog is the current execution queue for the `main` baseline `dec9935c79588be19e8e1925a3666174f119a6aa` (2026-12-21). Committed HEAD still matches that source. The working tree now contains the uncommitted R38 implementation. Untracked `docs/product/GAIA_V1_2_Cursor_Execution_Plan.md` was already present. The detailed requirement definitions and source-based statuses are in [V1_2_REQUIREMENTS_MATRIX.md](V1_2_REQUIREMENTS_MATRIX.md).
 

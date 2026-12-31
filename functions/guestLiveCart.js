@@ -169,7 +169,7 @@ function cartInstruction(kind) {
   if (kind === "added" || kind === "changed") {
     return "The change is only in the unsent cart. It has NOT been sent. Tell the guest what changed, mention that they can still change the order, and ask if they want anything else. When they say they are finished, call get_order_draft, read every line back with its stationName, and wait for an explicit yes before submit_order. Name the bar or the kitchen from stationName. Do not call a bar item a kitchen order.";
   }
-  return "Read every unsent line, its quantity, and its stationName back to the guest. Ask if they want to change anything. Call submit_order only after they explicitly confirm this review. Do not say a station has the order yet.";
+  return "Read every unsent line, its quantity, and its stationName back to the guest. For four or more of one dish across lines, ask for a separate yes or no on that quantity before final review. Ask if they want to change anything. Call submit_order only after they explicitly confirm this review. Do not say a station has the order yet.";
 }
 
 function cartResult(cart, kind, extra = {}) {

@@ -49,7 +49,7 @@ import {
 } from "./agent/transcriptPrivacy.js";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { callerCanOperate, canonicalizeOrderLine, canonicalOrderSubtotal } from "./agent/canonicalOrder.js";
-import { performGuestJoin, performGuestTablePreview, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
+import { TableSessionError, performGuestJoin, performGuestTablePreview, performIssueTableEntryToken, performOpenTableSession } from "./tableSession.js";
 import {
   performAddWaitlistEntry,
   performClearTable,
@@ -1474,6 +1474,9 @@ export const submitGuestOrder = onCall(
     try {
       return await commitGuestOrder(db, request.auth, request.data ?? {});
     } catch (error) {
+      if (error instanceof TableSessionError && error.orderFailure) {
+        throw new HttpsError("failed-precondition", error.message, error.orderFailure);
+      }
       mapTableSessionError(error);
     }
   },

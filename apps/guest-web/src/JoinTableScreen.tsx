@@ -196,6 +196,32 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
   }, [publicToken, services, attempt, setLocale]);
 
   useEffect(() => {
+    if (!publicToken || preview?.status !== "CLOSED") return;
+    let disposed = false;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const next = await services.preview(publicToken);
+        if (disposed) return;
+        if (next.status === "OPEN") {
+          setNotice(null);
+          setName(current => current || next.ownDisplayName || "");
+          setPreview(next);
+          return;
+        }
+      } catch {
+        // Keep the closed screen visible until the next successful preview.
+      }
+      if (!disposed) timer = window.setTimeout(poll, 5000);
+    };
+    timer = window.setTimeout(poll, 5000);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+    };
+  }, [publicToken, preview?.status, services]);
+
+  useEffect(() => {
     if (!preview?.themeId) return;
     syncSavedPalette(preview.themeId);
   }, [preview?.themeId, syncSavedPalette]);

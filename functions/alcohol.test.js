@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { categoryChainIsAlcohol, menuItemIsAlcohol } from "./alcohol.js";
 
+test("IMP-33 explicit alcohol settings override category, course and portion hints", () => {
+  const categories = new Map([["bar", { name: "Cocktails" }]]);
+  const item = { categoryId: "bar", courseType: "cocktail", portionDescription: "wine" };
+  assert.equal(menuItemIsAlcohol({ ...item, isAlcohol: false }, categories), false);
+  assert.equal(menuItemIsAlcohol({ categoryId: "bar", isAlcohol: false }, categories), false);
+  assert.equal(menuItemIsAlcohol({ categoryId: "bar" }, categories), true);
+  assert.equal(menuItemIsAlcohol(item, categories), true);
+  assert.equal(menuItemIsAlcohol({ isAlcohol: true }), true);
+});
+
 test("wine, beer, cocktails, and spirits need approval even without an isAlcohol flag", () => {
   assert.equal(menuItemIsAlcohol({ name: "קיאנטי", courseType: "wine" }), true);
   assert.equal(menuItemIsAlcohol({ name: "הייניקן", courseType: "beer", portionDescription: "בירה" }), true);

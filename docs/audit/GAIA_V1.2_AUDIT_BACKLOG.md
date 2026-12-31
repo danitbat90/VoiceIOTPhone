@@ -1,9 +1,17 @@
 # GAIA V1.2 Audit Backlog
 
-Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
+Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Local verification update (30 December 2026): ZIP baseline `eeed675` plus local changes through IMP-47 and IMP-50. The current tree has 41 of 82 implementation stories with focused checks passed (50%) and 41 open. Four of 25 QA-only stories passed locally and 21 remain open. Earlier local checks used `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+
+V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+
+Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+
+## Package changes on 136027f
+
+The 19 updated stories are IMP-09, IMP-10, IMP-11, IMP-12, IMP-13, IMP-14, IMP-18, IMP-19, IMP-20, IMP-23, IMP-26, IMP-27, IMP-33, IMP-34, IMP-35, IMP-51, IMP-52, IMP-53, IMP-54. The local verification notes in each story describe the focused evidence. Current test results are in [QA coverage](GAIA_V1.2_QA_COVERAGE.md).
 
 ## Conventions
 
@@ -46,31 +54,31 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-02 | P2 | QA-only | Security, Access and Audit | R03, R02 | Verify the staff-account lifecycle in the browser |
 | IMP-07 | P2 | Implementation | Guest Entry, Chat and Localization | R07 | Handle Join failures precisely and keep the typed name (FOCUSED_QA_PASSED) |
 | IMP-08 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R09 | Return a rescanning guest to their chat and persist language changes (FOCUSED_QA_PASSED) |
-| IMP-09 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R47 | Show guests that their visit has ended |
-| IMP-10 | P2 | Implementation | Guest Entry, Chat and Localization | R09 | Localize remaining guest content and error messages |
-| IMP-11 | P2 | Implementation | Guest Entry, Chat and Localization | R09, R13 | Keep Gaia's reply language aligned with the guest's language |
-| IMP-12 | P2 | Implementation | Guest Entry, Chat and Localization | R10 | Offer quick replies under Gaia's questions |
-| IMP-13 | P2 | Implementation | Guest Entry, Chat and Localization | R10 | Correct the chat order card and status line |
+| IMP-09 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R47 | Show guests that their visit has ended (FOCUSED_QA_PASSED) |
+| IMP-10 | P2 | Implementation | Guest Entry, Chat and Localization | R09 | Localize remaining guest content and error messages (FOCUSED_QA_PASSED) |
+| IMP-11 | P2 | Implementation | Guest Entry, Chat and Localization | R09, R13 | Keep Gaia's reply language aligned with the guest's language (FOCUSED_QA_PASSED) |
+| IMP-12 | P2 | Implementation | Guest Entry, Chat and Localization | R10 | Offer quick replies under Gaia's questions (FOCUSED_QA_PASSED) |
+| IMP-13 | P2 | Implementation | Guest Entry, Chat and Localization | R10 | Correct the chat order card and status line (FOCUSED_QA_PASSED) |
 | QA-03 | P2 | QA-only | Guest Entry, Chat and Localization | R09, R72 | Verify guest journeys in Russian, Spanish and French and Hebrew RTL |
 | QA-04 | P2 | QA-only | Guest Entry, Chat and Localization | R06, R07 | Verify QR, NFC and iOS audio unlock on real phones |
-| IMP-14 | P3 | Implementation | Guest Entry, Chat and Localization | R06 | Update the closed-table screen when staff open the table |
+| IMP-14 | P3 | Implementation | Guest Entry, Chat and Localization | R06 | Update the closed-table screen when staff open the table (FOCUSED_QA_PASSED) |
 | IMP-15 | P1 | Implementation | AI Waiter and Voice | R11 | Recover from microphone denial and drop the startup greeting (FOCUSED_QA_PASSED) |
 | IMP-16 | P1 | Implementation | AI Waiter and Voice | R11, R12 | Speak Gaia replies independently of transcript storage (FOCUSED_QA_PASSED) |
 | IMP-17 | P1 | Implementation | AI Waiter and Voice | R13, R24 | Let Gaia report the real status of sent orders (FOCUSED_QA_PASSED) |
 | QA-05 | P1 | QA-only | AI Waiter and Voice | R11 | Verify push-to-talk and mute on supported mobile devices |
 | QA-06 | P1 | QA-only | AI Waiter and Voice | R13, R14 | Run a live-model evaluation of Gaia ordering and grounding |
-| IMP-18 | P2 | Implementation | AI Waiter and Voice | R13 | Make Gaia identify as AI and give a reason for recommendations |
-| IMP-19 | P2 | Implementation | AI Waiter and Voice | R14 | Answer restaurant-information questions reliably in all languages |
+| IMP-18 | P2 | Implementation | AI Waiter and Voice | R13 | Make Gaia identify as AI and give a reason for recommendations (FOCUSED_QA_PASSED) |
+| IMP-19 | P2 | Implementation | AI Waiter and Voice | R14 | Answer restaurant-information questions reliably in all languages (FOCUSED_QA_PASSED) |
 | BLK-02 | P2 | Blocked | AI Waiter and Voice | R12 | Verify scheduled transcript cleanup in a deployed environment |
 | CLR-01 | P2 | Product clarification | AI Waiter and Voice | R12, R25 | Clarify staff access to guest chat and retention of approved allergy text |
-| IMP-20 | P3 | Implementation | AI Waiter and Voice | R12 | Make the chat privacy notice match the retention default |
+| IMP-20 | P3 | Implementation | AI Waiter and Voice | R12 | Make the chat privacy notice match the retention default (FOCUSED_QA_PASSED) |
 | IMP-21 | P1 | Implementation | Menu and Ordering | R18, R65 | Decrement every limited-stock count and record stock-out times (FOCUSED_QA_PASSED) |
 | IMP-22 | P1 | Implementation | Menu and Ordering | R24 | Keep accepting orders when the kitchen is marked Busy (FOCUSED_QA_PASSED) |
-| IMP-23 | P2 | Implementation | Menu and Ordering | R15 | Search the whole menu and show only the unsent cart in the cart bar |
+| IMP-23 | P2 | Implementation | Menu and Ordering | R15 | Search the whole menu and show only the unsent cart in the cart bar (FOCUSED_QA_PASSED) |
 | IMP-24 | P2 | Implementation | Menu and Ordering | R15, R38, R41 | Push stock and bill changes to open guest screens |
 | IMP-25 | P2 | Implementation | Menu and Ordering | R17 | Complete the Hide my allergens picker and keep allergen filters in voice |
-| IMP-26 | P2 | Implementation | Menu and Ordering | R19 | Provide a distinct My order view with sent and unsent markers |
-| IMP-27 | P2 | Implementation | Menu and Ordering | R20, R24 | Explain why an order could not be sent |
+| IMP-26 | P2 | Implementation | Menu and Ordering | R19 | Provide a distinct My order view with sent and unsent markers (FOCUSED_QA_PASSED) |
+| IMP-27 | P2 | Implementation | Menu and Ordering | R20, R24 | Explain why an order could not be sent (FOCUSED_QA_PASSED) |
 | QA-07 | P2 | QA-only | Menu and Ordering | R15, R18, R19, R20 | Verify menu, stock and order submission through the guest UI |
 | IMP-28 | P1 | Implementation | Drink Timing | R23, R63 | Fix linking, release and cancellation of course-timed drinks (FOCUSED_QA_PASSED) |
 | IMP-83 | P1 | Implementation | Drink Timing | R21 | Offer only drink timing options backed by an existing course (FOCUSED_QA_PASSED) |
@@ -80,10 +88,10 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-31 | P1 | Implementation | Approvals | R28 | Ground rejection alternatives and remove the legacy fourth hold (FOCUSED_QA_PASSED) |
 | IMP-32 | P2 | Implementation | Approvals | R29 | Use the configured approval reminder interval everywhere (FOCUSED_QA_PASSED) |
 | QA-09 | P2 | QA-only | Approvals | R25, R26, R27, R28, R29 | Verify approval edge cases across guest, manager and station screens (FOCUSED_QA_PASSED) |
-| IMP-33 | P3 | Implementation | Approvals | R26 | Honor the owner's explicit alcohol setting |
-| IMP-34 | P3 | Implementation | Approvals | R27 | Let Gaia double-check large quantities in chat and voice |
+| IMP-33 | P3 | Implementation | Approvals | R26 | Honor the owner's explicit alcohol setting (FOCUSED_QA_PASSED) |
+| IMP-34 | P3 | Implementation | Approvals | R27 | Let Gaia double-check large quantities in chat and voice (FOCUSED_QA_PASSED) |
 | CLR-03 | P3 | Product clarification | Approvals | R28 | Clarify whether a rejection reason is mandatory |
-| IMP-35 | P2 | Implementation | Table View and Staff Order Entry | R30 | Correct table-view statuses and limit the nudge |
+| IMP-35 | P2 | Implementation | Table View and Staff Order Entry | R30 | Correct table-view statuses and limit the nudge (FOCUSED_QA_PASSED) |
 | IMP-36 | P2 | Implementation | Table View and Staff Order Entry | R32 | Provide a dedicated Staff order entry screen |
 | IMP-37 | P2 | Implementation | Table View and Staff Order Entry | R33 | Support For the table items in Staff order entry |
 | CLR-04 | P2 | Product clarification | Table View and Staff Order Entry | R32, R03 | Clarify who is authorized for Staff order entry |
@@ -106,11 +114,11 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments |
 | QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices |
 | IMP-50 | P2 | Implementation | Bills and Payments | R39 | Complete the payment selection actions (FOCUSED_QA_PASSED) |
-| IMP-51 | P2 | Implementation | Bills and Payments | R41 | Allow collection of open cash requests after cash is disabled |
-| IMP-52 | P2 | Implementation | Bills and Payments | R43 | Provide an audited correction for earlier cash payments |
-| IMP-53 | P2 | Implementation | Bills and Payments | R45 | Clear payment-failure incidents once the items are paid |
+| IMP-51 | P2 | Implementation | Bills and Payments | R41 | Allow collection of open cash requests after cash is disabled (FOCUSED_QA_PASSED) |
+| IMP-52 | P2 | Implementation | Bills and Payments | R43 | Provide an audited correction for earlier cash payments (FOCUSED_QA_PASSED) |
+| IMP-53 | P2 | Implementation | Bills and Payments | R45 | Clear payment-failure incidents once the items are paid (FOCUSED_QA_PASSED) |
 | CLR-05 | P2 | Product clarification | Bills and Payments | R46, R47 | Clarify reordering after the final payment and the Remember me control |
-| IMP-54 | P3 | Implementation | Bills and Payments | R46 | Send Gaia's goodbye for every settled payment |
+| IMP-54 | P3 | Implementation | Bills and Payments | R46 | Send Gaia's goodbye for every settled payment (FOCUSED_QA_PASSED) |
 | BLK-03 | Deferred (P0 at activation) | Blocked | Bills and Payments | R81, R45 | Validate PayPlus in sandbox and release unpaid reservations safely |
 | IMP-49 | Deferred (P1 at activation) | Implementation | Bills and Payments | R81, R45, R46 | Return guests from PayPlus to their bill and receipt |
 | IMP-55 | P0 | Implementation | Station Screens | R53, R54, R67, R24 | Show every item on the station it is routed to (FOCUSED_QA_PASSED) |
@@ -690,7 +698,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience preserves the payment summary and removes actions on closure. phoneOrdering rejects a stale cart write.
 
 **User Story:**
 
@@ -698,10 +708,10 @@ As a guest,
 I want to be told when my table visit is closed,
 So that I do not try to order into a closed visit.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneOrdering.js:309` returns `sessionStatus`, but the guest UI ignores it.
 
-**Gap:**
+**Original gap:**
 The open page keeps offering ordering after closure.
 
 **Acceptance Criteria:**
@@ -732,7 +742,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience covers cart and payment cancellation errors in six locales, cached descriptions and modifier fallback. evidenceRecovery covers operations and profile replies in Arabic, Spanish and French.
 
 **User Story:**
 
@@ -740,10 +752,10 @@ As a guest,
 I want every guest-facing message in my language,
 So that I understand the whole visit.
 
-**Current State:**
+**Original audit finding:**
 Raw `error.message` is shown at `apps/guest-web/src/GuestExperience.tsx:834,877,935,1975,2024,2049` and `apps/guest-web/src/useGuestChatVoice.ts:46,104,113`. Untranslated content appears at `apps/guest-web/src/GuestExperience.tsx:2168`, `apps/guest-web/src/GuestDinerBill.tsx:95` and `apps/guest-web/src/GuestTableView.tsx:161`. `functions/agent/evidenceRecovery.js:145-191` falls back to English for ar/es/fr.
 
-**Gap:**
+**Original gap:**
 Several errors and menu-derived labels are not localized.
 
 **Acceptance Criteria:**
@@ -775,7 +787,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** menuNames tests cover mixed-script requests, full sentences in six languages and an English grounded reply to “I want חומוס”.
 
 **User Story:**
 
@@ -783,10 +797,10 @@ As a guest,
 I want Gaia to keep replying in my chosen language when I mention a Hebrew dish name,
 So that the conversation stays understandable.
 
-**Current State:**
+**Original audit finding:**
 `functions/agent/menuNames.js` `languageFromGuestText` (43) switches to Hebrew whenever any Hebrew character appears.
 
-**Gap:**
+**Original gap:**
 A single Hebrew dish name changes the reply language.
 
 **Acceptance Criteria:**
@@ -816,7 +830,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** guestExperience tests cover a period-ended add confirmation, available required options from canonical menu evidence, localized taps through the typed chat path and removal of quick replies on open questions.
 
 **User Story:**
 
@@ -824,10 +840,10 @@ As a guest,
 I want tappable answers under Gaia's questions,
 So that I can respond without typing.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestChatScreen.tsx:152-155` shows only Yes/No for regex-matched questions ending in "?". The confirmation wording in `functions/agent/provider.js:157` ends with a period.
 
-**Gap:**
+**Original gap:**
 Most Gaia questions, including order confirmations and option choices, have no quick replies.
 
 **Acceptance Criteria:**
@@ -859,7 +875,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience tests cover localized selected modifiers on the unsent card, a cancelled course-linked drink and the Order sent indicator for the viewer versus a tablemate.
 
 **User Story:**
 
@@ -867,10 +885,10 @@ As a guest,
 I want the chat card and status line to reflect my actual order,
 So that I trust what has been sent.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:225` omits modifiers. Line 2141 marks "Order sent" for any shared order. `apps/guest-web/src/GuestChatScreen.tsx:73` labels a course-cancelled drink as waiting for timing.
 
-**Gap:**
+**Original gap:**
 Modifiers are missing and two status cases are inaccurate.
 
 **Acceptance Criteria:**
@@ -992,7 +1010,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P3
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** JoinTableScreen retries a failed preview after five seconds and shows the form when the table opens without joining.
 
 **User Story:**
 
@@ -1000,10 +1020,10 @@ As a guest,
 I want the closed-table screen to become joinable once staff open the table,
 So that I do not have to recheck manually.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/JoinTableScreen.tsx:243` requires tapping Check again.
 
-**Gap:**
+**Original gap:**
 The closed state does not refresh on its own.
 
 **Acceptance Criteria:**
@@ -1315,7 +1335,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** conversationEvalMatrix checks text identity, Gemini Live instructions and verified menu reasons with no invented reason for a dish lacking evidence. Live audio was not exercised.
 
 **User Story:**
 
@@ -1323,10 +1345,10 @@ As a guest,
 I want Gaia to be clearly an AI and explain its recommendations,
 So that I understand what I am talking to and why a dish is suggested.
 
-**Current State:**
+**Original audit finding:**
 `functions/agent/provider.js:130` asks for 2-3 items without a reason. `functions/agent/safety.js:101` lists only name and price. `functions/providers/realtime/gemini.js:262,271` casts live voice as "their table waiter".
 
-**Gap:**
+**Original gap:**
 No instruction prevents claiming to be human and recommendations carry no reason.
 
 **Acceptance Criteria:**
@@ -1357,7 +1379,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** restaurantInfo tests cover 30 topic and language combinations with NOOP actions, scoped FAQ fallback, combined questions, missing information and Hebrew-to-English translation with a stub provider and number preservation checks.
 
 **User Story:**
 
@@ -1365,10 +1389,10 @@ As a guest,
 I want to ask about Wi-Fi, toilets, hours, kosher and parking in my language,
 So that I get the restaurant's answer without calling staff.
 
-**Current State:**
+**Original audit finding:**
 `functions/agent/restaurantInfo.js` uses ASCII word boundaries that miss "baño" and "cachère", matches kosher narrowly, returns unavailable for empty or combined topics, and returns raw owner text. `functions/agent/tools.js:566` omits these fields.
 
-**Gap:**
+**Original gap:**
 Recognition, FAQ fallback and response language are incomplete.
 
 **Acceptance Criteria:**
@@ -1482,7 +1506,9 @@ The product owner's decision is recorded in the product documentation and any fo
 
 **Priority:** P3
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** Guest menu projection uses the effective transcript policy, defaulting to storage for 30 days. GuestExperience checks disabled and enabled notices with a custom 17-day window in all six languages.
 
 **User Story:**
 
@@ -1490,10 +1516,10 @@ As a guest,
 I want an accurate privacy notice,
 So that I know whether my chat is kept.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestChatScreen.tsx:17` says transcripts are kept only when retention is enabled, while `functions/agent/transcriptPrivacy.js:23` stores them unless disabled.
 
-**Gap:**
+**Original gap:**
 The notice implies opt-in retention.
 
 **Acceptance Criteria:**
@@ -1613,7 +1639,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** guestMenuBrowse and GuestExperience tests cover cross-category search, restoring the selected category, an empty bar after submission and totals for unsent quantities including extras.
 
 **User Story:**
 
@@ -1621,10 +1649,10 @@ As a guest,
 I want menu search to cover every category and the cart bar to show my unsent items,
 So that I find dishes and see what I am about to order.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/guestMenuBrowse.ts:219` limits search to the selected category, which `apps/guest-web/src/GuestExperience.tsx:1305` always sets. Lines 1291-1298 fall back to earlier or table-wide totals.
 
-**Gap:**
+**Original gap:**
 Search misses dishes in other categories and the cart bar can show already-sent totals.
 
 **Acceptance Criteria:**
@@ -1743,7 +1771,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience checks separate Review and Bill views, personal locked lines, rejection of a draft edit, and the transition to the bill after submission. Updated affected Playwright navigation without running E2E.
 
 **User Story:**
 
@@ -1751,10 +1781,10 @@ As a guest,
 I want a My order screen that marks each item sent or not sent,
 So that I know what I can still change.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:1671-2098` combines the unsent cart and the table bill in `#guest-order`. Sent lines appear only inside collapsed bill cards.
 
-**Gap:**
+**Original gap:**
 There is no separate My order view and sent items have no per-item locked marker.
 
 **Acceptance Criteria:**
@@ -1786,7 +1816,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience checks named stock failures, menu refresh, paused stations, unavailable ordering, generic failures, retained drafts, retry keys and stale drink timing. phoneOrdering checks item and branch stock error details.
 
 **User Story:**
 
@@ -1794,10 +1826,10 @@ As a guest,
 I want to know why sending failed,
 So that I can fix the cart and retry.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:1275-1277` maps every failure to `labels.submitFailed`.
 
-**Gap:**
+**Original gap:**
 Stock, station, timing and closed-visit failures are indistinguishable.
 
 **Acceptance Criteria:**
@@ -2251,7 +2283,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P3
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** alcohol tests verify explicit false wins over category, course and portion markers, explicit true is honored and legacy category detection still applies.
 
 **User Story:**
 
@@ -2259,10 +2293,10 @@ As a restaurant owner,
 I want my alcohol yes/no choice to be final,
 So that non-alcoholic drinks are not held for approval.
 
-**Current State:**
+**Original audit finding:**
 `functions/alcohol.js` `menuItemIsAlcohol` (52) ignores `isAlcohol: false` when course, portion or category names match.
 
-**Gap:**
+**Original gap:**
 An explicit non-alcoholic setting can be overridden.
 
 **Acceptance Criteria:**
@@ -2292,7 +2326,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P3
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience checks typed and final voice transcript yes/no, partial transcript blocking, separate submission, aggregate quantities, and renewed confirmation after edits even when reverted. Voice callbacks were simulated.
 
 **User Story:**
 
@@ -2300,10 +2336,10 @@ As a guest,
 I want to confirm a large quantity by replying to Gaia,
 So that the check works in conversation.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:1227-1232` uses a checkbox; lines 1062-1063 do not accept a typed confirmation.
 
-**Gap:**
+**Original gap:**
 Typed or spoken confirmation cannot satisfy the double-check.
 
 **Acceptance Criteria:**
@@ -2376,7 +2412,9 @@ The product owner's decision is recorded in the product documentation and any fo
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** guestTableView and GuestTableView checks cover shared sender status and confirmation counts, pending approval badges, course-timed drinks and one chat nudge per diner and visit across reloads in the same browser tab.
 
 **User Story:**
 
@@ -2384,10 +2422,10 @@ As a guest,
 I want the table view to show each diner's real status,
 So that the table is not misled.
 
-**Current State:**
+**Original audit finding:**
 `functions/guestTableView.js` `participantStatus` (69) ignores shared orders and lines 257-277 omit shared approval badges. `apps/guest-web/src/GuestTableView.tsx:68` labels held timed drinks Sent. `apps/guest-web/src/GuestExperience.tsx:396` repeats the nudge after reload.
 
-**Gap:**
+**Original gap:**
 Shared-only diners appear Choosing and some badges are wrong.
 
 **Acceptance Criteria:**
@@ -3511,7 +3549,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** Firestore emulator coverage in phoneFloor verifies collection and replay of a pre-existing cash request after cash is disabled, while new guest requests and manual cash payments are rejected.
 
 **User Story:**
 
@@ -3519,10 +3559,10 @@ As a runner,
 I want to finish a cash request that was already open,
 So that disabling cash does not strand a table.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:1328` rejects collection once cash is disabled.
 
-**Gap:**
+**Original gap:**
 Already-open requests cannot be collected.
 
 **Acceptance Criteria:**
@@ -3552,7 +3592,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** Firestore emulator and floor/runner tests cover audited manager reversal of earlier cash, manual cash, replay, latest eligible collection, account closure protection and closed-seat safeguards.
 
 **User Story:**
 
@@ -3560,10 +3602,10 @@ As a shift manager,
 I want to correct an earlier mistaken cash payment,
 So that cash records stay accurate.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:1464` allows undoing only the latest payment and line 1487 clears `lastPaymentId`. `closeItemPaymentAccount` (2115) also blocks undo.
 
-**Gap:**
+**Original gap:**
 Earlier cash payments have no correction path.
 
 **Acceptance Criteria:**
@@ -3595,7 +3637,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** Firestore emulator checks cover failed item quantities, individual shares, different payers and methods, unrelated payments and reservation release. The incident resolves when the affected units are paid even with an outstanding table balance.
 
 **User Story:**
 
@@ -3603,10 +3647,10 @@ As a shift manager,
 I want resolved payment problems to disappear,
 So that I focus on open issues.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:1408` leaves an incident open when another guest pays the affected items in cash and the table still owes money.
 
-**Gap:**
+**Original gap:**
 Resolved incidents can persist.
 
 **Acceptance Criteria:**
@@ -3677,7 +3721,9 @@ The product owner's decision is recorded in the product documentation and any fo
 
 **Priority:** P3
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on 136027f plus changes:** GuestExperience checks one goodbye per settled payment for the payer and covered guests across repeated refreshes, using PayPlus, Demo Card and cash fixtures. The immediate checkout result and refreshed bill share the same payment ID.
 
 **User Story:**
 
@@ -3685,10 +3731,10 @@ As a guest,
 I want to receive a goodbye after my share is paid,
 So that the visit closes politely.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:383` handles cash and line 539 handles only the Demo Card payer.
 
-**Gap:**
+**Original gap:**
 PayPlus payments and guests covered by another guest's card payment get no goodbye.
 
 **Acceptance Criteria:**

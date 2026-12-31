@@ -3,6 +3,12 @@ import { formatMenuPrice, type GuestMenuItem, type GuestTableBill } from "./entr
 import { dinerBillCards, dinerRowLock, dinerRowPayments, type DinerBillCard } from "./guestBillCards";
 import { shownDishName } from "./guestMenuBrowse";
 
+export function shownModifiers(name: string, modifiers: string[], items: GuestMenuItem[], locale: string) {
+  const item = items.find(candidate => candidate.name === name);
+  const options = item?.modifierGroups?.flatMap(group => group.options) ?? [];
+  return modifiers.map(modifier => options.find(option => option.name === modifier)?.localizedNames?.[locale] || modifier);
+}
+
 function lockLabel(lock: DinerBillCard["status"], t: Messages, writtenOff: string) {
   if (lock === "written_off") return writtenOff;
   if (lock === "paid") return t.guest.billPaid;
@@ -116,7 +122,7 @@ export function GuestDinerBill({
                         <span>
                           {row.ticket.orderedByName ? <em className="guest-line-note">{t.guest.tableView.orderedBy(row.ticket.orderedByName)}</em> : null}
                           {row.selection.shareParticipantId ? `${t.guest.forTheTable} · ` : `${row.line.quantity} × `}{name}
-                          {row.line.modifiers.length ? ` (${row.line.modifiers.join(", ")})` : ""}
+                          {row.line.modifiers.length ? ` (${shownModifiers(row.line.name, row.line.modifiers, menuItems, locale).join(", ")})` : ""}
                           {row.line.drinkTiming ? <em className="guest-line-note">{({
                             NOW: t.guest.drinkNow, WITH_STARTERS: t.guest.drinkWithStarters, WITH_MAINS: t.guest.drinkWithMains,
                           } as Record<string, string>)[row.line.drinkTiming]}</em> : null}

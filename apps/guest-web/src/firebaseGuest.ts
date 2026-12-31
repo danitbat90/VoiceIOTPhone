@@ -80,6 +80,7 @@ function toMenuResult(data: GuestMenuResult | null | undefined): GuestMenuResult
     empty: !Array.isArray(data?.items) || data.items.length === 0,
     categories: Array.isArray(data?.categories) ? data.categories : [],
     items: Array.isArray(data?.items) ? data.items.map((item) => mapGuestMenuItem(item)) : [],
+    transcriptPrivacy: data?.transcriptPrivacy,
     messages: Array.isArray(data?.messages) ? data.messages : [],
     ...(data?.order ? { order: toOrder(data.order) } : data?.order === null ? { order: null } : {}),
   };
@@ -122,6 +123,8 @@ function toOrder(data: Partial<GuestOrder> | null | undefined): GuestOrder {
 function toAnswer(data: Partial<GuestAnswer> | null | undefined): GuestAnswer {
   return {
     reply: text(data?.reply),
+    quickReplies: Array.isArray(data?.quickReplies) ? data.quickReplies.map(text).filter(Boolean) : undefined,
+    addConfirmation: data?.addConfirmation === true,
     groundingStatus: text(data?.groundingStatus),
     menuInformationUnavailable: data?.menuInformationUnavailable === true,
     orderingUnavailable: data?.orderingUnavailable === true,
@@ -361,8 +364,8 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       return (await callable(input)).data;
     },
     completeCheckout: async (sessionId, payment, idempotencyKey) => {
-      const callable = httpsCallable(getFirebaseFunctions(), "completeGuestCheckout");
-      await callable({ sessionId, idempotencyKey, ...payment });
+      const callable = httpsCallable<unknown, { paymentId: string }>(getFirebaseFunctions(), "completeGuestCheckout");
+      return (await callable({ sessionId, idempotencyKey, ...payment })).data;
     },
     addOrderLine: async (sessionId: string, input: GuestOrderInput) => {
       const callable = httpsCallable<GuestOrderInput & { sessionId: string }, GuestOrder>(getFirebaseFunctions(), "addGuestOrderLine");
@@ -419,7 +422,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
           const review = input.name === "submit_order" ? handlers.reviewSubmission?.() : undefined;
           if (review?.blocked) {
             handlers.onOrderChanged?.();
-            return { ok: false, sentToKitchen: false, instruction: "Nothing sent. Ask the guest to review drink timing and quantities in the cart and confirm there." };
+            return { ok: false, sentToKitchen: false, instruction: "Nothing sent. Review the cart. Resolve any missing drink timing, then ask the guest to confirm any quantity of four or more with a separate yes or no before the final submission." };
           }
           const callable = httpsCallable(getFirebaseFunctions(), "executeGuestLiveVoiceTool");
           const result = await callable({

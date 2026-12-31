@@ -100,6 +100,25 @@ function listingReplyIntroducesUnverifiedDish(reply, knownEvidence) {
   return segments.some((segment) => !names.some((name) => norm(segment).includes(name)));
 }
 
+export function aiIdentityAnswer(question, language) {
+  if (!/(?:are you (?:a |an )?(?:human|real person|bot|robot|ai|artificial intelligence)|who are you|(?:את|אתה) (?:בן אדם|בת אדם|אנושי|אנושית|רובוט|בינה מלאכותית)|מי את|вы (?:человек|робот|бот)|ты (?:человек|робот|бот)|هل (?:أنت|انت) (?:إنسان|انسان|بشر|روبوت)|eres (?:una? )?(?:persona|humano|humana|robot|ia)|(?:êtes-vous|tu es) (?:un[e]? )?(?:humain[e]?|personne|robot|ia))/iu.test(question)) return null;
+  const replies = {
+    en: "I’m Gaia, an AI assistant.", he: "אני גאיה, עוזרת מבוססת בינה מלאכותית.",
+    ru: "Я Гайя, помощник на основе искусственного интеллекта.", ar: "أنا غايا، مساعدة تعمل بالذكاء الاصطناعي.",
+    es: "Soy Gaia, una asistente de inteligencia artificial.", fr: "Je suis Gaia, une assistante basée sur l’intelligence artificielle.",
+  };
+  return { reply: replies[language?.slice(0, 2)] ?? replies.en, groundingStatus: "GROUNDED", actions: [{ type: "NOOP" }] };
+}
+
+function recommendationReason(item, language) {
+  const reason = item.ingredients.filter(Boolean).slice(0, 2).join(", ");
+  const label = reason
+    ? { he: "מכיל", en: "Includes", ru: "Содержит", ar: "يحتوي على", es: "Incluye", fr: "Contient" }
+    : { he: "מהקטגוריה", en: "From the menu category", ru: "Из раздела", ar: "من قسم", es: "De la categoría", fr: "Dans la catégorie" };
+  const fact = reason || item.categoryName.trim();
+  return fact ? ` · ${label[language.slice(0, 2)] ?? label.en} ${fact}` : "";
+}
+
 export function canonicalMenuListingReply(context, knownEvidence, query = "") {
   const language = guestReplyLanguage(context);
   const rows = knownEvidence
@@ -144,7 +163,8 @@ export function canonicalMenuListingReply(context, knownEvidence, query = "") {
   const unique = [...new Map(chosen.map((row) => [row.canonicalName, row])).values()];
   const lines = unique.map((row) => {
     const price = formatCanonicalPrice(row.price, row.currency, language);
-    return `• ${row.name}${price ? ` — ${price}` : ""}`;
+    const reason = isRecommendationRequest(query) ? recommendationReason(row.item, language) : "";
+    return `• ${row.name}${price ? ` — ${price}` : ""}${reason}`;
   });
   if (language.startsWith("he")) return `אלה המנות שמצאתי בתפריט המאומת:
 ${lines.join("\n")}

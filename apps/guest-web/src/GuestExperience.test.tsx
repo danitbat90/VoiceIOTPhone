@@ -3,6 +3,8 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatMenuPrice, type GuestCartLine, type GuestComplaintInput, type GuestJoinResult, type GuestMenuResult, type GuestServices, type GuestTableBill, type GuestVoiceHandlers, type PaySelection } from "./entryFlow";
+import { guestFlowLabels } from "./guestFlowLabels";
+import { shownModifiers } from "./GuestDinerBill";
 import { GuestExperience } from "./GuestExperience";
 import { GuestTableAllocationEditor } from "./GuestTableView";
 
@@ -93,6 +95,53 @@ describe("guest experience", () => {
   }
 
   const click = (name: string) => act(async () => { button(name).click(); });
+
+  it("IMP-10 uses cached modifiers and falls back to the original label", () => {
+    const item = { ...menu.items[0], modifierGroups: [{
+      id: "group", name: "תוספות", required: false, minSelections: 0, maxSelections: 1,
+      options: [{ id: "extra", name: "טחינה", priceDelta: 0, available: true, localizedNames: { fr: "Tahini" } }],
+    }] };
+    expect(shownModifiers(item.name, ["טחינה"], [item], "fr")).toEqual(["Tahini"]);
+    expect(shownModifiers(item.name, ["טחינה"], [item], "ar")).toEqual(["טחינה"]);
+  });
+
+  it.each(["ar", "es", "fr", "he", "ru", "en"] as const)("IMP-10 localizes cart failures in %s", async locale => {
+    localStorage.setItem("voice-iot-locale", locale);
+    const available = { ...menu, items: [{ ...menu.items[0], available: true,
+      localizedDescriptions: { [locale]: "cached description" } }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => available,
+      ask: async () => { throw Error(); }, addOrderLine: async () => { throw Error("raw backend failure"); },
+    }} />);
+    expect(host?.textContent).toContain("cached description");
+    await click(MESSAGES[locale].guest.add);
+    const confirm = [...host!.querySelectorAll("button")].find(node =>
+      node.textContent?.startsWith(MESSAGES[locale].guest.addToOrder));
+    await act(async () => { confirm?.click(); });
+    expect(host?.textContent).toContain(MESSAGES[locale].guest.orderFailed);
+    expect(host?.textContent).not.toContain("raw backend failure");
+  });
+
+  it.each(["ar", "es", "fr", "he", "ru", "en"] as const)("IMP-10 localizes payment cancellation failures in %s", async locale => {
+    localStorage.setItem("voice-iot-locale", locale);
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 1400, grossTotalMinor: 1400, serviceChargeMinor: 0,
+      paidMinor: 0, outstandingMinor: 1400, sharedPayableMinor: 0,
+      orders: [{ orderId: "order", status: "SUBMITTED", subtotalMinor: 1400,
+        lines: [{ lineId: "line", name: "Soup", unitPriceMinor: 1400, quantity: 1, availableQuantity: 0, modifiers: [], lock: "reserved" }] }],
+      cashRequests: [{ intentId: "intent", billAmountMinor: 1400, accountId: null }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, loadBill: async () => bill,
+      requestPayment: async () => undefined,
+      cancelCashRequest: async () => { throw Error("raw backend failure"); },
+    }} />);
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
+    await click(MESSAGES[locale].guest.cancelCash);
+    expect(host?.textContent).toContain(guestFlowLabels(locale).unconfirmed);
+    expect(host?.textContent).not.toContain("raw backend failure");
+  });
 
   it("starts from the preferred supported browser language and respects a saved choice", async () => {
     for (const lang of ["ar", "es", "fr", "he", "ru", "en"] as const) {
@@ -270,6 +319,52 @@ describe("guest experience", () => {
     expect(answerCalls).toBe(0);
   });
 
+  it.each([
+    ["he", "אינה שומרת", "שומרת תמלילים למשך"],
+    ["en", "does not store", "stores transcripts for"],
+    ["ru", "не хранит расшифровки", "Срок хранения"],
+    ["ar", "لا يحتفظ", "مدة الاحتفاظ"],
+    ["es", "no guarda", "guarda las transcripciones"],
+    ["fr", "ne conserve pas", "conserve les transcriptions"],
+  ] as const)("IMP-20 reflects both retention states in %s", async (locale, disabled, enabled) => {
+    localStorage.setItem("voice-iot-locale", locale);
+    const current = { ...menu, transcriptPrivacy: { storeTranscripts: false, transcriptRetentionDays: 17 } };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: current }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => current,
+      ask: async () => { throw Error(); },
+    }} />);
+    const notice = () => host?.querySelector(".guest-chat-identity .guest-note")?.textContent;
+    expect(notice()).toContain(disabled);
+    expect(notice()).not.toContain("17");
+    current.transcriptPrivacy = { storeTranscripts: true, transcriptRetentionDays: 17 };
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(notice()).toContain(enabled);
+    expect(notice()).toContain("17");
+    expect(notice()).not.toContain(disabled);
+  });
+
+  it("IMP-12 sends a localized confirmation and a required choice as ordinary turns", async () => {
+    localStorage.setItem("voice-iot-locale", "fr");
+    const turns: string[] = [];
+    const flags = { menuInformationUnavailable: false, orderingUnavailable: false, assistantUnavailable: false };
+    const initialMenu = { ...menu, messages: [{ role: "ASSISTANT" as const, text: "Dites oui.", addConfirmation: true, ...flags }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: initialMenu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => initialMenu,
+      ask: async (_, text) => {
+        turns.push(text);
+        return { ...flags, groundingStatus: "GROUNDED", sessionClosed: false,
+          ...(turns.length === 1 ? { reply: "Quel accompagnement ?", quickReplies: ["Frites", "Salade"] }
+            : { reply: "Que souhaitez-vous boire ?" }) };
+      },
+    }} />);
+    expect(button("Non")).toBeTruthy();
+    await click("Oui");
+    expect(button("Salade")).toBeTruthy();
+    await click("Frites");
+    expect(turns).toEqual(["Oui", "Frites"]);
+    expect(host?.querySelector(".guest-log .guest-chat-actions")).toBeNull();
+  });
+
   it("shows a localized quick reply to an assistant question and sends it as a chat turn", async () => {
     const turns: string[] = [];
     const assistant = { role: "ASSISTANT" as const, text: "Would you like a recommendation?",
@@ -287,6 +382,63 @@ describe("guest experience", () => {
     expect(turns).toEqual(["Yes"]);
     expect(host?.textContent).toContain("Here is the menu.");
     expect([...host!.querySelectorAll("button")].some(button => button.textContent === "Yes")).toBe(false);
+  });
+
+  it.each(["text", "voice"])("IMP-34 confirms the current quantity by %s and invalidates it after edits", async channel => {
+    const available = { ...menu, items: [{ ...menu.items[0], available: true }] };
+    let handlers: GuestVoiceHandlers = {};
+    let saved: GuestCartLine[] = [{ lineId: "draft", menuItemId: "item-hidden", quantity: 4, notes: "", modifierOptionIds: [] }];
+    const sent: boolean[] = [];
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => available,
+      ask: async () => { throw Error("Unexpected assistant call"); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", subtotal: 0, items: [], unsentCart: saved }),
+      saveDraftCart: async (_, next) => { saved = next; },
+      startVoice: async (_, __, next) => { handlers = next; },
+      submitOrder: async (_, __, ___, confirmed) => {
+        sent.push(confirmed === true);
+        return { orderId: "sent", grossTotalMinor: 12800 };
+      },
+    }} />);
+    const answer = async (text: string) => {
+      if (channel === "voice") {
+        await act(async () => { handlers.onGuestTranscript?.(text, true); });
+      } else {
+        const input = host!.querySelector("textarea")!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => { input.form!.requestSubmit(); });
+      }
+    };
+    expect(host?.textContent).toContain("Is this quantity correct?");
+    if (channel === "voice") {
+      await act(async () => {
+        host!.querySelector(".guest-chat-mic")!.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      });
+      await act(async () => { handlers.onGuestTranscript?.("Yes", false); });
+      expect(handlers.reviewSubmission?.().blocked).toBe(true);
+    }
+    await answer("No");
+    expect(button("Confirm and send").disabled).toBe(true);
+    expect(sent).toEqual([]);
+    await answer("Yes.");
+    expect(button("Confirm and send").disabled).toBe(false);
+    if (channel === "voice") expect(handlers.reviewSubmission?.()).toMatchObject({ blocked: false, quantityConfirmed: true });
+    expect(sent).toEqual([]);
+    await click("Edit");
+    const adjust = (label: string) => act(async () => {
+      host!.querySelector<HTMLButtonElement>(`.guest-draft button[aria-label="${label}"]`)!.click();
+    });
+    await adjust("Increase quantity");
+    expect(saved[0].quantity).toBe(5);
+    expect(button("Confirm and send").disabled).toBe(true);
+    await adjust("Decrease quantity");
+    expect(button("Confirm and send").disabled).toBe(true);
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-quantity-check input")!.click(); });
+    await click("Confirm and send");
+    expect(sent).toEqual([true]);
   });
 
   it("requires explicit mixed drink timing and aggregated quantity review; retries only the same order", async () => {
@@ -396,7 +548,7 @@ describe("guest experience", () => {
         paid = 3200;
       },
     }} />);
-    await click("Review");
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
     await click("Pay my share");
     await click("Demo Card — simulated payment");
     await click("Simulate payment");
@@ -783,6 +935,42 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("1 × Hummus");
     expect(host?.textContent).not.toContain("Not sent yet");
   });
+
+  it.each(["ITEM_UNAVAILABLE", "STATION_PAUSED", "ORDERING_UNAVAILABLE", "UNKNOWN"])(
+    "IMP-27 explains %s and retries the same draft with its original key", async reason => {
+      const keys: string[] = [];
+      let refreshes = 0;
+      const full = { ...menu, items: [{ ...menu.items[0], name: "חומוס", localizedNames: { en: "Hummus" }, available: true }] };
+      await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: full }} services={{
+        ensureAnonymous: async () => undefined, join: async () => visit,
+        loadMenu: async () => {
+          refreshes++;
+          return { ...full, items: [{ ...full.items[0], available: reason !== "ITEM_UNAVAILABLE" }] };
+        },
+        ask: async () => { throw Error(); },
+        loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", subtotal: 0, items: [],
+          unsentCart: [{ lineId: "draft", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] }] }),
+        submitOrder: async (_, key) => {
+          keys.push(key);
+          throw Object.assign(Error("raw failure"), { details: { reason, menuItemId: "item-hidden" } });
+        },
+      }} />);
+      await click("Review");
+      await click("Confirm and send");
+      const labels = guestFlowLabels("en");
+      const expected = {
+        ITEM_UNAVAILABLE: "Hummus · " + MESSAGES.en.guest.dishOutOfStock,
+        STATION_PAUSED: labels.stationPaused, ORDERING_UNAVAILABLE: labels.orderingUnavailable,
+        UNKNOWN: labels.submitFailed,
+      };
+      expect(host?.querySelector('[role="alert"]')?.textContent).toBe(expected[reason as keyof typeof expected]);
+      expect(host?.querySelector(".guest-draft")?.textContent).toContain("1 × Hummus");
+      expect(refreshes).toBe(reason === "ITEM_UNAVAILABLE" ? 1 : 0);
+      await click("Confirm and send");
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
+    },
+  );
 
   it("reuses the order retry key after a failed submit and a remount", async () => {
     const available: GuestMenuResult = {
@@ -1641,7 +1829,7 @@ describe("guest experience", () => {
       }),
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
-    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
+    const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
     await act(async () => { orderButton?.click(); });
     expect(host?.textContent).toContain("Not sent yet");
     expect(host?.textContent).toContain("1 × Hummus");
@@ -1679,8 +1867,8 @@ describe("guest experience", () => {
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("3 items");
-    expect(host?.querySelector(".guest-cartbar")?.textContent).not.toContain("Your order is empty");
+    expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("Your order is empty");
+    expect(host?.querySelector(".guest-cartbar")?.textContent).not.toContain("3 items");
     const orderButton = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Bill"));
     await act(async () => { orderButton?.click(); });
     expect(host?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
@@ -1716,7 +1904,7 @@ describe("guest experience", () => {
       }),
       cancelReservation: async id => { cancelled = id; },
     }} />);
-    await click("Review");
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
     await click("Cancel this hold");
     expect(cancelled).toBe("legacy");
   });
@@ -1735,7 +1923,7 @@ describe("guest experience", () => {
       ask: async () => { throw Error(); }, viewerId: () => "ada", loadBill: async () => bill,
       requestPayment: async () => undefined,
     }} />);
-    await click("Review");
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
     expect(host?.querySelector('[data-pay-action="receipt"]')?.textContent).toBe("View receipt");
     await click("View receipt");
     await click("Back to the bill");
@@ -1747,6 +1935,24 @@ describe("guest experience", () => {
     expect(button("Pay my share")).toBeTruthy();
     await click(`Pay remaining balance (${formatMenuPrice(18, "ILS", "en")})`);
     expect(host?.querySelector(".guest-pay-method")).toBeTruthy();
+  });
+
+  it("IMP-09 replaces the live visit with a read-only payment summary", async () => {
+    const bill: GuestTableBill = {
+      sessionStatus: "OPEN", currency: "ILS", grossItemsMinor: 1800, grossTotalMinor: 1800,
+      serviceChargeMinor: 0, paidMinor: 1800, outstandingMinor: 0, sharedPayableMinor: 0, orders: [],
+      payments: [{ paymentId: "paid", method: "CASH", payerId: "ada", payerName: "Ada", amountMinor: 1800, coverage: [] }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => "ada", loadBill: async () => ({ ...bill }),
+    }} />);
+    expect(button("Review")).toBeTruthy();
+    bill.sessionStatus = "CLOSED";
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain(MESSAGES.en.guest.visitEnded);
+    expect(host?.textContent).toContain(formatMenuPrice(18, "ILS", "en"));
+    expect(host?.querySelector("button, input, textarea")).toBeNull();
   });
 
   it("shows open, reserved, paid, and runner locks and cancels a cash hold", async () => {
@@ -1826,7 +2032,10 @@ describe("guest experience", () => {
         course: { course: "main", phase: "open", startersFired: false, mainsReady: false },
         participants: ["Ada", "Ben"].map((displayName, i) => ({ id: i ? "b" : "a", displayName, dishes: [], status: "SENT" })),
       }),
-      completeCheckout: async (_id, payment) => { paid.push(...payment.selections ?? []); },
+      completeCheckout: async (_id, payment) => {
+        paid.push(...payment.selections ?? []);
+        return { paymentId: "demo" };
+      },
       requestPayment: async (_id, amount, zero, _key, selections) => {
         expect(zero).toBe(0);
         expect(amount).toBe(600);
@@ -1834,7 +2043,7 @@ describe("guest experience", () => {
       },
     };
     await renderGuest(<GuestExperience joinedVisit={visit} services={services} viewportWidth={390} />);
-    await click("Review");
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
     expect(host?.querySelector('[data-pay-action="remainder"]')).toBeNull();
     const split = [...host!.querySelectorAll(".guest-pay-line")].find(row => row.querySelector("strong") && row.textContent?.includes("Split 2 ways"));
     expect(split?.textContent).toContain(formatMenuPrice(12.01, "ILS", "en"));
@@ -1868,7 +2077,7 @@ describe("guest experience", () => {
     expect(host?.textContent).toContain("For: Ada");
     await click("Back to the bill");
     await click("View receipt");
-    bill.payments = [];
+    bill.payments = [{ paymentId: "demo", method: "DEMO_CARD", payerId: "a", payerName: "Ada", amountMinor: 601, coverage: [] }];
     await refresh();
     expect(host?.querySelector(".guest-receipt")).toBeNull();
     expect(host?.textContent).not.toContain("Ben paid");
@@ -1950,7 +2159,7 @@ describe("guest experience", () => {
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     opened = true;
-    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Review");
+    const review = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.classList.contains("guest-order-toggle"));
     await act(async () => { review?.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host?.textContent).toContain("The bill could not be refreshed. Payment stays off until it loads.");
@@ -2531,6 +2740,128 @@ describe("guest experience", () => {
     await act(async () => { host?.querySelector<HTMLButtonElement>(".guest-dish-close")?.click(); });
     await open("Soup");
     expect(host?.querySelector('[role="dialog"]')?.textContent).toContain("Allergens not verified — check with staff");
+  });
+
+  it("IMP-26 separates the editable draft and locked personal items from the shared bill", async () => {
+    const full = { ...menu, items: [{ ...menu.items[0], available: true }] };
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 5300, grossTotalMinor: 5300, serviceChargeMinor: 0,
+      paidMinor: 0, outstandingMinor: 5300, orders: ["ada", "ben"].map((guestId, index) => ({
+        guestId, orderId: guestId, status: "SUBMITTED", subtotalMinor: 2650,
+        lines: [{ lineId: guestId, name: index ? "Cake" : "Soup", quantity: 1, unitPriceMinor: 2650, modifiers: [] }],
+      })),
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: full }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => full,
+      ask: async () => { throw Error(); }, viewerId: () => "ada", loadBill: async () => bill,
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", subtotal: 0, items: [],
+        unsentCart: [{ lineId: "draft", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: [] }] }),
+      saveDraftCart: async () => { throw Error("rejected"); },
+    }} />);
+    await click("Review");
+    const review = host!.querySelector("#guest-order")!;
+    expect(review.textContent).toContain("My order");
+    expect(review.textContent).toContain("Not sent yet");
+    expect(review.textContent).toContain("1 × Soup");
+    expect(review.textContent).toContain("Sent · Locked");
+    expect(review.textContent).toContain("Ask the manager");
+    expect(review.querySelector('[data-status="sent"] button')).toBeNull();
+    expect(review.textContent).not.toContain("Cake");
+    await act(async () => { review.querySelector<HTMLButtonElement>('[aria-label="Increase quantity"]')!.click(); });
+    expect(review.textContent).toContain("1 × Hummus");
+    expect(review.querySelector('[role="alert"]')?.textContent).toContain(MESSAGES.en.guest.orderFailed);
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click(); });
+    expect(review.textContent).toContain("Table bill");
+    expect(review.textContent).toContain("Cake");
+    expect(review.querySelector(".guest-draft")).toBeNull();
+  });
+
+  it("IMP-23 searches outside Starters and restores it on clear", async () => {
+    const full = { ...menu, categories: [...menu.categories, { id: "dessert", name: "Desserts", sortOrder: 2 }],
+      items: [...menu.items, { ...menu.items[0], id: "cake", categoryId: "dessert", name: "Cake", available: true }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: full }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => full,
+      ask: async () => { throw Error(); },
+    }} />);
+    const input = host!.querySelector<HTMLInputElement>("#guest-menu-search")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Cake");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host?.textContent).toContain("Cake");
+    await click("Clear");
+    expect(host?.textContent).toContain("Hummus");
+    expect(host?.textContent).not.toContain("Cake");
+  });
+
+  it.each([false, true])("IMP-23 counts only unsent items with extras, draft=%s", async draft => {
+    const full = { ...menu, items: [{ ...menu.items[0], available: true, modifierGroups: [{
+      id: "extras", name: "Extras", required: false, minSelections: 0, maxSelections: 1,
+      options: [{ id: "extra", name: "Tahini", priceDelta: 3, available: true }],
+    }] }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: full }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => full,
+      ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: "sent", status: "SUBMITTED", currency: "ILS", subtotal: 90,
+        items: [{ lineId: "old", menuItemId: "item-hidden", name: "Hummus", quantity: 3, unitPrice: 30,
+          lineTotal: 90, modifiers: [], participantAuthUid: "ada" }],
+        unsentCart: draft ? [{ lineId: "new", menuItemId: "item-hidden", quantity: 2, modifierOptionIds: ["extra"], notes: "" }] : [] }),
+      loadBill: async () => ({ currency: "ILS", grossItemsMinor: 9000, grossTotalMinor: 9000, serviceChargeMinor: 0,
+        paidMinor: 0, outstandingMinor: 9000, orders: [{ orderId: "sent", status: "SUBMITTED", subtotalMinor: 9000,
+          lines: [{ quantity: 3, name: "Hummus", modifiers: [] }] }] }),
+    }} />);
+    expect(host?.querySelector(".guest-cartbar-summary")?.textContent).toBe(draft
+      ? MESSAGES.en.guest.cartSummary(2, formatMenuPrice(70, "ILS", "en")!) : MESSAGES.en.guest.cartEmptyBar);
+  });
+
+  it("IMP-13 lists only selected modifiers on the unsent card", async () => {
+    const available = { ...menu, items: [{ ...menu.items[0], available: true, modifierGroups: [{
+      id: "side", name: "Side", required: true, minSelections: 1, maxSelections: 1,
+      options: [
+        { id: "one", name: "טחינה", localizedNames: { en: "Tahini" }, priceDelta: 0, available: true },
+        { id: "two", name: "Salad", priceDelta: 0, available: true },
+      ],
+    }] }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: available }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => available,
+      ask: async () => { throw Error(); },
+      loadOrder: async () => ({ orderId: null, status: "DRAFT", currency: "ILS", items: [], subtotal: 0,
+        unsentCart: [{ lineId: "line", menuItemId: "item-hidden", quantity: 1, notes: "", modifierOptionIds: ["one"] }] }),
+    }} />);
+    const card = host?.querySelector(".guest-chat-order");
+    expect(card?.textContent).toContain("Tahini");
+    expect(card?.textContent).not.toContain("Salad");
+  });
+
+  it("IMP-13 shows a cancelled drink instead of waiting for timing", async () => {
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); },
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 0, serviceChargeMinor: 0, grossTotalMinor: 0,
+        paidMinor: 0, outstandingMinor: 0, orders: [],
+        heldItems: [{ name: "Tea", approvalPending: false, courseCancelled: true }],
+      }),
+    }} />);
+    expect(host?.querySelector(".guest-chat-held")?.textContent).toContain("Tea · cancelled");
+    expect(host?.textContent).not.toContain("waiting for timing");
+  });
+
+  it("IMP-13 shows Order sent only for the viewer's shared order", async () => {
+    const ticket = { orderId: "shared", guestId: "ben", shared: true, status: "SUBMITTED", subtotalMinor: 3200,
+      lines: [{ name: "Hummus", quantity: 1, modifiers: [] }] };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => "ada",
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 3200, serviceChargeMinor: 0, grossTotalMinor: 3200,
+        paidMinor: 0, outstandingMinor: 3200, orders: [{ ...ticket }],
+      }),
+    }} />);
+    expect(host?.textContent).not.toContain("Order sent");
+    ticket.guestId = "ada";
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.textContent).toContain("Order sent");
   });
 
   it("shows an unsent chat allergy hold without guest allergen names", async () => {
@@ -3182,6 +3513,35 @@ describe("guest experience", () => {
     expect(host?.querySelector(".guest-cartbar")?.textContent).toContain("1 item");
     await click("Review");
     expect(host?.textContent).toContain("For the table");
+  });
+
+  it.each(["PAYPLUS_CARD", "DEMO_CARD", "CASH"])("IMP-54 greets the payer and covered guests once per %s payment", async method => {
+    const payment = {
+      paymentId: "paid", method, amountMinor: 1800, payerId: "ben", payerName: "Ben",
+      coverage: [{ orderId: "first", lineId: "soup", name: "Soup", quantity: 1, guestId: "ada", amountMinor: 1800 }],
+    };
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 3600, grossTotalMinor: 3600, serviceChargeMinor: 0,
+      paidMinor: 1800, outstandingMinor: 1800, orders: [], payments: [payment],
+    };
+    const viewer = "ada";
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} openChatOnEntry services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => viewer, loadBill: async () => structuredClone(bill),
+    }} />);
+    const count = () => [...host!.querySelectorAll(".guest-log .is-assistant")]
+      .filter(node => node.textContent === guestFlowLabels("en").goodbye).length;
+    const refresh = () => act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(count()).toBe(1);
+    await refresh();
+    expect(count()).toBe(1);
+    bill.payments = [...bill.payments!, { ...payment, paymentId: "other", payerId: "cara", coverage: [] }];
+    await refresh();
+    expect(count()).toBe(1);
+    bill.payments.push({ ...payment, paymentId: "second", payerId: "ada", coverage: [] });
+    await refresh();
+    await refresh();
+    expect(count()).toBe(2);
   });
 
   it("IMP-46 keeps distinct notices across refreshes and removes reversed payments", async () => {

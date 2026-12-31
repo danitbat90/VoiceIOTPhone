@@ -71,7 +71,7 @@ export function GuestDishCard({
             {stock === "limited" && typeof item.remainingQuantity === "number" ? (
               <span className="guest-stock-note">{t.guest.onlyLeft(item.remainingQuantity)}</span>
             ) : null}
-            {item.description ? <span className="guest-item-description">{item.description}</span> : null}
+            {item.description ? <span className="guest-item-description">{item.localizedDescriptions?.[locale] || item.description}</span> : null}
           </span>
         </button>
         {price ? <p className="guest-price">{price}</p> : null}

@@ -1674,7 +1674,7 @@ emulatorTest("disabled methods cannot lock items, and old reservations cannot se
   assert.equal((await tableRef.get()).data().activeTableSessionId, "another-visit");
 });
 
-emulatorTest("three-way agorot split, cash undo and final settlement stay bound to the same visit", async () => {
+emulatorTest("IMP-51 three-way agorot split, cash undo and final settlement stay bound to the same visit", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 40 });
   const { sessionId, guest, managerUid, restaurantId, branchId } = table;
@@ -1703,9 +1703,15 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
     sessionId, method: "CASH", intentId, idempotencyKey: key("collect"), billAmountMinor: amount, tipAmountMinor: 0,
   });
   await db.collection("restaurants").doc(restaurantId).update({ cashPaymentsEnabled: false });
-  await assert.rejects(collect(cash.intentId, 1334), { code: "failed-precondition" });
-  await db.collection("restaurants").doc(restaurantId).update({ cashPaymentsEnabled: true });
+  await assert.rejects(createGuestPaymentRequest(db, guest, {
+    sessionId, idempotencyKey: key("disabled"), billAmountMinor: 2666, tipAmountMinor: 0,
+  }), /turned off/);
+  await assert.rejects(recordStaffPayment(db, managerUid, {
+    sessionId, method: "CASH", idempotencyKey: key("manual"), billAmountMinor: 2666,
+  }), /turned off/);
   const first = await collect(cash.intentId, 1334);
+  assert.equal((await collect(cash.intentId, 1334)).alreadyRecorded, true);
+  await db.collection("restaurants").doc(restaurantId).update({ cashPaymentsEnabled: true });
   await assert.rejects(edit(), { code: "failed-precondition" });
   assert.equal((await bill()).payments[0].coverage[0].guestId, shares[0].participantId);
   const rest = await createGuestPaymentRequest(db, guest, {
@@ -1720,7 +1726,7 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
   await assert.rejects(undo(first.paymentId), { code: "failed-precondition" });
   const reversal = await undo(last.paymentId);
   assert.equal((await undo(last.paymentId)).alreadyReversed, true);
-  assert.deepEqual(await doneCash(), []);
+  assert.deepEqual((await doneCash()).map(row => row.paymentId), [first.paymentId]);
   assert.equal((await tableRef.get()).data().activeTableSessionId, sessionId);
   const restored = await bill();
   assert.equal(restored.paidMinor, 1334);
@@ -1732,6 +1738,56 @@ emulatorTest("three-way agorot split, cash undo and final settlement stay bound 
   await tableRef.update({ seatingStatus: "FREE" });
   assert.deepEqual(await doneCash(), []);
   await assert.rejects(undo(corrected.paymentId), { code: "failed-precondition" });
+});
+
+emulatorTest("IMP-52 managers can reverse an earlier cash collection once with an audited reason", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const { sessionId, managerUid, guest, restaurantId, branchId } = v;
+  const dish = await v.round(guest, 3);
+  const runner = id("runner");
+  await db.collection("stationDevices").doc(runner).set({ restaurantId, branchId, mode: "RUNNERS", active: true });
+  const collect = async () => {
+    const { intentId } = await createGuestPaymentRequest(db, guest, {
+      sessionId, billAmountMinor: 2000, tipAmountMinor: 0, selections: [pick(dish)], idempotencyKey: key("request"),
+    });
+    return v.cash(2000, { intentId }, runner);
+  };
+  const first = await collect();
+  const second = await collect();
+  const cash = { sessionId, paymentId: first.paymentId, action: "REVERSE_CASH", reason: "Duplicate entry" };
+  await assert.rejects(recordStaffPayment(db, runner, cash), { code: "permission-denied" });
+  await assert.rejects(recordStaffPayment(db, runner, { ...cash, action: "UNDO_CASH" }), { code: "failed-precondition" });
+  await assert.rejects(recordStaffPayment(db, managerUid, { ...cash, reason: " " }), { code: "invalid-argument" });
+  const accountId = (await v.payments()).find(row => row.id === first.paymentId).itemPaymentAccountId;
+  await assert.rejects(closeItemPaymentAccount(db, managerUid, { accountId }), { code: "failed-precondition" });
+  const result = await recordStaffPayment(db, managerUid, cash);
+  assert.equal((await recordStaffPayment(db, managerUid, cash)).alreadyReversed, true);
+  assert.equal((await v.session()).outstandingMinor, 4000);
+  assert.equal((await v.session()).paidMinor, 2000);
+  assert.equal((await v.session()).reservedMinor, 2000);
+  assert.equal((await v.session()).lastPaymentId, second.paymentId);
+  assert.equal((await v.payments()).find(row => row.id === first.paymentId).status, "REVERSED");
+  const audit = await v.audits("CASH_COLLECTION_REVERSED");
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].detail.reason, cash.reason);
+  assert.equal(audit[0].detail.intentId, result.intentId);
+  const floor = await getBranchFloor(db, runner, { restaurantId, branchId });
+  assert.deepEqual(floor.doneCashRequests.map(row => row.paymentId), [second.paymentId]);
+});
+
+emulatorTest("IMP-52 manager reverses manual cash without creating a runner request", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const dish = await v.round(v.guest, 3);
+  const first = await v.cash(2000, { selections: [pick(dish)] });
+  const second = await v.cash(2000, { selections: [pick(dish)] });
+  await recordStaffPayment(db, v.managerUid, {
+    action: "REVERSE_CASH", sessionId: v.sessionId, paymentId: first.paymentId, reason: "Wrong diner",
+  });
+  assert.equal((await v.session()).sharedPayableMinor, 4000);
+  assert.equal((await v.session()).lastPaymentId, second.paymentId);
+  assert.equal((await v.line(dish.orderId)).quantityPaid, 1);
 });
 
 emulatorTest("after two guests pay different shares, remaining unpaid shares match the locked allocation", async () => {
@@ -2070,6 +2126,74 @@ emulatorTest("a shift manager can close one unpaid seat without inventing a paym
     .find((doc) => doc.data().detail.sessionId === table.sessionId);
   assert.equal(audit.data().detail.reason, "guest left");
   assert.equal(audit.data().detail.unpaidMinor, 4000);
+});
+
+emulatorTest("IMP-53 unrelated payments leave a decline open until the failed units are paid", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const other = await v.join();
+  const target = await v.round(v.guest, 3);
+  const unrelated = await v.round(other, 1);
+  await db.collection("restaurants").doc(v.restaurantId).update({ paymentProviderId: "demo" });
+  const incident = db.collection("paymentFailureIncidents").doc(paymentFailureIncidentId(v.sessionId, v.guest.uid));
+  const status = async () => (await incident.get()).data().status;
+  const pay = (guest, dish, quantity, last4 = "4242") => completeGuestCheckout(db, guest, {
+    sessionId: v.sessionId, idempotencyKey: key("card"), providerId: "demo", last4,
+    billAmountMinor: 2000 * quantity, selections: [pick(dish, quantity)],
+  });
+  await v.cash(2000, { selections: [pick(target)] });
+  await assert.rejects(pay(v.guest, target, 2, "0000"), /declined/);
+  await pay(v.guest, unrelated, 1);
+  assert.equal(await status(), "OPEN");
+  await v.cash(2000, { selections: [pick(target)] });
+  assert.equal(await status(), "OPEN");
+  await v.round(other, 1);
+  await pay(other, target, 1);
+  assert.equal(await status(), "RESOLVED");
+  assert.equal((await v.session()).outstandingMinor, 2000);
+});
+
+emulatorTest("IMP-53 releasing a declined reservation leaves its incident open until cash covers the items", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const target = await v.round(v.guest, 2);
+  await db.collection("restaurants").doc(v.restaurantId).update({ paymentProviderId: "demo" });
+  const { accountId } = await createItemPaymentAccount(db, v.guest, {
+    sessionId: v.sessionId, method: "DEMO_CARD", idempotencyKey: key("reserve"), selections: [pick(target)],
+  });
+  await assert.rejects(completeGuestCheckout(db, v.guest, {
+    sessionId: v.sessionId, accountId, idempotencyKey: key("declined"), providerId: "demo", last4: "0000",
+    billAmountMinor: 2000,
+  }), /declined/);
+  await cancelItemPaymentAccount(db, { auth: v.guest }, { sessionId: v.sessionId, accountId });
+  const incident = db.collection("paymentFailureIncidents").doc(paymentFailureIncidentId(v.sessionId, v.guest.uid));
+  assert.equal((await incident.get()).data().status, "OPEN");
+  await v.cash(2000, { selections: [pick(target)] });
+  assert.equal((await incident.get()).data().status, "RESOLVED");
+  assert.equal((await v.session()).outstandingMinor, 2000);
+});
+
+emulatorTest("IMP-53 cash from a different guest clears only the matching failed share", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const other = await v.join();
+  const target = await v.shared(2);
+  await db.collection("restaurants").doc(v.restaurantId).update({ paymentProviderId: "demo" });
+  await assert.rejects(completeGuestCheckout(db, v.guest, {
+    sessionId: v.sessionId, idempotencyKey: key("failed"), providerId: "demo", last4: "0000",
+    billAmountMinor: 2000, selections: [sharePick(target, v.guest.uid)],
+  }), /declined/);
+  const incident = db.collection("paymentFailureIncidents").doc(paymentFailureIncidentId(v.sessionId, v.guest.uid));
+  await v.cash(2000, { selections: [sharePick(target, other.uid)] });
+  assert.equal((await incident.get()).data().status, "OPEN");
+  await v.round(other, 1);
+  const request = await createGuestPaymentRequest(db, other, {
+    sessionId: v.sessionId, idempotencyKey: key("cash"), billAmountMinor: 2000, tipAmountMinor: 0,
+    selections: [sharePick(target, v.guest.uid)],
+  });
+  await v.cash(2000, { intentId: request.intentId });
+  assert.equal((await incident.get()).data().status, "RESOLVED");
+  assert.equal((await v.session()).outstandingMinor, 2000);
 });
 
 emulatorTest("simulated demo failure alerts once, keeps the bill, and retry settles once", async () => {

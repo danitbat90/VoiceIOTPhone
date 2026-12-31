@@ -18,7 +18,7 @@ test("28 R08 R19 refresh retains unsent draft and one guest", async ({ gaia }) =
     await expect(page.locator("#guest-display-name")).toHaveValue("Dana");
     await page.locator('.guest-join-card button[type="submit"]').click();
   }
-  await page.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.locator("#guest-order")).toContainText("Hummus");
   await gaia.capture(page, "restored-draft");
   await expect(page.getByRole("button", { name: "Confirm and send" })).toBeEnabled();

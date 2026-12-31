@@ -22,7 +22,7 @@ async function declareAllergy(page: Page, dish: string, allergen: string) {
   await sheet.getByRole("switch", { name: /Allergy flag for this dish/ }).click();
   await sheet.getByRole("checkbox", { name: allergen, exact: true }).click();
   await sheet.getByRole("button", { name: /Add to order/ }).click();
-  await nav.getByRole("button", { name: /Bill/ }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: "Confirm and send" }).click();
   await nav.getByRole("button", { name: "Chat", exact: true }).click();
   await expect(page.locator(".guest-chat-held").filter({ hasText: dish })).toContainText("waiting for manager approval");

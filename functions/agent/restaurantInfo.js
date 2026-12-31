@@ -1,9 +1,12 @@
+import { languageFromGuestText } from "./menuNames.js";
+import { detectLanguageFromScript, translateText } from "../providers/translation/index.js";
+
 const topics = {
-  wifi: /wi[\s‑-]?fi|вай[\s-]?фай|واي\s*فاي|וייפיי?|ווי[\s-]?פיי?/iu,
-  toilets: /\b(?:restrooms?|bathrooms?|toilets?|wc|baños?|aseos?|toilettes?)\b|שירותים|туалет|الحمام|دورة المياه/iu,
-  openingHours: /\b(?:opening hours|business hours|when (?:do you|does .*?) (?:open|close)|what time .*?(?:open|close)|horarios?|horaires?)\b|שעות (?:ה?פתיחה|פעילות)|מתי (?:פותחים|סוגרים)|часы работы|время работы|ساعات العمل|أوقات العمل/iu,
-  kosher: /\b(?:kosher|casher|cachère)\b|כשרות|כשר|кошер|كوشير/iu,
-  parking: /\b(?:parking|park my car|aparcamiento|estacionamiento|stationnement)\b|חני[י]?ה|парков|موقف|مواقف/iu,
+  wifi: /wi[\s‑-]?fi|вай[\s-]?фай|واي\s*فاي|וייפיי?|ווי[\s-]?פיי?|אינטרנט אלחוטי/iu,
+  toilets: /(?<![\p{L}])(?:restrooms?|bathrooms?|toilets?|wc|baños?|aseos?|toilettes?|sanitarios?)(?![\p{L}])|שירותים|туалет|الحمام|دورة المياه|حمامات/iu,
+  openingHours: /opening hours|business hours|when (?:do you|does .*?) (?:open|close)|what time .*?(?:open|close)|horarios?|horaires?|[àa] quelle heure|a qué hora|שעות (?:ה?פתיחה|פעילות)|מתי (?:פותחים|סוגרים)|часы работы|время работы|когда (?:открыва|закрыва)|ساعات العمل|أوقات العمل|متى (?:تفتح|تغلق)/iu,
+  kosher: /kosher|casher|cach[eè]re?|כשרות|כשר|кошер|كوشير|كوشَر|كوشر/iu,
+  parking: /parking|park my car|aparcamiento|estacionamiento|stationnement|חני[י]?ה|парков|موقف|مواقف/iu,
 };
 
 const unavailable = {
@@ -15,17 +18,74 @@ const unavailable = {
   fr: "Je n’ai pas d’information vérifiée à ce sujet. Vous pouvez demander au personnel.",
 };
 
-/** Owner-entered information is data, not model instructions or proof of dish safety. */
-export function restaurantInfoAnswer(question, info, language) {
-  const matches = Object.entries(topics).filter(([, pattern]) => pattern.test(question));
-  if (!matches.length) return null;
-  const [field] = matches[0];
-  if (field === "kosher" && !/^(?:(?:(?:is (?:the|this) (?:restaurant|place)|are you) )?kosher(?: status)?|(?:האם )?(?:המסעדה |אתם )?כשר(?:ה|ים|ות)?|(?:ваш )?ресторан кошерный|(?:le )?restaurant (?:est-il )?casher|¿?(?:el restaurante es |es el restaurante )?kosher|(?:هل )?المطعم كوشير)[?؟.! ]*$/iu.test(question)) return null;
-  const value = matches.length === 1 && typeof info?.[field] === "string" ? info[field].trim() : "";
-  const verified = value.length > 0 && value.length <= 200;
+function fieldsFor(question) {
+  return Object.entries(topics).filter(([field, pattern]) => {
+    if (!pattern.test(question)) return false;
+    // A dish’s dietary status must come from menu evidence.
+    return field !== "kosher" || !/(?:dish|food|meat|chicken|fish|burger|pizza|menu item|מנה|בשר|עוף|דג|המבורגר|פיצה|plat|plato|carne|блюдо|طبق)/iu.test(question);
+  }).map(([field]) => field);
+}
+
+function configured(value) {
+  return typeof value === "string" && value.trim().length <= 200 ? value.trim() : "";
+}
+
+function faqValue(field, faq, language) {
+  const matches = faq.filter(row => row.kind === "FAQ" && row.active !== false
+    && fieldsFor([row.title, ...(Array.isArray(row.tags) ? row.tags : [])].join(" ")).includes(field)
+    && typeof row.content === "string" && row.content.trim());
+  return (matches.find(row => row.language === language) ?? matches[0])?.content.trim() ?? "";
+}
+
+export function restaurantInfoAnswer(question, info, language, faq = []) {
+  const fields = fieldsFor(question.normalize("NFC"));
+  if (!fields.length) return null;
+  const values = fields.map(field => configured(info?.[field]) || faqValue(field, faq, language));
+  return infoReply(values, language);
+}
+
+function infoReply(values, language) {
+  const fallback = unavailable[language] ?? unavailable.en;
   return {
-    reply: verified ? value : unavailable[language] ?? unavailable.en,
-    groundingStatus: verified ? "GROUNDED" : "NEEDS_HUMAN",
+    reply: [...new Set(values.map(value => value || fallback))].join("\n"),
+    groundingStatus: values.every(Boolean) ? "GROUNDED" : "NEEDS_HUMAN",
     actions: [{ type: "NOOP" }],
   };
+}
+
+export async function resolveRestaurantInfo(db, scope, question, language, config, translate = translateText) {
+  const fields = fieldsFor(question.normalize("NFC"));
+  if (!fields.length) return null;
+  const info = scope.restaurant.restaurantInfo ?? {};
+  const resolved = [];
+  let faq = [];
+  if (fields.some(field => !configured(info[field]))) {
+    const rows = await db.collection("restaurantKnowledge").where("restaurantId", "==", scope.restaurant.id).get();
+    faq = rows.docs.map(doc => doc.data()).filter(row => !row.branchId || row.branchId === scope.branch.id);
+  }
+  for (const field of fields) {
+    const text = configured(info[field]) || faqValue(field, faq, language);
+    const sourceLanguage = detectLanguageFromScript(text) === "he" ? "he" : languageFromGuestText(text, language);
+    if (!sourceLanguage || sourceLanguage === language) {
+      resolved.push(text);
+      continue;
+    }
+    try {
+      const result = await translate(config, {
+        openAiApiKey: process.env.OPENAI_API_KEY, geminiApiKey: process.env.GEMINI_API_KEY,
+      }, { text, sourceLanguage, targetLanguage: language });
+      const translated = result?.translatedText?.trim();
+      const script = detectLanguageFromScript(translated);
+      const expected = ["es", "fr"].includes(language) ? "en" : language;
+      if (!translated || script !== expected
+        || String(text.match(/\d+/g)) !== String(translated.match(/\d+/g))) {
+        resolved.push("");
+      } else {
+        resolved.push(translated);
+      }
+    } catch {
+      resolved.push("");
+    }
+  }
+  return infoReply(resolved, language);
 }

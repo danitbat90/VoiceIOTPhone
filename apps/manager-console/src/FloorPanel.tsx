@@ -47,6 +47,7 @@ export interface FloorDetail {
   accounts: Array<{ accountId: string; status: string; providerId?: string | null; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{
     paymentId: string;
+    itemPaymentAccountId?: string | null;
     method: string;
     recordingSource?: string;
     billAmountMinor: number;
@@ -461,7 +462,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                   <span className="floor-inline-actions">
                     {account.status === "RESERVED" && account.providerId === "payplus" && <span role="status">{floorCopy("ממתין לאימות PayPlus", "Awaiting PayPlus verification", "Ожидание подтверждения PayPlus", "بانتظار تأكيد PayPlus")}</span>}
                     {account.status === "RESERVED" && account.providerId !== "payplus" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount")({ accountId: account.accountId }))}>{floorCopy("ביטול", "Cancel", "Отмена", "إلغاء")}</button> : null}
-                    {account.status === "PAID" ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{floorCopy("סגירת חשבון מנות", "Close item account", "Закрыть счёт блюд", "إغلاق حساب الأصناف")}</button> : null}
+                    {account.status === "PAID" && !detail.payments.some(payment => payment.method === "CASH" && payment.itemPaymentAccountId === account.accountId) ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "closeItemPaymentAccount")({ accountId: account.accountId }))}>{floorCopy("סגירת חשבון מנות", "Close item account", "Закрыть счёт блюд", "إغلاق حساب الأصناف")}</button> : null}
                   </span>
                 </li>
               ))}
@@ -473,6 +474,14 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                       ? floorCopy(" · בדיקה", " · Test", " · Тест", " · اختبار") : null}
                   </span>
                   <span>{floorCopy("חשבון", "Bill", "Счёт", "الحساب")} {money(payment.billAmountMinor, currency, locale)} · {detail.participants?.find(p => p.participantId === payment.participantAuthUid)?.displayName ?? ""}</span>
+                  {payment.method === "CASH" && detail.session.status === "OPEN" && ["SHIFT_MANAGER", "RESTAURANT_OWNER"].includes(role) && (
+                    <button type="button" className="secondary-action" disabled={busy}
+                      onClick={() => setDialog({ action: "CASH", paymentId: payment.paymentId, sessionId: selected,
+                        amount: payment.billAmountMinor, name: statusLabel("CASH", locale),
+                        title: floorCopy("ביטול תשלום מזומן", "Reverse cash payment", "Отменить оплату наличными", "عكس الدفع النقدي") })}>
+                      {floorCopy("ביטול תשלום מזומן", "Reverse cash payment", "Отменить оплату наличными", "عكس الدفع النقدي")}
+                    </button>
+                  )}
                   {payment.coverage?.length ? <ul>{payment.coverage.map((row, index) => <li key={index}>{detail.participants?.find(p => p.participantId === row.participantId)?.displayName ?? floorCopy("לשולחן", "Table", "Стол", "طاولة")} · {row.quantity} × {row.name}</li>)}</ul> : null}
                 </li>
               ))}
@@ -480,7 +489,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                 <li key={request.intentId}>
                   <span className="floor-status is-wait">{floorCopy("בקשת תשלום", "Payment request", "Запрос оплаты", "طلب دفع")}</span>
                   <span>{money(request.billAmountMinor, currency, locale)}</span>
-                  {cashEnabled && <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor }))}>{floorCopy("רישום מזומן", "Record cash", "Записать наличные", "تسجيل نقد")}</button>}
+                  <button type="button" className="secondary-action" disabled={busy} onClick={() => void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({ sessionId: selected, idempotencyKey: crypto.randomUUID(), method: "CASH", intentId: request.intentId, billAmountMinor: request.billAmountMinor }))}>{floorCopy("רישום מזומן", "Record cash", "Записать наличные", "تسجيل نقد")}</button>
                 </li>
               ))}
             </ul>
@@ -561,6 +570,12 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
             <CorrectionModal target={dialog} copy={floorCopy} price={minor => money(minor, currency, locale)}
               cancel={() => setDialog(null)} submit={(reason, quantity, notes) => {
                 setDialog(null);
+                if (dialog.action === "CASH") {
+                  void run(() => httpsCallable(getFirebaseFunctions(), "recordStaffPayment")({
+                    sessionId: selected, action: "REVERSE_CASH", paymentId: dialog.paymentId, reason,
+                  }));
+                  return;
+                }
                 if (dialog.action === "SEAT") {
                   void run(async () => {
                     await httpsCallable(getFirebaseFunctions(), "closeUnpaidSeat")({
@@ -583,6 +598,7 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
 }
 
 type CorrectionTarget = { name: string; title: string; sessionId: string } & (
+  | { action: "CASH"; paymentId: string; amount: number }
   | { action: "SEAT"; participantId: string; amount: number }
   | { action: CorrectionRequest["action"]; orderId: string; lineId: string; remaining: number; notes: string }
 );
@@ -596,14 +612,14 @@ function CorrectionModal({ target, copy, price, cancel, submit }: {
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const [reason, setReason] = useState("");
-  const [quantity, setQuantity] = useState(target.action === "SEAT" ? "" : String(target.remaining));
+  const [quantity, setQuantity] = useState(target.action === "SEAT" || target.action === "CASH" ? "" : String(target.remaining));
   const [notes, setNotes] = useState(target.action === "EDIT" ? target.notes : "");
   useEffect(() => {
     const element = modal.current;
     element?.showModal?.();
     return () => element?.close?.();
   }, []);
-  const valid = reason.trim() && (target.action === "SEAT" || target.action === "COMP" ||
+  const valid = reason.trim() && (target.action === "CASH" || target.action === "SEAT" || target.action === "COMP" ||
     (Number.isInteger(Number(quantity)) && Number(quantity) >= 1 && Number(quantity) <= target.remaining));
   return (
     <dialog ref={modal} className="modal" aria-labelledby="correction-title" onCancel={cancel}>
@@ -612,7 +628,7 @@ function CorrectionModal({ target, copy, price, cancel, submit }: {
         if (valid) submit(reason.trim(), Number(quantity), notes);
       }}>
         <h2 id="correction-title">{target.title}</h2>
-        <strong>{target.name}{target.action === "SEAT" && " · " + price(target.amount)}</strong>
+        <strong>{target.name}{(target.action === "SEAT" || target.action === "CASH") && " · " + price(target.amount)}</strong>
         {(target.action === "EDIT" || target.action === "VOID") && (
           <label>{target.action === "VOID" ? copy("כמות לביטול", "Void quantity", "Количество к отмене", "الكمية للإلغاء") : copy("כמות", "Quantity", "Количество", "الكمية")}
             <input type="number" required min={1} max={target.remaining} value={quantity} onChange={event => setQuantity(event.target.value)} />

@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+import { assertBranchStock } from "./branchStock.js";
 import { recordManualStockOut } from "./branchStock.js";
 import { loadStaffOrderEntry, loadGuestBranchMenu } from "./guestExperience.js";
 import { readGuestCartLines, readGuestLiveCart, submitGuestLiveCart } from "./guestLiveCart.js";
@@ -18,6 +19,30 @@ import {
   submitStaffOrder,
 } from "./phoneOrdering.js";
 import { sharesFor } from "./payments/allocations.js";
+
+test("IMP-27 identifies unavailable items for item and branch stock failures", () => {
+  const item = { id: "soup", name: "Soup" };
+  for (const [dish, setting, quantity] of [
+    [{ ...item, stockStatus: "OUT_OF_STOCK" }, null, 1],
+    [item, { stockStatus: "LIMITED", stockLeft: 1 }, 2],
+  ]) {
+    assert.throws(() => assertBranchStock(dish, setting, quantity), error => {
+      assert.equal(error.code, "failed-precondition");
+      assert.deepEqual(error.orderFailure, { reason: "ITEM_UNAVAILABLE", menuItemId: "soup" });
+      return true;
+    });
+  }
+});
+
+test("IMP-09 rejects a stale cart write after the visit closes", async () => {
+  const ref = { doc: () => ref, collection: () => ref };
+  const db = {
+    collection: () => ref,
+    runTransaction: callback => callback({ get: async () => ({ data: () => ({ status: "CLOSED" }) }) }),
+  };
+  await assert.rejects(saveGuestDraftCart(db, { uid: "guest" }, { sessionId: "visit", lines: [] }),
+    /This table session is not open/);
+});
 import { generateTableEntryToken, performGuestJoin, performOpenTableSession, TableSessionError } from "./tableSession.js";
 
 const EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);

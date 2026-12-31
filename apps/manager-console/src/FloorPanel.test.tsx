@@ -8,10 +8,11 @@ vi.mock("./firebase", () => ({
 }));
 vi.mock("./StaffOrderEntry", () => ({ StaffOrderEntry: () => null }));
 
-const floorApi = vi.hoisted(() => ({ failFloor: false, failAction: false }));
+const floorApi = vi.hoisted(() => ({ failFloor: false, failAction: false, cash: false, record: vi.fn() }));
 
 vi.mock("firebase/functions", () => ({
-  httpsCallable: (_functions: unknown, name: string) => async () => {
+  httpsCallable: (_functions: unknown, name: string) => async (input: unknown) => {
+    if (name === "recordStaffPayment") floorApi.record(input);
     if (name === "getBranchFloor") {
       if (floorApi.failFloor) return Promise.reject("offline");
       return {
@@ -41,13 +42,17 @@ vi.mock("firebase/functions", () => ({
           { taskId: "first", name: "Wine", quantity: 1, status: "HELD", approvalPending: true, alcoholApproval: true },
           { taskId: "allergy-missing", name: "Hummus", quantity: 1, status: "HELD", approvalPending: true, allergyFlag: true, hasAllergyDisclosure: true },
         ],
-        accounts: [{ accountId: "reserved", status: "RESERVED", providerId: "payplus", billAmountMinor: 500, lines: [] }],
+        accounts: [
+          { accountId: "reserved", status: "RESERVED", providerId: "payplus", billAmountMinor: 500, lines: [] },
+          ...(floorApi.cash ? [{ accountId: "paid", status: "PAID", billAmountMinor: 2000, lines: [] }] : []),
+        ],
         payments: [
+          ...(floorApi.cash ? [{ paymentId: "old", method: "CASH", itemPaymentAccountId: "paid", billAmountMinor: 2000 }] : []),
           { paymentId: "past", method: "EXTERNAL_CARD_TERMINAL", billAmountMinor: 18000, tipAmountMinor: 1500 },
           { paymentId: "test", method: "PAYPLUS_CARD", recordingSource: "PAYPLUS_SANDBOX", billAmountMinor: 1000 },
           { paymentId: "live", method: "PAYPLUS_CARD", recordingSource: "PAYPLUS_LIVE", billAmountMinor: 1000 },
         ],
-        requests: [],
+        requests: floorApi.cash ? [{ intentId: "open", billAmountMinor: 2000 }] : [],
         orders: [{ orderId: "order-1", status: "SUBMITTED", lines: [{ lineId: "line-1", name: "Sea bass", quantity: 1 }] }],
         participants: [{ participantId: "guest-1", displayName: "Dana" }],
         remakes: [{ remakeId: "remake-1", priceMinor: 3200, currency: "ILS", canWaive: false, name: "Sea bass", guestName: "Dana", reason: "cold", charge: null, status: "PENDING" }],
@@ -65,6 +70,8 @@ describe("floor alerts", () => {
   beforeEach(() => {
     floorApi.failFloor = false;
     floorApi.failAction = false;
+    floorApi.cash = false;
+    floorApi.record.mockClear();
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -73,6 +80,29 @@ describe("floor alerts", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+  });
+
+  it("IMP-52 keeps paid cash reversible and requires a reason even with cash disabled", async () => {
+    floorApi.cash = true;
+    await act(async () => {
+      root.render(<FloorPanel restaurantId="restaurant-a" branchId="branch-a" role="SHIFT_MANAGER" he={false} cashEnabled={false} />);
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".floor-table")!.click(); });
+    expect(host.textContent).not.toContain("Close item account");
+    expect(host.textContent).toContain("Record cash");
+    const reverse = [...host.querySelectorAll("button")].find(button => button.textContent === "Reverse cash payment");
+    await act(async () => { reverse!.click(); });
+    const confirm = host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!;
+    expect(confirm.disabled).toBe(true);
+    const reason = host.querySelector<HTMLInputElement>("dialog input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(reason, "Wrong payment");
+      reason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { confirm.click(); });
+    expect(floorApi.record).toHaveBeenCalledWith({
+      sessionId: "session-1", action: "REVERSE_CASH", paymentId: "old", reason: "Wrong payment",
+    });
   });
 
   it("shows the stored attention kinds on the table", async () => {

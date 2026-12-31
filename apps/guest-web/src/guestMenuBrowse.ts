@@ -212,7 +212,7 @@ export function visibleMenuItems(
   menu: { categories: GuestMenuCategory[]; items: GuestMenuItem[] },
   filters: MenuBrowseFilters,
 ): GuestMenuItem[] {
-  const scope = categoryScopeIds(menu.categories, filters.categoryId);
+  const scope = filters.query.trim() ? null : categoryScopeIds(menu.categories, filters.categoryId);
   const categoryOrder = new Map(menu.categories.map((category) => [category.id, category.sortOrder]));
   return menu.items
     .filter((item) => dishStockState(item) !== "hidden")

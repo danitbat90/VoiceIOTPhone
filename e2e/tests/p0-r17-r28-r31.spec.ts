@@ -50,7 +50,7 @@ test.describe("rendered allergen safety", () => {
     await expect(note).toHaveAttribute("maxlength", "160");
     await note.fill("Poppy seed");
     await sheet.getByRole("button", { name: /Add to order/ }).click();
-    await openBill(dana);
+    await dana.getByRole("button", { name: "Review", exact: true }).click();
     await dana.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("preparationTasks").get()).docs[0]?.get("status")).toBe("HELD");
 
@@ -80,7 +80,7 @@ test.describe("rendered approval decisions", () => {
     const sheet = dana.getByRole("dialog");
     await sheet.getByRole("switch", { name: /Allergy flag for this dish/ }).click();
     await sheet.getByRole("button", { name: /Add to order/ }).click();
-    await openBill(dana);
+    await dana.getByRole("button", { name: "Review", exact: true }).click();
     await dana.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("preparationTasks").get()).docs[0]?.get("status")).toBe("HELD");
 

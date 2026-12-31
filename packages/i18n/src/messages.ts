@@ -125,6 +125,7 @@ export interface Messages {
     demoPayNote: string;
     demoPayRemaining: string;
     demoPaid: string;
+    visitEnded: string;
     receiptTitle: string;
     receiptMethod: (last4: string) => string;
     receiptOthers: string;
@@ -303,6 +304,7 @@ export interface Messages {
       dishReady: string;
       dishServed: string;
       dishCancelled: string;
+      waitingForTiming: string;
       approvalPending: string;
       alcoholHold: string;
       allergy: (names: string) => string;
@@ -479,6 +481,7 @@ const en: Messages = {
     demoPayNote: "No real card details needed. No money will be transferred.",
     demoPayRemaining: "Pay the remaining bill",
     demoPaid: "Simulated payment successful. No real charge.",
+    visitEnded: "Your visit has ended.",
     receiptTitle: "Thank you",
     receiptMethod: (last4) => `Demo card ···· ${last4}`,
     receiptOthers: "The table still has an outstanding balance.",
@@ -657,6 +660,7 @@ const en: Messages = {
       dishReady: "Ready",
       dishServed: "Served",
       dishCancelled: "Cancelled",
+      waitingForTiming: "Waiting for timing",
       approvalPending: "Waiting for manager",
       alcoholHold: "Alcohol is awaiting manager approval",
       allergy: (names) => `Dish allergens: ${names}`,
@@ -833,6 +837,7 @@ const he: Messages = {
     demoPayNote: "אין צורך בפרטי כרטיס. לא מתבצע חיוב אמיתי.",
     demoPayRemaining: "תשלום על יתרת החשבון",
     demoPaid: "הדמיית התשלום הצליחה. לא בוצע חיוב אמיתי.",
+    visitEnded: "הביקור שלך הסתיים.",
     receiptTitle: "תודה",
     receiptMethod: (last4) => `כרטיס הדגמה ···· ${last4}`,
     receiptOthers: "נותרה יתרה לתשלום בשולחן.",
@@ -1011,6 +1016,7 @@ const he: Messages = {
       dishReady: "מוכן",
       dishServed: "הוגש",
       dishCancelled: "בוטל",
+      waitingForTiming: "ממתין לתזמון",
       approvalPending: "ממתין לאישור מנהל",
       alcoholHold: "אלכוהול ממתין לאישור מנהל המשמרת",
       allergy: (names) => `אלרגנים במנה: ${names}`,
@@ -1187,6 +1193,7 @@ const ru: Messages = {
     demoPayNote: "Данные карты не нужны. Деньги не списываются.",
     demoPayRemaining: "Оплатить остаток счёта",
     demoPaid: "Имитация оплаты успешна. Деньги не списаны.",
+    visitEnded: "Ваш визит завершён.",
     receiptTitle: "Спасибо",
     receiptMethod: (last4) => `Демо-карта ···· ${last4}`,
     receiptOthers: "Счёт стола ещё не оплачен полностью.",
@@ -1374,6 +1381,7 @@ const ru: Messages = {
       dishReady: "Готово",
       dishServed: "Подано",
       dishCancelled: "Отменено",
+      waitingForTiming: "Ожидает подачи",
       approvalPending: "Ждёт подтверждения менеджера",
       alcoholHold: "Алкоголь ожидает подтверждения менеджера",
       allergy: (names) => `Аллергены блюда: ${names}`,
@@ -1573,7 +1581,8 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       demoPay, demoPayTitle: demoPay, demoPayNote: l("لا حاجة لبيانات بطاقة. لا يُخصم أي مال.", "Sin datos de tarjeta ni cargos reales.", "Aucune donnée bancaire, aucun débit réel."),
       demoPaid: l("نجحت المحاكاة دون خصم فعلي.", "Pago simulado correcto. Sin cargo real.", "Simulation réussie. Aucun débit réel."),
       cash: l("نقدًا", "Efectivo", "Espèces"),
-      receiptTitle: l("شكرًا", "Gracias", "Merci"), receiptMethod: (n) => `${demoPay} ···· ${n}`,
+      visitEnded: l("انتهت زيارتك.", "Tu visita ha terminado.", "Votre visite est terminée."),
+    receiptTitle: l("شكرًا", "Gracias", "Merci"), receiptMethod: (n) => `${demoPay} ···· ${n}`,
       receiptOthers: l("لا يزال هناك رصيد مستحق.", "Queda saldo pendiente.", "Il reste un solde à payer."), receiptTablePaid: l("سُدّد حساب الطاولة. سيقوم الطاقم بتنظيفها.", "La cuenta de la mesa está pagada. El personal la recogerá.", "L’addition de la table est réglée. Le personnel viendra la débarrasser."),
       receiptOpenBill: l("العودة للحساب", "Volver a la cuenta", "Retour à l’addition"), billOpen: l("مفتوح", "Pendiente", "À payer"), billReserved: l("محجوز", "Reservado", "Réservé"),
       billWaiting: l("بانتظار الرنر", "Esperando al runner", "En attente du runner"), billPaid: l("مدفوع", "Pagado", "Payé"),
@@ -1617,7 +1626,7 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
         addShared: l("إضافة طبق للطاولة", "Añadir plato compartido", "Ajouter un plat à partager"), cancelShared: l("العودة إلى الطاولة", "Volver a la mesa", "Retour à la table"), sharedEmpty: l("لا أطباق مشتركة", "Sin platos compartidos", "Aucun plat partagé"),
         statusChoosing: l("يختار…", "Eligiendo…", "En cours de choix…"), statusConfirmed: l("مؤكد", "Confirmado", "Confirmé"), statusSent: l("أُرسل", "Enviado", "Envoyé"), statusReady: l("جاهز", "Listo", "Prêt"), statusServed: l("قُدّم", "Servido", "Servi"),
         dishHeld: l("معلق", "En espera", "En attente"), dishPending: l("أُرسل", "Enviado", "Envoyé"), dishProgress: l("قيد التحضير", "En preparación", "En préparation"), dishReady: l("جاهز", "Listo", "Prêt"), dishServed: l("قُدّم", "Servido", "Servi"),
-        dishCancelled: l("ملغى", "Cancelado", "Annulé"), approvalPending: l("بانتظار المدير", "Pendiente de aprobación", "En attente de validation"), approvalRejected: l("مرفوض", "Rechazado", "Refusé"),
+        dishCancelled: l("ملغى", "Cancelado", "Annulé"), waitingForTiming: l("بانتظار موعد التقديم", "En espera del momento de servir", "En attente du moment de servir"), approvalPending: l("بانتظار المدير", "Pendiente de aprobación", "En attente de validation"), approvalRejected: l("مرفوض", "Rechazado", "Refusé"),
         approvalRejectedReason: (reason) => l(`مرفوض: ${reason}`, `Rechazado: ${reason}`, `Refusé : ${reason}`),
         approvalRejectedAskStaff: l("لم تتم الموافقة على هذا الصنف. يمكنكم سؤال الطاقم.", "Este plato no fue aprobado. Puedes preguntar al personal.", "Cet article n’a pas été validé. Vous pouvez demander au personnel."),
         approvalRejectedAlternative: (name) => l(`من القائمة: ${name}`, `De la carta: ${name}`, `Sur la carte : ${name}`),

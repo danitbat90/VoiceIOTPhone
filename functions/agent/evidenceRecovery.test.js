@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AgentGroundingError } from "./safety.js";
-import { buildOperationsResult, completePrefetchedCanonicalIfReady, operatingHoursState, recoverFromGroundingError } from "./evidenceRecovery.js";
+import { buildProfileResult, buildOperationsResult, completePrefetchedCanonicalIfReady, operatingHoursState, recoverFromGroundingError } from "./evidenceRecovery.js";
 
 function context(content, language = "he") {
   return {
@@ -35,6 +35,23 @@ function evidenceRuntime(handlers) {
     },
   };
 }
+
+test("IMP-10 localizes operations and profile facts", () => {
+  for (const [language, question, hours, kitchen] of [
+    ["ar", "ساعات", "ساعات الخدمة", "المطبخ"],
+    ["es", "horario", "Horario de servicio", "Cocina"],
+    ["fr", "horaires", "Horaires de service", "Cuisine"],
+  ]) {
+    const ctx = context(question, language);
+    const operations = buildOperationsResult(ctx, { branch: {
+      kitchenStatus: "BUSY", estimatedWaitMinutes: 12, timezone: "UTC",
+      weeklyHours: { sun: [{ open: "10:00", close: "22:00" }] },
+    } });
+    assert.ok(JSON.stringify(operations).includes(hours));
+    assert.ok(!JSON.stringify(operations).includes("BUSY"));
+    assert.ok(JSON.stringify(buildProfileResult(ctx, { restaurant: { cuisineTypes: ["Thai"] } })).includes(kitchen));
+  }
+});
 
 test("operations status combines kill switches, kitchen state, and configured hours", () => {
   const weeklyHours = { sun: [{ open: "10:00", close: "22:00" }] };

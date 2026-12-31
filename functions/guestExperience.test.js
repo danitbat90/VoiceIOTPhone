@@ -166,6 +166,41 @@ test("a quoted cart line includes modifier extras", () => {
   assert.equal(quoted.lineTotal, 108);
 });
 
+test("IMP-20 projects the effective transcript policy and its default", () => {
+  const policy = restaurant => projectGuestBranchMenu({
+    restaurant: { id: "r", ...restaurant }, branch: { id: "b" }, session: {}, table: {},
+  }, [], [], [], []).transcriptPrivacy;
+  assert.deepEqual(policy({}), { storeTranscripts: true, transcriptRetentionDays: 30 });
+  assert.deepEqual(policy({ storeTranscripts: false, transcriptRetentionDays: 17 }),
+    { storeTranscripts: false, transcriptRetentionDays: 17 });
+});
+
+test("IMP-12 offers only available required choices and explicit add confirmations", async () => {
+  const rows = {
+    menus: [{ id: "menu" }], menuCategories: [{ id: "category", menuId: "menu" }],
+    menuItems: [{ id: "burger", restaurantId: "r12", categoryId: "category", menuId: "menu", name: "Burger", price: 40 }],
+    modifierGroups: [{ id: "sides", menuItemId: "burger", required: true, options: [
+      { id: "fries", name: "צ׳יפס", localizedNames: { en: "Fries" } },
+      { id: "salad", name: "Salad" }, { id: "rice", name: "Rice", available: false },
+    ] }, { id: "extras", menuItemId: "burger", options: [{ id: "sauce", name: "Sauce" }] }],
+  };
+  const db = { collection: name => ({
+    doc: () => ({ get: async () => ({ exists: false, data: () => ({}) }) }),
+    where: () => ({ get: async () => ({
+    docs: (rows[name] ?? []).map(row => ({ id: row.id, data: () => row })),
+  }) }) }) };
+  const tools = createAgentToolRuntime(db, { guestMenuAssistant: true, restaurant: { id: "r12" },
+    branch: { id: "b" }, session: { language: "en" } });
+  const detail = await tools.execute("get_menu_item", { menuItemId: "burger" });
+  const answer = reply => presentGuestMenuAnswer({
+    reply, groundingStatus: "GROUNDED", _grounding: tools.publicEvidence([detail.evidenceId]),
+  }, "en");
+  assert.deepEqual(answer("Which side would you like?").quickReplies, ["Fries", "Salad"]);
+  assert.equal(answer("If you'd like me to add this to your order, say yes or add it.").addConfirmation, true);
+  assert.equal(answer("What else would you like?").quickReplies, undefined);
+  assert.equal(answer("What else would you like?").addConfirmation, undefined);
+});
+
 test("guest menu answers keep cart adds and flag unverified menu facts", () => {
   const ordered = presentGuestMenuAnswer({
     reply: "I've added the burger to your cart. Anything else?",
@@ -970,7 +1005,7 @@ emulatorTest("owner FAQ is current and scoped; disabled retention and language c
   assert.equal((await ask("¿Dónde están los baños?", "es")).reply, "Upstairs");
   assert.match((await ask("أين موقف السيارات؟", "ar")).reply, /الطاقم/);
   assert.equal(agentCalls, 0);
-  const voice = await executeGuestLiveVoiceTool(db, guest, { name: "search_knowledge", args: { query: "WiFi" }, sessionId });
+  const voice = await executeGuestLiveVoiceTool(db, guest, { name: "search_knowledge", args: { query: "WiFi" }, sessionId, language: "en" });
   assert.equal(voice.results[0].content, "Harbor updated");
   assert.equal((await db.collection("tableSessions").doc(sessionId).collection("serviceRequests").get()).size, 0);
   const thread = await threadDoc(db, sessionId, guest.uid);

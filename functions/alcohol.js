@@ -51,7 +51,8 @@ export function categoryChainIsAlcohol(categoryId, categories) {
 /** Wine, beer, cocktails, and spirits. Soft drinks stay false even when their course is "drink". */
 export function menuItemIsAlcohol(item, categories = new Map()) {
   if (!item || typeof item !== "object") return false;
-  if (item.isAlcohol === true || item.alcoholic === true || item.alcohol === true) return true;
+  if (typeof item.isAlcohol === "boolean") return item.isAlcohol;
+  if (item.alcoholic === true || item.alcohol === true) return true;
   const course = courseOf(item.courseType ?? item.course);
   if (ALCOHOL_COURSES.has(course)) return true;
   const portion = String(item.portionDescription ?? "").trim().toLowerCase();

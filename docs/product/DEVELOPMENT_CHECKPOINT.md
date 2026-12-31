@@ -1,6 +1,6 @@
 # GAIA 1.2 development checkpoint · 22 December 2026
 
-> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the current local build based on `eeed675`. The baseline and counts below describe the earlier checkpoint.
+> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the package based on `136027f` with local changes through IMP-54. Focused checks passed for 60 of 82 V1 implementation stories, with 22 open. The baseline and counts below describe the earlier checkpoint.
 
 The product owner selected cash and PayPlus, universal dish sharing, and owner-configured service routes with Runners as default. These decisions supersede conflicting earlier planning notes.
 

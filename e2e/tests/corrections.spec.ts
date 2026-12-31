@@ -129,7 +129,7 @@ test.describe("complaints and remakes", () => {
     const nav = guest.getByRole("navigation");
     await nav.getByRole("button", { name: "Menu", exact: true }).click();
     await guest.locator(".guest-item").filter({ hasText: "Hummus" }).getByRole("button", { name: /Add$/ }).click();
-    await nav.getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(1);
     await nav.getByRole("button", { name: "Chat", exact: true }).click();

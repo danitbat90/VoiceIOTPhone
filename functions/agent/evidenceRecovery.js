@@ -114,7 +114,35 @@ export function operatingHoursState(weeklyHours, timezone, now = new Date()) {
   };
 }
 
+const guestFacts = {
+  ar: {
+    open: "يمكنك الطلب الآن.", closed: "لا نستقبل طلبات جديدة الآن.",
+    wait: minutes => `وقت الانتظار المتوقع حوالي ${minutes} دقيقة.`,
+    kitchen: "حالة المطبخ", hours: "ساعات الخدمة", missing: "لم تُحدد ساعات الخدمة الأسبوعية.",
+    days: "الأحد الاثنين الثلاثاء الأربعاء الخميس الجمعة السبت", off: "مغلق",
+    statuses: { OPEN: "مفتوح", BUSY: "مشغول", PAUSED: "متوقف مؤقتًا", CLOSED: "مغلق" },
+    cuisine: "المطبخ", profile: "هذه هي معلومات المطعم المؤكدة المتاحة لدي.",
+  },
+  es: {
+    open: "Puedes pedir ahora.", closed: "Ahora no se aceptan pedidos nuevos.",
+    wait: minutes => `La espera estimada es de unos ${minutes} minutos.`,
+    kitchen: "Estado de la cocina", hours: "Horario de servicio", missing: "No se ha definido el horario semanal.",
+    days: "Dom Lun Mar Mié Jue Vie Sáb", off: "cerrado",
+    statuses: { OPEN: "abierta", BUSY: "ocupada", PAUSED: "en pausa", CLOSED: "cerrada" },
+    cuisine: "Cocina", profile: "Estos son los datos confirmados del restaurante.",
+  },
+  fr: {
+    open: "Vous pouvez commander maintenant.", closed: "Les nouvelles commandes sont suspendues pour le moment.",
+    wait: minutes => `L’attente estimée est d’environ ${minutes} minutes.`,
+    kitchen: "État de la cuisine", hours: "Horaires de service", missing: "Les horaires hebdomadaires ne sont pas définis.",
+    days: "Dim Lun Mar Mer Jeu Ven Sam", off: "fermé",
+    statuses: { OPEN: "ouverte", BUSY: "occupée", PAUSED: "en pause", CLOSED: "fermée" },
+    cuisine: "Cuisine", profile: "Voici les informations confirmées sur le restaurant.",
+  },
+};
+
 function hoursSummary(weeklyHours, language) {
+  const copy = guestFacts[language.slice(0, 2)];
   const labels = language.startsWith("he")
     ? { sun: "א׳", mon: "ב׳", tue: "ג׳", wed: "ד׳", thu: "ה׳", fri: "ו׳", sat: "ש׳" }
     : language.startsWith("ru")
@@ -124,8 +152,8 @@ function hoursSummary(weeklyHours, language) {
     const windows = asArray(weeklyHours?.[day])
       .filter((window) => clockMinutes(window?.open) !== null && clockMinutes(window?.close) !== null)
       .map((window) => `${window.open}–${window.close}`);
-    const closed = language.startsWith("he") ? "סגור" : language.startsWith("ru") ? "закрыто" : "closed";
-    return `${labels[day]}: ${windows.length ? windows.join(", ") : closed}`;
+    const closed = copy?.off ?? (language.startsWith("he") ? "סגור" : language.startsWith("ru") ? "закрыто" : "closed");
+    return `${copy?.days.split(" ")[WEEK_DAYS.indexOf(day)] ?? labels[day]}: ${windows.length ? windows.join(", ") : closed}`;
   }).join("; ");
 }
 
@@ -142,6 +170,17 @@ export function buildOperationsResult(context, payload, now = new Date()) {
     && payload?.table?.active !== false
     && !["PAUSED", "CLOSED"].includes(kitchen);
   const open = operational && hours.openNow !== false;
+  const copy = guestFacts[language.slice(0, 2)];
+  if (copy) {
+    const asksHours = /horario|hora|abre|cierra|ouvert|ferme|heure|ساعات|يفتح|يغلق|مفتوح/u.test(guestText(context).toLowerCase());
+    const reply = [
+      open ? copy.open : copy.closed,
+      copy.statuses[kitchen] && `${copy.kitchen}: ${copy.statuses[kitchen]}.`,
+      Number.isFinite(wait) && copy.wait(wait),
+      asksHours && (hours.configured ? `${copy.hours}: ${hoursSummary(payload.branch.weeklyHours, language)}.` : copy.missing),
+    ].filter(Boolean).join(" ");
+    return groundedReply(reply, "OTHER", [evidenceId]);
+  }
   const waitText = Number.isFinite(wait)
     ? (language.startsWith("he") ? `זמן ההמתנה המשוער הוא כ-${wait} דקות.` : language.startsWith("ru") ? `Примерное ожидание — около ${wait} минут.` : `The estimated wait is about ${wait} minutes.`)
     : "";
@@ -167,13 +206,18 @@ export function buildOperationsResult(context, payload, now = new Date()) {
   return groundedReply(reply, "OTHER", [evidenceId]);
 }
 
-function buildProfileResult(context, payload) {
+export function buildProfileResult(context, payload) {
   const evidenceId = String(payload?.evidenceId ?? "restaurant:profile");
   const language = guestLanguage(context);
   const restaurant = payload?.restaurant && typeof payload.restaurant === "object" ? payload.restaurant : {};
   const name = String(restaurant.name || context?.restaurant?.name || "").trim();
   const concept = String(restaurant.conceptDescription || context?.restaurant?.conceptDescription || "").trim();
   const cuisine = asArray(restaurant.cuisineTypes || context?.restaurant?.cuisineTypes).filter(Boolean).join(", ");
+  const copy = guestFacts[language.slice(0, 2)];
+  if (copy) {
+    const reply = [name && `${name}.`, concept, cuisine && `${copy.cuisine}: ${cuisine}.`].filter(Boolean).join(" ");
+    return groundedReply(reply || copy.profile, "OTHER", [evidenceId]);
+  }
   if (language.startsWith("he")) {
     return groundedReply(
       [name && `${name}.`, concept, cuisine && `מטבח: ${cuisine}.`].filter(Boolean).join(" ") || "אלה פרטי המסעדה המאומתים שיש לי כרגע.",

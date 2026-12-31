@@ -31,7 +31,7 @@ test("manager orders queue is reachable and receives a guest order (R05–08 R19
   await gaia.capture(phone, "menu");
   await starter.getByRole("button", { name: /Add$/ }).click();
   await expect(starter.getByRole("group")).toBeVisible();
-  await phone.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+  await phone.getByRole("button", { name: "Review", exact: true }).click();
   const confirm = phone.getByRole("button", { name: "Confirm and send" });
   await expect(confirm).toBeEnabled();
   await gaia.capture(phone, "review");

@@ -3,10 +3,6 @@ import { TableSessionError } from "./tableSession.js";
 
 const STATES = new Set(["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"]);
 
-function fail(code, message) {
-  throw new TableSessionError(code, message);
-}
-
 function itemName(item) {
   return item?.name || "Menu item";
 }
@@ -19,20 +15,26 @@ export function stockStatusOf(row) {
   return null;
 }
 
+function unavailableStock(item) {
+  const error = new TableSessionError("failed-precondition", `${itemName(item)} is unavailable.`);
+  error.orderFailure = { reason: "ITEM_UNAVAILABLE", menuItemId: item.id };
+  throw error;
+}
+
 function assertRowStock(item, row, quantity) {
   if (row == null) return;
   if (row.available === false) {
-    fail("failed-precondition", `${itemName(item)} is unavailable.`);
+    unavailableStock(item);
   }
   const state = stockStatusOf(row);
   if (state == null) return;
   if (!STATES.has(state) || state === "HIDDEN" || state === "OUT_OF_STOCK") {
-    fail("failed-precondition", `${itemName(item)} is unavailable.`);
+    unavailableStock(item);
   }
   if (state === "LIMITED") {
     const left = row.stockLeft;
     if (!Number.isInteger(left) || left < 1 || quantity > left) {
-      fail("failed-precondition", `${itemName(item)} is unavailable.`);
+      unavailableStock(item);
     }
   }
 }

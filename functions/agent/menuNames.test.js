@@ -70,6 +70,22 @@ test("an English question lists in English even when the session language is Heb
   assert.equal(languageFromGuestText("היי"), "he");
 });
 
+test("IMP-11 follows the sentence around a foreign dish name and switches full sentences", () => {
+  for (const [text, preferred, expected] of [
+    ["I want חומוס", "en", "en"], ["Je voudrais חומוס", "en", "fr"],
+    ["Quiero una ensalada", "fr", "es"], ["I would like a salad", "es", "en"],
+    ["אני רוצה hummus", "en", "he"], ["Я хочу חומוס", "en", "ru"],
+    ["أريد طلب hummus", "en", "ar"], ["Hummus", "fr", "fr"],
+  ]) assert.equal(languageFromGuestText(text, preferred), expected, text);
+  const reply = canonicalMenuListingReply({
+    session: { language: "en", currentGuestLanguage: "en" },
+    turn: { anchorMessageId: "m1" },
+    recentMessages: [{ id: "m1", role: "GUEST", content: "I want חומוס" }],
+  }, [{ evidenceId: "menu:hummus", trust: "CANONICAL", label: "חומוס",
+    facts: { name: "חומוס", localizedNames: { en: "Hummus" }, prices: [32], currency: "ILS" } }], "I want חומוס");
+  assert.match(reply, /Here are the matching items.*Hummus/s);
+});
+
 test("Spanish, French and Arabic listings do not fall back to the English intro", () => {
   const evidence = [{
     evidenceId: "menu:hummus",

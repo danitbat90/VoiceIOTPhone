@@ -115,13 +115,13 @@ export function draftOptionIds(item: GuestMenuItem, draft: DishDraft): string[] 
   return ids;
 }
 
-export function selectedOptionNames(item: GuestMenuItem | undefined, optionIds: string[]): string[] {
+export function selectedOptionNames(item: GuestMenuItem | undefined, optionIds: string[], locale = "he"): string[] {
   if (!item) return [];
   const selected = new Set(optionIds);
   const names: string[] = [];
   for (const group of item.modifierGroups ?? []) {
     for (const option of group.options) {
-      if (selected.has(option.id)) names.push(option.name);
+      if (selected.has(option.id)) names.push(option.localizedNames?.[locale] || option.name);
     }
   }
   return names;

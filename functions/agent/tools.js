@@ -92,6 +92,7 @@ export async function loadCatalog(db, context) {
   const settingsByItem = new Map(branchSettings.filter((row) => row.branchId === branchId).map((row) => [row.menuItemId, row]));
   const modifiersByItem = new Map();
   for (const group of modifiers) {
+    if (group.active === false) continue;
     if (!modifiersByItem.has(group.menuItemId)) modifiersByItem.set(group.menuItemId, []);
     modifiersByItem.get(group.menuItemId).push(group);
   }
@@ -161,6 +162,7 @@ export async function loadCatalog(db, context) {
           return {
             id: String(option.id),
             name: String(option.name ?? ""),
+            localizedNames: sanitizeLocalizedNames(option.localizedNames),
             priceDelta,
             available: option.available !== false && priceDelta !== null,
           };
@@ -218,6 +220,7 @@ function menuEvidence(item, detail = false) {
       ? ["name", "price", "currency", "availability", "description", "ingredients", "allergens", "mayContain", "dietaryTags", "spiceLevel", "preparationTime", "modifierGroups"]
       : ["name", "price", "currency", "availability", "dietaryTags", "spiceLevel", "preparationTime"],
     facts: {
+      requiredGroups: detail && item.available ? item.modifierGroups.filter(group => group.required || group.minSelections > 0) : [],
       prices: [item.price, ...item.modifierGroups.flatMap((group) => group.options.map((option) => option.priceDelta))]
         .filter((value) => Number.isFinite(value)),
       name: item.name,
@@ -269,7 +272,7 @@ function restaurantProfileEvidence(context) {
     source: "FIRESTORE",
     sourceId: `restaurants/${context.restaurant.id}`,
     label: context.restaurant.name || "Restaurant profile",
-    fieldPaths: ["name", "conceptDescription", "cuisineTypes", "serviceStyle", "priceLevel", "targetAudience", "atmosphereTags", "supportedLanguages", "currency"],
+    fieldPaths: ["name", "restaurantInfo", "conceptDescription", "cuisineTypes", "serviceStyle", "priceLevel", "targetAudience", "atmosphereTags", "supportedLanguages", "currency"],
     facts: {},
   };
 }
@@ -406,7 +409,7 @@ export const AGENT_TOOL_DEFINITIONS = [
   {
     type: "function",
     name: "get_restaurant_profile",
-    description: "Fetch canonical restaurant profile facts such as concept, cuisine, service style, atmosphere, supported languages and currency. Use before factual questions about what kind of restaurant this is.",
+    description: "Fetch canonical restaurant profile facts including Wi-Fi, toilets, opening hours, kosher status, parking, concept, cuisine, service style, atmosphere, supported languages and currency. Use before factual questions about what kind of restaurant this is.",
     strict: true,
     parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
   },
@@ -594,6 +597,9 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
         restaurant: {
           restaurantId: context.restaurant.id,
           name: context.restaurant.name,
+          restaurantInfo: Object.fromEntries(["wifi", "toilets", "openingHours", "kosher", "parking"]
+            .filter(field => typeof context.restaurant.restaurantInfo?.[field] === "string")
+            .map(field => [field, context.restaurant.restaurantInfo[field]])),
           conceptDescription: context.restaurant.conceptDescription,
           cuisineTypes: context.restaurant.cuisineTypes,
           serviceStyle: context.restaurant.serviceStyle,
@@ -759,7 +765,16 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       return [...new Set(asArray(ids).map(String))]
         .map((id) => evidence.get(id))
         .filter(Boolean)
-        .map(({ facts: _facts, ...entry }) => entry);
+        .map(({ facts, ...entry }) => {
+          if (!context.guestMenuAssistant || !facts?.requiredGroups?.length) return entry;
+          const language = guestLanguageCode(context);
+          return {
+            ...entry,
+            requiredChoices: facts.requiredGroups.map(group => group.options
+              .filter(option => option.available && option.id && option.name)
+              .map(option => menuDisplayName(option.name, option.localizedNames, language))),
+          };
+        });
     },
     internalEvidence(ids) {
       return [...new Set(asArray(ids).map(String))].map((id) => evidence.get(id)).filter(Boolean);

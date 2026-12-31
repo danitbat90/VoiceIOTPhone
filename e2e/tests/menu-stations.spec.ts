@@ -44,7 +44,7 @@ test.describe("owner menu archive, options and custom stations", () => {
     const hummus = guest.locator(".guest-item").filter({ hasText: "Hummus" });
     await hummus.getByRole("button", { name: /Add$/ }).click();
     await expect(hummus.getByRole("group", { name: "Quantity" })).toBeVisible();
-    await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(1);
     const firstOrder = (await gaia.rows("orders").get()).docs[0];
@@ -63,7 +63,7 @@ test.describe("owner menu archive, options and custom stations", () => {
 
     await guest.getByRole("navigation").getByRole("button", { name: "Menu", exact: true }).click();
     await expect(guest.locator(".guest-item").filter({ hasText: "Hummus" })).toHaveCount(0);
-    await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect(guest.getByRole("alert")).toBeVisible();
     expect((await gaia.rows("orders").get()).size).toBe(1);
@@ -100,7 +100,7 @@ test.describe("owner menu archive, options and custom stations", () => {
     await sheet.getByRole("checkbox", { name: /Cheese/ }).click();
     await sheet.getByRole("checkbox", { name: /No salt/ }).click();
     await sheet.getByRole("button", { name: /Add to order/ }).click();
-    await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await expect(guest.getByRole("paragraph").filter({ hasText: "Unsent total" })).toContainText("53");
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("orders").get()).docs[0]?.get("subtotalMinor")).toBe(5300);
@@ -143,7 +143,7 @@ test.describe("owner menu archive, options and custom stations", () => {
     const guest = await phone(gaia, "Dana");
     await guest.getByRole("navigation").getByRole("button", { name: "Menu", exact: true }).click();
     await guest.locator(".guest-item").filter({ hasText: "Hummus" }).getByRole("button", { name: /Add$/ }).click();
-    await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("preparationTasks").get()).docs[0]?.get("preparationStationId")).toBe(pastryId);
     await expect(pastry.locator(".station-ticket-grid")).toContainText("חומוס");
@@ -159,7 +159,7 @@ test.describe("owner menu archive, options and custom stations", () => {
 
     await guest.getByRole("navigation").getByRole("button", { name: "Menu", exact: true }).click();
     await guest.locator(".guest-item").filter({ hasText: "Hummus" }).getByRole("button", { name: /Add$/ }).click();
-    await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Review", exact: true }).click();
     await guest.getByRole("button", { name: "Confirm and send" }).click();
     await expect(guest.getByRole("alert")).toBeVisible();
 

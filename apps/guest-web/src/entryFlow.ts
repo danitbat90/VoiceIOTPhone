@@ -52,6 +52,7 @@ export interface GuestJoinResult {
 }
 
 export interface GuestMenuModifierOption {
+  localizedNames?: Record<string, string>;
   id: string;
   name: string;
   priceDelta: number;
@@ -59,6 +60,7 @@ export interface GuestMenuModifierOption {
 }
 
 export interface GuestMenuModifierGroup {
+  localizedNames?: Record<string, string>;
   id: string;
   name: string;
   required: boolean;
@@ -73,6 +75,7 @@ export interface GuestMenuItem {
   name: string;
   /** Guest-facing names. `name` stays the Hebrew kitchen name. */
   localizedNames?: Record<string, string>;
+  localizedDescriptions?: Record<string, string>;
   description: string;
   price: number | null;
   currency: string;
@@ -167,6 +170,7 @@ export type GuestDrinkTiming = "NOW" | "WITH_STARTERS" | "WITH_MAINS";
 export type GuestTableParticipantStatus = "CHOOSING" | "CONFIRMED" | "SENT" | "READY" | "SERVED";
 
 export interface GuestTableDish {
+  waitingForTiming?: boolean;
   lineId: string;
   menuItemId?: string;
   name: string;
@@ -195,6 +199,8 @@ export interface GuestTableParticipant {
 }
 
 export interface GuestTableSharedItem {
+  waitingForTiming?: boolean;
+  approvalPending?: boolean;
   orderId: string;
   menuItemId?: string;
   name: string;
@@ -247,11 +253,12 @@ export interface PaySelection {
 }
 
 export interface GuestTableBill {
+  sessionStatus?: string;
   participants?: Array<{ id: string; displayName: string }>;
   sharedDraftsEnabled?: boolean;
   visitAllergens?: string[];
   visitHasUnverifiedAllergy?: boolean;
-  heldItems?: { reminderOrdinal?: number; name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
+  heldItems?: { courseCancelled?: boolean; reminderOrdinal?: number; name: string; menuItemId?: string; approvalPending: boolean; approvalReminderDue?: boolean; approvalRejected?: boolean; approvedAndSent?: boolean; rejectedReason?: string | null; allergyFlag?: boolean; guestAllergens?: string[]; hasUnverifiedAllergy?: boolean }[];
   rejectedItems?: { name: string; menuItemId?: string; notCharged?: boolean; rejectedReason?: string | null }[];
   hasHeldItems?: boolean;
   voiceEnabled?: boolean;
@@ -361,6 +368,9 @@ export interface GuestMenuCategory {
 }
 
 export interface GuestChatMessage {
+  goodbyeKey?: string;
+  quickReplies?: string[];
+  addConfirmation?: boolean;
   role: "GUEST" | "ASSISTANT";
   text: string;
   liveTurn?: number;
@@ -370,6 +380,7 @@ export interface GuestChatMessage {
 }
 
 export interface GuestMenuResult {
+  transcriptPrivacy?: { storeTranscripts: boolean; transcriptRetentionDays: number };
   restaurantName: string;
   branchName: string | null;
   tableLabel: string;
@@ -383,6 +394,8 @@ export interface GuestMenuResult {
 }
 
 export interface GuestAnswer {
+  quickReplies?: string[];
+  addConfirmation?: boolean;
   reply: string;
   groundingStatus: string;
   menuInformationUnavailable: boolean;
@@ -542,7 +555,7 @@ export interface GuestServices {
       accountId?: string;
     },
     idempotencyKey: string,
-  ) => Promise<void>;
+  ) => Promise<void | { paymentId: string }>;
   requestService?: (sessionId: string, kind: GuestServiceKind, note?: string, idempotencyKey?: string) => Promise<void>;
   requestComplaint?: (sessionId: string, input: GuestComplaintInput, idempotencyKey?: string) => Promise<void | { requestId: string }>;
   cancelService?: (sessionId: string, kind: GuestServiceKind, requestId?: string) => Promise<void>;

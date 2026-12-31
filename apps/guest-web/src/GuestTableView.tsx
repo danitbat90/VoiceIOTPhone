@@ -22,8 +22,9 @@ function initial(name: string): string {
   return trimmed ? trimmed.slice(0, 1).toLocaleUpperCase() : "?";
 }
 
-function dishTitle(dish: GuestTableParticipant["dishes"][number]): string {
-  return dish.quantity > 1 ? `${dish.quantity} × ${dish.name}` : dish.name;
+function dishTitle(dish: GuestTableDish, items: GuestMenuItem[], locale: string): string {
+  const name = shownDishName(dish.name, items, locale, dish.menuItemId);
+  return dish.quantity > 1 ? `${dish.quantity} × ${name}` : name;
 }
 
 function allergenName(t: Messages, id: string): string {
@@ -53,7 +54,7 @@ function personStatus(participant: GuestTableParticipant, t: Messages): { label:
 }
 
 function waitingToSend(dish: GuestTableDish): boolean {
-  return dish.status === "UNSENT" || dish.approvalPending;
+  return dish.status === "UNSENT" || dish.approvalPending || dish.waitingForTiming === true;
 }
 
 function dishBadge(dish: GuestTableDish, t: Messages): { label: string; tone: string } {
@@ -61,6 +62,7 @@ function dishBadge(dish: GuestTableDish, t: Messages): { label: string; tone: st
   if (dish.approvalRejected) return { label: labels.approvalRejected, tone: "REJECTED" };
   if (dish.status === "UNSENT") return { label: labels.notSent, tone: "CHOOSING" };
   if (dish.approvalPending) return { label: labels.approvalPending, tone: "HELD" };
+  if (dish.waitingForTiming) return { label: labels.waitingForTiming, tone: "HELD" };
   if (dish.status === "READY") return { label: labels.dishReady, tone: "READY" };
   if (dish.status === "SERVED") return { label: labels.dishServed, tone: "SERVED" };
   if (dish.status === "IN_PROGRESS") return { label: labels.dishProgress, tone: "SENT" };
@@ -146,7 +148,7 @@ export function GuestParticipantOrder({
         <h2>{mine ? labels.myOrder : labels.orderOf(name)}</h2>
         <button type="button" onClick={onBack}>{labels.backToGuests}</button>
       </header>
-      {dishes.length === 0 ? <p className="guest-empty">{labels.waitingConfirm}</p> : (
+      {dishes.length === 0 ? <p className="guest-empty">{participant.status === "CHOOSING" ? labels.waitingConfirm : personStatus(participant, t).label}</p> : (
         <ul>
           {dishes.map((dish) => {
             const badge = dishBadge(dish, t);
@@ -158,8 +160,9 @@ export function GuestParticipantOrder({
                 <div className="guest-order-card-main">
                   {dish.imageUrl ? <img src={dish.imageUrl} alt="" /> : <span className="guest-shared-fallback" aria-hidden="true">{labels.noSharedImage}</span>}
                   <span>
-                    <strong>{dishTitle(dish)}</strong>
-                    {dish.description ? <em>{dish.description}</em> : null}
+                    <strong>{dishTitle(dish, menuItems, locale)}</strong>
+                    {dish.description ? <em>{menuItems.find(item => dish.menuItemId
+                      ? item.id === dish.menuItemId : item.name === dish.name)?.localizedDescriptions?.[locale] || dish.description}</em> : null}
                     {price ? <span className="guest-order-price">{price}</span> : null}
                     {dishNotes(dish, t, menuItems, locale, mine).map((note) => <em key={note.text} className={note.flag ? "guest-allergy-flag-note" : "guest-order-caution"}>{note.text}</em>)}
                   </span>
@@ -213,7 +216,7 @@ export function GuestTableParticipantCard({
           {participant.dishes.map((dish, index) => (
             <span key={`${participant.id}-${dish.lineId}-${dish.name}`}>
               {index > 0 ? <span aria-hidden="true"> • </span> : null}
-              {dishTitle(dish)}
+              {dishTitle(dish, menuItems, locale)}
             </span>
           ))}
         </p>
@@ -434,6 +437,8 @@ export function GuestTableSharedItemCard({
               : share.status === "WRITTEN_OFF" ? guestFlowLabels(locale as Locale).writtenOff ?? t.guest.billNotCharged : t.guest.billOpen}
           </span>)}
           {allergy ? <span className="guest-allergy-notice">{allergy}</span> : null}
+          {item.approvalPending && !item.approvalRejected && <span className="guest-hold-badge">{t.guest.tableView.approvalPending}</span>}
+          {item.waitingForTiming && !item.approvalRejected && <span className="guest-hold-badge">{t.guest.tableView.waitingForTiming}</span>}
           {item.approvalRejected ? <span className="guest-hold-badge">{t.guest.tableView.approvalRejected}</span> : null}
           {item.notes ? <span>{item.notes}</span> : null}
         </span>

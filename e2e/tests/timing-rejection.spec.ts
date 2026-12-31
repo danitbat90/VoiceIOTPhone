@@ -13,8 +13,8 @@ async function addFromMenu(page: Page, name: string, category?: "Starters" | "Ma
   await expect(card.getByRole("group", { name: "Quantity" })).toBeVisible();
 }
 
-async function openBill(page: Page) {
-  await page.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+async function openReview(page: Page) {
+  await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm and send" })).toBeVisible();
 }
 
@@ -40,7 +40,7 @@ test.describe("rendered per-drink timing", () => {
     const page = await phone(gaia);
     await addFromMenu(page, "Pasta", "Mains");
     await addFromMenu(page, "Tea", "Drinks");
-    await openBill(page);
+    await openReview(page);
     const chips = page.locator(".guest-drink-timing button");
     await expect(chips).toHaveText(["Now", "With mains"]);
     await chips.last().click();
@@ -68,13 +68,13 @@ test.describe("rendered per-drink timing", () => {
     const { manager } = await open(gaia);
     const page = await phone(gaia);
     await addFromMenu(page, "Pasta", "Mains");
-    await openBill(page);
+    await openReview(page);
     const confirm = page.getByRole("button", { name: "Confirm and send" });
     await confirm.click();
     await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(1);
     const order = (await gaia.rows("orders").get()).docs[0];
     await addFromMenu(page, "Tea", "Drinks");
-    await openBill(page);
+    await openReview(page);
     const chips = page.locator(".guest-drink-timing button");
     await expect(chips).toHaveText(["Now", "With mains"]);
     await chips.last().click();
@@ -101,7 +101,7 @@ test.describe("rendered per-drink timing", () => {
     await addFromMenu(page, "Pasta", "Mains");
     await addFromMenu(page, "Lemonade", "Drinks");
     await addFromMenu(page, "Tea", "Drinks");
-    await openBill(page);
+    await openReview(page);
 
     const confirm = page.getByRole("button", { name: "Confirm and send" });
     await expect(confirm).toBeDisabled();
@@ -201,7 +201,7 @@ test.describe("rendered guest rejection reasons", () => {
     await sheet.getByRole("switch", { name: /Allergy flag for this dish/ }).click();
     await sheet.getByRole("button", { name: /Add to order/ }).click();
     await expect(sheet).toHaveCount(0);
-    await openBill(page);
+    await openReview(page);
     await page.getByRole("button", { name: "Confirm and send" }).click();
     await expect.poll(async () => (await gaia.rows("preparationTasks").get()).docs[0]?.get("status")).toBe("HELD");
 

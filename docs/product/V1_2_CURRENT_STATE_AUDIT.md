@@ -1,12 +1,22 @@
 # GAIA V1.2 current-state audit — 2026-12-21
 
-> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the current local build based on `eeed675`. The baseline and counts below describe the earlier checkpoint.
+> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the package based on `136027f` with local changes through IMP-54. Focused checks passed for 60 of 82 V1 implementation stories, with 22 open. The baseline and counts below describe the earlier checkpoint.
 
 **Repository reported by audit:** `C:\Users\danic\Documents\Projects\VoiceIOTWaiter`  
 **Branch:** `main` tracking `origin/main`  
 **HEAD:** `dec9935c79588be19e8e1925a3666174f119a6aa`  
 **Working tree:** committed application source still matches `dec9935`. Untracked `docs/product/GAIA_V1_2_Cursor_Execution_Plan.md` was already present. Phase 1 updated living docs. Phase 2 implemented R38 on the uncommitted working tree.
 **Spec:** `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (14 Dec 2026)
+
+## Package checkpoint on 136027f
+
+Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+
+V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+
+Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+
+The [traceability matrix](../audit/GAIA_V1.2_REQUIREMENT_TRACEABILITY.md) records the 19 affected requirements. The [QA coverage report](../audit/GAIA_V1.2_QA_COVERAGE.md) links the story checks to their evidence.
 
 ## Scope and evidence limits
 

@@ -45,6 +45,25 @@ async function render(publicToken: string | null, overrides: Partial<GuestEntryS
   return { services, onJoined };
 }
 
+it("IMP-14 retries a failed closed-table preview and shows the form without joining", async () => {
+  vi.useFakeTimers();
+  try {
+    const preview = vi.fn<GuestEntryServices["preview"]>()
+      .mockResolvedValueOnce({ ...table, status: "CLOSED", joinedGuests: [] })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(table);
+    const { services, onJoined } = await render(token, { preview });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(host.textContent).toContain("The table is not open yet");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(host.querySelector("form")).toBeTruthy();
+    expect(services.join).not.toHaveBeenCalled();
+    expect(onJoined).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("previews the table and only joins after a name is entered and submitted", async () => {
   const { services, onJoined } = await render(token);
   expect(services.preview).toHaveBeenCalledWith(token);
