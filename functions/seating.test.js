@@ -195,13 +195,13 @@ emulatorTest("guest limit counts people, blocks overflow, and allows the same gu
   const first = id("guest");
   const second = id("guest");
   const third = id("guest");
-  const joined = await performGuestJoin(db, anonymous(first), { publicToken: row.publicToken });
+  const joined = await performGuestJoin(db, anonymous(first), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(joined.participantCreated, true);
-  const again = await performGuestJoin(db, anonymous(first), { publicToken: row.publicToken });
+  const again = await performGuestJoin(db, anonymous(first), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(again.participantCreated, false);
   assert.equal(again.session.id, opened.sessionId);
-  await performGuestJoin(db, anonymous(second), { publicToken: row.publicToken });
-  await assertRejects(performGuestJoin(db, anonymous(third), { publicToken: row.publicToken }), "resource-exhausted");
+  await performGuestJoin(db, anonymous(second), { displayName: "Guest", publicToken: row.publicToken });
+  await assertRejects(performGuestJoin(db, anonymous(third), { displayName: "Guest", publicToken: row.publicToken }), "resource-exhausted");
   const people = await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get();
   assert.equal(people.size, 2);
   assert.equal(people.docs.some((doc) => doc.id === first), true);
@@ -213,7 +213,7 @@ emulatorTest("guest limit counts people, blocks overflow, and allows the same gu
   assert.equal(decreased.participantCount, 2);
   await assertRejects(performUpdateGuestLimit(db, hostess, { tableId: row.tableId, guestLimit: 1 }), "failed-precondition");
   await performUpdateGuestLimit(db, manager, { tableId: row.tableId, guestLimit: 3 });
-  await performGuestJoin(db, anonymous(third), { publicToken: row.publicToken });
+  await performGuestJoin(db, anonymous(third), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get()).size, 3);
   assert.equal((await db.collection("tableSessions").doc(opened.sessionId).collection("participants").get()).size, 3);
 
@@ -233,7 +233,7 @@ emulatorTest("concurrent joins cannot exceed the guest limit", async () => {
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 2 });
   const guests = [1, 2, 3, 4, 5, 6].map((n) => `${row.tableId}-${n}`);
-  const results = await Promise.allSettled(guests.map((uid) => performGuestJoin(db, anonymous(uid), { publicToken: row.publicToken })));
+  const results = await Promise.allSettled(guests.map((uid) => performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: row.publicToken })));
   const fulfilled = results.filter((result) => result.status === "fulfilled");
   assert.equal(fulfilled.length, 2);
   assert.equal(results.filter((result) => result.status === "rejected" && result.reason.code === "resource-exhausted").length, 4);
@@ -256,7 +256,7 @@ emulatorTest("a closed session rejects new guests and guest limit changes, witho
   assert.equal((await performGetSeatingBoard(db, manager, row)).tables[0].publicToken, null);
   assert.equal((await performGetSeatingBoard(db, hostess, row)).tables[0].publicToken, null);
   const opened = await performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 2 });
-  await performGuestJoin(db, anonymous(id("guest")), { publicToken: issued.publicToken });
+  await performGuestJoin(db, anonymous(id("guest")), { displayName: "Guest", publicToken: issued.publicToken });
   const closed = await closeTableSession(db, manager, { sessionId: opened.sessionId, mode: "NORMAL" });
   assert.equal(closed.status, "CLOSED");
   const table = (await db.collection("tables").doc(row.tableId).get()).data();
@@ -266,7 +266,7 @@ emulatorTest("a closed session rejects new guests and guest limit changes, witho
   assert.equal(table.seatingStatus, "NEEDS_CLEARING");
   const session = (await db.collection("tableSessions").doc(opened.sessionId).get()).data();
   assert.equal(session.status, "CLOSED");
-  await assertRejects(performGuestJoin(db, anonymous(id("guest")), { publicToken: issued.publicToken }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, anonymous(id("guest")), { displayName: "Guest", publicToken: issued.publicToken }), "failed-precondition");
   await assertRejects(performUpdateGuestLimit(db, hostess, { tableId: row.tableId, guestLimit: 3 }), "failed-precondition");
   await assertRejects(performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 2 }), "failed-precondition");
 
@@ -442,8 +442,8 @@ emulatorTest("hostess move carries guest access, bill, locks, drafts and live ti
   }
   assert.deepEqual(await Promise.all(history.map(async (ref) => (await ref.get()).data())), before);
   assert.equal((await resolveGuestTableScope(db, guest, { sessionId })).table.id, to.tableId);
-  assert.equal((await performGuestJoin(db, guest, { publicToken: to.publicToken })).participantCreated, false);
-  await assertRejects(performGuestJoin(db, guest, { publicToken: from.publicToken }), "failed-precondition");
+  assert.equal((await performGuestJoin(db, guest, { displayName: "Guest", publicToken: to.publicToken })).participantCreated, false);
+  await assertRejects(performGuestJoin(db, guest, { displayName: "Guest", publicToken: from.publicToken }), "failed-precondition");
   const board = await performGetSeatingBoard(db, host, from);
   assert.equal(board.tables.find((t) => t.id === tableId).seatingStatus, "FREE");
   assert.equal(board.tables.find((t) => t.id === to.tableId).session.sessionId, sessionId);
@@ -550,7 +550,7 @@ emulatorTest("concurrent guest-limit updates and joins cannot pass the limit", a
   const manager = id("manager");
   await staff(db, manager, { role: "SHIFT_MANAGER", restaurantId: row.restaurantId, branchId: row.branchId });
   const opened = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 4 });
-  const joins = [1, 2, 3, 4, 5, 6].map((n) => performGuestJoin(db, anonymous(`${row.tableId}-${n}`), { publicToken: row.publicToken }));
+  const joins = [1, 2, 3, 4, 5, 6].map((n) => performGuestJoin(db, anonymous(`${row.tableId}-${n}`), { displayName: "Guest", publicToken: row.publicToken }));
   const drop = performUpdateGuestLimit(db, manager, { tableId: row.tableId, guestLimit: 1 });
   const results = await Promise.allSettled([...joins, drop]);
   const created = results.slice(0, joins.length).filter((result) => result.status === "fulfilled" && result.value.participantCreated).length;
@@ -786,11 +786,11 @@ emulatorTest("the same QR token joins the next visit after clear and open", asyn
   assert.equal(between.publicToken, row.publicToken);
   assert.equal(between.publicTokenState, "ACTIVE");
   assert.equal(between.activeTableSessionId, null);
-  await assertRejects(performGuestJoin(db, anonymous(id("guest")), { publicToken: row.publicToken }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, anonymous(id("guest")), { displayName: "Guest", publicToken: row.publicToken }), "failed-precondition");
   const next = await performOpenTableSession(db, manager, { tableId: row.tableId, guestLimit: 3 });
   assert.equal(next.sessionCreated, true);
   assert.notEqual(next.sessionId, first.sessionId);
-  const joined = await performGuestJoin(db, anonymous(id("guest")), { publicToken: row.publicToken });
+  const joined = await performGuestJoin(db, anonymous(id("guest")), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(joined.session.id, next.sessionId);
   assert.equal(joined.sessionCreated, false);
   assert.equal(joined.participantCreated, true);
@@ -825,7 +825,7 @@ emulatorTest("floor plan saves area and coordinates without changing the visit, 
 
   const opened = await performOpenTableSession(db, hostess, { tableId: row.tableId, guestLimit: 4 });
   const guest = id("guest");
-  await performGuestJoin(db, anonymous(guest), { publicToken: row.publicToken });
+  await performGuestJoin(db, anonymous(guest), { displayName: "Guest", publicToken: row.publicToken });
   await db.collection("tableSessions").doc(opened.sessionId).update({
     outstandingMinor: 1800,
     paidMinor: 200,
@@ -971,7 +971,7 @@ emulatorTest("IMP-57 a different phone cannot discover or resume a moved visit f
     return true;
   });
   await assertRejects(performGuestJoin(db, stranger, { publicToken: f.from.publicToken, displayName: "Lia" }), "failed-precondition");
-  await assertRejects(performGuestJoin(db, stranger, { publicToken: f.from.publicToken, resumeMovedVisit: "true" }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, stranger, { publicToken: f.from.publicToken, displayName: "Lia", resumeMovedVisit: "true" }), "failed-precondition");
   await assert.rejects(resolveGuestTableScope(db, stranger, { sessionId: f.sessionId }));
   const body = JSON.stringify(shown);
   for (const secret of [f.sessionId, f.guest.uid, "Lia", order.id, "4321"]) assert.equal(body.includes(secret), false);

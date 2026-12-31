@@ -3,7 +3,7 @@
 Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+Local verification update (30 December 2026): ZIP baseline `eeed675` plus local changes through IMP-47 and IMP-50. The current tree has 41 of 82 implementation stories with focused checks passed (50%) and 41 open. Four of 25 QA-only stories passed locally and 21 remain open. Earlier local checks used `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
 
 ## Conventions
 
@@ -44,8 +44,8 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-06 | P2 | Implementation | Security, Access and Audit | R04 | Complete audit-log attribution, labels and history paging |
 | BLK-01 | P2 | Blocked | Security, Access and Audit | R03 | Send staff invitations by email |
 | QA-02 | P2 | QA-only | Security, Access and Audit | R03, R02 | Verify the staff-account lifecycle in the browser |
-| IMP-07 | P2 | Implementation | Guest Entry, Chat and Localization | R07 | Handle Join failures precisely and keep the typed name |
-| IMP-08 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R09 | Return a rescanning guest to their chat and persist language changes |
+| IMP-07 | P2 | Implementation | Guest Entry, Chat and Localization | R07 | Handle Join failures precisely and keep the typed name (FOCUSED_QA_PASSED) |
+| IMP-08 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R09 | Return a rescanning guest to their chat and persist language changes (FOCUSED_QA_PASSED) |
 | IMP-09 | P2 | Implementation | Guest Entry, Chat and Localization | R08, R47 | Show guests that their visit has ended |
 | IMP-10 | P2 | Implementation | Guest Entry, Chat and Localization | R09 | Localize remaining guest content and error messages |
 | IMP-11 | P2 | Implementation | Guest Entry, Chat and Localization | R09, R13 | Keep Gaia's reply language aligned with the guest's language |
@@ -54,7 +54,7 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-03 | P2 | QA-only | Guest Entry, Chat and Localization | R09, R72 | Verify guest journeys in Russian, Spanish and French and Hebrew RTL |
 | QA-04 | P2 | QA-only | Guest Entry, Chat and Localization | R06, R07 | Verify QR, NFC and iOS audio unlock on real phones |
 | IMP-14 | P3 | Implementation | Guest Entry, Chat and Localization | R06 | Update the closed-table screen when staff open the table |
-| IMP-15 | P1 | Implementation | AI Waiter and Voice | R11 | Recover from microphone denial and drop the startup greeting |
+| IMP-15 | P1 | Implementation | AI Waiter and Voice | R11 | Recover from microphone denial and drop the startup greeting (FOCUSED_QA_PASSED) |
 | IMP-16 | P1 | Implementation | AI Waiter and Voice | R11, R12 | Speak Gaia replies independently of transcript storage (FOCUSED_QA_PASSED) |
 | IMP-17 | P1 | Implementation | AI Waiter and Voice | R13, R24 | Let Gaia report the real status of sent orders (FOCUSED_QA_PASSED) |
 | QA-05 | P1 | QA-only | AI Waiter and Voice | R11 | Verify push-to-talk and mute on supported mobile devices |
@@ -64,18 +64,18 @@ Implementation stories include the unit or integration tests for their own chang
 | BLK-02 | P2 | Blocked | AI Waiter and Voice | R12 | Verify scheduled transcript cleanup in a deployed environment |
 | CLR-01 | P2 | Product clarification | AI Waiter and Voice | R12, R25 | Clarify staff access to guest chat and retention of approved allergy text |
 | IMP-20 | P3 | Implementation | AI Waiter and Voice | R12 | Make the chat privacy notice match the retention default |
-| IMP-21 | P1 | Implementation | Menu and Ordering | R18, R65 | Decrement every limited-stock count and record stock-out times |
-| IMP-22 | P1 | Implementation | Menu and Ordering | R24 | Keep accepting orders when the kitchen is marked Busy |
+| IMP-21 | P1 | Implementation | Menu and Ordering | R18, R65 | Decrement every limited-stock count and record stock-out times (FOCUSED_QA_PASSED) |
+| IMP-22 | P1 | Implementation | Menu and Ordering | R24 | Keep accepting orders when the kitchen is marked Busy (FOCUSED_QA_PASSED) |
 | IMP-23 | P2 | Implementation | Menu and Ordering | R15 | Search the whole menu and show only the unsent cart in the cart bar |
 | IMP-24 | P2 | Implementation | Menu and Ordering | R15, R38, R41 | Push stock and bill changes to open guest screens |
 | IMP-25 | P2 | Implementation | Menu and Ordering | R17 | Complete the Hide my allergens picker and keep allergen filters in voice |
 | IMP-26 | P2 | Implementation | Menu and Ordering | R19 | Provide a distinct My order view with sent and unsent markers |
 | IMP-27 | P2 | Implementation | Menu and Ordering | R20, R24 | Explain why an order could not be sent |
 | QA-07 | P2 | QA-only | Menu and Ordering | R15, R18, R19, R20 | Verify menu, stock and order submission through the guest UI |
-| IMP-28 | P1 | Implementation | Drink Timing | R23, R63 | Fix linking, release and cancellation of course-timed drinks |
+| IMP-28 | P1 | Implementation | Drink Timing | R23, R63 | Fix linking, release and cancellation of course-timed drinks (FOCUSED_QA_PASSED) |
 | IMP-83 | P1 | Implementation | Drink Timing | R21 | Offer only drink timing options backed by an existing course (FOCUSED_QA_PASSED) |
-| IMP-29 | P2 | Implementation | Drink Timing | R22 | Accept natural typed timing answers and clarify ambiguous ones |
-| QA-08 | P2 | QA-only | Drink Timing | R21, R22, R23 | Verify drink timing from guest choice to the Bar board |
+| IMP-29 | P2 | Implementation | Drink Timing | R22 | Accept natural typed timing answers and clarify ambiguous ones (FOCUSED_QA_PASSED) |
+| QA-08 | P2 | QA-only | Drink Timing | R21, R22, R23 | Verify drink timing from guest choice to the Bar board (FOCUSED_QA_PASSED) |
 | IMP-30 | P1 | Implementation | Approvals | R25 | Hide held tasks from station devices at the data layer (FOCUSED_QA_PASSED) |
 | IMP-31 | P1 | Implementation | Approvals | R28 | Ground rejection alternatives and remove the legacy fourth hold (FOCUSED_QA_PASSED) |
 | IMP-32 | P2 | Implementation | Approvals | R29 | Use the configured approval reminder interval everywhere (FOCUSED_QA_PASSED) |
@@ -91,21 +91,21 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-11 | P2 | QA-only | Table View and Staff Order Entry | R32, R33 | Verify Staff order entry end to end in the browser |
 | IMP-38 | P0 | Implementation | Service Requests, Complaints and Remakes | R36, R53, R56 | Preserve allergy details and render remakes as their own cards (FOCUSED_QA_PASSED) |
 | IMP-39 | P0 | Implementation | Service Requests, Complaints and Remakes | R37, R40 | Fix twice-charged remake lines (FOCUSED_QA_PASSED) |
-| IMP-40 | P1 | Implementation | Service Requests, Complaints and Remakes | R34, R35, R42 | Recognize natural service, complaint and cash requests in chat and voice |
-| IMP-41 | P1 | Implementation | Service Requests, Complaints and Remakes | R37 | Show the remake price and keep undecided remakes resolvable |
-| IMP-42 | P2 | Implementation | Service Requests, Complaints and Remakes | R34, R35 | Align the service sheet and complaint routing |
-| QA-12 | P2 | QA-only | Service Requests, Complaints and Remakes | R34, R35, R36, R37 | Verify service requests and complaints through the rendered screens |
+| IMP-40 | P1 | Implementation | Service Requests, Complaints and Remakes | R34, R35, R42 | Recognize natural service, complaint and cash requests in chat and voice (FOCUSED_QA_PASSED) |
+| IMP-41 | P1 | Implementation | Service Requests, Complaints and Remakes | R37 | Show the remake price and keep undecided remakes resolvable (FOCUSED_QA_PASSED) |
+| IMP-42 | P2 | Implementation | Service Requests, Complaints and Remakes | R34, R35 | Align the service sheet and complaint routing (FOCUSED_QA_PASSED) |
+| QA-12 | P2 | QA-only | Service Requests, Complaints and Remakes | R34, R35, R36, R37 | Verify service requests and complaints through the rendered screens (FOCUSED_QA_PASSED) |
 | IMP-43 | P0 | Implementation | Bills and Payments | R40, R74 | Allocate manual cash payments to items and make retries idempotent (FOCUSED_QA_PASSED) |
 | IMP-44 | P0 | Implementation | Bills and Payments | R40, R63 | Allow payment of a partially voided shared dish (FOCUSED_QA_PASSED) |
 | IMP-45 | P0 | Implementation | Bills and Payments | R47, R64 | Remove the unrecoverable whole-table closure with a balance (FOCUSED_QA_PASSED) |
 | IMP-46 | P1 | Implementation | Bills and Payments | R38 | Show accurate payment state on the shared bill (FOCUSED_QA_PASSED) |
-| IMP-47 | P1 | Implementation | Bills and Payments | R40, R80 | Retire the legacy separate-bill reservation |
-| IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it |
+| IMP-47 | P1 | Implementation | Bills and Payments | R40, R80 | Retire the legacy separate-bill reservation (FOCUSED_QA_PASSED) |
+| IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it (FOCUSED_QA_PASSED) |
 | IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend (FOCUSED_QA_PASSED) |
 | QA-13 | P1 | QA-only | Bills and Payments | R38, R39, R40, R41, R42, R43, R45, R46, R47 | Verify the shared bill, cash and clearing flows in the browser |
 | QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments |
 | QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices |
-| IMP-50 | P2 | Implementation | Bills and Payments | R39 | Complete the payment selection actions |
+| IMP-50 | P2 | Implementation | Bills and Payments | R39 | Complete the payment selection actions (FOCUSED_QA_PASSED) |
 | IMP-51 | P2 | Implementation | Bills and Payments | R41 | Allow collection of open cash requests after cash is disabled |
 | IMP-52 | P2 | Implementation | Bills and Payments | R43 | Provide an audited correction for earlier cash payments |
 | IMP-53 | P2 | Implementation | Bills and Payments | R45 | Clear payment-failure incidents once the items are paid |
@@ -133,8 +133,8 @@ Implementation stories include the unit or integration tests for their own chang
 | QA-16 | P1 | QA-only | Shift Manager Console | R61, R63, R64 | Verify the Shift Manager console and corrections in the browser (FOCUSED_QA_PASSED) |
 | IMP-67 | P2 | Implementation | Shift Manager Console | R61 | Complete the Shift Manager map, table details and station list (FOCUSED_QA_PASSED) |
 | IMP-68 | P2 | Implementation | Shift Manager Console | R63, R64 | Use a per-item reason modal for corrections and seat closure (FOCUSED_QA_PASSED) |
-| IMP-69 | P1 | Implementation | Owner Administration | R65 | Allow editing every field of an existing dish |
-| IMP-70 | P1 | Implementation | Owner Administration | R65, R17 | Replace free-text menu attributes with structured controls |
+| IMP-69 | P1 | Implementation | Owner Administration | R65 | Allow editing every field of an existing dish (FOCUSED_QA_PASSED) |
+| IMP-70 | P1 | Implementation | Owner Administration | R65, R17 | Replace free-text menu attributes with structured controls (FOCUSED_QA_PASSED) |
 | IMP-71 | P2 | Implementation | Owner Administration | R65 | Fix option-group creation, dish-creation retries and category reordering |
 | IMP-72 | P2 | Implementation | Owner Administration | R66, R09 | Run menu translation on the backend and serve it on join |
 | IMP-73 | P2 | Implementation | Owner Administration | R67 | Build the Stations and routing screen |
@@ -600,7 +600,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** The server rejects missing and blank names. The join form retains the typed name on retry and displays a localized capacity message. JoinTableScreen, tableSession and seating tests cover capacity, retries and duplicate joins.
 
 **User Story:**
 
@@ -608,10 +610,10 @@ As a guest,
 I want a clear reason when joining fails and my name kept for retry,
 So that I can recover quickly.
 
-**Current State:**
+**Original audit finding:**
 `functions/tableSession.js:205` accepts a missing name. Line 331 returns `resource-exhausted` for a full table, which `apps/guest-web/src/entryFlow.ts:462` maps to a network error. `apps/guest-web/src/JoinTableScreen.tsx:171,200` clears the preview and overwrites the name on retry.
 
-**Gap:**
+**Original gap:**
 Name is not required server-side, capacity errors are misreported, and input is lost.
 
 **Acceptance Criteria:**
@@ -643,7 +645,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** A verified participant resumes the open visit with the saved name and language. Language selection writes immediately via setGuestLanguage. The next click primes playback. JoinTableScreen, GuestExperience and tableSession tests cover resumption and language changes. E2E 28 and 33–35 and physical-device playback remain open.
 
 **User Story:**
 
@@ -651,10 +655,10 @@ As a returning guest,
 I want rescanning to bring me back to my chat in my saved language,
 So that I continue where I left off.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/App.tsx` always opens Join. `functions/tableSession.js:277` omits the saved language and line 350 overwrites it. `functions/guestExperience.js:842` saves a switched language only on the next typed turn.
 
-**Gap:**
+**Original gap:**
 Rescanning requires re-entering the form, and language changes can be lost.
 
 **Acceptance Criteria:**
@@ -1031,7 +1035,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Gemini waits for guest speech. Microphone denial rejects startup, restores typing and allows retry. geminiLive and GuestExperience.voiceTurn tests cover denial and recovery. Live first-hold and release behavior still require device checks.
 
 **User Story:**
 
@@ -1039,10 +1045,10 @@ As a guest,
 I want voice to fail gracefully and listen on my first hold,
 So that I can speak or fall back to typing.
 
-**Current State:**
+**Original audit finding:**
 `packages/ai-providers/src/geminiLive.ts` sets `settled` before `startMicrophone`, so denial is swallowed (486, 513, 528). `apps/guest-web/src/useGuestChatVoice.ts:51` then blocks later holds. Line 521 of `geminiLive.ts` triggers a greeting on the first hold.
 
-**Gap:**
+**Original gap:**
 Mic denial hangs voice and the first hold plays an unsolicited greeting.
 
 **Acceptance Criteria:**
@@ -1518,7 +1524,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Orders decrement every applicable item and branch limit in one transaction. The lower limit governs availability. Depletion writes a timestamp and one branch audit event. Manual stock-out events use the source update time. Both last-unit races admitted one order.
 
 **User Story:**
 
@@ -1526,10 +1534,10 @@ As a shift manager,
 I want every Only N left count to go down as orders arrive,
 So that dishes are never oversold.
 
-**Current State:**
+**Original audit finding:**
 `functions/branchStock.js:62-63` decrements only branch settings. `apps/manager-console/src/RestaurantOperations.tsx:1635,1745` can set item-level limited stock. Manual stock-outs in `packages/firebase-data/src/management.ts:713-735` record no time.
 
-**Gap:**
+**Original gap:**
 Item-level limited stock never decrements and stock-out events are not recorded.
 
 **Acceptance Criteria:**
@@ -1561,7 +1569,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Guest, staff and Gaia paths accept BUSY and block PAUSED, CLOSED and disabled ordering. Staff entry and the live voice cart use the same availability check as submission.
 
 **User Story:**
 
@@ -1569,10 +1579,10 @@ As a shift manager,
 I want marking the kitchen Busy to leave ordering available,
 So that a busy period does not silently stop orders.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneOrdering.js:543` and `functions/guestExperience.js:583` require `kitchenStatus === "OPEN"`, while `functions/guestExperience.js:926,1123` and `functions/agent/actions.js:31` block only PAUSED and CLOSED. `apps/manager-console/src/ManagerQueue.tsx:420` offers Busy.
 
-**Gap:**
+**Original gap:**
 Gaia accepts items during Busy but submission fails.
 
 **Acceptance Criteria:**
@@ -1867,7 +1877,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Personal and shared lines in one submission can link to the same course. A mixed card releases its linked drink regardless of task order. Voiding the only main cancels its unstarted drink and updates the bill. Another guest’s course leaves the drink held.
 
 **User Story:**
 
@@ -1875,10 +1887,10 @@ As a bartender,
 I want course-timed drinks to arrive exactly when their course is ready,
 So that drinks are neither lost nor stuck.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:305` releases using only the first task per order. `functions/floorCorrections.js:241-247` voids without reconciling linked drinks. `functions/phoneOrdering.js:699` links only within one submit group.
 
-**Gap:**
+**Original gap:**
 Drinks can stay held after their course is ready or voided, and shared and personal lines cannot link.
 
 **Acceptance Criteria:**
@@ -1913,7 +1925,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Status:** FOCUSED_QA_PASSED
 
-**Local verification:** Drink timing helper, order, guest and staff tests passed locally. The earlier browser run passed ordering scenarios 70 and 71. Broader acceptance remains in QA-08.
+**Local verification:** Drink timing helper, order, guest and staff tests passed locally. The earlier browser run passed ordering scenarios 70 and 71. QA-08 passed locally on the later eeed675 working tree.
 
 **User Story:**
 
@@ -1962,7 +1974,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** A natural typed answer can set one drink’s timing. A bare choice with multiple unresolved drinks prompts for the drink. Negated and uncertain answers leave the timing unchanged.
 
 **User Story:**
 
@@ -1970,10 +1984,10 @@ As a guest,
 I want to answer the timing question in my own words,
 So that typing works as well as the buttons.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx` `matchingTiming` (1150) requires the exact label. `applyChannelTiming` (1178) silently discards a bare choice when several drinks are unresolved.
 
-**Gap:**
+**Original gap:**
 Typed answers are narrower than voice and ambiguity is ignored.
 
 **Acceptance Criteria:**
@@ -2004,7 +2018,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Edge verified guest timing through the Bar in Hebrew and English, available choices, the stale-course message and cart retention. Screenshots use Playwright test output. Four cases passed in the initial run and the Bar case passed after correcting its language assertion.
 
 **User Story:**
 
@@ -2012,10 +2028,10 @@ As a QA engineer,
 I want a browser journey covering timing through to Bar,
 So that timing stays consistent across screens.
 
-**Current State:**
+**Original audit finding:**
 `e2e/tests/timing-rejection.spec.ts` covers guest choices and writes captures into `docs/qa/captures/timing-rejection`.
 
-**Gap:**
+**Original gap:**
 No rendered Bar verification of timed drinks; no browser check that unavailable courses are hidden; the existing spec writes into the docs tree.
 
 **Acceptance Criteria:**
@@ -2030,7 +2046,7 @@ No rendered Bar verification of timed drinks; no browser check that unavailable 
 
 **Testing Requirements:**
 - Implementation under test: `e2e/tests/timing-rejection.spec.ts`; `apps/manager-console/src/KitchenBoard.tsx`
-- Uncovered scenarios: No rendered Bar verification of timed drinks; no browser check that unavailable courses are hidden; the existing spec writes into the docs tree.
+- Original coverage gaps: No rendered Bar verification of timed drinks; no browser check that unavailable courses are hidden; the existing spec writes into the docs tree.
 - Required testing: Extend the UI e2e spec and move capture output.
 - Expected results: every acceptance criterion above holds.
 - Evidence: committed tests and a passing run on the audited commit or later.
@@ -2742,7 +2758,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Chat and finalized voice transcripts recognize tested service, complaint and cash phrases across six languages. Cash opens review of the guest share. Retries reuse the event key. Long complaint notes retain the beginning and end within 240 characters.
 
 **User Story:**
 
@@ -2750,10 +2768,10 @@ As a guest,
 I want to ask Gaia for help, report a problem or request cash in my own words,
 So that my request reaches staff.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/chatServiceIntent.ts` and `apps/guest-web/src/cashPaymentIntent.ts` match fixed phrases. `functions/agent/provider.js:134` tells Gaia to point guests to the buttons. `functions/agent/tools.js` has no service, complaint or cash handling.
 
-**Gap:**
+**Original gap:**
 Free-form requests, including noise or AC complaints and messages over 240 characters, are not routed.
 
 **Acceptance Criteria:**
@@ -2787,7 +2805,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Approvals and Floor show the remake price including applicable options. Paid or reserved dishes cannot be waived. A closed seat cannot be charged twice. The visit stays open until pricing is decided.
 
 **User Story:**
 
@@ -2795,10 +2815,10 @@ As a shift manager,
 I want to see the remake price and always be able to decide it,
 So that remake charges are settled deliberately.
 
-**Current State:**
+**Original audit finding:**
 `apps/manager-console/src/ApprovalsBoard.tsx:380` and `apps/manager-console/src/FloorPanel.tsx:490` omit the price. `functions/phoneFloor.js` `finishSettledVisit` (190) can close a visit with an unpriced remake, after which `functions/floorCorrections.js:476` rejects pricing.
 
-**Gap:**
+**Original gap:**
 Price is missing and undecided remakes can be stranded.
 
 **Acceptance Criteria:**
@@ -2829,7 +2849,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** The sheet offers enabled services and Something else. Complaints follow configured station routing and remain in Approvals after closure until acknowledged. Deployment requires the serviceRequests collection-group index in firestore.indexes.json.
 
 **User Story:**
 
@@ -2837,10 +2859,10 @@ As a restaurant owner,
 I want guests to see only configured service buttons and complaints to follow my routing,
 So that service requests behave as configured.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestServiceScreen.tsx:220-232` adds an always-on Bill button and complaint forms. `functions/floorCorrections.js:409` ignores `resolveServiceRoute`. `apps/manager-console/src/ApprovalsBoard.tsx:183` and `functions/branchIncidents.js:47` drop complaints when a visit closes.
 
-**Gap:**
+**Original gap:**
 Extra unconfigured actions, ignored complaint routes, and complaints lost at closure.
 
 **Acceptance Criteria:**
@@ -2871,7 +2893,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Both Edge journeys passed locally. The guest saw Done after runner completion. A cold-dish complaint reached Runners, Approvals and Kitchen, and charging twice updated the guest bill to 64 ILS.
 
 **User Story:**
 
@@ -2879,10 +2903,10 @@ As a QA engineer,
 I want browser journeys for service and complaints,
 So that requests reach the right staff.
 
-**Current State:**
+**Original audit finding:**
 E2E 15, 16 and 51-53 are callable-level.
 
-**Gap:**
+**Original gap:**
 Rendered service entry, live Done updates and the complaint-to-remake journey are uncovered.
 
 **Acceptance Criteria:**
@@ -2896,7 +2920,7 @@ Rendered service entry, live Done updates and the complaint-to-remake journey ar
 
 **Testing Requirements:**
 - Implementation under test: `e2e/tests/floor.spec.ts`; `e2e/tests/corrections.spec.ts`
-- Uncovered scenarios: Rendered service entry, live Done updates and the complaint-to-remake journey are uncovered.
+- Original coverage gaps: Rendered service entry, live Done updates and the complaint-to-remake journey are uncovered.
 - Required testing: New UI e2e tests.
 - Expected results: every acceptance criterion above holds.
 - Evidence: committed tests and a passing run on the audited commit or later.
@@ -3156,7 +3180,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Selected items go directly to payment. The guest reservation action and public creation callable were removed. Existing holds can still be cancelled. Hosted payment reservations remain internal.
 
 **User Story:**
 
@@ -3164,10 +3190,10 @@ As a guest,
 I want selecting items to lead directly to payment,
 So that I do not lock items I cannot pay.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:1961-1980` offers Save this separate bill. The resulting hold can only be paid by Demo Card (2001).
 
-**Gap:**
+**Original gap:**
 The hold has no cash path, and no PayPlus path when PayPlus is enabled.
 
 **Acceptance Criteria:**
@@ -3197,7 +3223,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** A paid visit moves to Needs clearing when a correction settles the balance and preparation has finished. An entirely comped visit with no payment remains eligible for manual closure.
 
 **User Story:**
 
@@ -3205,10 +3233,10 @@ As a hostess,
 I want tables settled by a correction to move to Needs clearing,
 So that tables turn over without manual steps.
 
-**Current State:**
+**Original audit finding:**
 `functions/floorCorrections.js` `writeProjection` (149) never calls `finishSettledVisit`.
 
-**Gap:**
+**Original gap:**
 A void, comp, free remake or closed seat that zeroes the balance leaves the visit open.
 
 **Acceptance Criteria:**
@@ -3438,7 +3466,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Pay for others selects all available units and shares for a diner. Cash-only bills open the Pay step from Pay remaining balance. A paid share offers View receipt when payment details are available. A new payable order restores Pay my share.
 
 **User Story:**
 
@@ -3446,10 +3476,10 @@ As a guest,
 I want to select whole guests when paying for others and see consistent actions,
 So that paying is straightforward.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestDinerBill.tsx:84` offers only per-item checkboxes. `apps/guest-web/src/GuestExperience.tsx:2060` labels the cash-only remainder as Call runner for Cash. Line 2064 hides Pay my share after payment.
 
-**Gap:**
+**Original gap:**
 No guest-level selection and inconsistent action labels.
 
 **Acceptance Criteria:**
@@ -4736,7 +4766,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Owners can edit dish details and modifier options. Category changes stay within the same restaurant and menu. Existing option IDs are preserved. The guest menu and new orders use the updated values, while submitted orders retain their original prices. See the QA coverage report for test results.
 
 **User Story:**
 
@@ -4744,10 +4776,10 @@ As a restaurant owner,
 I want to change a dish's price, allergens, course and options after creating it,
 So that I can maintain my menu.
 
-**Current State:**
+**Original audit finding:**
 `apps/manager-console/src/RestaurantOperations.tsx:1641-1738` edits only name, description, photo, alcohol, station and verification. `ModifierForm` (2108) is create-only. `firestore.rules:467` makes `categoryId` immutable.
 
-**Gap:**
+**Original gap:**
 Price, allergens, dietary tags, course, category and option groups cannot be edited.
 
 **Acceptance Criteria:**
@@ -4779,7 +4811,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on eeed675 plus changes:** Creation and editing use predefined allergen choices, dietary toggles and a fixed course list. Legacy values are visible and retained until explicitly corrected. See the QA coverage report for test results.
 
 **User Story:**
 
@@ -4787,10 +4821,10 @@ As a restaurant owner,
 I want to pick allergens, dietary tags and course from fixed choices,
 So that guest filters and routing read them correctly.
 
-**Current State:**
+**Original audit finding:**
 `apps/manager-console/src/RestaurantOperations.tsx:2076,2080,2098` uses free text for allergens, dietary tags and course. `apps/guest-web/src/guestMenuBrowse.ts:146` and `functions/drinkTiming.js:11` need exact values.
 
-**Gap:**
+**Original gap:**
 Free-text values can silently break filters, allergen matching and drink detection.
 
 **Acceptance Criteria:**

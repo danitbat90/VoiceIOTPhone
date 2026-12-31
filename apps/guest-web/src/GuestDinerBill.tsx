@@ -28,6 +28,8 @@ export function GuestDinerBill({
   menuItems,
   t,
   labels,
+  viewerId,
+  onSelectDiner,
   payOthers,
   splitQty,
   onToggle,
@@ -51,6 +53,8 @@ export function GuestDinerBill({
     writtenOff: string;
     splitCount: (count: number) => string;
   };
+  viewerId: string | null;
+  onSelectDiner: (rows: DinerBillCard["rows"], checked: boolean) => void;
   payOthers: boolean;
   splitQty: Record<string, number>;
   onToggle: (key: string, checked: boolean) => void;
@@ -64,10 +68,20 @@ export function GuestDinerBill({
       <p className="guest-note" role="note">{labels.vatInclusive}</p>
       <ul className="guest-bill-cards">
         {cards.map((card) => {
+          const payable = card.rows.filter(row => row.available > 0);
+          const complete = payable.every(row => (splitQty[row.key] ?? 0) >= row.available);
+          const partial = !complete && payable.some(row => (splitQty[row.key] ?? 0) > 0);
           const status = lockLabel(card.status, t, labels.writtenOff);
           const method = methodText(card.method);
           return (
             <li key={card.guestId} className="guest-bill-card">
+              {payOthers && viewerId && card.guestId !== viewerId && payable.length > 0 && (
+                <label className="guest-pay-line">
+                  <input type="checkbox" checked={complete} ref={input => { if (input) input.indeterminate = partial; }}
+                    onChange={event => onSelectDiner(payable, event.target.checked)} />
+                  {t.guest.selectDiner(card.name)}
+                </label>
+              )}
               <details open={payOthers || undefined}>
                 <summary aria-label={labels.expandDiner(card.name)}>
                   <strong><bdi>{card.name}</bdi></strong>

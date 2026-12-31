@@ -169,7 +169,7 @@ describe("phone waiter ledger contracts", () => {
     expect(branchAllowsNewOrders("OPEN", false)).toBe(false);
     expect(branchAllowsNewOrders("PAUSED", true)).toBe(false);
     expect(branchAllowsNewOrders("CLOSED", true)).toBe(false);
-    expect(branchAllowsNewOrders("BUSY", true)).toBe(false);
+    expect(branchAllowsNewOrders("BUSY", true)).toBe(true);
   });
 
   test("prevents a shift manager from granting personal roles", () => {

@@ -9,5 +9,8 @@ const choices: Record<CashPaymentIntent, RegExp> = {
 export function cashPaymentIntent(text: string): CashPaymentIntent | null {
   const command = text.normalize("NFC").replace(/[\u064B-\u065F]/g, "").trim()
     .replace(/[.!?¿¡،؟]/g, "").replace(/(?:[, ]+please|[, ]+בבקשה)$/iu, "").trim().replace(/\s+/g, " ");
-  return (Object.keys(choices) as CashPaymentIntent[]).find((key) => choices[key].test(command)) ?? null;
+  const exact = (Object.keys(choices) as CashPaymentIntent[]).find(key => choices[key].test(command));
+  if (exact) return exact === "review" ? "mine" : exact;
+  if (/^(?:(?:i.d like to|i want to|i would like to|can i|could i|may i|i.ll|let me|i need to) pay (?:my (?:share|part|portion|bill) |for my (?:meal|order) )?(?:in |with |by )?cash|(?:אני רוצה|אני מעוניין|אני מעוניינת|אשמח|אפשר|האם אפשר|אני יכול|אני יכולה) לשלם (?:את החלק שלי |על המנה שלי )?במזומן|(?:я хочу|можно ли|могу я|я хотел бы|я хотела бы) (?:заплатить|оплатить) (?:свою часть )?наличными|(?:هل يمكنني|أريد|أود|ممكن) (?:أن )?(?:أدفع|الدفع) (?:حصتي )?(?:نقدا|بالنقد|كاش)|(?:me gustaría|puedo|quisiera|quiero) pagar (?:mi parte |mi cuenta )?en efectivo|(?:je voudrais|j.aimerais|est-ce que je peux|puis-je|je veux) payer (?:ma part |mon repas )?en espèces)$/iu.test(command)) return "mine";
+  return null;
 }

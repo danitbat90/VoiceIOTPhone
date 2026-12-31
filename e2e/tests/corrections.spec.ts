@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Gaia } from "../fixtures";
-import { code, collect, diner, entry, line, stationActor, visit } from "../journey";
+import { code, collect, diner, entry, line, stationActor, visit, open, phone } from "../journey";
 
 async function sentLine(g: Gaia, orderId: string) {
   const order = await g.table.firestore.doc(`orders/${orderId}`).get();
@@ -8,6 +8,28 @@ async function sentLine(g: Gaia, orderId: string) {
   expect(lineId).toBeTruthy();
   return { orderId, lineId };
 }
+
+test("IMP-50 cash-only bill selects a diner and opens payment in English and Hebrew", async ({ gaia }) => {
+  await gaia.restaurant.update({ paymentProviderId: "none" });
+  await open(gaia);
+  const ben = await diner(gaia, "Ben");
+  await ben.order(["starter"]);
+  const guest = await phone(gaia);
+  await guest.getByRole("navigation").getByRole("button", { name: /Bill/ }).click();
+  await guest.getByRole("button", { name: /Pay remaining balance/ }).click();
+  await expect(guest.locator(".guest-pay-method")).toContainText("Call runner for Cash");
+  await guest.locator(".guest-pay-method .guest-back").click();
+  await guest.getByRole("button", { name: "Pay for others" }).click();
+  await guest.getByRole("checkbox", { name: "Select all payable items for Ben" }).check();
+  const selected = guest.locator(".guest-separate-bill");
+  await expect(selected).toContainText("32.00");
+  await expect(selected.getByRole("button")).toHaveCount(1);
+  await guest.locator(".guest-chat-settings summary").click();
+  await guest.getByRole("button", { name: "עברית", exact: true }).first().click();
+  await expect(guest.getByRole("checkbox", { name: "בחירת כל הפריטים לתשלום עבור Ben" })).toBeChecked();
+  await selected.getByRole("button").click();
+  await expect(guest.locator(".guest-pay-method")).toBeVisible();
+});
 
 test.describe("cash undo", () => {
   test.use({ dishes: ["starter"] });
@@ -101,6 +123,36 @@ test.describe("shared drafts", () => {
 test.describe("complaints and remakes", () => {
   test.use({ dishes: ["starter"] });
 
+  test("QA-12 cold dish remake reaches stations and pricing updates the bill", async ({ gaia }) => {
+    await open(gaia);
+    const guest = await phone(gaia);
+    const nav = guest.getByRole("navigation");
+    await nav.getByRole("button", { name: "Menu", exact: true }).click();
+    await guest.locator(".guest-item").filter({ hasText: "Hummus" }).getByRole("button", { name: /Add$/ }).click();
+    await nav.getByRole("button", { name: /Bill/ }).click();
+    await guest.getByRole("button", { name: "Confirm and send" }).click();
+    await expect.poll(async () => (await gaia.rows("orders").get()).size).toBe(1);
+    await nav.getByRole("button", { name: "Chat", exact: true }).click();
+    await guest.locator("#guest-question").fill("My dish is cold");
+    await guest.getByRole("button", { name: "Send", exact: true }).click();
+    await guest.locator('[name="chat-complaint-dish"]').check();
+    await guest.getByRole("button", { name: "Ask for a remake" }).click();
+    await expect(guest.getByText("Your remake request has been sent.")).toBeVisible();
+    const runner = await gaia.station("runners");
+    await expect(runner.locator(".station-list button").filter({ hasText: "My dish is cold" })).toBeVisible();
+    const kitchen = await gaia.station("kitchen");
+    await expect(kitchen.locator(".station-ticket-grid .is-remake")).toContainText("חומוס");
+    const manager = await gaia.staff();
+    await manager.getByRole("button", { name: /^Approvals/ }).click();
+    const card = manager.locator(".station-job.is-remake");
+    await expect(card).toContainText("Dana");
+    await card.locator("input").fill("Second dish");
+    await card.getByRole("button", { name: "Charge twice" }).click();
+    await expect(card).toHaveCount(0);
+    await nav.getByRole("button", { name: /Bill/ }).click();
+    await expect(guest.locator("body")).toContainText("64.00");
+  });
+
   async function remakeFromGuest(g: Gaia) {
     const party = await visit(g);
     const { orderId } = await party.guest.order(["starter"]);
@@ -118,6 +170,31 @@ test.describe("complaints and remakes", () => {
     expect(replay.remakeId).toBe(complaint.remakeId);
     return { ...party, ...dish, remakeId: complaint.remakeId as string };
   }
+
+  test("IMP-41 paid remake shows its price and blocks a waiver on both screens", async ({ gaia }) => {
+    const { guest, session } = await remakeFromGuest(gaia);
+    await guest.demo();
+    expect((await session.get()).get("status")).toBe("OPEN");
+    const page = await gaia.staff();
+    await page.locator(".floor-table").filter({ hasText: "12" }).click();
+    const floor = page.locator(".floor-section").filter({ hasText: "Complaints and remakes" });
+    await expect(floor).toContainText("Dana");
+    await expect(floor).toContainText("cold hummus");
+    await expect(floor).toContainText("32.00");
+    await floor.locator("input").fill("Paid");
+    await expect(floor.getByRole("button", { name: "No charge" })).toBeDisabled();
+    await expect(floor.getByRole("button", { name: "Charge twice" })).toBeEnabled();
+    await page.getByRole("button", { name: /^Approvals/ }).click();
+    const card = page.locator(".station-job.is-remake");
+    await expect(card).toContainText("32.00");
+    await expect(card).toContainText("cannot be waived");
+    await card.locator("input").fill("Paid");
+    await expect(card.getByRole("button", { name: "No charge" })).toBeDisabled();
+    await page.getByRole("button", { name: "עברית", exact: true }).first().click();
+    await expect(card).toContainText("אי אפשר לבטל את החיוב");
+    await expect(card.getByRole("button", { name: "ללא חיוב" })).toBeDisabled();
+    await gaia.capture(page, "paid-remake");
+  });
 
   test("51 R35 R36 R37 guest complaint remake priced ONCE keeps one charge", async ({ gaia }) => {
     const { manager, guest, sessionId, remakeId, session } = await remakeFromGuest(gaia);

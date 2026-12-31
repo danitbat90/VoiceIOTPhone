@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readBranchIncidents } from "./branchIncidents.js";
 import { receivePayplus } from "./payments/webhook.js";
 import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
@@ -154,7 +155,7 @@ async function place(db, { price = 100, serviceCharge = { enabled: false, rateBp
   await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
   await db.collection("users").doc(ownerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId] });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
-  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   return { restaurantId, branchId, tableId, stationId, itemId, guest, waiterUid, kitchenUid, managerUid, ownerUid, sessionId: joined.session.id };
 }
 
@@ -929,6 +930,56 @@ emulatorTest("legacy waiter cannot act, stale service recall cannot undo a later
   await assert.rejects(recordStaffPayment(db, waiterUid, cash), { code: "permission-denied" });
   await assert.rejects(recordStaffPayment(db, managerUid, cash), /simulated/);
   assert.equal((await getGuestTableBill(db, guest, { sessionId })).paidMinor, 0);
+});
+
+emulatorTest("IMP-28 a mixed mains card releases its drink even when the unclassified item is first", async () => {
+  const db = getFirestore();
+  const { sessionId, guest, itemId, kitchenUid } = await place(db);
+  const menu = db.collection("menuItems");
+  const dish = (await menu.doc(itemId).get()).data();
+  const main = await menu.add({ ...dish, courseType: "main" });
+  const drink = await menu.add({ ...dish, courseType: "drink" });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    { lineId: "side", menuItemId: itemId, quantity: 1 },
+    { lineId: "main", menuItemId: main.id, quantity: 1 },
+    { lineId: "juice", menuItemId: drink.id, quantity: 1, drinkTiming: "WITH_MAINS" },
+  ] });
+  const { orderId } = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: key("mixed") });
+  const rows = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs;
+  const task = name => rows.find(row => row.get("orderComponentId") === name);
+  const juice = task("juice");
+  assert.equal(juice.get("status"), "HELD");
+  await advancePreparationTask(db, kitchenUid, {
+    sessionId, action: "READY", tasks: [task("side"), task("main")].map(row => ({
+      taskId: row.id, version: row.get("preparationVersion"),
+    })),
+  });
+  assert.equal((await juice.ref.get()).get("status"), "PENDING");
+});
+
+emulatorTest("IMP-28 voiding the only main cancels the separate shared drink and corrects the bill", async () => {
+  const db = getFirestore();
+  const { sessionId, guest, itemId, managerUid } = await place(db);
+  const item = db.collection("menuItems").doc(itemId);
+  await item.update({ courseType: "main" });
+  const drink = await db.collection("menuItems").add({ ...(await item.get()).data(), courseType: "drink" });
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    { lineId: "main", menuItemId: itemId, quantity: 1 },
+    { lineId: "juice", menuItemId: drink.id, quantity: 1, drinkTiming: "WITH_MAINS", shared: true, allocationMode: "ALL" },
+  ] });
+  const { orderId } = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: key("split") });
+  const rows = (await db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get()).docs;
+  const juice = rows.find(row => row.get("isDrink"));
+  assert.equal(juice.get("serviceOrderId"), orderId);
+  assert.equal(juice.get("status"), "HELD");
+  const correction = { sessionId, orderId, lineId: "main", action: "VOID", reason: "Guest changed order", idempotencyKey: key("void") };
+  await adjustSubmittedOrderLine(db, managerUid, correction);
+  await adjustSubmittedOrderLine(db, managerUid, correction);
+  assert.equal((await juice.ref.get()).get("status"), "CANCELLED");
+  const shared = await db.collection("orders").doc(juice.get("orderId")).get();
+  assert.equal(shared.get("status"), "CANCELLED");
+  assert.equal(shared.get("lines")[0].quantityCancelled, 1);
+  assert.equal((await getGuestTableBill(db, guest, { sessionId })).outstandingMinor, 0);
 });
 
 emulatorTest("course recall re-holds unstarted drinks and cancellation removes only the exact linked round and extras", async () => {
@@ -1937,6 +1988,22 @@ emulatorTest("IMP-38 kitchen, bar and runner cards act on a remake separately", 
   }
 });
 
+emulatorTest("IMP-42 custom complaint routing and acknowledgement after closure", async () => {
+  const db = getFirestore();
+  const { restaurantId, branchId, stationId, kitchenUid, managerUid, sessionId, guest } = await place(db);
+  const scope = { restaurantId, branchId };
+  await db.collection("branchServiceRoutes").doc(branchId).set({ ...scope, routes: { OTHER: stationId } });
+  const { requestId } = await requestGuestComplaint(db, guest, { sessionId, kind: "OTHER", note: "Too noisy" });
+  const jobs = await getStationServiceQueue(db, kitchenUid, scope);
+  assert.deepEqual(jobs.map(job => job.requestId), [requestId]);
+  const incidents = async () => (await readBranchIncidents(db, managerUid, scope)).incidents;
+  assert.equal((await incidents())[0].kinds[0], "complaint");
+  await closeTableSession(db, managerUid, { sessionId, mode: "NORMAL" });
+  assert.equal((await incidents())[0].closedComplaint.requestId, requestId);
+  await acknowledgeGuestComplaint(db, managerUid, { sessionId, requestId });
+  assert.equal((await incidents()).length, 0);
+});
+
 emulatorTest("chat complaints notify staff once and upgrade the same request to a remake", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 40 });
@@ -2141,6 +2208,77 @@ async function integrityVisit(db, options = { price: 20 }) {
 const pick = (target, quantity = 1) => ({ orderId: target.orderId, lineId: target.lineId, quantity });
 const sharePick = (target, shareParticipantId) => ({ ...pick(target), shareParticipantId });
 const statusOf = (line, participantId) => line.shares.find((share) => share.participantId === participantId).status;
+
+emulatorTest("IMP-41 a paid and served remake waits for pricing before automatic closure", async () => {
+  const db = getFirestore();
+  const v = await remakeVisit(db);
+  const dish = await v.round(v.guest, 1, v.extras);
+  const remake = await v.request(dish);
+  await v.pay(2500, [pick(dish)]);
+  await v.serve(dish.orderId);
+  assert.equal((await v.session()).status, "OPEN");
+  const detail = await getTableFloor(db, v.managerUid, { sessionId: v.sessionId });
+  assert.deepEqual(detail.remakes[0].priceMinor, 2500);
+  assert.equal(detail.remakes[0].canWaive, false);
+  assert.equal(detail.remakes[0].canChargeTwice, true);
+  await assert.rejects(closeTableSession(db, v.managerUid, { sessionId: v.sessionId, mode: "NORMAL" }), /remake/);
+  await assert.rejects(v.price(remake, "NONE"), /paid/);
+  await v.price(remake, "ONCE");
+  assert.equal((await v.session()).status, "CLOSED");
+  assert.equal((await v.price(remake, "ONCE")).alreadyPriced, true);
+  assert.equal((await v.audits("TABLE_SESSION_CLOSED_NORMAL")).length, 1);
+});
+
+for (const action of ["VOID", "COMP"]) {
+  emulatorTest(`IMP-48 ${action} closes a partially paid visit only after service`, async () => {
+    const db = getFirestore();
+    const v = await integrityVisit(db);
+    const first = await v.round();
+    const second = await v.round();
+    await v.serve(second.orderId);
+    if (action === "VOID") await v.serve(first.orderId);
+    await v.cash(2000, { selections: [pick(first)] });
+    await v.correct(second, action);
+    if (action === "COMP") {
+      assert.equal((await v.session()).status, "OPEN");
+      await v.serve(first.orderId);
+    }
+    assert.equal((await v.session()).status, "CLOSED");
+    const table = (await db.collection("tables").doc(v.tableId).get()).data();
+    assert.equal(table.seatingStatus, "NEEDS_CLEARING");
+    assert.equal(table.clearingSessionId, v.sessionId);
+    assert.equal(table.activeTableSessionId, null);
+    assert.equal((await v.audits("TABLE_SESSION_CLOSED_NORMAL")).length, 1);
+  });
+}
+
+for (const action of ["unpaid seat", "free remake"]) {
+  emulatorTest(`IMP-48 a served visit closes after settling the rest by ${action}`, async () => {
+    const db = getFirestore();
+    const v = await remakeVisit(db);
+    const paid = await v.round();
+    const unpaid = await v.round();
+    const remake = action === "free remake" ? await v.request(unpaid) : null;
+    await v.serve(paid.orderId);
+    await v.serve(unpaid.orderId);
+    await v.cash(2000, { selections: [pick(paid)] });
+    if (remake) await v.price(remake, "NONE");
+    else await v.closeSeat();
+    assert.equal((await v.session()).status, "CLOSED");
+    assert.equal((await db.collection("tables").doc(v.tableId).get()).get("seatingStatus"), "NEEDS_CLEARING");
+  });
+}
+
+emulatorTest("IMP-48 an entirely comped visit can be closed manually after service", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  const dish = await v.round();
+  await v.correct(dish, "COMP");
+  await v.serve(dish.orderId);
+  assert.equal((await v.session()).status, "OPEN");
+  await closeTableSession(db, v.managerUid, { sessionId: v.sessionId, mode: "NORMAL" });
+  assert.equal((await v.session()).status, "CLOSED");
+});
 
 emulatorTest("IMP-43 full remainder marks exactly the open units paid", async () => {
   const db = getFirestore();

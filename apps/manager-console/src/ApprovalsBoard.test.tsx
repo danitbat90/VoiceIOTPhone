@@ -5,7 +5,7 @@ import { ApprovalsBoard } from "./ApprovalsBoard";
 
 const calls: Array<{ name: string; data?: unknown }> = [];
 const boardApi = vi.hoisted(() => ({
-  failStations: false, failApprove: false,
+  failStations: false, failApprove: false, canWaive: true,
   watched: [] as Array<{ path: string; constraints: Array<{ field?: string; op?: string; value?: unknown }>; active: boolean }>,
 }));
 
@@ -17,6 +17,9 @@ vi.mock("./firebase", () => ({
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => (data?: unknown) => {
     calls.push({ name, data });
+    if (name === "getTableFloor") return Promise.resolve({ data: {
+      remakes: [{ remakeId: "remake-1", priceMinor: 3200, currency: "ILS", canWaive: boardApi.canWaive, canChargeTwice: true }],
+    } });
     if (name === "listKitchenStations") {
       if (boardApi.failStations) return Promise.reject("offline");
       return Promise.resolve({ data: { stations: [{ id: "station-1", name: "Kitchen" }] } });
@@ -115,6 +118,7 @@ describe("Approvals board", () => {
     calls.length = 0;
     boardApi.failStations = false;
     boardApi.failApprove = false;
+    boardApi.canWaive = true;
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -191,6 +195,19 @@ describe("Approvals board", () => {
     const approve = [...host.querySelectorAll("button")].find((button) => button.textContent === "موافقة");
     await act(async () => { approve?.click(); await Promise.resolve(); });
     expect(host.textContent).not.toContain("Update failed");
+  });
+
+  it("shows the remake price and prevents waiving a paid dish", async () => {
+    boardApi.canWaive = false;
+    await act(async () => {
+      root.render(<ApprovalsBoard restaurantId="restaurant-a" branchId="branch-a" he={false} />);
+    });
+    await act(async () => { setInput(host.querySelector("input[aria-label='Pricing reason']"), "Paid"); });
+    expect(host.textContent).toContain("₪32");
+    expect(host.textContent).toContain("cannot be waived");
+    const button = (name: string) => [...host.querySelectorAll("button")].find(row => row.textContent === name);
+    expect(button("No charge")?.disabled).toBe(true);
+    expect(button("Charge twice")?.disabled).toBe(false);
   });
 
   it("prices an unpriced remake only after a reason and shows pending complaints", async () => {

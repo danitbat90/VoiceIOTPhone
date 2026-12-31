@@ -41,7 +41,10 @@ import { AuditHistory } from "./AuditHistory";
 
 type Tab = "floor" | "approvals" | "kitchen" | "bar" | "runners" | "conversations" | "operations" | "entry" | "report" | "stations";
 type Conn = "connected" | "reconnecting" | "disconnected";
+import type { ComplaintIssue } from "./approvalQueue";
+
 interface BranchIncident {
+  closedComplaint?: ComplaintIssue;
   id: string;
   tableId: string;
   tableLabel: string;
@@ -371,7 +374,7 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
           <FloorPanel restaurantId={restaurantId} branchId={branchId} role={profile.role} he={he} locale={locale} cashEnabled={restaurant?.cashPaymentsEnabled === true} initialSessionId={focusedSession} />
         </>
       ) : tab === "approvals" ? (
-        <ApprovalsBoard reminderIds={reminders.map(incident => incident.id.replace(/^approval:/, ""))} restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} focusedSession={focusedSession} />
+        <ApprovalsBoard closedComplaints={incidents.flatMap(row => row.closedComplaint ? [row.closedComplaint] : [])} reminderIds={reminders.map(incident => incident.id.replace(/^approval:/, ""))} restaurantId={restaurantId} branchId={branchId} he={he} locale={locale} role={profile.role} focusedSession={focusedSession} />
       ) : tab === "kitchen" ? (
         <KitchenBoard restaurantId={restaurantId} branchId={branchId} locale={locale} canCook mode="kitchen" stationId={station?.id} stationTitle={station?.name} />
       ) : tab === "bar" ? (

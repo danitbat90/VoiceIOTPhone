@@ -27,30 +27,17 @@ export function foodCourse(value) {
   return course === "starter" || course === "main" ? course : null;
 }
 
-// Mirrors groupSubmitLines: a drink can only link to food in its own submitted order.
-function submitGroupKey(line) {
-  if (line.shared !== true) return "personal";
-  const mode = line.allocationMode === "ALL" || line.allocationMode === "SUBSET" ? line.allocationMode : "";
-  const ids = mode === "SUBSET" && Array.isArray(line.allocationParticipantIds)
-    ? [...new Set(line.allocationParticipantIds.map((id) => String(id ?? "").trim()).filter(Boolean))].sort() : [];
-  return `shared:${mode}:${ids.join(",")}`;
-}
-
 export function activeFoodCourses(tasks) {
   return [...new Set(tasks.filter((task) => !["SERVED", "CANCELLED"].includes(task.status))
     .map((task) => courseOf(task.course)))];
 }
 
 export function drinkTimingOptions(lines, activeCourses) {
-  const drinks = lines.filter(isDrink);
-  if (!drinks.length) return [];
-  const groups = new Set(drinks.map(submitGroupKey));
-  const current = new Set(lines.filter((line) => !isDrink(line) && foodCourse(line.course))
-    .map((line) => `${submitGroupKey(line)}|${foodCourse(line.course)}`));
+  if (!lines.some(isDrink)) return [];
+  const current = new Set(lines.filter(line => !isDrink(line)).map(line => foodCourse(line.course)));
   return DRINK_TIMINGS.filter((timing) => {
     const course = courseForDrinkTiming(timing);
-    return !course || activeCourses.includes(course)
-      || [...groups].every((group) => current.has(`${group}|${course}`));
+    return !course || activeCourses.includes(course) || current.has(course);
   });
 }
 
@@ -81,8 +68,8 @@ export function drinkHeldForCourse(task) {
 // generic confirmation. Normalization supports the six guest UI languages.
 const SPOKEN_TIMING_LABELS = {
   NOW: ["now", "right now", "עכשיו", "כעת", "сейчас", "الآن", "الان", "ahora", "maintenant"],
-  WITH_STARTERS: ["with starters", "with the starters", "with appetizers", "עם המנות הראשונות", "עם הראשונות", "с закусками", "مع المقبلات", "con los entrantes", "avec les entrées"],
-  WITH_MAINS: ["with mains", "with the mains", "with main courses", "עם המנות העיקריות", "עם העיקריות", "с основными блюдами", "مع الأطباق الرئيسية", "con los principales", "avec les plats"],
+  WITH_STARTERS: ["with starters", "with the starters", "with appetizers", "עם המנות הראשונות", "עם הראשונות", "עם הראשונה", "с закусками", "مع المقبلات", "con los entrantes", "avec les entrées"],
+  WITH_MAINS: ["with mains", "with the mains", "with main courses", "עם המנות העיקריות", "עם העיקריות", "עם העיקרית", "с основными блюдами", "مع الأطباق الرئيسية", "con los principales", "avec les plats"],
 };
 
 function normalizedSpokenWords(value) {
@@ -96,7 +83,7 @@ function containsSpokenPhrase(text, phrase) {
 export function spokenDrinkTiming(utterance) {
   const text = normalizedSpokenWords(utterance);
   if (!text || text.length > 500 || /[?؟]/u.test(utterance)
-    || /(?:^|\s)(?:not|never|no|maybe|or|לא|אולי|או|не|или|нет|لا|أو|pas|peut etre|ou|quizas|sin)(?:$|\s)/u.test(text)) return null;
+    || /(?:^|\s)(?:not|never|no|maybe|perhaps|possibly|unsure|uncertain|or|לא|אולי|או|не|или|нет|لا|أو|او|pas|peut etre|ou|quizas|sin|tal vez|o|возможно|может|ربما|يمكن)(?:$|\s)/u.test(text)) return null;
   const choices = Object.entries(SPOKEN_TIMING_LABELS)
     .filter(([, labels]) => labels.some((label) => containsSpokenPhrase(text, label)));
   return choices.length === 1 ? choices[0][0] : null;

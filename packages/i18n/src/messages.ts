@@ -104,6 +104,7 @@ export interface Messages {
     billFigureTotal: (amount: string) => string;
     billFigurePaid: (amount: string) => string;
     billFigureLeft: (amount: string) => string;
+    selectDiner: (name: string) => string;
     payMyShare: string;
     payForOthers: string;
     payRemainingBalance: (amount: string) => string;
@@ -234,6 +235,7 @@ export interface Messages {
     updatedDishQuantity: (name: string, quantity: number) => string;
     updatedDish: (name: string) => string;
     drinkTiming: string;
+    whichDrink: string;
     drinkTimingEach: string;
     drinkTimingAll: string;
     drinkNow: string;
@@ -456,6 +458,7 @@ const en: Messages = {
     billFigureTotal: (amount) => `Total ${amount}`,
     billFigurePaid: (amount) => `Paid ${amount}`,
     billFigureLeft: (amount) => `Left ${amount}`,
+    selectDiner: name => `Select all payable items for ${name}`,
     payMyShare: "Pay my share",
     payForOthers: "Pay for others",
     payRemainingBalance: (amount) => `Pay remaining balance (${amount})`,
@@ -586,6 +589,7 @@ const en: Messages = {
     updatedDishQuantity: (name, quantity) => `${name} quantity is now ${quantity}.`,
     updatedDish: (name) => `${name} was updated in your order.`,
     drinkTiming: "When should the drinks arrive?",
+    whichDrink: "Which drink do you mean?",
     drinkTimingEach: "Choose timing for each drink",
     drinkTimingAll: "Apply one timing to every drink (optional)",
     drinkNow: "Now",
@@ -808,6 +812,7 @@ const he: Messages = {
     billFigureTotal: (amount) => `סה״כ ${amount}`,
     billFigurePaid: (amount) => `שולם ${amount}`,
     billFigureLeft: (amount) => `נותר ${amount}`,
+    selectDiner: name => `בחירת כל הפריטים לתשלום עבור ${name}`,
     payMyShare: "תשלום על החלק שלי",
     payForOthers: "תשלום עבור אחרים",
     payRemainingBalance: (amount) => `תשלום על היתרה (${amount})`,
@@ -938,6 +943,7 @@ const he: Messages = {
     updatedDishQuantity: (name, quantity) => `הכמות של ${name} עודכנה ל-${quantity}.`,
     updatedDish: (name) => `${name} עודכן בהזמנה.`,
     drinkTiming: "מתי להביא את השתייה?",
+    whichDrink: "לאיזה משקה התכוונתם?",
     drinkTimingEach: "בחרו תזמון לכל משקה",
     drinkTimingAll: "החלת תזמון אחד על כל המשקאות (רשות)",
     drinkNow: "עכשיו",
@@ -1160,6 +1166,7 @@ const ru: Messages = {
     billFigureTotal: (amount) => `Итого ${amount}`,
     billFigurePaid: (amount) => `Оплачено ${amount}`,
     billFigureLeft: (amount) => `Осталось ${amount}`,
+    selectDiner: name => `Выбрать все позиции для оплаты за ${name}`,
     payMyShare: "Оплатить мою долю",
     payForOthers: "Оплатить за других",
     payRemainingBalance: (amount) => `Оплатить остаток (${amount})`,
@@ -1299,6 +1306,7 @@ const ru: Messages = {
     updatedDishQuantity: (name, quantity) => `Количество «${name}» теперь ${quantity}.`,
     updatedDish: (name) => `${name} обновлено в заказе.`,
     drinkTiming: "Когда принести напитки?",
+    whichDrink: "Какой напиток вы имеете в виду?",
     drinkTimingEach: "Выберите время для каждого напитка",
     drinkTimingAll: "Одно время для всех напитков (необязательно)",
     drinkNow: "Сейчас",
@@ -1548,11 +1556,13 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       submitOrder: l("تأكيد وإرسال", "Confirmar y enviar", "Confirmer et envoyer"), submittingOrder: l("جارٍ الإرسال…", "Enviando…", "Envoi…"),
       orderFailed: l("تعذر تحديث الطلب.", "No se pudo actualizar el pedido.", "Impossible de modifier la commande."),
       drinkTiming: l("متى تصل المشروبات؟", "¿Cuándo servimos las bebidas?", "Quand servir les boissons ?"),
+      whichDrink: l("أي مشروب تقصدون؟", "¿A qué bebida te refieres?", "De quelle boisson parlez-vous ?"),
       drinkTimingEach: l("اختاروا موعد كل مشروب", "Elige el momento de cada bebida", "Choisissez le moment de chaque boisson"),
       drinkTimingAll: l("موعد واحد لكل المشروبات (اختياري)", "Un mismo momento para todas las bebidas (opcional)", "Un même moment pour toutes les boissons (facultatif)"),
       drinkNow: l("الآن", "Ahora", "Maintenant"), drinkWithStarters: l("مع المقبلات", "Con los entrantes", "Avec les entrées"), drinkWithMains: l("مع الأطباق الرئيسية", "Con los principales", "Avec les plats"),
       tableBill: l("حساب الطاولة", "Cuenta de la mesa", "Addition de la table"),
       billFigureTotal: (a) => `${l("المجموع", "Total", "Total")} ${a}`, billFigurePaid: (a) => `${l("المدفوع", "Pagado", "Réglé")} ${a}`, billFigureLeft: (a) => `${l("المتبقي", "Restante", "Solde")} ${a}`,
+      selectDiner: name => l(`اختيار كل الأصناف المستحقة لـ ${name}`, `Seleccionar todos los artículos pendientes de ${name}`, `Sélectionner tous les articles à payer pour ${name}`),
       payMyShare: l("دفع حصتي", "Pagar mi parte", "Payer ma part"), payForOthers: l("الدفع للآخرين", "Pagar por otros", "Payer pour les autres"),
       payRemainingBalance: (a) => `${l("دفع الباقي", "Pagar saldo", "Payer le solde")} (${a})`, payChosen: (a) => `${pay} ${a}`, payHeading: (a, s) => `${pay} ${a} (${s})`,
       payScopeMine: l("حصتي", "mi parte", "ma part"), payScopeSelection: l("المحدد", "selección", "sélection"), payScopeRemainder: l("الباقي", "saldo", "solde"),

@@ -3,7 +3,8 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { loadStaffOrderEntry } from "./guestExperience.js";
+import { recordManualStockOut } from "./branchStock.js";
+import { loadStaffOrderEntry, loadGuestBranchMenu } from "./guestExperience.js";
 import { readGuestCartLines, readGuestLiveCart, submitGuestLiveCart } from "./guestLiveCart.js";
 import { advancePreparationTask, approveGuestOrderLine, closeUnpaidSeat, getTableFloor, releaseGuestMains, releaseStaffMains } from "./phoneFloor.js";
 import {
@@ -133,7 +134,7 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
 
-  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   const sessionId = joined.session.id;
   const line = {
     lineId: "line-sea-bass",
@@ -357,6 +358,29 @@ emulatorTest("a submitted cart stays on the open visit and a paused station reje
   await assert.rejects(submitStaffOrder(db, staff, { ...correct, idempotencyKey: "staff-sold-out-round" }), /unavailable/i);
 });
 
+emulatorTest("IMP-28 a shared drink links to the personal main in the same submission", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const main = await addDish(db, place, "Pasta", { courseType: "main" });
+  const drink = await addDish(db, place, "Tea", { courseType: "drink" });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" });
+  const sessionId = session.id;
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [
+    { lineId: "tea", menuItemId: drink, quantity: 1, shared: true, allocationMode: "ALL", drinkTiming: "WITH_MAINS" },
+    { lineId: "pasta", menuItemId: main, quantity: 1 },
+  ] });
+  const { orderId } = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: id("split-timing") });
+  const tasks = (await db.collection("preparationTasks").where("tableSessionId", "==", sessionId).get()).docs;
+  const tea = tasks.find(task => task.get("isDrink"));
+  assert.notEqual(tea.get("orderId"), orderId);
+  assert.equal(tea.get("serviceOrderId"), orderId);
+  assert.equal(tea.get("status"), "HELD");
+  const food = tasks.find(task => task.get("course") === "main");
+  await advancePreparationTask(db, place.managerUid, { taskId: food.id, status: "READY" });
+  assert.equal((await tea.ref.get()).get("status"), "PENDING");
+});
+
 emulatorTest("mixed-order drink timing offers and accepts only courses that exist", async () => {
   const db = getFirestore();
   const place = await openStockVisit(db);
@@ -396,7 +420,7 @@ emulatorTest("mixed-order drink timing offers and accepts only courses that exis
   assert.equal((await readGuestCartLines(db, scope)).length, 2);
   assert.deepEqual(await offered([line("Salad"), line("Lemonade")]), ["NOW", "WITH_STARTERS"]);
   assert.deepEqual(await offered([line("Salad"), line("Pasta"), line("Lemonade")]), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
-  assert.deepEqual(await offered([line("Pasta", { shared: true, allocationMode: "ALL" }), line("Lemonade")]), ["NOW"]);
+  assert.deepEqual(await offered([line("Pasta", { shared: true, allocationMode: "ALL" }), line("Lemonade")]), ["NOW", "WITH_MAINS"]);
   assert.deepEqual(await offered([line("Sorbet"), line("Lemonade")]), ["NOW"]);
   const dessert = await send();
   assert.equal((await drinkOf(dessert.orderId)).serviceTiming, "NOW");
@@ -409,6 +433,9 @@ emulatorTest("mixed-order drink timing offers and accepts only courses that exis
   assert.deepEqual(await offered([line("Salad"), line("Lemonade")]), ["NOW", "WITH_STARTERS", "WITH_MAINS"]);
   await draft([line("Salad")], other);
   const foreign = await send(undefined, other);
+  const foreignStarter = (await tasksOf(foreign.orderId))[0];
+  await advancePreparationTask(db, managerUid, { taskId: foreignStarter.id, status: "READY" });
+  assert.equal((await drinkOf(mixed.orderId)).status, "HELD");
   assert.deepEqual(await offered([line("Lemonade")]), ["NOW", "WITH_MAINS"]);
   await draft([line("Lemonade", { drinkTiming: "WITH_MAINS", serviceOrderId: foreign.orderId })]);
   await assert.rejects(send(), unavailable);
@@ -460,7 +487,7 @@ emulatorTest("course release then manager approval both unlock a held drink, and
   await db.collection("menuCategories").doc(categoryId).set({ restaurantId, menuId, name: "Mains", sortOrder: 1, active: true });
   await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
-  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   const sessionId = joined.session.id;
 
   const dishes = [
@@ -823,7 +850,7 @@ emulatorTest("first alcohol needs management and clears only the alcohol conditi
   await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId, displayName: "Noa" });
   await db.collection("users").doc(waiterUid).set({ active: true, role: "WAITER", restaurantId, branchId, displayName: "Dan" });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 4 });
-  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   const sessionId = joined.session.id;
 
   const wineId = id("wine");
@@ -924,7 +951,7 @@ async function openStockVisit(db) {
   await db.collection("menuCategories").doc(categoryId).set({ restaurantId, menuId, name: "Mains", sortOrder: 1, active: true });
   await db.collection("users").doc(managerUid).set({ active: true, role: "SHIFT_MANAGER", restaurantId, branchId });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 8 });
-  return { restaurantId, branchId, stationId, menuId, categoryId, token };
+  return { restaurantId, branchId, stationId, menuId, categoryId, token, managerUid };
 }
 
 async function addDish(db, place, name, extras = {}) {
@@ -943,6 +970,41 @@ async function addDish(db, place, name, extras = {}) {
   });
   return itemId;
 }
+
+emulatorTest("IMP-69 menu changes affect new orders only", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const menuItemId = await addDish(db, place, "Soup", { courseType: "main" });
+  const group = db.collection("modifierGroups").doc();
+  const option = { id: "side", name: "Bread", priceDelta: 2, available: true };
+  await group.set({ restaurantId: place.restaurantId, menuItemId, name: "Sides", minSelections: 0, maxSelections: 1,
+    required: false, options: [option, { ...option, id: "old", name: "Rice" }] });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Dana" });
+  const sessionId = session.id;
+  const submit = async optionId => {
+    await saveGuestDraftCart(db, guest, { sessionId, lines: [{ lineId: id("line"), menuItemId, quantity: 1, modifierOptionIds: [optionId] }] });
+    return submitGuestOrder(db, guest, { sessionId, idempotencyKey: id("menu-update") });
+  };
+  const previous = await submit("side");
+  const category = await db.collection("menuCategories").add({ restaurantId: place.restaurantId, menuId: place.menuId,
+    name: "Starters", active: true, sortOrder: 2 });
+  await db.collection("menuItems").doc(menuItemId).update({ categoryId: category.id, price: 30, allergens: ["soy"],
+    dietaryTags: ["vegan"], courseType: "starter" });
+  await group.update({ options: [{ ...option, name: "Toast", priceDelta: 4 }] });
+  const menu = await loadGuestBranchMenu(db, guest, { sessionId });
+  const item = menu.items.find(row => row.id === menuItemId);
+  assert.equal(item.price, 30);
+  assert.equal(item.categoryId, category.id);
+  assert.equal(item.course, "starter");
+  assert.deepEqual(item.allergens, ["soy"]);
+  assert.deepEqual(item.dietaryTags, ["vegan"]);
+  assert.deepEqual(item.modifierGroups[0].options.map(row => row.id), ["side"]);
+  await assert.rejects(submit("old"), { code: "failed-precondition" });
+  const current = await submit("side");
+  assert.equal((await db.collection("orders").doc(previous.orderId).get()).get("subtotalMinor"), 2200);
+  assert.equal((await db.collection("orders").doc(current.orderId).get()).get("subtotalMinor"), 3400);
+});
 
 emulatorTest("shared draft fields persist, reload, and submit with stored subset allocation", async () => {
   const db = getFirestore();
@@ -1022,6 +1084,66 @@ emulatorTest("submit without an explicit shared allocation fails closed", async 
   assert.equal((await db.collection("orders").where("tableSessionId", "==", joined.session.id).get()).size, 0);
 });
 
+emulatorTest("IMP-21 decrements item and branch stock together and records one depletion", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const { restaurantId, branchId } = place;
+  const menuItemId = await addDish(db, place, "Cake", { stockStatus: "LIMITED", stockLeft: 2 });
+  const item = db.collection("menuItems").doc(menuItemId);
+  const setting = db.collection("menuItemBranchSettings").doc(`${branchId}_${menuItemId}`);
+  await setting.set({ restaurantId, branchId, menuItemId, stockStatus: "LIMITED", stockLeft: 2, available: true });
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" });
+  const sessionId = session.id;
+  await saveGuestDraftCart(db, guest, { sessionId, lines: [{ lineId: "cake", menuItemId, quantity: 2 }] });
+  const before = await Promise.all([item.get(), setting.get()]);
+  const request = { sessionId, idempotencyKey: "stock-both-levels" };
+  await submitGuestOrder(db, guest, request);
+  await submitGuestOrder(db, guest, request);
+  for (const [index, ref] of [item, setting].entries()) {
+    const after = await ref.get();
+    assert.equal(after.get("stockLeft"), 0);
+    assert.equal(after.get("stockStatus"), "OUT_OF_STOCK");
+    assert.equal(after.get("available"), false);
+    assert.ok(after.get("stockOutAt"));
+    await recordManualStockOut(db, before[index], after);
+  }
+  const events = (await db.collection("auditLogs").where("branchId", "==", branchId).get()).docs
+    .filter(doc => doc.get("action") === "STOCK_CHANGED");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].get("restaurantId"), restaurantId);
+  assert.equal(events[0].get("detail.menuItemId"), menuItemId);
+  assert.ok(events[0].get("createdAt"));
+});
+
+emulatorTest("IMP-22 staff and guest submissions use the same kitchen availability", async () => {
+  const db = getFirestore();
+  const place = await openStockVisit(db);
+  const menuItemId = await addDish(db, place, "Soup");
+  const branch = db.collection("branches").doc(place.branchId);
+  const restaurant = db.collection("restaurants").doc(place.restaurantId);
+  const guest = anonymous(id("guest"));
+  const staff = { uid: place.managerUid, token: { firebase: { sign_in_provider: "password" } } };
+  const { session } = await performGuestJoin(db, guest, { publicToken: place.token, displayName: "Ada" });
+  const sessionId = session.id;
+  const lines = [{ lineId: "soup", menuItemId, quantity: 1 }];
+  const submitStaff = () => submitStaffOrder(db, staff, { sessionId, lines, displayName: "Ben", idempotencyKey: id("staff-order") });
+  const submitGuest = () => submitGuestOrder(db, guest, { sessionId, idempotencyKey: id("guest-order") });
+  await branch.update({ kitchenStatus: "BUSY" });
+  assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).orderingAvailable, true);
+  await saveGuestDraftCart(db, guest, { sessionId, lines });
+  await submitGuest();
+  await submitStaff();
+  await saveGuestDraftCart(db, guest, { sessionId, lines });
+  for (const status of ["PAUSED", "CLOSED", "OPEN"]) {
+    await branch.update({ kitchenStatus: status });
+    if (status === "OPEN") await restaurant.update({ orderingEnabled: false });
+    assert.equal((await loadStaffOrderEntry(db, staff, { sessionId })).orderingAvailable, false);
+    await assert.rejects(submitGuest, { code: "failed-precondition" });
+    await assert.rejects(submitStaff, { code: "failed-precondition" });
+  }
+});
+
 emulatorTest("submit decrements limited stock, marks zero out of stock, and rejects hidden dishes", async () => {
   const db = getFirestore();
   const place = await openStockVisit(db);
@@ -1094,35 +1216,39 @@ emulatorTest("submit decrements limited stock, marks zero out of stock, and reje
   assert.equal(legacy.stockStatus, "OUT_OF_STOCK");
 });
 
-emulatorTest("concurrent last-unit orders cannot both take limited stock", async () => {
-  const db = getFirestore();
-  const place = await openStockVisit(db);
-  const limitedId = await addDish(db, place, "Last cake");
-  await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).set({
-    restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId,
-    available: true, stockStatus: "LIMITED", stockLeft: 1,
+for (const level of ["item", "branch"]) {
+  emulatorTest(`concurrent last-unit orders cannot both take limited stock at ${level} level`, async () => {
+    const db = getFirestore();
+    const place = await openStockVisit(db);
+    const limitedId = await addDish(db, place, "Last cake");
+    const stock = level === "item" ? db.collection("menuItems").doc(limitedId)
+      : db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`);
+    await stock.set({
+      restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId,
+      available: true, stockStatus: "LIMITED", stockLeft: 1,
+    }, { merge: true });
+    const first = anonymous(id("guest"));
+    const second = anonymous(id("guest"));
+    const joined = await performGuestJoin(db, first, { publicToken: place.token, displayName: "Ada" });
+    await performGuestJoin(db, second, { publicToken: place.token, displayName: "Ben" });
+    const sessionId = joined.session.id;
+    const line = (lineId) => ({ lineId, menuItemId: limitedId, quantity: 1, modifierOptionIds: [], notes: "" });
+    await saveGuestDraftCart(db, first, { sessionId, lines: [line("line-cake-a")] });
+    await saveGuestDraftCart(db, second, { sessionId, lines: [line("line-cake-b")] });
+    const results = await Promise.allSettled([
+      submitGuestOrder(db, first, { sessionId, idempotencyKey: "stock-race-first01" }),
+      submitGuestOrder(db, second, { sessionId, idempotencyKey: "stock-race-second1" }),
+    ]);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    const rejected = results.filter((result) => result.status === "rejected");
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    const setting = (await stock.get()).data();
+    assert.equal(setting.stockLeft, 0);
+    assert.equal(setting.stockStatus, "OUT_OF_STOCK");
+    assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
   });
-  const first = anonymous(id("guest"));
-  const second = anonymous(id("guest"));
-  const joined = await performGuestJoin(db, first, { publicToken: place.token, displayName: "Ada" });
-  await performGuestJoin(db, second, { publicToken: place.token, displayName: "Ben" });
-  const sessionId = joined.session.id;
-  const line = (lineId) => ({ lineId, menuItemId: limitedId, quantity: 1, modifierOptionIds: [], notes: "" });
-  await saveGuestDraftCart(db, first, { sessionId, lines: [line("line-cake-a")] });
-  await saveGuestDraftCart(db, second, { sessionId, lines: [line("line-cake-b")] });
-  const results = await Promise.allSettled([
-    submitGuestOrder(db, first, { sessionId, idempotencyKey: "stock-race-first01" }),
-    submitGuestOrder(db, second, { sessionId, idempotencyKey: "stock-race-second1" }),
-  ]);
-  const fulfilled = results.filter((result) => result.status === "fulfilled");
-  const rejected = results.filter((result) => result.status === "rejected");
-  assert.equal(fulfilled.length, 1);
-  assert.equal(rejected.length, 1);
-  const setting = (await db.collection("menuItemBranchSettings").doc(`${place.branchId}_${limitedId}`).get()).data();
-  assert.equal(setting.stockLeft, 0);
-  assert.equal(setting.stockStatus, "OUT_OF_STOCK");
-  assert.equal((await db.collection("orders").where("tableSessionId", "==", sessionId).get()).size, 1);
-});
+}
 
 emulatorTest("shared unpaid write-off drops gross and outstanding without double-counting cancelled personal items", async () => {
   const db = getFirestore();

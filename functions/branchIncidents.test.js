@@ -125,6 +125,16 @@ test("overdue requests routed away from runners lead managers to the table", () 
   assert.equal(incidents[0].destination, "floor");
 });
 
+test("IMP-42 only pending manager complaints survive closure", () => {
+  const request = task("issue", { complaint: true, managerStatus: "PENDING", kind: "COLD", note: "Cold", status: "PENDING", requestedAtMs: 1 });
+  const rows = [{ session: { ...session, status: "CLOSED" }, requests: [request, { ...request, id: "foreign", branchId: "b2" }] }];
+  const result = collectBranchIncidents({ scope, rows, nowMs });
+  assert.equal(result.incidents.length, 1);
+  assert.equal(result.incidents[0].closedComplaint.note, "Cold");
+  request.managerStatus = "ACKNOWLEDGED";
+  assert.equal(collectBranchIncidents({ scope, rows, nowMs }).approvalCount, 0);
+});
+
 test("manager still sees complaint after runner completion or declined remake and can acknowledge it", () => {
   const issue = { id: "other", complaint: true, kind: "OTHER", note: "Dirty table",
     status: "COMPLETED", managerStatus: "PENDING", remakeDeclined: true, requestedAtMs: nowMs - 300000 };

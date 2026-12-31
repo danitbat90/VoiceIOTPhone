@@ -1,3 +1,4 @@
+import { operatingAvailable } from "./orderingAvailability.js";
 import { recordManualStockOut } from "./branchStock.js";
 import { handleStationNoteChange } from "./stationNoteTranslations.js";
 import { cleanGuestChatThreads } from "./guestChatRetention.js";
@@ -86,6 +87,7 @@ import {
   sendGuestServiceRequest,
   cancelGuestServiceRequest,
   updateGuestOrderQuantity as commitGuestOrderQuantity,
+  saveGuestLanguage,
 } from "./guestExperience.js";
 import {
   advancePreparationTask as movePreparationTask,
@@ -101,7 +103,6 @@ import {
   recallGuestServiceRequest,
   createGuestPaymentRequest as askGuestPayment,
   cancelGuestPaymentRequest as releaseGuestPaymentRequest,
-  createItemPaymentAccount as reserveItemPaymentAccount,
   getBranchFloor as readBranchFloor,
   getTableFloor as readTableFloor,
   listKitchenStations as readKitchenStations,
@@ -935,8 +936,7 @@ export const mutateCanonicalOrderDraft = onCall(
         if (branch.restaurantId !== restaurantId || table.restaurantId !== restaurantId || table.branchId !== branchId) {
           throw new HttpsError("failed-precondition", "Order tenant linkage is invalid.");
         }
-        if (restaurant.active === false || restaurant.orderingEnabled === false || branch.active === false
-          || branch.orderingEnabled === false || table.active === false || ["PAUSED", "CLOSED"].includes(String(branch.kitchenStatus ?? "OPEN"))) {
+        if (!operatingAvailable(restaurant, branch, table)) {
           throw new HttpsError("failed-precondition", "Ordering is not currently available.");
         }
         const conversationSessionId = existingOrder?.conversationSessionId
@@ -1245,6 +1245,14 @@ export const getGuestTablePreview = onCall(
 );
 
 /** Anonymous guest: join the OPEN visit for a valid table token. Staff must open the table first. */
+export const setGuestLanguage = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async (request) => {
+    try { return await saveGuestLanguage(db, request.auth, request.data); }
+    catch (error) { mapTableSessionError(error); }
+  },
+);
+
 export const joinOrCreateTableSession = onCall(
   { region: "europe-west1", enforceAppCheck },
   async (request) => {
@@ -1252,7 +1260,7 @@ export const joinOrCreateTableSession = onCall(
       const result = await performGuestJoin(db, request.auth, request.data ?? {});
       let menu = null;
       try {
-        menu = await loadGuestBranchMenu(db, request.auth, { sessionId: result.session.id });
+        menu = await loadGuestBranchMenu(db, request.auth, { sessionId: result.session.id, language: result.participant.language });
       } catch (error) {
         logger.warn("Guest menu was not included in the table join.", {
           sessionId: result.session.id,
@@ -1845,17 +1853,6 @@ export const getTableFloor = onCall(
   async (request) => {
     try {
       return await readTableFloor(db, request.auth?.uid, request.data ?? {});
-    } catch (error) {
-      mapTableSessionError(error);
-    }
-  },
-);
-
-export const createItemPaymentAccount = onCall(
-  { region: "europe-west1", enforceAppCheck },
-  async (request) => {
-    try {
-      return await reserveItemPaymentAccount(db, request.auth, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

@@ -58,6 +58,33 @@ afterAll(async () => {
 });
 
 describe("menu catalog translation cache fields", () => {
+  test("IMP-69 only owners can edit dishes and options within their menu", async () => {
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    await environment.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      for (const [id, restaurantId, menuId] of [
+        ["starter", "restaurant-a", "menu-a"],
+        ["other-menu", "restaurant-a", "menu-b"],
+        ["foreign", "restaurant-b", "menu-a"],
+      ]) await setDoc(doc(db, "menuCategories", id), { restaurantId, menuId });
+      await setDoc(doc(db, "modifierGroups/group-a"), {
+        restaurantId: "restaurant-a", menuItemId: "item-a", required: false, minSelections: 0, maxSelections: 1,
+        options: [{ id: "a", name: "A", priceDelta: 1 }, { id: "b", name: "B", priceDelta: 2 }],
+      });
+    });
+    const fields = { categoryId: "starter", price: 40, allergens: ["fish"], dietaryTags: ["vegan"], courseType: "starter" };
+    const options = [{ id: "a", name: "New", priceDelta: 3 }];
+    await assertSucceeds(updateDoc(doc(owner, "menuItems/item-a"), fields));
+    await assertSucceeds(updateDoc(doc(owner, "modifierGroups/group-a"), { options }));
+    for (const categoryId of ["foreign", "other-menu", "missing"]) {
+      await assertFails(updateDoc(doc(owner, "menuItems/item-a"), { categoryId }));
+    }
+    await assertFails(updateDoc(doc(manager, "menuItems/item-a"), { ...fields, price: 50 }));
+    await assertFails(updateDoc(doc(manager, "modifierGroups/group-a"), { options: [] }));
+    await assertFails(updateDoc(doc(manager, "modifierGroups/group-a"), { options: [{ ...options[0], priceDelta: 4 }] }));
+  });
+
   test("an owner can reorder a category and cache localized maps", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     await assertSucceeds(updateDoc(doc(owner, "menuCategories/category-a"), { sortOrder: 2 }));

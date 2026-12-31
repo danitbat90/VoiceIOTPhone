@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   cacheMenuCatalogTranslations: vi.fn(async () => ({ data: { ok: true } })),
   subscribeMenuData: vi.fn(),
   createMenuItem: vi.fn(async () => "item-new"),
+  updateMenuItemDetails: vi.fn(async () => undefined),
+  updateModifierGroup: vi.fn(async () => undefined),
   setMenuItemPreparationStation: vi.fn(async () => ({ data: { ok: true } })),
   listPreparationStations: vi.fn(async () => ({ data: { stations: [{ id: "grill", name: "Grill", status: "ACTIVE" }] } })),
 }));
@@ -35,6 +37,8 @@ vi.mock("@voice-iot-waiter/firebase-data", async () => {
     subscribeMenuStock: (...args: unknown[]) => { (args[5] as (live: boolean) => void)(true); return () => undefined; },
     reorderMenuCategories: mocks.reorderMenuCategories,
     createMenuItem: mocks.createMenuItem,
+    updateMenuItemDetails: mocks.updateMenuItemDetails,
+    updateModifierGroup: mocks.updateModifierGroup,
   };
 });
 
@@ -120,11 +124,62 @@ describe("menu catalog owner controls", () => {
     set("categoryId", "mains");
     set("name", "Test dish");
     set("price", "42");
+    set("course", "starter");
+    for (const id of ["fish", "soy", "peanuts", "shellfish"]) {
+      form.querySelector<HTMLInputElement>(`[name="allergens"][value="${id}"]`)!.checked = true;
+    }
+    form.querySelector<HTMLInputElement>('[name="dietary"][value="vegetarian"]')!.checked = true;
     set("preparationStationId", "grill");
     await act(async () => { form.querySelector("button.primary-action")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     await act(async () => { await Promise.resolve(); });
-    expect(mocks.createMenuItem).toHaveBeenCalledWith({}, expect.objectContaining({ preparationStationId: "grill", kitchenStation: "Grill" }));
+    expect(mocks.createMenuItem).toHaveBeenCalledWith({}, expect.objectContaining({ preparationStationId: "grill", kitchenStation: "Grill", courseType: "starter", dietaryTags: ["vegetarian"], allergens: ["fish", "soy", "peanuts", "shellfish"] }));
     expect(mocks.setMenuItemPreparationStation).toHaveBeenCalledWith({ menuItemId: "item-new", stationId: "grill" });
+  });
+
+  it("edits a dish and preserves legacy values until the owner corrects them", async () => {
+    const seed = mocks.subscribeMenuData.getMockImplementation()!;
+    mocks.subscribeMenuData.mockImplementationOnce((db, id, onChange, error, branch, live) =>
+      seed(db, id, (data: Record<string, unknown>) => onChange({
+        ...data,
+        items: [{ id: "dish", restaurantId: id, menuId: "menu-a", categoryId: "mains", name: "Soup",
+          price: 20, currency: "ILS", available: true, allergens: ["old allergy"], dietaryTags: ["old tag"],
+          courseType: "old course", preparationTimeMin: 5, preparationTimeMax: 10 }],
+        modifiers: [{ id: "group", menuItemId: "dish", name: "Extras", required: false, minSelections: 0, maxSelections: 1,
+          options: [{ id: "extra", name: "Cheese", priceDelta: 2, available: true }, { id: "remove", name: "Sauce", priceDelta: 1, available: true }] }],
+      }), error, branch, live));
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<RestaurantOperations mode="menu" restaurant={restaurant} branches={[]} locale="en" />);
+    });
+    await act(async () => { host!.querySelector<HTMLButtonElement>(".menu-dish-select")!.click(); });
+    const details = host!.querySelector<HTMLFormElement>('form:has([name="course"])')!;
+    expect(details.textContent).toContain("old course");
+    expect(details.textContent).toContain("old tag");
+    expect(details.textContent).toContain("old allergy");
+    await act(async () => { details.requestSubmit(); });
+    expect(mocks.updateMenuItemDetails).toHaveBeenLastCalledWith({}, "dish", expect.objectContaining({
+      courseType: "old course", dietaryTags: ["old tag"], allergens: ["old allergy"],
+    }));
+    details.querySelector<HTMLInputElement>('[name="price"]')!.value = "45";
+    details.querySelector<HTMLSelectElement>('[name="course"]')!.value = "starter";
+    details.querySelector<HTMLSelectElement>('[name="categoryId"]')!.value = "starters";
+    for (const id of ["old allergy", "old tag", "vegan", "fish"]) {
+      const field = details.querySelector<HTMLInputElement>(`input[value="${id}"]`)!;
+      field.checked = !field.checked;
+    }
+    await act(async () => { details.requestSubmit(); });
+    expect(mocks.updateMenuItemDetails).toHaveBeenLastCalledWith({}, "dish", expect.objectContaining({
+      price: 45, categoryId: "starters", courseType: "starter", dietaryTags: ["vegan"], allergens: ["fish"],
+    }));
+    const group = host!.querySelector<HTMLFormElement>('form:has([name="option-extra"])')!;
+    group.querySelector<HTMLInputElement>('[name="price-extra"]')!.value = "4";
+    await act(async () => { group.querySelectorAll<HTMLButtonElement>("fieldset button")[1].click(); });
+    await act(async () => { group.requestSubmit(); });
+    expect(mocks.updateModifierGroup).toHaveBeenCalledWith({}, "group", expect.objectContaining({
+      options: [{ id: "extra", name: "Cheese", priceDelta: 4, available: true }],
+    }));
   });
 
   it("blocks dish creation and explains when no active preparation station exists", async () => {

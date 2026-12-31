@@ -1,11 +1,10 @@
 import type { Locale, Messages } from "@voice-iot-waiter/i18n";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { GuestComplaintKind, GuestServiceKind, GuestServiceRequestRow, GuestServices, GuestTableBill } from "./entryFlow";
+import { useEffect, useRef, useState } from "react";
+import type { GuestServiceKind, GuestServiceRequestRow, GuestServices, GuestTableBill } from "./entryFlow";
 import { guestFlowLabels } from "./guestFlowLabels";
 import { clearRetryKey, readRetryKey, writeRetryKey } from "./retryKey";
 
 const QUICK: GuestServiceKind[] = ["WATER", "NAPKINS", "CUTLERY", "HIGH_CHAIR", "TAKEAWAY", "STAFF"];
-const REPORTS: GuestComplaintKind[] = ["MISSING_ITEM", "RETURN_DISH"];
 
 export type GuestComplaintDish = { orderId: string; lineId: string; name: string; quantity: number };
 
@@ -61,16 +60,11 @@ function ageLabel(requestedAtMs: number, t: Messages, now: number): string {
   return minutes < 1 ? t.guest.serviceJustNow : t.guest.serviceMinutesAgo(minutes);
 }
 
-function dishKey(dish: GuestComplaintDish): string {
-  return `${dish.orderId}:${dish.lineId}`;
-}
-
 export function GuestServiceScreen({
   sessionId,
   services,
   t,
   locale = "en",
-  bill,
   enabledButtons,
   onBack,
   onOpenChat,
@@ -79,18 +73,12 @@ export function GuestServiceScreen({
   services: GuestServices;
   t: Messages;
   locale?: Locale;
-  bill?: GuestTableBill | null;
   enabledButtons?: Partial<Record<GuestServiceKind, boolean>>;
   onBack: () => void;
   onOpenChat?: () => void;
 }) {
   const labels = guestFlowLabels(locale);
-  const dishes = submittedBillDishes(bill, services.viewerId?.());
   const [rows, setRows] = useState<GuestServiceRequestRow[]>([]);
-  const [sheet, setSheet] = useState<GuestComplaintKind | null>(null);
-  const [note, setNote] = useState("");
-  const [remakeRequested, setRemakeRequested] = useState(false);
-  const [selectedDish, setSelectedDish] = useState("");
   const [busyKind, setBusyKind] = useState<GuestServiceKind | null>(null);
   const [error, setError] = useState(false);
   const attempt = useRef<{ signature: string; key: string } | null>(null);
@@ -114,68 +102,13 @@ export function GuestServiceScreen({
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
-  const sheetRef = useRef<HTMLDialogElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const sheetOpen = sheet !== null;
-  useLayoutEffect(() => {
-    if (!sheetOpen) return;
-    const dialog = sheetRef.current!;
-    const opener = openerRef.current;
-    if (dialog.showModal) dialog.showModal();
-    else dialog.setAttribute("open", "");
-    dialog.querySelector<HTMLElement>("h3")?.focus();
-    return () => {
-      dialog.close?.();
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [sheetOpen]);
-  function openReport(kind: GuestComplaintKind, opener: HTMLElement) {
-    openerRef.current = opener;
-    setError(false);
-    setNote("");
-    setRemakeRequested(false);
-    setSelectedDish("");
-    setSheet(kind);
-  }
-  function closeSheet() {
-    setSheet(null);
-    setNote("");
-    setRemakeRequested(false);
-    setSelectedDish("");
-  }
-  async function send(kind: GuestServiceKind, requestNote = "") {
-    if (busyKind) return false;
-    if (REPORTS.includes(kind as GuestComplaintKind)) {
-      if (!services.requestComplaint || !requestNote.trim()) return false;
-      const dish = remakeRequested ? dishes.find((entry) => dishKey(entry) === selectedDish) : undefined;
-      if (remakeRequested && !dish) return false;
-      setBusyKind(kind);
-      setError(false);
-      try {
-        const input = {
-          kind: kind as GuestComplaintKind,
-          note: requestNote.trim(),
-          remakeRequested,
-          ...(dish ? { orderId: dish.orderId, lineId: dish.lineId } : {}),
-        };
-        await services.requestComplaint(sessionId, input, requestKey(input));
-        clearAttempt();
-        closeSheet();
-        return true;
-      } catch {
-        setError(true);
-        return false;
-      } finally {
-        setBusyKind(null);
-      }
-    }
-    if (!services.requestService) return false;
+  async function send(kind: GuestServiceKind) {
+    if (busyKind || !services.requestService) return;
     setBusyKind(kind);
     setError(false);
     try {
-      await services.requestService(sessionId, kind, requestNote.trim(), requestKey([kind, requestNote.trim()]));
+      await services.requestService(sessionId, kind, "", requestKey([kind, ""]));
       clearAttempt();
-      closeSheet();
       return true;
     } catch {
       setError(true);
@@ -198,7 +131,6 @@ export function GuestServiceScreen({
     }
   }
   const visible = [...rows].sort((left, right) => right.requestedAtMs - left.requestedAtMs);
-  const remakeReady = !remakeRequested || Boolean(dishes.find((entry) => dishKey(entry) === selectedDish));
   return (
     <section className="guest-service" aria-label={t.guest.serviceHelp}>
       <header className="guest-service-head">
@@ -217,19 +149,6 @@ export function GuestServiceScreen({
         {onOpenChat ? (
           <button type="button" className="guest-service-else" onClick={onOpenChat}>{t.guest.serviceSomethingElse}</button>
         ) : null}
-        <button type="button" className="guest-service-bill" disabled={busyKind !== null} onClick={() => void send("BILL")}>
-          <ServiceGlyph kind="BILL" />
-          {t.guest.serviceBillRequest}
-        </button>
-        <section className="guest-service-report" aria-label={t.guest.serviceReport}>
-          <h3>{t.guest.serviceReport}</h3>
-          {REPORTS.map((kind) => (
-            <button key={kind} type="button" disabled={busyKind !== null} onClick={(event) => openReport(kind, event.currentTarget)}>
-              <span>{labelFor(kind, t)}</span>
-              <span aria-hidden="true">{locale === "he" || locale === "ar" ? "‹" : "›"}</span>
-            </button>
-          ))}
-        </section>
         <section className="guest-service-mine" aria-label={t.guest.serviceMine}>
           <h3>{t.guest.serviceMineCount(visible.length)}</h3>
           {visible.length === 0 ? <p>{t.guest.serviceMineEmpty}</p> : (
@@ -252,67 +171,8 @@ export function GuestServiceScreen({
             </ul>
           )}
         </section>
-        {error && !sheet ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
+        {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
       </div>
-      {sheet ? (
-        <dialog ref={sheetRef} className="guest-service-sheet" aria-modal="true" aria-labelledby="guest-service-sheet-title"
-          onCancel={(event) => { event.preventDefault(); if (!busyKind) closeSheet(); }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              if (!busyKind) closeSheet();
-            }
-            if (event.key !== "Tab") return;
-            const controls = event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled), input:not(:disabled)");
-            const first = controls[0];
-            const last = controls[controls.length - 1];
-            if (event.shiftKey && (event.target === first || event.target === event.currentTarget.querySelector("h3"))) {
-              event.preventDefault();
-              last?.focus();
-            } else if (!event.shiftKey && event.target === last) {
-              event.preventDefault();
-              first?.focus();
-            }
-          }}>
-          <form onSubmit={(event) => { event.preventDefault(); void send(sheet, note); }}>
-            <header>
-              <h3 id="guest-service-sheet-title" tabIndex={-1}>{labelFor(sheet, t)}</h3>
-              <button type="button" disabled={busyKind !== null} onClick={closeSheet} aria-label={t.guest.serviceBack}>×</button>
-            </header>
-            <label htmlFor="guest-service-note">{t.guest.serviceNoteLabel}</label>
-            <textarea id="guest-service-note" rows={2} value={note} placeholder={t.guest.serviceOtherNote} onChange={(event) => setNote(event.target.value)} />
-            <label className="guest-service-remake">
-              <input
-                type="checkbox"
-                checked={remakeRequested}
-                onChange={(event) => {
-                  setRemakeRequested(event.target.checked);
-                  if (!event.target.checked) setSelectedDish("");
-                }}
-              />
-              {labels.remakeRequested}
-            </label>
-            {remakeRequested ? (
-              <fieldset className="guest-service-dishes">
-                <legend>{labels.remakeDish}</legend>
-                {dishes.length === 0 ? <p>{labels.remakeDishEmpty}</p> : dishes.map((dish) => (
-                  <label key={dishKey(dish)}>
-                    <input
-                      type="radio"
-                      name="guest-service-dish"
-                      checked={selectedDish === dishKey(dish)}
-                      onChange={() => setSelectedDish(dishKey(dish))}
-                    />
-                    {dish.quantity} × {dish.name}
-                  </label>
-                ))}
-              </fieldset>
-            ) : null}
-            {error ? <p className="guest-error-inline" role="alert">{t.guest.serviceFailed}</p> : null}
-            <button type="submit" disabled={busyKind !== null || !note.trim() || !remakeReady}>{t.guest.serviceSubmit}</button>
-          </form>
-        </dialog>
-      ) : null}
     </section>
   );
 }

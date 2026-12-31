@@ -495,7 +495,7 @@ emulatorTest("guest text speech reads the stored Gaia reply and ignores client t
     ttsProvider: "GEMINI",
   });
   const uid = id("guest");
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: token });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: token });
   await db.collection("tableSessions").doc(joined.session.id).collection("guestMenuThreads").doc(uid).set({
     restaurantId,
     branchId,
@@ -565,8 +565,9 @@ emulatorTest("loads only the joined branch menu and ignores a client branch id",
   });
 
   const before = await db.collection("tableSessions").where("tableId", "==", tableId).get();
-  const joined = await performGuestJoin(db, anonymous("guest-menu"), { publicToken: token });
+  const joined = await performGuestJoin(db, anonymous("guest-menu"), { displayName: "Guest", publicToken: token });
   const again = await performGuestJoin(db, anonymous("guest-menu"), {
+    displayName: "Guest",
     publicToken: token,
     restaurantId: "forged-restaurant",
     branchId: otherBranchId,
@@ -620,7 +621,7 @@ emulatorTest("an empty branch menu is returned without inventing items", async (
     publicToken: generateTableEntryToken(),
   };
   await seedPlace(db, place);
-  const joined = await performGuestJoin(db, anonymous("guest-empty"), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-empty"), { displayName: "Guest", publicToken: place.publicToken });
   const menu = await loadGuestBranchMenu(db, anonymous("guest-empty"), { sessionId: joined.session.id });
   assert.equal(menu.empty, true);
   assert.deepEqual(menu.items, []);
@@ -637,7 +638,7 @@ emulatorTest("a menu read failure stays guest-safe and does not open another ses
     publicToken: generateTableEntryToken(),
   };
   await seedPlace(db, place);
-  const joined = await performGuestJoin(db, anonymous("guest-fail"), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-fail"), { displayName: "Guest", publicToken: place.publicToken });
   const broken = {
     collection(name) {
       if (name === "menus") {
@@ -668,7 +669,7 @@ emulatorTest("assistant context comes from the participant session and cannot be
     provider: "GEMINI",
     model: "gemini-3.5-flash-lite",
   });
-  const joined = await performGuestJoin(db, anonymous("guest-agent"), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-agent"), { displayName: "Guest", publicToken: place.publicToken });
   const seen = [];
   const answer = await askGuestMenuAssistant(db, anonymous("guest-agent"), {
     sessionId: joined.session.id,
@@ -740,7 +741,7 @@ emulatorTest("a disabled assistant does not call the provider or create an order
   };
   await seedPlace(db, place);
   await db.collection("restaurantAiConfigs").doc(place.restaurantId).set({ enabled: false, provider: "GEMINI" });
-  const joined = await performGuestJoin(db, anonymous("guest-down"), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-down"), { displayName: "Guest", publicToken: place.publicToken });
   let called = false;
   const answer = await askGuestMenuAssistant(db, anonymous("guest-down"), {
     sessionId: joined.session.id,
@@ -776,8 +777,8 @@ emulatorTest("a guest cannot ask with another session id", async () => {
   };
   await seedPlace(db, first);
   await seedPlace(db, second);
-  const joined = await performGuestJoin(db, anonymous("guest-own"), { publicToken: first.publicToken });
-  const other = await performGuestJoin(db, anonymous("guest-other"), { publicToken: second.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-own"), { displayName: "Guest", publicToken: first.publicToken });
+  const other = await performGuestJoin(db, anonymous("guest-other"), { displayName: "Guest", publicToken: second.publicToken });
   await assert.rejects(
     () => loadGuestBranchMenu(db, anonymous("guest-own"), { sessionId: other.session.id, branchId: second.branchId }),
     (error) => error.code === "permission-denied",
@@ -811,12 +812,35 @@ test("an unknown service kind is rejected before it is stored", async () => {
   await assert.rejects(sendGuestServiceRequest({}, {}, { kind: "WIFI" }), { code: "invalid-argument" });
 });
 
+emulatorTest("IMP-40 retries keep one runner request and one manager complaint", async () => {
+  const db = emulatorDb();
+  const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
+  await seedPlace(db, place);
+  const guest = anonymous(id("guest"));
+  const { session } = await performGuestJoin(db, guest, { displayName: "Dana", publicToken: place.publicToken });
+  const runner = id("runner");
+  const manager = id("manager");
+  const scope = { restaurantId: place.restaurantId, branchId: place.branchId, active: true };
+  await db.collection("stationDevices").doc(runner).set({ ...scope, mode: "RUNNERS" });
+  await db.collection("users").doc(manager).set({ ...scope, role: "SHIFT_MANAGER" });
+  const service = { sessionId: session.id, kind: "NAPKINS", idempotencyKey: "service-turn-1" };
+  const complaint = { sessionId: session.id, kind: "OTHER", note: "It's really noisy here", idempotencyKey: "voice-turn-1" };
+  await Promise.all([1, 2].map(() => sendGuestServiceRequest(db, guest, service)));
+  await Promise.all([1, 2].map(() => requestGuestComplaint(db, guest, complaint)));
+  const jobs = (await getBranchFloor(db, runner, place)).serviceRequests;
+  assert.deepEqual(jobs.map(job => job.kind).sort(), ["NAPKINS", "OTHER"]);
+  const floor = await getBranchFloor(db, manager, place);
+  assert.ok(floor.tables.find(row => row.sessionId === session.id).alerts.includes("complaint"));
+  await db.collection("restaurants").doc(place.restaurantId).update({ serviceButtons: { NAPKINS: false } });
+  await assert.rejects(sendGuestServiceRequest(db, guest, { ...service, idempotencyKey: "service-turn-2" }), /turned off/);
+});
+
 emulatorTest("service routing defaults to runners and pins each request to the assigned station", async () => {
   const db = emulatorDb();
   const place = { restaurantId: id("restaurant"), branchId: id("branch"), tableId: id("table"), publicToken: generateTableEntryToken() };
   await seedPlace(db, place);
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const bar = id("bar"), runner = id("runner");
   for (const [uid, mode] of [[bar, "BAR"], [runner, "RUNNERS"]]) {
     await db.collection("stationDevices").doc(uid).set({ active: true, mode, restaurantId: place.restaurantId, branchId: place.branchId });
@@ -851,7 +875,7 @@ emulatorTest("branch overrides isolate custom station work, preserve assignments
   await assert.rejects(configureBranchServiceRoutes(db, manager, { ...scope, routes: { WATER: custom } }), { code: "permission-denied" });
   await assert.rejects(configureBranchServiceRoutes(db, owner, { ...scope, routes: { WATER: foreign } }), { code: "invalid-argument" });
   await configureBranchServiceRoutes(db, owner, { ...scope, routes: { WATER: custom, NAPKINS: custom } });
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const cook = id("device"), wrong = id("device"), runner = id("runner");
   await db.collection("stationDevices").doc(cook).set({ ...scope, active: true, mode: "KITCHEN", stationId: custom });
   await db.collection("stationDevices").doc(wrong).set({ ...scope, active: true, mode: "KITCHEN", stationId: other });
@@ -882,7 +906,7 @@ emulatorTest("a joined guest sends a deduplicated service request that floor sta
   };
   await seedPlace(db, place);
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const input = { sessionId: session.id, kind: "WATER" };
   await assert.rejects(sendGuestServiceRequest(db, anonymous(id("other")), input), { code: "permission-denied" });
   await Promise.all([sendGuestServiceRequest(db, guest, input), sendGuestServiceRequest(db, guest, input)]);
@@ -930,7 +954,7 @@ emulatorTest("owner FAQ is current and scoped; disabled retention and language c
   const restaurant = db.collection("restaurants").doc(place.restaurantId);
   await restaurant.update({ restaurantInfo: { wifi: "Harbor guest", toilets: "Upstairs" }, voiceEnabled: true });
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const sessionId = session.id;
   let agentCalls = 0;
   const ask = (message, language, idempotencyKey) => askGuestMenuAssistant(db, guest,
@@ -974,7 +998,7 @@ emulatorTest("scenario 44: grounded English add, cart retries and separate send 
   const item = db.collection("menuItems").doc(menuItemId);
   await item.update({ preparationStationId: stationId, courseType: "starter", localizedNames: { en: "Hummus" } });
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const sessionId = session.id;
   const add = { menuItemId, guestConfirmed: true, guestUtterance: "Add hummus", quantity: 1, modifierOptionIds: [] };
   const call = (name, args, callId) => executeGuestLiveVoiceTool(db, guest, { sessionId, name, args, callId, language: "en" });
@@ -983,6 +1007,14 @@ emulatorTest("scenario 44: grounded English add, cart retries and separate send 
   assert.equal((await call("add_order_item", add)).ok, false);
   await duplicate.update({ available: false });
   assert.equal((await call("add_order_item", { ...add, guestUtterance: "Add pizza" })).ok, false);
+  const branch = db.collection("branches").doc(branchId);
+  for (const kitchenStatus of ["PAUSED", "CLOSED"]) {
+    await branch.update({ kitchenStatus });
+    assert.equal((await call("add_order_item", add, id("blocked"))).ok, false);
+  }
+  await branch.update({ kitchenStatus: "BUSY", orderingEnabled: false });
+  await assert.rejects(call("add_order_item", add, id("disabled")), { code: "failed-precondition" });
+  await branch.update({ orderingEnabled: true });
   const attempt = id("call");
   const [first, retry] = await Promise.all([call("add_order_item", add, attempt), call("add_order_item", add, attempt)]);
   assert.equal(first.ok && retry.ok, true);
@@ -1047,7 +1079,7 @@ emulatorTest("a normal assistant turn is saved while the session is open", async
   const uid = id("guest");
   await seedPlace(db, place);
   await enableAssistant(db, place.restaurantId);
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const answer = await askGuestMenuAssistant(db, anonymous(uid), {
     sessionId: joined.session.id,
     message: "Is hummus vegan?",
@@ -1071,7 +1103,7 @@ emulatorTest("a closed session is rejected by the menu and assistant without a n
   const uid = id("guest");
   await seedPlace(db, place);
   await enableAssistant(db, place.restaurantId);
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   await db.collection("tableSessions").doc(joined.session.id).update({ status: "CLOSED" });
   let called = false;
   await assert.rejects(
@@ -1107,7 +1139,7 @@ emulatorTest("a session that closes during the assistant request is not given a 
   const uid = id("guest");
   await seedPlace(db, place);
   await enableAssistant(db, place.restaurantId);
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const answer = await askGuestMenuAssistant(db, anonymous(uid), {
     sessionId: joined.session.id,
     message: "How much is hummus?",
@@ -1139,7 +1171,7 @@ emulatorTest("a scope mismatch during an assistant request does not write histor
   const otherBranchId = id("branch");
   await seedPlace(db, place);
   await enableAssistant(db, place.restaurantId);
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const answer = await askGuestMenuAssistant(db, anonymous(uid), {
     sessionId: joined.session.id,
     message: "How much is hummus?",
@@ -1170,7 +1202,7 @@ emulatorTest("concurrent turns for the same participant keep both messages", asy
   const uid = id("guest");
   await seedPlace(db, place);
   await enableAssistant(db, place.restaurantId);
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   let entered = 0;
   let releaseBoth;
   const bothEntered = new Promise((resolve) => { releaseBoth = resolve; });
@@ -1229,7 +1261,7 @@ emulatorTest("the guest assistant catalog rejects an item that exists only on an
     categoryId: otherCategoryId, name: "Secret Steak", branchIds: [otherBranchId],
     ingredients: ["secret-cut"], price: 90,
   });
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   _resetMenuCatalogCacheForTests();
   const runtime = createAgentToolRuntime(db, {
     restaurant: { id: place.restaurantId, currency: "ILS" },
@@ -1268,7 +1300,7 @@ emulatorTest("a served order on an open table stays closed and the next item sta
     price: 32,
   });
   const uid = id("guest");
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const servedId = id("order");
   await db.collection("orderDrafts").doc(servedId).set({
     restaurantId: place.restaurantId,
@@ -1347,7 +1379,7 @@ emulatorTest("cart-add rejects hidden, out of stock, and insufficient limited st
     restaurantId: place.restaurantId, branchId: place.branchId, menuItemId: limitedId, available: true, stockStatus: "LIMITED", stockLeft: 1,
   });
   const uid = id("guest");
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const add = (menuItemId, quantity) => addGuestOrderLine(db, anonymous(uid), {
     sessionId: joined.session.id,
     menuItemId,
@@ -1398,7 +1430,7 @@ emulatorTest("voice adds stay in the cart until the guest confirms the review", 
     preparationStationId: stationId,
     courseType: "main",
   });
-  const joined = await performGuestJoin(db, guest, { publicToken });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken });
   const sessionId = joined.session.id;
   await db.collection("restaurantAiConfigs").doc(restaurantId).set({ enabled: true, provider: "GEMINI" });
   const call = (name, args) => executeGuestLiveVoiceTool(db, guest, { sessionId, name, args });
@@ -1593,7 +1625,7 @@ emulatorTest("voice resolves separate drink timings before final confirmation", 
     await db.collection("menuItems").doc(item.id).set({ preparationStationId: stationId, courseType: item.course }, { merge: true });
   }
   await enableAssistant(db, place.restaurantId);
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const call = (name, args) => executeGuestLiveVoiceTool(db, guest, { sessionId: session.id, name, args });
   for (const item of items) {
     assert.equal((await call("add_order_item", { menuItemId: item.id, guestConfirmed: true, guestUtterance: "Add " + item.name })).ok, true);
@@ -1633,7 +1665,7 @@ emulatorTest("catalog search drops a dish immediately after OUT_OF_STOCK or HIDD
   await seedItem(db, { id: hummusId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Hummus", price: 32 });
   await seedItem(db, { id: saladId, restaurantId: place.restaurantId, branchId: place.branchId, menuId, categoryId, name: "Salad", price: 28 });
   const uid = id("guest");
-  const joined = await performGuestJoin(db, anonymous(uid), { publicToken: place.publicToken });
+  const joined = await performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: place.publicToken });
   const context = {
     restaurant: { id: place.restaurantId },
     branch: { id: place.branchId },
@@ -1722,7 +1754,7 @@ emulatorTest("a voice add turn does not persist raw microphone audio", async () 
   await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus" });
   await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   await enableAssistant(db, place.restaurantId);
   const added = await executeGuestLiveVoiceTool(db, guest, {
     sessionId: session.id, name: "add_order_item", language: "en",
@@ -1761,7 +1793,7 @@ emulatorTest("an unknown dish and a provider timeout leave the unconfirmed cart 
   await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus", price: 32 });
   await db.collection("menuItems").doc(menuItemId).update({ preparationStationId: stationId, localizedNames: { en: "Hummus" } });
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const sessionId = session.id;
   const cart = () => db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
   await assert.rejects(() => addGuestOrderLine(db, guest, {
@@ -1803,7 +1835,7 @@ emulatorTest("a provider timeout leaves the unconfirmed cart unchanged and does 
   const menuItemId = id("hummus");
   await seedItem(db, { ...place, id: menuItemId, menuId: id("menu"), categoryId: id("category"), name: "Hummus", price: 32 });
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const sessionId = session.id;
   const cart = () => db.collection("draftCarts").doc(`${sessionId}_${guest.uid}`).get();
   const timedOut = await askGuestMenuAssistant(db, guest, {
@@ -1940,7 +1972,7 @@ async function qaVisit(db, { storeTranscripts = false, aiEnabled = true, place: 
     });
   }
   const guest = anonymous(id("guest"));
-  const { session } = await performGuestJoin(db, guest, { publicToken: place.publicToken });
+  const { session } = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: place.publicToken });
   const sessionId = session.id;
   const scope = await resolveGuestTableScope(db, guest, { sessionId });
   const spoken = [];
@@ -2238,7 +2270,7 @@ emulatorTest("IMP-16 B4 the same guest cannot reuse a proof on a later visit and
   await v.sessionRef.update({ status: "CLOSED" });
   await db.collection("tables").doc(v.place.tableId).update({ activeTableSessionId: null, seatingStatus: "FREE" });
   await performOpenTableSession(db, `seat-${v.place.tableId}`, { tableId: v.place.tableId, guestLimit: 8 });
-  const { session } = await performGuestJoin(db, v.guest, { publicToken: v.place.publicToken });
+  const { session } = await performGuestJoin(db, v.guest, { displayName: "Guest", publicToken: v.place.publicToken });
   assert.notEqual(session.id, v.sessionId);
   const spoken = [];
   const deps = { apiKey: QA_KEY, synthesize: async (_key, text) => { spoken.push(text); return { mimeType: "audio/wav", audio: "UklGRg==" }; } };

@@ -315,12 +315,27 @@ export async function setMenuItemAlcohol(db: Firestore, id: string, isAlcohol: b
   });
 }
 
-export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">): Promise<string> {
-  if (input.price < 0) throw new Error("Price cannot be negative.");
+type DishDetails = Pick<MenuItem, "categoryId" | "price" | "allergens" | "mayContain" | "dietaryTags" | "courseType"
+  | "aliases" | "ingredients" | "flavorTags" | "recommendationTags" | "spiceLevel" | "portionDescription"
+  | "servesPeople" | "preparationTimeMin" | "preparationTimeMax" | "quickPreparation">;
+
+function validateDish(input: DishDetails) {
+  if (!Number.isFinite(input.price) || input.price < 0 || Number(input.price.toFixed(2)) !== input.price) {
+    throw new Error("Price must be non-negative and use at most two decimal places.");
+  }
   if (input.servesPeople < 1) throw new Error("Serves people must be at least 1.");
   if (input.preparationTimeMin < 0 || input.preparationTimeMax < input.preparationTimeMin) {
     throw new Error("Maximum preparation time must be greater than or equal to the minimum.");
   }
+}
+
+export async function updateMenuItemDetails(db: Firestore, itemId: string, input: DishDetails) {
+  validateDish(input);
+  await updateDoc(doc(db, "menuItems", itemId), { ...input, updatedAt: serverTimestamp() });
+}
+
+export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">): Promise<string> {
+  validateDish(input);
   const imageUrl = normalizeMenuItemImageUrl(input.imageUrl);
   const ref = await addDoc(collection(db, "menuItems"), {
     ...input,
@@ -332,7 +347,10 @@ export async function createMenuItem(db: Firestore, input: Omit<MenuItem, "id">)
   return ref.id;
 }
 
-export async function createModifierGroup(db: Firestore, input: Omit<ModifierGroup, "id">): Promise<string> {
+type ModifierDetails = Pick<ModifierGroup, "name" | "required" | "minSelections" | "maxSelections" | "options">;
+
+function validateModifierGroup(input: ModifierDetails) {
+  if (!input.name.trim()) throw new Error("Modifier group name is required.");
   if (!input.options.length) throw new Error("A modifier group needs at least one option.");
   if (!Number.isInteger(input.minSelections) || !Number.isInteger(input.maxSelections) || input.maxSelections < 1)
     throw new Error("Selection limits must be whole numbers and allow at least one option.");
@@ -351,6 +369,15 @@ export async function createModifierGroup(db: Firestore, input: Omit<ModifierGro
   if (input.options.some((option) => !option.name.trim())) {
     throw new Error("Modifier option names cannot be empty.");
   }
+}
+
+export async function updateModifierGroup(db: Firestore, groupId: string, input: ModifierDetails) {
+  validateModifierGroup(input);
+  await updateDoc(doc(db, "modifierGroups", groupId), { ...input, updatedAt: serverTimestamp() });
+}
+
+export async function createModifierGroup(db: Firestore, input: Omit<ModifierGroup, "id">): Promise<string> {
+  validateModifierGroup(input);
   const ref = await addDoc(collection(db, "modifierGroups"), {
     ...input,
     createdAt: serverTimestamp(),

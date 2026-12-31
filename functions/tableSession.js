@@ -198,6 +198,7 @@ function joinResult(sessionId, session, participant, sessionCreated, participant
       openedAt: timestampIso(session.openedAt),
     },
     participant: {
+      language: participant.language ?? null,
       authUid: participant.authUid,
       displayName: displayNameOrNull(participant.displayName),
       joinedAt: timestampIso(participant.joinedAt),
@@ -206,7 +207,6 @@ function joinResult(sessionId, session, participant, sessionCreated, participant
 }
 
 function normalizeGuestName(value) {
-  if (value === undefined) return null;
   const name = typeof value === "string" ? value.trim() : "";
   if (!name || name.length > 60 || /[\u0000-\u001f\u007f]/u.test(name)) {
     fail("invalid-argument", "Guest display name must contain 1 to 60 characters.");
@@ -316,8 +316,8 @@ async function findMovedVisit(tx, db, tableId, table, authUid) {
   return null;
 }
 
-/** Resume only an existing seat in a moved visit. Never creates a session or participant. */
-async function resumeMovedVisit(db, authUid, publicToken) {
+/** Resume only an existing seat in an open visit. Never creates a session or participant. */
+async function resumeVisit(db, authUid, publicToken, movedOnly) {
   const tableRef = await locateGuestTable(db, publicToken);
   return db.runTransaction(async (tx) => {
     const { table, session, sessionRef, restaurant, branch } = await readGuestTable(tx, db, tableRef, publicToken, true);
@@ -326,7 +326,7 @@ async function resumeMovedVisit(db, authUid, publicToken) {
       const participant = (await tx.get(sessionRef.collection("participants").doc(authUid))).data();
       if (participant) {
         // The visit moved back to this table after the preview.
-        if (pointerId(session.movedFromTableId) && seatedParticipant(participant, sessionRef.id, session, authUid)) {
+        if ((!movedOnly || pointerId(session.movedFromTableId)) && seatedParticipant(participant, sessionRef.id, session, authUid)) {
           visit = { sessionRef, session, participant };
         }
       } else {
@@ -426,8 +426,8 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
       tx.set(participantRef, participant);
     } else {
       const updates = {};
-      if (displayName && !participant.displayName) updates.displayName = displayName;
-      if (language && language !== participant.language) updates.language = language;
+      if (!participant.displayName) updates.displayName = displayName;
+      if (language && !participant.language) updates.language = language;
       if (Object.keys(updates).length) {
         participant = { ...participant, ...updates };
         tx.update(participantRef, updates);
@@ -445,8 +445,8 @@ export async function joinOrCreateTableSessionForGuest(db, input) {
 /** Callable entry. The uid comes from auth. */
 export async function performGuestJoin(db, auth, data) {
   const authUid = assertAnonymousGuest(auth);
-  const joined = data?.resumeMovedVisit === true
-    ? await resumeMovedVisit(db, authUid, normalizePublicToken(data?.publicToken))
+  const joined = data?.resumeVisit === true || data?.resumeMovedVisit === true
+    ? await resumeVisit(db, authUid, normalizePublicToken(data?.publicToken), data.resumeMovedVisit === true)
     : await joinOrCreateTableSessionForGuest(db, {
       authUid,
       publicToken: data?.publicToken,

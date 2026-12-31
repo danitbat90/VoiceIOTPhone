@@ -1,7 +1,20 @@
 import { expect, test } from "../fixtures";
-import { code, diner, line, stationActor, task, visit } from "../journey";
+import { code, diner, line, stationActor, task, visit, open, phone } from "../journey";
 
 test.use({ dishes: ["starter"] });
+
+test("QA-12 guest sees Done after the runner completes water", async ({ gaia }) => {
+  await open(gaia);
+  const guest = await phone(gaia);
+  await guest.getByRole("navigation").getByRole("button", { name: "Menu", exact: true }).click();
+  await guest.getByRole("button", { name: "Service requests", exact: true }).click();
+  await guest.getByRole("button", { name: "Water", exact: true }).click();
+  const row = guest.locator(".guest-service-mine li").filter({ hasText: "Water" });
+  await expect(row).toContainText("Sent");
+  const runner = await gaia.station("runners");
+  await runner.locator(".station-list button").filter({ hasText: /Water|מים/ }).click();
+  await expect(row).toContainText("Done");
+});
 
 test("15 R34 R57 pending service is deduplicated and completion can be recalled", async ({ gaia }) => {
   const { manager, guest, session, sessionId } = await visit(gaia);

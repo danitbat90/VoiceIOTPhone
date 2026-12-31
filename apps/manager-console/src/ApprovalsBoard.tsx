@@ -1,3 +1,4 @@
+import { RemakeChargeOptions, type RemakeCharge } from "./RemakeChargeOptions";
 import { collection, onSnapshot, query, where, type Timestamp } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useState } from "react";
@@ -13,12 +14,13 @@ import {
   type ComplaintIssue,
   type PendingApproval,
   type RemakeIssue,
+  type RemakePricing,
 } from "./approvalQueue";
 import { getDb, getFirebaseFunctions } from "./firebase";
 import { LIVE_PREPARATION_STATUSES, UNDECIDED_REMAKE_STATUSES } from "./preparationTasks";
 
 interface Station { id: string; name: string }
-type RemakeCharge = "ONCE" | "TWICE" | "NONE";
+
 type RemakeRow = RemakeIssue & { status?: string; primaryComponent?: boolean };
 
 const KIND_LABEL: Record<ApprovalKind, { he: string; en: string; ru: string; ar: string }> = {
@@ -34,12 +36,6 @@ const COMPLAINT_KIND: Record<string, { he: string; en: string; ru: string; ar: s
   COLD: { he: "קר", en: "Cold", ru: "Холодное", ar: "بارد" },
   WRONG: { he: "לא נכון", en: "Wrong dish", ru: "Не то блюдо", ar: "طبق خاطئ" },
   OTHER: { he: "אחר", en: "Other", ru: "Другое", ar: "أخرى" },
-};
-
-const CHARGE_LABEL: Record<RemakeCharge, { he: string; en: string; ru: string; ar: string }> = {
-  ONCE: { he: "חיוב פעם אחת", en: "Charge once", ru: "Списать один раз", ar: "تحصيل مرة واحدة" },
-  TWICE: { he: "חיוב פעמיים", en: "Charge twice", ru: "Списать дважды", ar: "تحصيل مرتين" },
-  NONE: { he: "ללא חיוב", en: "No charge", ru: "Без оплаты", ar: "بدون تحصيل" },
 };
 
 function secondsOf(value: unknown): number | undefined {
@@ -84,6 +80,7 @@ export function ApprovalsBoard({
   onCount,
   focusedSession,
   reminderIds = [],
+  closedComplaints = [],
 }: {
   restaurantId: string;
   branchId: string;
@@ -93,6 +90,7 @@ export function ApprovalsBoard({
   onCount?: (count: number) => void;
   focusedSession?: string;
   reminderIds?: string[];
+  closedComplaints?: ComplaintIssue[];
 }) {
   const language = locale ?? (he ? "he" : "en");
   const [allergyNotes, setAllergyNotes] = useState<Record<string, string>>({});
@@ -243,13 +241,14 @@ export function ApprovalsBoard({
         )({ restaurantId, branchId });
         const details = await Promise.all(floor.data.tables.map(async (table) => {
           const detail = await httpsCallable<{ sessionId: string }, {
-            remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
+            remakes?: Array<RemakePricing & { remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
             complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean; remakeDeclined?: boolean; managerStatus?: string | null }>;
           }>(getFirebaseFunctions(), "getTableFloor")({ sessionId: table.sessionId });
           return { table, detail: detail.data };
         }));
         if (cancelled) return;
         setRemakeRows(details.flatMap(({ table, detail }) => (detail.remakes ?? []).map((remake) => ({
+          ...remake,
           remakeId: remake.remakeId,
           sessionId: table.sessionId,
           tableLabel: table.tableLabel,
@@ -296,7 +295,34 @@ export function ApprovalsBoard({
     () => pendingRemakePricing(remakeRows.filter((row) => row.primaryComponent !== false && row.sessionId)),
     [remakeRows],
   );
-  const complaints = useMemo(() => pendingComplaints(complaintRows), [complaintRows]);
+  const [pricing, setPricing] = useState<Record<string, RemakePricing>>({});
+  const canPrice = staffCanCorrectSentItems(role);
+  useEffect(() => {
+    if (pollFloor || !canPrice || !remakes.length) return;
+    let cancelled = false;
+    const sessions = [...new Set(remakes.map(row => row.sessionId))];
+    const read = httpsCallable<{ sessionId: string }, { remakes?: RemakeRow[] }>(getFirebaseFunctions(), "getTableFloor");
+    async function refresh() {
+      const results = await Promise.allSettled(sessions.map(sessionId => read({ sessionId })));
+      if (cancelled) return;
+      const next: Record<string, RemakePricing> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          for (const row of result.value.data.remakes ?? []) next[row.remakeId] = row;
+        }
+      }
+      setPricing(next);
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [remakes, pollFloor, canPrice]);
+
+  const complaints = pendingComplaints([...complaintRows, ...closedComplaints.filter(closed =>
+    !complaintRows.some(row => row.requestId === closed.requestId && row.sessionId === closed.sessionId))]);
   const waiting = queue.length + remakes.length + complaints.length;
 
   useEffect(() => {
@@ -345,8 +371,6 @@ export function ApprovalsBoard({
     language === "he" ? "he-IL" : language === "ar" ? "ar" : language === "ru" ? "ru-RU" : "en-GB",
     { hour: "2-digit", minute: "2-digit" },
   );
-  const canPrice = staffCanCorrectSentItems(role);
-
   return (
     <section className="station-board" aria-label={approvalsCopy(language, "אישורים", "Approvals", "Подтверждения", "الموافقات")}>
       <header className="station-head">
@@ -400,15 +424,9 @@ export function ApprovalsBoard({
                   placeholder={approvalsCopy(language, "סיבת תמחור", "Pricing reason", "Причина цены", "سبب التسعير")}
                   onChange={(event) => setReasons((current) => ({ ...current, [item.remakeId]: event.target.value }))}
                 />
-                {(["ONCE", "TWICE", "NONE"] as const).map((charge) => (
-                  <button
-                    key={charge}
-                    type="button"
-                    className="secondary-action"
-                    disabled={busyId !== null || !(reasons[item.remakeId] ?? "").trim()}
-                    onClick={() => void priceRemake(item, charge)}
-                  >{labelOf(CHARGE_LABEL[charge], language)}</button>
-                ))}
+                <RemakeChargeOptions pricing={pollFloor ? item : pricing[item.remakeId]} language={language}
+                  disabled={busyId !== null || !(reasons[item.remakeId] ?? "").trim()}
+                  onChoose={charge => void priceRemake(item, charge)} />
               </div>
             ) : null}
           </article>

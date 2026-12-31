@@ -6,7 +6,7 @@ const diner = (order) => order.beneficiaryParticipantId || order.participantAuth
 const submittedAt = (order) => order.submittedAt?.toMillis?.() ?? 0;
 
 // A partial Ready tap (e.g. just the steak, not its side) isn't a ready course.
-function courseState(tasks, orderId, course) {
+export function courseState(tasks, orderId, course) {
   const live = tasks.filter((task) => task.orderId === orderId && courseOf(task.course) === course
     && !task.isDrink && !task.serviceOrderId && task.status !== "CANCELLED");
   return {
@@ -17,17 +17,23 @@ function courseState(tasks, orderId, course) {
   };
 }
 
-export function linkDrink(timing, participantId, newOrderId, lines, orders, tasks, requestedOrderId) {
-  if (timing === "NOW") return { serviceTiming: timing, releaseAt: "NOW" };
+export function linkDrink(timing, participantId, newOrderId, lines, orders, tasks, requestedOrderId, round = {}) {
+  if (timing === "NOW") return { originalTiming: timing, serviceTiming: timing, releaseAt: "NOW" };
+  if (!["WITH_STARTERS", "WITH_MAINS"].includes(timing)) {
+    throw new TableSessionError("failed-precondition", DRINK_COURSE_UNAVAILABLE);
+  }
   const course = timing === "WITH_STARTERS" ? "starter" : "main";
   const current = lines.some((line) => !isDrink(line) && courseOf(line.course) === course);
   const prior = orders.filter((order) => !order.shared && diner(order) === participantId
     && (!requestedOrderId || requestedOrderId === order.id)
     && courseState(tasks, order.id, course).active)
     .sort((a, b) => submittedAt(b) - submittedAt(a) || b.id.localeCompare(a.id));
-  const serviceOrderId = current && !requestedOrderId ? newOrderId : prior[0]?.id;
+  const roundHasCourse = round.lines?.some(line => !isDrink(line) && courseOf(line.course) === course);
+  const currentId = current ? newOrderId : roundHasCourse ? round.foodOrderId : null;
+  const serviceOrderId = requestedOrderId ? prior[0]?.id : currentId ?? prior[0]?.id;
   if (!serviceOrderId) throw new TableSessionError("failed-precondition", DRINK_COURSE_UNAVAILABLE);
   return {
+    originalTiming: timing,
     serviceTiming: timing,
     serviceOrderId,
     serviceCourse: course,
@@ -38,22 +44,25 @@ export function linkDrink(timing, participantId, newOrderId, lines, orders, task
 
 export function releaseReadyDrinks(tx, visit, foodTask, timestamp) {
   const course = courseOf(foodTask.course);
-  if (foodTask.isDrink || !["starter", "main"].includes(course)) return;
+  if (foodTask.isDrink || !["starter", "main"].includes(course)) return [];
   const food = visit.orders.find((order) => order.id === foodTask.orderId);
-  if (!food || !courseState(visit.tasks, food.id, course).ready) return;
+  if (!food || !courseState(visit.tasks, food.id, course).ready) return [];
+  const released = [];
   for (const task of visit.tasks) {
     if (task.status !== "HELD" || task.releaseAt === "NOW" || task.serviceOrderId !== food.id
       || task.serviceCourse !== course || task.serviceParticipantId !== diner(food)) continue;
     const drink = visit.orders.find((order) => order.id === task.orderId);
     if (!drink || diner(drink) !== diner(food)) continue;
+    released.push(task.id);
     task.releaseAt = "NOW";
     task.status = task.approvalPending ? "HELD" : "PENDING";
     tx.update(task.ref, {
-      status: task.status, releaseAt: "NOW", updatedAt: timestamp,
+      status: task.status, releaseAt: "NOW", serviceTiming: task.serviceTiming, updatedAt: timestamp,
       preparationVersion: FieldValue.increment(1),
       ...(!task.approvalPending ? { eligibleAt: timestamp } : {}),
     });
   }
+  return released;
 }
 
 // A cancelled course is not a Ready event. Never silently retarget its drinks
@@ -62,6 +71,7 @@ export function reconcileLinkedDrinks(tx, visit, foodTask, cancelling) {
   const course = courseOf(foodTask.course);
   if (foodTask.isDrink || !["starter", "main"].includes(course)) return { changed: [], affected: [] };
   const food = visit.orders.find((order) => order.id === foodTask.orderId);
+  if (!food) return { changed: [], affected: [] };
   const state = courseState(visit.tasks, food.id, course);
   if (state.ready || (cancelling && state.exists)) return { changed: [], affected: [] };
   const affected = new Set();

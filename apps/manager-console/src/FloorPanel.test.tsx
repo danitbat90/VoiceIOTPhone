@@ -50,7 +50,7 @@ vi.mock("firebase/functions", () => ({
         requests: [],
         orders: [{ orderId: "order-1", status: "SUBMITTED", lines: [{ lineId: "line-1", name: "Sea bass", quantity: 1 }] }],
         participants: [{ participantId: "guest-1", displayName: "Dana" }],
-        remakes: [{ remakeId: "remake-1", name: "Sea bass", guestName: "Dana", reason: "cold", charge: null, status: "PENDING" }],
+        remakes: [{ remakeId: "remake-1", priceMinor: 3200, currency: "ILS", canWaive: false, name: "Sea bass", guestName: "Dana", reason: "cold", charge: null, status: "PENDING" }],
         complaints: [{ requestId: "c1", kind: "RETURN_DISH", note: "cold", status: "PENDING", remakeRequested: true }],
       } };
     }
@@ -146,6 +146,7 @@ describe("floor alerts", () => {
     expect(host.textContent).toContain("Edit item");
     expect(host.textContent).not.toContain("Void quantity");
     expect(host.textContent).toContain("Charge once");
+    expect(host.textContent).toContain("cannot be waived");
     expect(host.textContent).toContain("Close unpaid seat");
     expect(host.textContent).toContain("cold");
     const voidButton = [...host.querySelectorAll("button")].find((button) => button.textContent === "Void item");

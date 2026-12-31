@@ -1,30 +1,18 @@
+import { spokenDrinkTiming } from "../../../functions/drinkTiming.js";
 import type { GuestCartLine, GuestDrinkTiming, GuestMenuItem, GuestTableBill } from "./entryFlow";
 
 type FoodCourse = "starter" | "main";
 const TIMING_COURSES: Array<[GuestDrinkTiming, FoodCourse]> = [["WITH_STARTERS", "starter"], ["WITH_MAINS", "main"]];
-
-// Mirrors functions/drinkTiming.js so the cart offers only choices submission accepts.
-function submitGroupKey(line: GuestCartLine): string {
-  if (line.shared !== true) return "personal";
-  const mode = line.allocationMode === "ALL" || line.allocationMode === "SUBSET" ? line.allocationMode : "";
-  const ids = mode === "SUBSET"
-    ? [...new Set((line.allocationParticipantIds ?? []).map((id) => String(id ?? "").trim()).filter(Boolean))].sort() : [];
-  return `shared:${mode}:${ids.join(",")}`;
-}
 
 export function availableDrinkTimings(
   cart: GuestCartLine[],
   items: Array<GuestMenuItem | undefined>,
   activeCourses: readonly string[] = [],
 ): GuestDrinkTiming[] {
-  const groups = new Set(cart.filter((_, index) => items[index]?.isDrink === true).map(submitGroupKey));
-  if (!groups.size) return [];
-  const current = new Set(cart.flatMap((line, index) => {
-    const item = items[index];
-    return item && item.isDrink !== true && item.course ? [`${submitGroupKey(line)}|${item.course}`] : [];
-  }));
+  if (!cart.some((_, index) => items[index]?.isDrink)) return [];
+  const current = new Set(items.filter(item => !item?.isDrink).map(item => item?.course));
   return ["NOW", ...TIMING_COURSES.filter(([, course]) => activeCourses.includes(course)
-    || [...groups].every((group) => current.has(`${group}|${course}`))).map(([timing]) => timing)];
+    || current.has(course)).map(([timing]) => timing)];
 }
 
 export function staleCourseTarget(line: GuestCartLine, targets: GuestTableBill["activeCourseTargets"]): boolean {
@@ -39,6 +27,23 @@ export function drinkCourseUnavailable(error: unknown): boolean {
 
 function normalized(value: string): string {
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+export function matchDrinkTiming(
+  text: string,
+  choices: ReadonlyArray<readonly [GuestDrinkTiming, string]>,
+): GuestDrinkTiming | undefined {
+  if (/[?؟]/u.test(text)) return;
+  const input = normalized(text);
+  const exact = choices.find(([, label]) => normalized(label) === input);
+  if (exact) return exact[0];
+  const timing = spokenDrinkTiming(text);
+  if (!timing || !choices.some(([value]) => value === timing)) return;
+  // Only a timing answer may update the cart. A menu question can contain “now”.
+  const bare = input.replace(/^(?:please|bring it|serve it|por favor|בבקשה) /u, "")
+    .replace(/ (?:please|thanks|thank you|por favor|s il vous plait|בבקשה|תודה|пожалуйста|من فضلك)$/u, "");
+  const phrase = choices.find(([value]) => value === timing)?.[1];
+  if (bare === normalized(phrase ?? "") || /^(?:right now|with (?:the )?(?:starters|mains|appetizers|main courses)|עם הראשונה|עם העיקרית)$/u.test(bare)) return timing;
 }
 
 /** Only a unique exact name and available label form a typed per-line choice. */

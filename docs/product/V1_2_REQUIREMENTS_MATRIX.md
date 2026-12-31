@@ -1,5 +1,7 @@
 # GAIA V1.2 Requirements Matrix
 
+> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the current local build based on `eeed675`. The baseline and counts below describe the earlier checkpoint.
+
 **Source:** `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` — 14 December 2026, PDF pages 1–61.
 **Current source baseline:** 21 December 2026, `main` HEAD `dec9935c79588be19e8e1925a3666174f119a6aa`. Committed HEAD still matches the Phase 0 inventory of 66 `IMPLEMENTED_UNVERIFIED`, 13 `PARTIALLY_IMPLEMENTED`, 0 `VERIFIED`. The working tree now contains the uncommitted R38 Shared Bill implementation. Nothing in this matrix is `VERIFIED`.
 

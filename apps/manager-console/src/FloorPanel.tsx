@@ -1,3 +1,5 @@
+import { money, RemakeChargeOptions } from "./RemakeChargeOptions";
+import type { RemakePricing } from "./approvalQueue";
 import { statusLabel } from "./floorStatus";
 import { httpsCallable } from "firebase/functions";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -40,7 +42,7 @@ export interface FloorDetail {
   orders: Array<{ orderId: string; status: string; guestId?: string | null; guestName?: string | null; shared?: boolean; subtotalMinor?: number; lines: Array<{ lineId: string; name: string; quantity: number; quantityCancelled?: number; quantityPaid?: number; quantityReserved?: number; unitPriceMinor?: number; notes?: string; comped?: boolean }> }>;
   tasks: Array<{ taskId: string; orderId?: string; orderComponentId?: string; readyBatchId?: string | null; preparationVersion?: number; approvalPending?: boolean; allergyFlag?: boolean; hasAllergyDisclosure?: boolean; alcoholApproval?: boolean; quantityApproval?: boolean; guestAllergens?: string[]; allergyText?: string; guestName?: string; name: string; quantity: number; status: string; stationName: string; remake?: boolean; pinned?: boolean }>;
   participants?: Array<{ participantId: string; displayName: string; unpaidClosed?: boolean; unpaidMinor?: number; unpaidBalanceMinor?: number }>;
-  remakes?: Array<{ remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
+  remakes?: Array<RemakePricing & { remakeId: string; name: string; guestName?: string | null; reason?: string | null; charge?: string | null; status: string }>;
   complaints?: Array<{ requestId: string; kind: string; note: string; status: string; remakeRequested?: boolean }>;
   accounts: Array<{ accountId: string; status: string; providerId?: string | null; billAmountMinor: number; lines: Array<{ name: string; quantity: number }> }>;
   payments: Array<{
@@ -67,20 +69,6 @@ function floorActionFailed(locale: string, he: boolean): string {
   if (locale === "ru") return "Не удалось выполнить действие";
   if (he || locale === "he") return "הפעולה נכשלה";
   return "Action failed";
-}
-
-function money(minor: number, currency: string, locale: string): string {
-  const code = /^[A-Z]{3}$/.test(currency) ? currency : "ILS";
-  const intl = locale === "he" ? "he-IL" : locale === "ar" ? "ar" : locale === "ru" ? "ru-RU" : "en-US";
-  try {
-    return new Intl.NumberFormat(intl, {
-      style: "currency",
-      currency: code,
-      maximumFractionDigits: 2,
-    }).format(minor / 100);
-  } catch {
-    return `${(minor / 100).toFixed(2)} ${code}`;
-  }
 }
 
 function statusTone(status: string): string {
@@ -518,13 +506,10 @@ function ManagerFloor({ restaurantId, branchId, role, he, locale = he ? "he" : "
                     <span>{remake.guestName ? `${remake.guestName}: ` : ""}{remake.name}{remake.reason ? ` · ${remake.reason}` : ""}</span>
                     {staffCanCorrectSentItems(role) ? (
                       <span className="floor-inline-actions">
-                        {(["ONCE", "TWICE", "NONE"] as const).map((charge) => (
-                          <button key={charge} type="button" className="secondary-action" disabled={busy || correctionReason.trim().length < 1} onClick={() => void run(() =>
-                            httpsCallable(getFirebaseFunctions(), "priceRemake")({
-                              sessionId: selected, remakeId: remake.remakeId, charge, reason: correctionReason.trim(),
-                            })
-                          )}>{charge === "ONCE" ? floorCopy("חיוב פעם אחת", "Charge once", "Одна оплата", "تحصيل مرة واحدة") : charge === "TWICE" ? floorCopy("חיוב פעמיים", "Charge twice", "Две оплаты", "تحصيل مرتين") : floorCopy("ללא חיוב", "No charge", "Без оплаты", "بدون تحصيل")}</button>
-                        ))}
+                        <RemakeChargeOptions pricing={remake} language={locale} disabled={busy || !correctionReason.trim()}
+                          onChoose={charge => void run(() => httpsCallable(getFirebaseFunctions(), "priceRemake")({
+                            sessionId: selected, remakeId: remake.remakeId, charge, reason: correctionReason.trim(),
+                          }))} />
                       </span>
                     ) : null}
                   </li>

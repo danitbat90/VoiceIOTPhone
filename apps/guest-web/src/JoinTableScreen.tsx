@@ -1,4 +1,4 @@
-import { LanguageSwitcher, LOCALES, ThemeToggle, useI18n, useTheme, type Locale } from "@voice-iot-waiter/i18n";
+import { LanguageSwitcher, LOCALES, ThemeToggle, isLocale, useI18n, useTheme, type Locale } from "@voice-iot-waiter/i18n";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { classifyGuestError, type GuestEntryServices, type GuestJoinResult, type GuestNotice, type GuestTablePreview } from "./entryFlow";
 import { noticeText } from "./guestNotice";
@@ -18,6 +18,7 @@ const labels = {
     closed: "The table is not open yet",
     askStaff: "Please ask a host or staff member to open the table.",
     whyClosed: "Staff open the table to prevent remote orders.",
+    full: "This table is full. Ask a staff member for help.",
     retry: "Check again",
     loading: "Connecting…",
     joining: "Joining…",
@@ -41,6 +42,7 @@ const labels = {
     closed: "השולחן עדיין לא נפתח",
     askStaff: "נא לפנות למארחת או לאיש צוות כדי לפתוח את השולחן.",
     whyClosed: "פתיחת שולחן דרך הצוות מונעת הזמנות מרחוק.",
+    full: "השולחן מלא. פנו לצוות לעזרה.",
     retry: "בדיקה מחדש",
     loading: "מתחברים…",
     joining: "מצטרפים…",
@@ -64,6 +66,7 @@ const labels = {
     closed: "Стол ещё не открыт",
     askStaff: "Попросите сотрудника открыть стол.",
     whyClosed: "Стол открывает сотрудник, чтобы предотвратить удалённые заказы.",
+    full: "За этим столом нет свободных мест. Обратитесь к персоналу.",
     retry: "Проверить снова",
     loading: "Подключение…",
     joining: "Присоединение…",
@@ -87,6 +90,7 @@ const labels = {
     closed: "الطاولة ليست مفتوحة بعد",
     askStaff: "يرجى الطلب من أحد أفراد الطاقم فتح الطاولة.",
     whyClosed: "يفتح الطاقم الطاولة لمنع الطلبات عن بُعد.",
+    full: "الطاولة ممتلئة. اطلبوا المساعدة من الطاقم.",
     retry: "إعادة التحقق",
     loading: "جارٍ الاتصال…",
     joining: "جارٍ الانضمام…",
@@ -110,6 +114,7 @@ const labels = {
     closed: "La mesa aún no está abierta",
     askStaff: "Pide al personal que abra la mesa.",
     whyClosed: "El personal abre la mesa para evitar pedidos a distancia.",
+    full: "Esta mesa está llena. Pide ayuda al personal.",
     retry: "Comprobar de nuevo",
     loading: "Conectando…",
     joining: "Uniéndote…",
@@ -133,6 +138,7 @@ const labels = {
     closed: "La table n’est pas encore ouverte",
     askStaff: "Demandez au personnel d’ouvrir la table.",
     whyClosed: "Le personnel ouvre la table pour éviter les commandes à distance.",
+    full: "Cette table est complète. Demandez de l’aide au personnel.",
     retry: "Vérifier à nouveau",
     loading: "Connexion…",
     joining: "Connexion à la table…",
@@ -149,7 +155,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
   services: GuestEntryServices;
   onJoined: (visit: GuestJoinResult) => void;
 }) {
-  const { t, locale, dir } = useI18n();
+  const { t, locale, dir, setLocale } = useI18n();
   const { syncSavedPalette } = useTheme();
   const copy = labels[locale];
   const [attempt, setAttempt] = useState(0);
@@ -170,12 +176,16 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
         if (disposed) return;
         const table = await services.preview(token);
         if (disposed) return;
-        if (table.movedVisit && services.resumeMovedVisit) {
-          const visit = await services.resumeMovedVisit(token);
-          if (!disposed) joinedRef.current(visit);
+        const resume = table.movedVisit ? services.resumeMovedVisit : services.resumeVisit;
+        if (table.status === "OPEN" && (table.movedVisit || table.ownDisplayName) && resume) {
+          const visit = await resume(token);
+          if (!disposed) {
+            if (visit.language && isLocale(visit.language)) setLocale(visit.language);
+            joinedRef.current(visit);
+          }
           return;
         }
-        setName(table.ownDisplayName ?? "");
+        setName(current => current || table.ownDisplayName || "");
         setPreview(table);
       } catch (error) {
         if (!disposed) setNotice(classifyGuestError(error, "join"));
@@ -183,7 +193,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
     }
     void load(publicToken);
     return () => { disposed = true; };
-  }, [publicToken, services, attempt]);
+  }, [publicToken, services, attempt, setLocale]);
 
   useEffect(() => {
     if (!preview?.themeId) return;
@@ -204,7 +214,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
       const failure = classifyGuestError(error, "join");
       setNotice(failure);
       if (failure === "table-not-open") setPreview({ ...preview, status: "CLOSED", joinedGuests: [] });
-      else if (failure !== "network") setPreview(null);
+      else if (failure !== "network" && failure !== "table-full") setPreview(null);
     } finally {
       pending.current = false;
       setJoining(false);
@@ -221,6 +231,7 @@ export function JoinTableScreen({ publicToken, services, onJoined }: {
   const errorCopy = notice === "invalid-token" ? copy.invalid
     : notice === "revoked-token" ? copy.revoked
     : notice === "disabled-token" ? copy.disabled
+    : notice === "table-full" ? copy.full
     : notice === "network" ? copy.network
     : notice ? noticeText(notice, t) : null;
 

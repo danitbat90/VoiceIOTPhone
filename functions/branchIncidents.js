@@ -46,7 +46,20 @@ export function collectBranchIncidents({ scope, rows, clearing = [], settings = 
   };
   const isLate = (value) => millis(value) > 0 && nowMs - millis(value) >= lateMs;
   for (const { session, tasks = [], requests = [], intents = [], failures = [] } of rows) {
-    if (!sameBranch(session, scope) || session.status !== "OPEN") continue;
+    if (!sameBranch(session, scope) || !["OPEN", "CLOSED"].includes(session.status)) continue;
+    if (session.status === "CLOSED") {
+      for (const request of requests) {
+        if (!sameBranch(request, scope) || request.tableSessionId !== session.id || !request.complaint
+          || request.managerStatus !== "PENDING" || !String(request.note ?? "").trim()) continue;
+        add(session, `complaint:${session.id}:${request.id}`, ["complaint"], request.requestedAtMs, "approvals", true);
+        result.at(-1).closedComplaint = {
+          requestId: request.id, sessionId: session.id, tableLabel: session.tableLabel ?? "",
+          kind: request.kind, note: request.note, remakeRequested: request.remakeRequested === true,
+          remakeDeclined: request.remakeDeclined === true, managerStatus: "PENDING",
+        };
+      }
+      continue;
+    }
     const valid = (row) => sameBranch(row, scope) && row.tableSessionId === session.id;
     const pickups = new Map();
     const latePreparation = new Map();
@@ -119,10 +132,12 @@ const fail = (code, message) => { throw Object.assign(new Error(message), { code
 /** Exported for trusted scheduled notifications as well as the scoped manager callable. */
 export async function loadBranchIncidents(db, scope, nowMs = Date.now()) {
   const scoped = (name) => db.collection(name).where("restaurantId", "==", scope.restaurantId).where("branchId", "==", scope.branchId);
-  const [restaurant, sessions, tables] = await Promise.all([
+  const [restaurant, sessions, tables, pending] = await Promise.all([
     db.collection("restaurants").doc(scope.restaurantId).get(),
     scoped("tableSessions").where("status", "==", "OPEN").get(),
     scoped("tables").get(),
+    db.collectionGroup("serviceRequests").where("restaurantId", "==", scope.restaurantId)
+      .where("branchId", "==", scope.branchId).where("managerStatus", "==", "PENDING").get(),
   ]);
   const rows = await Promise.all(sessions.docs.map(async (session) => {
     const [tasks, requests, intents, failures] = await Promise.all([
@@ -133,6 +148,18 @@ export async function loadBranchIncidents(db, scope, nowMs = Date.now()) {
     ]);
     return { session: dataOf(session), tasks: tasks.docs.map(dataOf), requests: requests.docs.map(dataOf),
       intents: intents.docs.map(dataOf), failures: failures.docs.map(dataOf) };
+  }));
+  const openIds = new Set(sessions.docs.map(doc => doc.id));
+  const closed = new Map();
+  for (const doc of pending.docs) {
+    const parent = doc.ref.parent.parent;
+    if (!parent || parent.parent.id !== "tableSessions" || openIds.has(parent.id)) continue;
+    if (!closed.has(parent.id)) closed.set(parent.id, []);
+    closed.get(parent.id).push(dataOf(doc));
+  }
+  await Promise.all([...closed].map(async ([id, requests]) => {
+    const session = await db.collection("tableSessions").doc(id).get();
+    if (session.exists && session.data().status === "CLOSED") rows.push({ session: dataOf(session), requests });
   }));
   const clearing = await Promise.all(tables.docs.map(dataOf)
     .filter((table) => table.seatingStatus === "NEEDS_CLEARING" && !table.activeTableSessionId && table.clearingSessionId)

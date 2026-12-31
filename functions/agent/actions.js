@@ -1,3 +1,4 @@
+import { operatingAvailable } from "../orderingAvailability.js";
 import { randomUUID } from "node:crypto";
 import { matchModifierOption } from "./modifierFollowUp.js";
 
@@ -20,15 +21,6 @@ function lineTotal(line) {
 
 function subtotal(items) {
   return money(asArray(items).reduce((sum, line) => sum + finiteNumber(line.lineTotal, "Line total", { min: 0 }), 0));
-}
-
-function operatingAvailable(restaurant, branch, table) {
-  return restaurant?.active !== false
-    && restaurant?.orderingEnabled !== false
-    && branch?.active !== false
-    && branch?.orderingEnabled !== false
-    && table?.active !== false
-    && !["PAUSED", "CLOSED"].includes(String(branch?.kitchenStatus ?? "OPEN"));
 }
 
 async function getCanonicalOperationalState(tx, db, context) {

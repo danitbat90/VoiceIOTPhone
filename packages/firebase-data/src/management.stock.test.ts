@@ -12,6 +12,14 @@ describe("four-state menu stock", () => {
     });
   });
 
+  it("shows the tighter limit and keeps item stock when the branch is available", () => {
+    const item = { stockStatus: "LIMITED", stockLeft: 2 };
+    expect(resolveMenuStock(item, { stockStatus: "AVAILABLE" }).stockLeft).toBe(2);
+    expect(resolveMenuStock(item, { stockStatus: "LIMITED", stockLeft: 4 }).stockLeft).toBe(2);
+    expect(resolveMenuStock(item, { stockStatus: "LIMITED", stockLeft: 1 }).stockLeft).toBe(1);
+    expect(resolveMenuStock({ stockStatus: "OUT_OF_STOCK" }, { stockStatus: "AVAILABLE" }).available).toBe(false);
+  });
+
   it("lets a branch override restaurant stock without inventing a remaining count", () => {
     expect(resolveMenuStock(
       { available: true, stockStatus: "AVAILABLE" },

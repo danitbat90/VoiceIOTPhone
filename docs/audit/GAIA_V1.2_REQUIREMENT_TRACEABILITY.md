@@ -3,7 +3,7 @@
 Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+Local verification update (30 December 2026): ZIP baseline `eeed675` plus local changes through IMP-47 (FOCUSED_QA_PASSED) and IMP-50 (FOCUSED_QA_PASSED). The current tree has 41 of 82 implementation stories with focused checks passed (50%) and 41 open. Four of 25 QA-only stories passed locally and 21 remain open. Earlier local checks used `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
 
 ## How to read this matrix
 
@@ -27,24 +27,24 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 | R04 | Owner and Shift Manager — audit history | PARTIALLY_IMPLEMENTED | IMP-06 |
 | R05 | Authorized staff — open table | IMPLEMENTED_AND_VERIFIED | - |
 | R06 | Guest — QR/NFC entry | PARTIALLY_IMPLEMENTED | QA-04, IMP-14 |
-| R07 | Guest — Join table | PARTIALLY_IMPLEMENTED | IMP-07, QA-04 |
-| R08 | Guest — rejoin and identity | PARTIALLY_IMPLEMENTED | IMP-08, IMP-09, IMP-57 (FOCUSED_QA_PASSED) |
-| R09 | Guest — all screens and Gaia | PARTIALLY_IMPLEMENTED | IMP-08, IMP-10, IMP-11, QA-03, IMP-72 |
+| R07 | Guest — Join table | PARTIALLY_IMPLEMENTED | IMP-07 (FOCUSED_QA_PASSED), QA-04 |
+| R08 | Guest — rejoin and identity | PARTIALLY_IMPLEMENTED | IMP-08 (FOCUSED_QA_PASSED), IMP-09, IMP-57 (FOCUSED_QA_PASSED) |
+| R09 | Guest — all screens and Gaia | PARTIALLY_IMPLEMENTED | IMP-08 (FOCUSED_QA_PASSED), IMP-10, IMP-11, QA-03, IMP-72 |
 | R10 | Guest — Chat | PARTIALLY_IMPLEMENTED | IMP-12, IMP-13 |
-| R11 | Guest — voice and mute | PARTIALLY_IMPLEMENTED | IMP-15, IMP-16 (FOCUSED_QA_PASSED), QA-05 |
+| R11 | Guest — voice and mute | PARTIALLY_IMPLEMENTED | IMP-15 (FOCUSED_QA_PASSED), IMP-16 (FOCUSED_QA_PASSED), QA-05 |
 | R12 | Guest and Owner — privacy and retention | PARTIALLY_IMPLEMENTED | IMP-16 (FOCUSED_QA_PASSED), BLK-02, CLR-01, IMP-20 |
 | R13 | Guest — Gaia ordering and recommendations | PARTIALLY_IMPLEMENTED | IMP-11, IMP-17 (FOCUSED_QA_PASSED), QA-06, IMP-18 |
 | R14 | Owner and Guest — restaurant information | PARTIALLY_IMPLEMENTED | QA-06, IMP-19 |
 | R15 | Guest — Menu | PARTIALLY_IMPLEMENTED | IMP-23, IMP-24, QA-07 |
 | R16 | Guest — Dish details and modifiers | IMPLEMENTED_AND_VERIFIED | - |
-| R17 | Guest — allergen selection and safety | PARTIALLY_IMPLEMENTED | IMP-25, IMP-70 |
-| R18 | Owner and Shift Manager — availability | PARTIALLY_IMPLEMENTED | IMP-21, QA-07, IMP-77 |
+| R17 | Guest — allergen selection and safety | PARTIALLY_IMPLEMENTED | IMP-25, IMP-70 (FOCUSED_QA_PASSED) |
+| R18 | Owner and Shift Manager — availability | PARTIALLY_IMPLEMENTED | IMP-21 (FOCUSED_QA_PASSED), QA-07, IMP-77 |
 | R19 | Guest — My order | PARTIALLY_IMPLEMENTED | IMP-26, QA-07 |
 | R20 | Guest and authorized staff — Confirm and send | PARTIALLY_IMPLEMENTED | IMP-27, QA-07 |
-| R21 | Guest and staff — drink timing choices | IMPLEMENTED_TESTS_INCOMPLETE | IMP-83 (FOCUSED_QA_PASSED), QA-08 |
-| R22 | Guest and staff — synchronized drink timing | PARTIALLY_IMPLEMENTED | IMP-29, QA-08 |
-| R23 | Backend and Bar — scheduled release | PARTIALLY_IMPLEMENTED | IMP-28, QA-08 |
-| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17 (FOCUSED_QA_PASSED), IMP-22, IMP-27, IMP-55 (FOCUSED_QA_PASSED) |
+| R21 | Guest and staff — drink timing choices | IMPLEMENTED_TESTS_INCOMPLETE | IMP-83 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED) |
+| R22 | Guest and staff — synchronized drink timing | PARTIALLY_IMPLEMENTED | IMP-29 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED) |
+| R23 | Backend and Bar — scheduled release | PARTIALLY_IMPLEMENTED | IMP-28 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED) |
+| R24 | Guest, staff and Kitchen — food routing | PARTIALLY_IMPLEMENTED | IMP-17 (FOCUSED_QA_PASSED), IMP-22 (FOCUSED_QA_PASSED), IMP-27, IMP-55 (FOCUSED_QA_PASSED) |
 | R25 | Shift Manager — allergy approval | PARTIALLY_IMPLEMENTED | CLR-01, IMP-30 (FOCUSED_QA_PASSED), QA-09 (FOCUSED_QA_PASSED) |
 | R26 | Shift Manager — first alcohol | PARTIALLY_IMPLEMENTED | QA-09 (FOCUSED_QA_PASSED), IMP-33 |
 | R27 | Guest, staff and Shift Manager — quantity approval | PARTIALLY_IMPLEMENTED | QA-09 (FOCUSED_QA_PASSED), IMP-34 |
@@ -54,20 +54,20 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 | R31 | Guest — For the table and split allocation | IMPLEMENTED_TESTS_INCOMPLETE | QA-10 |
 | R32 | Authorized staff — Staff order entry | PARTIALLY_IMPLEMENTED | IMP-36, CLR-04, QA-11 |
 | R33 | Authorized staff — menu, cart and submit | PARTIALLY_IMPLEMENTED | IMP-37, QA-11 |
-| R34 | Guest and Runners — Service requests | PARTIALLY_IMPLEMENTED | IMP-40, IMP-42, QA-12 |
-| R35 | Guest, Runners and Shift Manager — complaints | PARTIALLY_IMPLEMENTED | IMP-40, IMP-42, QA-12 |
-| R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), QA-12 |
-| R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-41, QA-12 |
+| R34 | Guest and Runners — Service requests | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
+| R35 | Guest, Runners and Shift Manager — complaints | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
+| R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
+| R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-41 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
 | R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24 |
-| R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 |
-| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13 |
+| R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 (FOCUSED_QA_PASSED) |
+| R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), QA-13 |
 | R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24, IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 |
-| R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40, QA-13, QA-23 |
+| R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23 |
 | R43 | Runners — cash correction | PARTIALLY_IMPLEMENTED | QA-13, IMP-52 |
 | R44 | Guest — Demo Card checkout | IMPLEMENTED_AND_VERIFIED | - |
 | R45 | Guest and Shift Manager — payment recovery | PARTIALLY_IMPLEMENTED | QA-13, IMP-53, BLK-03 (deferred), IMP-49 (deferred), QA-19 |
 | R46 | Guest — Receipt and goodbye | PARTIALLY_IMPLEMENTED | QA-13, CLR-05, IMP-54, IMP-49 (deferred) |
-| R47 | Hostess, Runners and Guest — paid-to-clear lifecycle | PARTIALLY_IMPLEMENTED | IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74 |
+| R47 | Hostess, Runners and Guest — paid-to-clear lifecycle | PARTIALLY_IMPLEMENTED | IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), QA-13, CLR-05, IMP-74 |
 | R48 | Station workers and managers — station access | PARTIALLY_IMPLEMENTED | IMP-03 (FOCUSED_QA_PASSED), QA-15, IMP-63 |
 | R49 | Station workers — kiosk operation | IMPLEMENTED_TESTS_MISSING | QA-14 |
 | R50 | Station workers — station language | PARTIALLY_IMPLEMENTED | IMP-58, QA-15 |
@@ -83,9 +83,9 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 | R60 | Hostess — Move table | PARTIALLY_IMPLEMENTED | IMP-57 (FOCUSED_QA_PASSED), QA-15, IMP-74 |
 | R61 | Shift Manager and Owner — live console | PARTIALLY_IMPLEMENTED | IMP-02 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), IMP-66 (FOCUSED_QA_PASSED), QA-16 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED) |
 | R62 | Shift Manager — phone notifications | BLOCKED | BLK-04 |
-| R63 | Shift Manager and Owner — Edit, void and comp | PARTIALLY_IMPLEMENTED | IMP-28, IMP-44 (FOCUSED_QA_PASSED), IMP-48, IMP-64 (FOCUSED_QA_PASSED), QA-16 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED) |
-| R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED) |
-| R65 | Owner — Menu and items | PARTIALLY_IMPLEMENTED | IMP-21, IMP-69, IMP-70, IMP-71, QA-17 |
+| R63 | Shift Manager and Owner — Edit, void and comp | PARTIALLY_IMPLEMENTED | IMP-28 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), QA-16 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED) |
+| R64 | Shift Manager — Close unpaid seat | PARTIALLY_IMPLEMENTED | IMP-45 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), QA-16 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED) |
+| R65 | Owner — Menu and items | PARTIALLY_IMPLEMENTED | IMP-21 (FOCUSED_QA_PASSED), IMP-69 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED), IMP-71, QA-17 |
 | R66 | Owner and Guest — menu translation | PARTIALLY_IMPLEMENTED | IMP-72, QA-17 |
 | R67 | Owner — Stations and routing | PARTIALLY_IMPLEMENTED | IMP-02 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-73, IMP-74, QA-17 |
 | R68 | Owner — Tables and floor layout | IMPLEMENTED_TESTS_INCOMPLETE | QA-17 |
@@ -99,7 +99,7 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 | R76 | Owner and Shift Manager — sales and VAT | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
 | R77 | Shift Manager — cash reconciliation | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
 | R78 | Owner and Shift Manager — report exceptions | PARTIALLY_IMPLEMENTED | IMP-77 (FOCUSED_QA_PASSED), QA-18 |
-| R80 | All roles — active-scope cleanup | PARTIALLY_IMPLEMENTED | IMP-47, IMP-81, CLR-07 |
+| R80 | All roles — active-scope cleanup | PARTIALLY_IMPLEMENTED | IMP-47 (FOCUSED_QA_PASSED), IMP-81, CLR-07 |
 | R81 | Guest and Owner — PayPlus card payments | OPTIONAL_DEFERRED | IMP-04, IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred) |
 
 ## Requirements
@@ -284,22 +284,22 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 4 (Allergies), Guest: Menu (pages 3–4, 9, 19–20, 24, 38, 50)
 - **Expected behavior:** Provide predefined allergens and free text; Hide my allergens is session-only; distinguish guest concerns from verified dish data; missing or unverified data is flagged for staff review; free text is never automatically verified or treated as proof of safety; declarations trigger item holds. Unknown or unavailable data must not produce a safe claim; preserve valid disclosures through edits, submission and review; do not expose private free text to unrelated diners.
-- **Actual implementation:** Predefined and free-text allergies are captured and held. The Hide my allergens picker only lists allergens found on the menu and has no free-text entry; live voice drops allergen filters.
+- **Actual implementation:** Predefined and free-text allergies are captured and held. Owners use a predefined allergen list on dish forms. The Hide my allergens picker only lists allergens found on the menu and has no free-text entry; live voice drops allergen filters.
 - **Source:** `GuestDishDetailsSheet.tsx:192-242`; `functions/guestAllergens.js` `guestAllergenSelection` (29); `guestMenuBrowse.ts` `matchesAllergenFilter` (156), `allergenPickerOptions` (191); `functions/agent/safety.js` `allergyDisclosureResult` (591); `functions/guestExperience.js` `liveToolArgs` (1310)
 - **Existing automated tests:** `functions/guestAllergens.test.js:41`; `GuestExperience.test.tsx:2443`; `functions/agent/safety.test.js:123`; E2E 59 (UI); E2E 12 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Complete the allergen picker and preserve allergen filters in live voice. Stories: IMP-25, IMP-70.
+- **Remaining work:** Complete the guest allergen picker and preserve allergen filters in live voice. Stories: IMP-25, IMP-70 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R18 – Owner and Shift Manager — availability
 
 - **Specification section:** 4, Shift manager, Admin: Menu and items (pages 2–4, 8–9, 19, 46–47, 49–50, 61)
 - **Expected behavior:** Only authorized Owner or Shift Manager changes Available, Only N left, Out of stock or Hide; order acceptance decrements finite stock without overselling; zero becomes Out; synchronize Admin, manager, open guest menu, cart, Gaia and Staff order entry; record stock-out time. Concurrent last-unit orders cannot both succeed; reject stale selections, refresh stock and preserve unaffected cart lines; Kitchen and Bar have no stock-changing action.
-- **Actual implementation:** Four stock states work and branch limited stock decrements. Item-level limited stock does not decrement. Automatic branch depletion and manual stock-outs now generate report events.
+- **Actual implementation:** Orders decrement every applicable item and branch limit in one transaction. The lower limit governs availability. Depletion writes a timestamp and one branch audit event. Manual stock-out events use the source update time. Both last-unit races admitted one order.
 - **Source:** `functions/branchStock.js` `assertBranchStock` (40), `planLimitedStock` (52), `applyLimitedStock` (70); `management.ts` `setMenuItemStock` (727), `setMenuItemBranchStock` (735); `ManagerQueue.tsx:452`; `RestaurantOperations.tsx:1635,1745`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:936,1008`; `functions/guestExperience.test.js:1611`; `management.stock.test.ts:5`; `firestore.rules.test.ts:473`
 - **Manual evidence:** None documented.
-- **Remaining work:** Unify stock handling so every limited count decrements and every stock-out records its time. Stories: IMP-21, QA-07, IMP-77 (FOCUSED_QA_PASSED).
+- **Remaining work:** Verify stock and ordering across rendered screens in QA-07. Stories: IMP-21 (FOCUSED_QA_PASSED), QA-07, IMP-77 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R19 – Guest — My order
@@ -328,44 +328,44 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 4 (Order submission and drink timing); approved mixed-order drink timing decision of 29 December 2026 (pages 2–3, 9, 17, 24–25, 39–40)
 - **Expected behavior:** Now is always available. With Starters is available only when a starter course exists in the current order or in an earlier active order of that diner. With Mains is available only when a main course exists in the current order or in an earlier active order of that diner. Options that cannot be assigned to an existing relevant course are not displayed. When Now is the only option, drinks go Now without a question. Food-only carts never prompt. Dessert and other course types do not create timing options. Reject stale or invalid timing choices with a clear validation result and re-present valid choices; never silently assign the drink to a different course; never use another diner's course or an already completed course.
-- **Actual implementation:** IMP-83 (FOCUSED_QA_PASSED) is implemented in the working tree. Guest cart, chat, voice, Staff order entry and submission offer Now plus only the starter or main courses that exist in the same submitted order or in an earlier active order of that diner. Dessert and other course types add no option. A stale choice is rejected with a clear timing message and the cart is kept. A shared dish and a personal drink are separate submitted orders, so they do not offer each other's courses until IMP-28 links them.
+- **Actual implementation:** IMP-83 (FOCUSED_QA_PASSED) is implemented in the working tree. Guest cart, chat, voice, Staff order entry and submission offer Now plus only the starter or main courses that exist in the same submitted order or in an earlier active order of that diner. Dessert and other course types add no option. A stale choice is rejected with a clear timing message and the cart is kept. Personal and shared lines in one submission can link to the same course. A mixed card releases its linked drink regardless of task order. Voiding the only main cancels its unstarted drink and updates the bill. Another guest’s course leaves the drink held.
 - **Source:** `functions/drinkTiming.js` `drinkTimingOptions`, `foodCourse`, `guestCourseTasks`; `functions/courseLinks.js` `linkDrink`; `functions/phoneOrdering.js` `submitOrder`; `functions/guestExperience.js` `projectGuestBranchMenu`; `functions/guestLiveCart.js` `submitGuestLiveCart`; `guestDrinkTiming.ts` `availableDrinkTimings`; `GuestExperience.tsx`; `guestFlowLabels.ts`; `StaffOrderEntry.tsx`
-- **Existing automated tests:** `functions/drinkTiming.test.js`; `functions/phoneOrdering.test.js` (mixed-order drink timing); `functions/guestExperience.test.js`; `GuestExperience.test.tsx`; `StaffOrderEntry.test.tsx`; E2E 05 (callable); E2E 70, 71 (UI); E2E 56 (UI, not run in this audit)
-- **Manual evidence:** None documented.
-- **Remaining work:** Complete the remaining drink-timing browser verification in QA-08. Stories: IMP-83 (FOCUSED_QA_PASSED), QA-08.
+- **Existing automated tests:** `functions/drinkTiming.test.js`; `functions/phoneOrdering.test.js` (mixed-order drink timing); `functions/guestExperience.test.js`; `GuestExperience.test.tsx`; `StaffOrderEntry.test.tsx`; E2E 05 (callable); E2E 70, 71 (UI); E2E 56 (UI, passed locally)
+- **Local browser evidence:** QA-08 (FOCUSED_QA_PASSED) passed in Edge. **Manual evidence:** None documented.
+- **Remaining work:** Run full regression across guest and staff entry. Stories: IMP-83 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED).
 - **Classification:** IMPLEMENTED_TESTS_INCOMPLETE
 
 ### R22 – Guest and staff — synchronized drink timing
 
 - **Specification section:** 4, Guest: Chat (pages 3, 9, 16–17, 23–25, 39–40)
 - **Expected behavior:** Quick reply, typed answer, voice, cart and Staff order entry use the same eligible choices; show the selected value before confirmation; persist it per drink item and order association; retain it through channel changes and retries; later rounds do not overwrite earlier selections. When alternatives exist and timing is unresolved, request clarification before sending; never silently substitute another timing.
-- **Actual implementation:** Timing is stored per drink across channels. Typed replies must match the exact label, and an ambiguous choice is silently discarded.
+- **Actual implementation:** Timing is stored per drink across channels. A natural typed answer can set one drink’s timing. A bare choice with multiple unresolved drinks prompts for the drink. Negated and uncertain answers leave the timing unchanged.
 - **Source:** `GuestExperience.tsx` `matchingTiming` (1150), `chooseTiming` (1156), `applyChannelTiming` (1178); `guestDrinkTiming.ts` `matchNamedDrinkTiming`; `functions/drinkTiming.js` `applyExplicitDrinkTiming` (83); `functions/guestLiveCart.js` `setGuestLiveDrinkTiming` (369)
-- **Existing automated tests:** `GuestExperience.test.tsx:373,932,1104`; `functions/guestExperience.test.js:1566`; E2E 57 (UI, not run in this audit)
-- **Manual evidence:** `docs/qa/DEFECT_LOG.md` records QA-07 closed on 2026-12-19 and notes clipped timing chips at 390x844.
-- **Remaining work:** Accept natural typed phrasing and ask which drink is meant when ambiguous. Stories: IMP-29, QA-08.
+- **Existing automated tests:** `GuestExperience.test.tsx:373,932,1104`; `functions/guestExperience.test.js:1566`; E2E 57 (UI, passed locally)
+- **Local browser evidence:** QA-08 (FOCUSED_QA_PASSED) passed in Edge. **Manual evidence:** `docs/qa/DEFECT_LOG.md` records QA-07 closed on 2026-12-19 and notes clipped timing chips at 390x844.
+- **Remaining work:** Run full regression across channels. Stories: IMP-29 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R23 – Backend and Bar — scheduled release
 
 - **Specification section:** 4, Bar (pages 2–3, 6–9, 24–25, 39–40)
 - **Expected behavior:** Store original timing on every drink; associate course-timed drinks with the correct guest and food order/course, including later rounds; release only when that course reaches the selected state and all approvals clear; Bar displays recorded timing regardless of release sequence. A different guest, another round or repeated approval must not prematurely release or duplicate a drink; stale course references cannot silently become Now.
-- **Actual implementation:** Course-timed drinks release when their linked course is ready. Voids do not reconcile linked drinks, shared and personal lines cannot link, and card release can miss a course.
-- **Source:** `functions/courseLinks.js` `linkDrink` (20), `releaseReadyDrinks` (39), `reconcileLinkedDrinks` (61); `functions/phoneFloor.js` `advanceCard` (275); `functions/sharedDrafts.js:68`; `functions/floorCorrections.js:241-247`
-- **Existing automated tests:** `functions/phoneFloor.test.js:873`; `functions/phoneOrdering.test.js:360`; E2E 06-08 (callable). `functions/drinkCourseLink.test.js` covers an unused module.
-- **Manual evidence:** None documented.
-- **Remaining work:** Fix linking, release and cancellation reconciliation. Stories: IMP-28, QA-08.
+- **Actual implementation:** Course-timed drinks release when their linked course is ready. Personal and shared lines in one submission can link to the same course. A mixed card releases its linked drink regardless of task order. Voiding the only main cancels its unstarted drink and updates the bill. Another guest’s course leaves the drink held.
+- **Source:** `functions/courseLinks.js` `linkDrink`, `releaseReadyDrinks`, `reconcileLinkedDrinks`; `functions/phoneFloor.js` `advanceCard`; `functions/phoneOrdering.js` `submitOrder`; `functions/floorCorrections.js` `adjustSubmittedOrderLine`
+- **Existing automated tests:** `functions/phoneFloor.test.js:873`; `functions/phoneOrdering.test.js:360`; E2E 06-08 (callable). `functions/drinkCourseLink.test.js` exercises courseLinks.js.
+- **Local browser evidence:** QA-08 (FOCUSED_QA_PASSED) passed in Edge. **Manual evidence:** None documented.
+- **Remaining work:** Run full regression across stations and later rounds. Stories: IMP-28 (FOCUSED_QA_PASSED), QA-08 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R24 – Guest, staff and Kitchen — food routing
 
 - **Specification section:** 3, 5 (Routing) (pages 2–3, 6–9, 22, 24–25, 37–40)
 - **Expected behavior:** Every eligible food item routes to its configured preparation station on that guest's confirmation; no table consensus or separate start-mains action is required; Gaia reports only actual sent, ready and served statuses. A paused or invalid destination cannot yield false sent status; preserve recoverable order state and surface the problem.
-- **Actual implementation:** Eligible food routes to its configured station on confirmation. Setting kitchen status to Busy blocks all submissions. IMP-55 (FOCUSED_QA_PASSED) shows each routed item on the station it is assigned to. IMP-17 (FOCUSED_QA_PASSED) lets Gaia report each submitted dish from its own preparation task: `PENDING` and `IN_PROGRESS` are Sent; `HELD` with `approvalPending` on the dish or an option is Waiting for approval; `HELD` course-timed drinks are Sent with a note naming the course; `READY` is Ready; `SERVED` is Served. Rejected and cancelled dishes are listed separately. A missing, duplicate or unknown task is reported as unverifiable. The whole lookup is unverifiable when orders or earlier task batches change during it or when it finds more than 800 tasks in total.
-- **Source:** `functions/phoneOrdering.js:543,601-657,823`; `functions/guestExperience.js:583,926,1123`; `functions/agent/actions.js:31`; `ManagerQueue.tsx:418`
+- **Actual implementation:** Eligible food routes to its configured station on confirmation. Guest, staff and Gaia paths accept BUSY and block PAUSED, CLOSED and disabled ordering. Staff entry and the live voice cart use the same availability check as submission. IMP-55 (FOCUSED_QA_PASSED) shows each routed item on the station it is assigned to. IMP-17 (FOCUSED_QA_PASSED) lets Gaia report each submitted dish from its own preparation task: `PENDING` and `IN_PROGRESS` are Sent; `HELD` with `approvalPending` on the dish or an option is Waiting for approval; `HELD` course-timed drinks are Sent with a note naming the course; `READY` is Ready; `SERVED` is Served. Rejected and cancelled dishes are listed separately. A missing, duplicate or unknown task is reported as unverifiable. The whole lookup is unverifiable when orders or earlier task batches change during it or when it finds more than 800 tasks in total.
+- **Source:** `functions/orderingAvailability.js`, `functions/phoneOrdering.js`, `functions/guestExperience.js`, `functions/agent/actions.js`, `ManagerQueue.tsx`
 - **Existing automated tests:** `functions/phoneOrdering.test.js:60`; `functions/guestTableView.test.js:527`; E2E 09 (callable); `walking-skeleton.spec.ts:3` (UI); `IMP-17` tests in `functions/guestExperience.test.js`
 - **Manual evidence:** None documented.
-- **Remaining work:** Align the Busy kitchen status with order acceptance. Station display and Gaia status reporting are covered under R53 and R13. The local F4 and E5 retests passed; verify live voice routing under R13. Stories: IMP-17 (FOCUSED_QA_PASSED), IMP-22, IMP-27, IMP-55 (FOCUSED_QA_PASSED).
+- **Remaining work:** Verify live voice routing under R13 and complete IMP-27. Stories: IMP-17 (FOCUSED_QA_PASSED), IMP-22 (FOCUSED_QA_PASSED), IMP-27, IMP-55 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R25 – Shift Manager — allergy approval
@@ -471,22 +471,22 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 3, 4 (Service requests), Guest: Service requests (pages 1–4, 6–7, 9, 17, 28–29, 42, 59)
 - **Expected behavior:** Chat, Menu category and request sheet expose enabled Water, Napkins, Cutlery, High chair, Takeaway box and Call staff actions; Something else opens Chat; one tap sends to Runners or the owner-configured station; My requests shows type, time and live Sent/Done; allow pending cancellation and clear Back/Close. Rejected sends are not listed as sent; duplicate retries do not create jobs; completed requests cannot be cancelled; simple information creates no job.
-- **Actual implementation:** Service buttons, My requests and cancellation work. Chat only recognizes exact phrases, and the sheet adds a Bill button and complaint forms outside the configured set.
+- **Actual implementation:** Service buttons, My requests and cancellation work. The sheet offers enabled services and Something else. Complaints follow configured station routing and remain in Approvals after closure until acknowledged. Deployment requires the serviceRequests collection-group index in firestore.indexes.json.
 - **Source:** `GuestServiceScreen.tsx`; `chatServiceIntent.ts` `chatServiceIntent` (6); `functions/guestExperience.js` `sendGuestServiceRequest` (169), `cancelGuestServiceRequest` (217); `AdminSettings.tsx:348`
-- **Existing automated tests:** `GuestServiceScreen.test.tsx:28,82`; `functions/guestExperience.test.js:867`; `tests/standalone/chatServiceIntent.test.mjs`; E2E 15, 16 (callable)
+- **Existing automated tests:** `e2e/tests/floor.spec.ts` (QA-12), `GuestServiceScreen.test.tsx`; `functions/guestExperience.test.js:867`; `tests/standalone/chatServiceIntent.test.mjs`; E2E 15, 16 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Recognize natural service requests in chat and voice and align the sheet with configured buttons. Stories: IMP-40, IMP-42, QA-12.
+- **Remaining work:** Verify deployed routing and multilingual browser behavior. Stories: IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R35 – Guest, Runners and Shift Manager — complaints
 
 - **Specification section:** 4 (Returned dishes and complaints), Guest: Service requests (pages 3, 5–7, 29, 45–47)
 - **Expected behavior:** Cold, wrong, missing or returned dishes and other complaints enter Chat; Gaia apologizes and offers remake where applicable; create runner assistance and notify manager for every issue, including declined remakes and non-food concerns. If remake is declined or unavailable, retain the complaint and escalation; do not silently turn it into an ordinary note or duplicate the request.
-- **Actual implementation:** Recognized complaints get an apology, a remake offer and manager escalation. Detection is a fixed regex list, so noise or AC complaints are missed.
+- **Actual implementation:** Recognized complaints get an apology, a remake offer and manager escalation. Chat and finalized voice transcripts recognize tested service, complaint and cash phrases across six languages. Cash opens review of the guest share. Retries reuse the event key. Long complaint notes retain the beginning and end within 240 characters.
 - **Source:** `chatServiceIntent.ts:9-15`; `GuestExperience.tsx` `processServiceIntent` (941), `chooseComplaintRemake` (982), `declineComplaintRemake` (1003); `functions/floorCorrections.js` `requestGuestComplaint` (348), `acknowledgeGuestComplaint` (441); `ApprovalsBoard.tsx:183`
-- **Existing automated tests:** `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:2215`; E2E 51 (callable)
+- **Existing automated tests:** `e2e/tests/corrections.spec.ts` (QA-12), `GuestExperience.voiceTurn.test.tsx`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:2215`; E2E 51 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Detect free-form complaints, honor configured routing, and keep unacknowledged complaints visible. Stories: IMP-40, IMP-42, QA-12.
+- **Remaining work:** Verify the deployed index and run full regression. Stories: IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R36 – Guest, Kitchen and Bar — remake preparation
@@ -497,18 +497,18 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 - **Source:** `functions/floorCorrections.js` `remakeTasks` (271), `createRemake` (317); `stationTickets.ts:131-155`; `runnerJobs.ts` `preparationItems` (91); `StationLine.tsx` `StationRemakeBadge` (62)
 - **Existing automated tests:** `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression and browser verification for IMP-38. Stories: IMP-38 (FOCUSED_QA_PASSED), QA-12.
+- **Remaining work:** Run full-system regression and browser verification for IMP-38. Stories: IMP-38 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R37 – Shift Manager — remake pricing
 
 - **Specification section:** 4 (Returned dishes and complaints), Shift manager (pages 5–6, 9, 45–47, 60–61)
 - **Expected behavior:** Show guest name, original dish, reason and price; explicitly choose one charge with remake free, two charges including replacement, or no charge for the entire dish; update bill, audit and report exactly once. Keep undecided pricing visible; reject conflicting repeats and prevent invalid financial adjustments to previously settled amounts.
-- **Actual implementation:** Once, twice and no-charge pricing exist. Price is not displayed and unpriced remakes can be stranded by auto-close. IMP-39 (FOCUSED_QA_PASSED) gives a twice-charged remake line and its options their own unpaid state.
-- **Source:** `functions/floorCorrections.js` `priceRemake` (465); `ApprovalsBoard.tsx:315,376-404`; `FloorPanel.tsx:488-502`; `functions/phoneFloor.js` `finishSettledVisit` (190)
+- **Actual implementation:** Once, twice and no-charge pricing exist. Approvals and Floor show the remake price including applicable options. Paid or reserved dishes cannot be waived. A closed seat cannot be charged twice. The visit stays open until pricing is decided. IMP-39 (FOCUSED_QA_PASSED) gives a twice-charged remake line and its options their own unpaid state.
+- **Source:** `functions/floorCorrections.js` `priceRemake`, `remakePricing`, `finishSettledVisit`; `ApprovalsBoard.tsx`, `FloorPanel.tsx`, `RemakeChargeOptions.tsx`
 - **Existing automated tests:** `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable); IMP-39 tests in `functions/phoneFloor.test.js`
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-39, show price, and keep undecided remakes resolvable. Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-41, QA-12.
+- **Remaining work:** Run full regression for IMP-39 and IMP-41 (FOCUSED_QA_PASSED) and complete QA-12 (FOCUSED_QA_PASSED). Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-41 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R38 – Guest — shared Bill
@@ -526,22 +526,22 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 4 (Payment and splitting), Guest: Bill, Guest: Pay (pages 3–5, 30–34)
 - **Expected behavior:** Own share includes applicable allocated shared amounts; multi-guest and item selection supports eligible unpaid quantities; remaining balance excludes settled and locked amounts; Pay displays precise VAT-inclusive coverage, amount and Back; replace paid own-share action with View receipt. Reject empty or excessive selection; refresh and explain changed balances; Back or cancel cannot charge or lose existing payments.
-- **Actual implementation:** Own share, selection and remaining balance open a Pay step with coverage and no tips. Pay for others lacks whole-guest selection.
+- **Actual implementation:** Own share, selection and remaining balance open a Pay step with coverage and no tips. Pay for others selects all available units and shares for a diner. Cash-only bills open the Pay step from Pay remaining balance. A paid share offers View receipt when payment details are available. A new payable order restores Pay my share.
 - **Source:** `GuestExperience.tsx` `reviewRemainder` (1346), `reviewMyPayment` (1360), Pay step (1706), actions (2057-2083); `GuestDinerBill.tsx:84`; `useGuestBill.ts` `currentTarget` (13)
-- **Existing automated tests:** `GuestExperience.test.tsx:1571,2235`; `guestBillSummary.test.ts:58`; E2E 19 (UI)
+- **Existing automated tests:** `GuestExperience.test.tsx` (IMP-50 (FOCUSED_QA_PASSED)), `e2e/tests/corrections.spec.ts` (IMP-50 (FOCUSED_QA_PASSED)); `guestBillSummary.test.ts:58`; E2E 19 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Add guest-level selection, label the remaining balance consistently, and replace Pay my share with View receipt. Stories: QA-13, IMP-50.
+- **Remaining work:** Complete QA-13 and full regression. Stories: QA-13, IMP-50 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R40 – Guest and backend — payment locks
 
 - **Specification section:** 4 (Payment and splitting) (pages 4–5, 9–10, 30–34)
 - **Expected behavior:** Server-owned allocations and idempotency protect each payable quantity/share and remaining balance; pending cash is locked against competing checkout; simultaneous guests cannot overpay; new orders do not change existing reservations. Cancel explicitly releases only the caller's pending reservation; failure creates no payment; concurrent losers refresh; collection and cancellation cannot both succeed.
-- **Actual implementation:** Server-side claims and idempotency prevent double payment. IMP-43 (FOCUSED_QA_PASSED) allocates manual cash to selected guests, items or the full remainder and rejects unallocated partial amounts. IMP-44 (FOCUSED_QA_PASSED) lets guests pay shares of the remaining quantity of a partially voided shared line. A legacy separate-bill hold remains.
+- **Actual implementation:** Server-side claims and idempotency prevent double payment. IMP-43 (FOCUSED_QA_PASSED) allocates manual cash to selected guests, items or the full remainder and rejects unallocated partial amounts. IMP-44 (FOCUSED_QA_PASSED) lets guests pay shares of the remaining quantity of a partially voided shared line. Selected items go directly to payment. The guest reservation action and public creation callable were removed. Existing holds can still be cancelled. Hosted payment reservations remain internal.
 - **Source:** `functions/phoneFloor.js` `claimSelection` (1546), `createItemPaymentAccount` (1015), `cancelItemPaymentAccount` (1986), `settleRemainder` (138); `functions/payments/allocations.js` `claimShares` (60); `FloorPanel.tsx:466`; `GuestExperience.tsx:1961`
-- **Existing automated tests:** `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable)
+- **Existing automated tests:** `GuestExperience.test.tsx` (IMP-47 (FOCUSED_QA_PASSED)), `functions/phoneFloor.test.js` (reserved account cancellation); E2E 24, 26, 27 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-39, IMP-43 and IMP-44; retire the separate-bill hold. Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47, QA-13.
+- **Remaining work:** Run full-system regression for IMP-39, IMP-43 and IMP-44 and IMP-47 (FOCUSED_QA_PASSED). Stories: IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), QA-13.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R41 – Owner and Guest — payment configuration
@@ -559,11 +559,11 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 4 (Cash), Guest: Pay, Runners (pages 4–5, 7–8, 10, 31–34, 41–42, 46, 61)
 - **Expected behavior:** Cash action states exact amount; create runner card with table, diner, payer and amount; Bill shows Waiting for runner; one tap anywhere records collected cash without a dialog; update Bill, manager and cash reporting; guest may cancel before collection and switch enabled method. Cash works independently of PayPlus and remains fully available while the PayPlus toggle is OFF. Resolve cancellation versus collection atomically; failed collection leaves job recoverable; repeated taps cannot record additional cash.
-- **Actual implementation:** Cash requests lock the share and runners collect with one tap. Chat and voice only recognize exact phrases.
+- **Actual implementation:** Cash requests lock the share and runners collect with one tap. Natural cash requests open review of the guest share.
 - **Source:** `functions/phoneFloor.js` `createGuestPaymentRequest` (1106), `recordStaffPayment` (1285), `cancelGuestPaymentRequest` (2052); `functions/runnerFloorIdentity.js`; `RunnersBoard.tsx` `complete` (161); `cashPaymentIntent.ts`
 - **Existing automated tests:** `functions/phoneFloor.test.js:993,1045`; `GuestExperience.test.tsx:1755`; `RunnersBoard.test.tsx:33`; E2E 25 (callable); E2E 61 (UI request only)
 - **Manual evidence:** None documented.
-- **Remaining work:** Recognize natural cash requests and verify the rendered runner collection. Stories: IMP-40, QA-13, QA-23.
+- **Remaining work:** Verify the rendered runner collection. Stories: IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R43 – Runners — cash correction
@@ -614,11 +614,11 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 3, 5, Hostess (pages 1–3, 5, 7–9, 31, 36, 42, 44, 57)
 - **Expected behavior:** Fully settled table automatically becomes Needs clearing on Hostess and Runners; no new party joins the completed visit; only authorized staff clearing returns it to Free; preserve old bill/history; next party requires a new staff open. Prevent clearing with unpaid balances or unresolved payment locks; stale clearing actions cannot clear a new visit; show unpaid warning and manager escalation.
-- **Actual implementation:** A fully paid and served visit becomes Needs clearing. Corrections that zero the bill do not trigger this. IMP-45 (FOCUSED_QA_PASSED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared. Under the approved decision, recovery is for the active `Shift Manager` of that restaurant and branch only; `Platform Admin` is not authorized for exceptional recovery.
-- **Source:** `functions/phoneFloor.js` `finishSettledVisit` (190), `closeTableSession` (2139); `functions/seating.js` `performClearTable` (150); `functions/floorCorrections.js` `writeProjection` (149); `SeatingBoard.tsx:941`
+- **Actual implementation:** A fully paid and served visit becomes Needs clearing. A paid visit moves to Needs clearing when a correction settles the balance and preparation has finished. An entirely comped visit with no payment remains eligible for manual closure. IMP-45 (FOCUSED_QA_PASSED) removes exceptional closure and lets a Shift Manager resolve a table stuck by an earlier one so it can be cleared. Under the approved decision, recovery is for the active `Shift Manager` of that restaurant and branch only; `Platform Admin` is not authorized for exceptional recovery.
+- **Source:** `functions/floorCorrections.js` `finishSettledVisit`; `functions/phoneFloor.js` `closeTableSession`; `functions/seating.js` `performClearTable` (150); `functions/floorCorrections.js` `writeProjection` (149); `SeatingBoard.tsx:941`
 - **Existing automated tests:** `functions/phoneFloor.test.js:225`; `functions/seating.test.js:350`; `RunnersBoard.test.tsx:89`; E2E 01, 46 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-45; trigger clearing after settling corrections. Stories: IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48, QA-13, CLR-05, IMP-74.
+- **Remaining work:** Run full regression for IMP-45 and IMP-48 (FOCUSED_QA_PASSED) and complete QA-13. Stories: IMP-09, IMP-45 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), QA-13, CLR-05, IMP-74.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R48 – Station workers and managers — station access
@@ -796,33 +796,33 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 4 (Edits, voids, comps and refunds), Shift manager (pages 5–6, 8–10, 45–47, 55, 61)
 - **Expected behavior:** Only authorized management edits submitted items, voids quantities or comps an item to zero; require reason; update affected modifiers, totals, preparation, pickup and financial impact; preserve original item history and audit. Reject empty reason, invalid quantity, unauthorized changes and adjustments conflicting with settled or reserved money; prevent duplicate adjustment.
-- **Actual implementation:** Edit, void and comp require a reason and are audited. IMP-64 (FOCUSED_QA_PASSED) keeps bill, dish and option task quantities aligned, applies a retried correction once and requires a reason for legacy cancellation. IMP-44 (FOCUSED_QA_PASSED) keeps the remaining shares of a partially voided shared dish payable.
+- **Actual implementation:** Edit, void and comp require a reason and are audited. Voiding the last main reconciles its linked drinks. IMP-64 (FOCUSED_QA_PASSED) keeps bill, dish and option task quantities aligned, applies a retried correction once and requires a reason for legacy cancellation. IMP-44 (FOCUSED_QA_PASSED) keeps the remaining shares of a partially voided shared dish payable.
 - **Source:** `functions/floorCorrections.js` `adjustSubmittedOrderLine` (195), `cancelOpenTasks` (174); `FloorPanel.tsx:333-370,511`; `functions/phoneFloor.js:388-435`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1682,1712`; `FloorPanel.test.tsx:139`; `functions/endOfDayMath.test.js:196`
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-44 and IMP-64; complete before/after audit. QA-16 passed locally. Stories: IMP-28, IMP-44 (FOCUSED_QA_PASSED), IMP-48, IMP-64 (FOCUSED_QA_PASSED), QA-16, IMP-68 (FOCUSED_QA_PASSED).
+- **Remaining work:** Run full-system regression for IMP-44 and IMP-64; complete before/after audit. QA-16 passed locally. Stories: IMP-28 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), QA-16, IMP-68 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R64 – Shift Manager — Close unpaid seat
 
 - **Specification section:** 4 (Payment and splitting), Shift manager (pages 5–6, 8–10, 45–47, 55, 61)
 - **Expected behavior:** Only Shift Manager may close an unpaid guest with a mandatory reason; preserve individual unpaid amount and audit attribution; distinguish exceptional closure from collected sales; other guests and their obligations remain intact; report closed seats. Reject unauthorized or reasonless closure and unresolved locks; do not substitute whole-table closure or invent payment; prevent accidental clearing of unrelated debt.
-- **Actual implementation:** A branch Shift Manager or an active Platform Admin can close an unpaid seat. Owners are denied. IMP-65 (FOCUSED_QA_PASSED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. Under the approved decision, unpaid-seat closure is financial only, preparation tasks remain unchanged and explicit Void is separate. IMP-45 (FOCUSED_QA_PASSED) removes whole-table closure with a balance, and its exceptional recovery is for the `Shift Manager` only; `Platform Admin` is not authorized for exceptional recovery.
+- **Actual implementation:** A branch Shift Manager or an active Platform Admin can close an unpaid seat. Owners are denied. IMP-65 (FOCUSED_QA_PASSED) writes off and records only the guest's unpaid remainder and stops a closed seat from taking on new debt. Under the approved decision, unpaid-seat closure is financial only, preparation tasks remain unchanged and explicit Void is separate. A settled paid visit closes once service is complete. IMP-45 (FOCUSED_QA_PASSED) removes whole-table closure with a balance, and its exceptional recovery is for the `Shift Manager` only; `Platform Admin` is not authorized for exceptional recovery.
 - **Source:** `functions/floorCorrections.js` `canCloseSeat` (47), `closeUnpaidSeat` (560); `FloorPanel.tsx:514-530`; `functions/phoneOrdering.js:509`
 - **Existing automated tests:** `functions/phoneFloor.test.js:1712,1814`; `FloorPanel.test.tsx:139`
 - **Manual evidence:** None documented.
-- **Remaining work:** Run full-system regression for IMP-65 and IMP-45; decide Platform Admin access to Close unpaid seat itself. Void is unavailable on a line after it is written off. Stories: IMP-45 (FOCUSED_QA_PASSED), IMP-48, IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68 (FOCUSED_QA_PASSED).
+- **Remaining work:** Run full-system regression for IMP-65 and IMP-45; decide Platform Admin access to Close unpaid seat itself. Void is unavailable on a line after it is written off. Stories: IMP-45 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), QA-16, IMP-68 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R65 – Owner — Menu and items
 
 - **Specification section:** 2, 7, Admin: Menu and items (pages 2–4, 6, 9, 11–12, 49–50)
 - **Expected behavior:** Owner creates and reorders categories; creates, edits and archives/deletes dishes; Hebrew source name and description, VAT-inclusive price, upload/replace photo, allergen list and verification, vegetarian/vegan, alcohol, universal sharing, course, dynamic station including custom stations, availability and required/paid/free option groups. Validate required data and option pricing; reject unauthorized changes; archive removes new ordering eligibility without destroying historical orders.
-- **Actual implementation:** Owners can create categories and dishes. Existing dishes cannot have price, allergens, dietary tags, course or options edited, and several fields are free text.
-- **Source:** `RestaurantOperations.tsx` `MenuItemForm` (1993), `ModifierForm` (2108), dish editing (1641-1738); `menuOrders.ts` `createMenuItem` (318), `createModifierGroup` (335); `ImageUploadFields.tsx`
-- **Existing automated tests:** `RestaurantOperations.test.tsx:102,255`; E2E 67, 68 (UI)
+- **Actual implementation:** Owners can create categories and dishes. Item-level stock decrements on submission. Owners can edit dish details and modifier options. Category changes stay within the same restaurant and menu. Existing option IDs are preserved. The guest menu and new orders use the updated values, while submitted orders retain their original prices. Creation and editing use predefined allergen choices, dietary toggles and a fixed course list. Legacy values are visible and retained until explicitly corrected.
+- **Source:** `RestaurantOperations.tsx` `DishFields`, `MenuItemForm`, `ModifierForm`; `menuOrders.ts` `updateMenuItemDetails`, `updateModifierGroup`; `firestore.rules`; `ImageUploadFields.tsx`
+- **Existing automated tests:** `RestaurantOperations.test.tsx:102,255`; E2E 67, 68 (UI); `menu-stations.spec.ts` (IMP-69 (FOCUSED_QA_PASSED) and IMP-70 (FOCUSED_QA_PASSED)); `menuCatalog.rules.test.ts`; `phoneOrdering.test.js` (IMP-69 (FOCUSED_QA_PASSED))
 - **Manual evidence:** None documented.
-- **Remaining work:** Complete dish editing and replace free-text fields with structured controls. Stories: IMP-21, IMP-69, IMP-70, IMP-71, QA-17.
+- **Remaining work:** Complete IMP-71 and owner acceptance in QA-17. Stories: IMP-21 (FOCUSED_QA_PASSED), IMP-69 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED), IMP-71, QA-17.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R66 – Owner and Guest — menu translation
@@ -972,11 +972,11 @@ Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Hist
 
 - **Specification section:** 2, 4, 8 (pages 2–6, 9–14, 22–27, 31–36, 44, 49–61)
 - **Expected behavior:** Remove active UI, navigation, settings, assistant prompts, suggestions, methods, report placeholders and operational instructions for excluded capabilities, auto-open, obsolete waiter-dependent actions and table-wide confirmation gates; preserve historical documentation, stored transactions, audit history and necessary backward-compatible read paths; retain Cash, simulated Demo Card, staff entry and paid-for-others functionality; the optional PayPlus capability and its payment-provider abstractions are preserved behind the PayPlus toggle. Legacy records remain readable without offering prohibited new actions; stale settings or clients cannot reactivate excluded flows; remove misleading controls rather than presenting them as future options.
-- **Actual implementation:** Most excluded flows are removed. Service charge, legacy start-mains exports and legacy conversation paths remain.
+- **Actual implementation:** Most excluded flows are removed. New separate-bill reservations are retired. Service charge, legacy start-mains exports and legacy conversation paths remain.
 - **Source:** `functions/phoneOrdering.js` `serviceChargeMinor` (33); `firestore.rules:351-357,1014,1192`; `functions/index.js:1295,1481`; `ConversationsPanel.tsx`
 - **Existing automated tests:** `AdminSettings.test.tsx:16`; `firestore.rules.test.ts:136,830`; `functions/phoneFloor.test.js:225,845`; E2E 23 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Remove remaining legacy operational paths. Stories: IMP-47, IMP-81, CLR-07.
+- **Remaining work:** Remove remaining legacy operational paths. Stories: IMP-47 (FOCUSED_QA_PASSED), IMP-81, CLR-07.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R81 – Guest and Owner — PayPlus card payments

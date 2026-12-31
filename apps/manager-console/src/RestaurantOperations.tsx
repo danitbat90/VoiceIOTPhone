@@ -3,6 +3,8 @@ import {
   createMenuCategory,
   createMenuItem,
   createModifierGroup,
+  updateModifierGroup,
+  updateMenuItemDetails,
   setMenuActive,
   setMenuCategoryActive,
   setMenuItemImageUrl,
@@ -32,10 +34,11 @@ import {
   type ModifierGroup,
   type RestaurantProfile,
 } from "@voice-iot-waiter/firebase-data";
-import { LOCALES, type Locale } from "@voice-iot-waiter/i18n";
+import { LOCALES, MESSAGES, type Locale } from "@voice-iot-waiter/i18n";
 import { httpsCallable } from "firebase/functions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getDb, getFirebaseFunctions } from "./firebase";
+import { allergenName } from "./allergenNames";
 import { ImageUploadFields, imageValueFromForm } from "./ImageUploadFields";
 
 type Props = {
@@ -1649,6 +1652,18 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                             menuOpCopy(locale, "המנה הועברה לארכיון", "Dish archived", "Блюдо архивировано", "تمت أرشفة الطبق"));
                         }}>{menuOpCopy(locale, "העברה לארכיון", "Archive dish", "В архив", "أرشفة الطبق")}</button>
                       )}
+                      <form className="operations-form wide" onSubmit={event => {
+                        event.preventDefault();
+                        const data = new FormData(event.currentTarget);
+                        void run(() => updateMenuItemDetails(getDb(), item.id, dishDetails(data)),
+                          menuOpCopy(locale, "המנה נשמרה", "Dish saved", "Блюдо сохранено", "تم حفظ الطبق"));
+                      }}>
+                        <div className="form-grid">
+                          <DishFields item={item} locale={locale} categories={categories.filter(category =>
+                            category.menuId === item.menuId && (category.active || category.id === item.categoryId))} />
+                        </div>
+                        <button type="submit" disabled={busy}>{menuOpCopy(locale, "שמירת פרטי המנה", "Save dish details", "Сохранить данные блюда", "حفظ تفاصيل الطبق")}</button>
+                      </form>
                       <form className="menu-verification-row" key={JSON.stringify([item.id, item.isAlcohol])} onSubmit={(event) => {
                         event.preventDefault();
                         const data = new FormData(event.currentTarget);
@@ -1735,7 +1750,10 @@ export function RestaurantOperations({ mode, restaurant, branches, locale }: Pro
                         <label>{menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية")}<select name="allergenStatus" defaultValue={item.allergenDataStatus}>{knowledgeStatusOptions(locale)}</select></label>
                         <button type="submit" disabled={busy}>{menuOpCopy(locale, "אימות", "Save verification", "Сохранить проверку", "حفظ التحقق")}</button>
                       </form>
-                      <p>{modifiers.filter((group) => group.menuItemId === item.id).map((group) => group.name).join(" · ") || menuOpCopy(locale, "אין תוספות", "No modifiers", "Нет модификаторов", "لا توجد إضافات")}</p>
+                      {modifiers.filter(group => group.menuItemId === item.id).map(group => (
+                        <ModifierForm key={JSON.stringify([group.id, group.options.map(option => option.id)])} group={group} restaurantId={restaurant.id} items={[item]}
+                          busy={busy} locale={locale} run={run} cacheTranslations={cacheCatalogTranslations} />
+                      ))}
                       <StockStatusSelect
                         status={itemStock.stockStatus}
                         stockLeft={itemStock.stockLeft}
@@ -1990,6 +2008,84 @@ function ProfileEditor({ restaurant, busy, locale, run, message, error }: {
   );
 }
 
+function dishDetails(data: FormData) {
+  return {
+    categoryId: String(data.get("categoryId")),
+    price: Number(data.get("price")),
+    aliases: csv(data.get("aliases")),
+    ingredients: csv(data.get("ingredients")),
+    allergens: data.getAll("allergens").map(String),
+    mayContain: data.getAll("mayContain").map(String),
+    dietaryTags: data.getAll("dietary").map(String),
+    courseType: String(data.get("course")),
+    flavorTags: csv(data.get("flavors")),
+    recommendationTags: csv(data.get("recommendations")),
+    spiceLevel: String(data.get("spice")) as MenuItem["spiceLevel"],
+    portionDescription: String(data.get("portion")),
+    servesPeople: Number(data.get("serves")),
+    preparationTimeMin: Number(data.get("prepMin")),
+    preparationTimeMax: Number(data.get("prepMax")),
+    quickPreparation: data.has("quick"),
+  };
+}
+
+function DishFields({ locale, categories, preferredCategoryId, item }: {
+  locale: string;
+  categories: MenuCategory[];
+  preferredCategoryId?: string;
+  item?: MenuItem;
+}) {
+  const allergens = Object.keys(MESSAGES.en.guest.allergenLabels);
+  const dietary = ["vegan", "vegetarian", "gluten-free", "dairy", "fish", "pescatarian"];
+  const courses = ["starter", "main", "dessert", "drink"];
+  const legacy = menuOpCopy(locale, "ערך ישן לתיקון", "Legacy value to correct", "Устаревшее значение", "قيمة قديمة للتصحيح");
+  function choices(name: string, label: string, ids: string[], selected: string[] = []) {
+    return <fieldset>
+      <legend>{label}</legend>
+      {ids.map(id => <label key={id}>
+        <input name={name} type="checkbox" value={id} defaultChecked={selected.includes(id)} />
+        {name === "dietary" ? id : allergenName(locale, id)}
+      </label>)}
+      {selected.filter(id => !ids.includes(id)).map(id => <label key={id}>
+        <input name={name} type="checkbox" value={id} defaultChecked />{legacy}: {id}
+      </label>)}
+    </fieldset>;
+  }
+  return <>
+        <Field label={menuOpCopy(locale, "קטגוריה", "Category", "Категория", "الفئة")}>
+          <select name="categoryId" required defaultValue={item?.categoryId ?? preferredCategoryId}>
+            {categories.map((category) => {
+              const parentName = category.parentCategoryId
+                ? categories.find((row) => row.id === category.parentCategoryId)?.name
+                : "";
+              return <option key={category.id} value={category.id}>{parentName ? `${parentName} / ${category.name}` : category.name}</option>;
+            })}
+          </select>
+        </Field>
+        <Field label={menuOpCopy(locale, "מחיר", "Price", "Цена", "السعر")}><input name="price" type="number" min="0" step="0.01" defaultValue={item?.price} required /></Field>
+        <Field label={menuOpCopy(locale, "שמות חלופיים", "Aliases", "Псевдонимы", "الأسماء البديلة")}><input name="aliases" defaultValue={item?.aliases?.join(", ")} /></Field>
+        <Field label={menuOpCopy(locale, "מרכיבים", "Ingredients", "Ингредиенты", "المكوّنات")}><input name="ingredients" defaultValue={item?.ingredients?.join(", ")} /></Field>
+        {choices("allergens", menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية"), allergens, item?.allergens)}
+        {choices("mayContain", menuOpCopy(locale, "עלול להכיל", "May contain", "Может содержать", "قد يحتوي على"), allergens, item?.mayContain)}
+        {choices("dietary", menuOpCopy(locale, "תגיות תזונה", "Dietary tags", "Диетические теги", "وسوم النظام الغذائي"), dietary, item?.dietaryTags)}
+        <Field label={menuOpCopy(locale, "סוג מנה", "Course", "Тип блюда", "نوع الطبق")}>
+          <select name="course" defaultValue={item?.courseType ?? ""}>
+            <option value="">{menuOpCopy(locale, "ללא סוג", "No course", "Без типа", "بدون نوع")}</option>
+            {item?.courseType && !courses.includes(item.courseType) && <option value={item.courseType}>{legacy}: {item.courseType}</option>}
+            {courses.map(course => <option key={course} value={course}>{course}</option>)}
+          </select>
+        </Field>
+        <Field label={menuOpCopy(locale, "טעמים", "Flavor tags", "Вкусовые теги", "وسوم النكهة")}><input name="flavors" defaultValue={item?.flavorTags?.join(", ")} /></Field>
+        <Field label={menuOpCopy(locale, "מתאים להמלצה", "Recommendation tags", "Теги рекомендаций", "وسوم التوصية")}><input name="recommendations" defaultValue={item?.recommendationTags?.join(", ")} placeholder="kids, sharing, popular" /></Field>
+        <Field label={menuOpCopy(locale, "חריפות", "Spice", "Острота", "الحرارة")}><select name="spice" defaultValue={item?.spiceLevel}><option value="NONE">{menuOpCopy(locale, "ללא", "None", "Нет", "بدون")}</option><option value="MILD">{menuOpCopy(locale, "עדין", "Mild", "Слабая", "خفيف")}</option><option value="MEDIUM">{menuOpCopy(locale, "בינוני", "Medium", "Средняя", "متوسط")}</option><option value="HOT">{menuOpCopy(locale, "חריף", "Hot", "Острая", "حار")}</option><option value="VERY_HOT">{menuOpCopy(locale, "חריף מאוד", "Very hot", "Очень острая", "حار جداً")}</option></select></Field>
+        <Field label={menuOpCopy(locale, "תיאור מנה/גודל", "Portion", "Порция", "الحصة")}><input name="portion" defaultValue={item?.portionDescription} /></Field>
+        <Field label={menuOpCopy(locale, "מספר סועדים", "Serves", "Порций", "عدد الأشخاص")}><input name="serves" type="number" min="1" defaultValue={item?.servesPeople ?? 1} /></Field>
+        <Field label={menuOpCopy(locale, "זמן הכנה מינימלי", "Prep min", "Мин. время готовки", "الحد الأدنى للتحضير")}><input name="prepMin" type="number" min="0" defaultValue={item?.preparationTimeMin ?? 10} /></Field>
+        <Field label={menuOpCopy(locale, "זמן הכנה מקסימלי", "Prep max", "Макс. время готовки", "الحد الأقصى للتحضير")}><input name="prepMax" type="number" min="0" defaultValue={item?.preparationTimeMax ?? 15} /></Field>
+      <label className="checkbox-field"><input name="quick" defaultChecked={item?.quickPreparation} type="checkbox" />{menuOpCopy(locale, "הכנה מהירה", "Quick preparation", "Быстрое приготовление", "تحضير سريع")}</label>
+  </>;
+}
+
 function MenuItemForm({ restaurant, categories, stations, stationsReady, defaultCategoryId, busy, locale, run, cacheTranslations }: {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
@@ -2019,33 +2115,18 @@ function MenuItemForm({ restaurant, categories, stations, stationsReady, default
           const itemId = await createMenuItem(getDb(), {
             restaurantId: restaurant.id,
             menuId: category.menuId,
-            categoryId: category.id,
+            ...dishDetails(data),
             name: String(data.get("name")),
-            aliases: csv(data.get("aliases")),
             localizedNames: guestNamesFromForm(data, restaurant),
             description: String(data.get("description")),
-            price: Number(data.get("price")),
             currency: restaurant.currency,
             imageUrl: await imageValueFromForm(data, "imageUrl"),
-            ingredients: csv(data.get("ingredients")),
             ingredientDataStatus: String(data.get("ingredientDataStatus") ?? "UNKNOWN") as MenuItem["ingredientDataStatus"],
-            allergens: csv(data.get("allergens")),
-            mayContain: csv(data.get("mayContain")),
             allergenDataStatus: String(data.get("allergenDataStatus") ?? "UNKNOWN") as MenuItem["allergenDataStatus"],
-            dietaryTags: csv(data.get("dietary")),
-            flavorTags: csv(data.get("flavors")),
-            recommendationTags: csv(data.get("recommendations")),
             pairingItemIds: [],
-            spiceLevel: String(data.get("spice")) as MenuItem["spiceLevel"],
-            portionDescription: String(data.get("portion")),
             isAlcohol: data.has("isAlcohol"),
-            servesPeople: Number(data.get("serves")),
-            preparationTimeMin: Number(data.get("prepMin")),
-            preparationTimeMax: Number(data.get("prepMax")),
             kitchenStation: station?.name ?? "",
             preparationStationId,
-            courseType: String(data.get("course")),
-            quickPreparation: data.get("quick") === "on",
             available: true,
           });
           const callable = httpsCallable(getFirebaseFunctions(), "setMenuItemPreparationStation");
@@ -2056,36 +2137,14 @@ function MenuItemForm({ restaurant, categories, stations, stationsReady, default
     >
       <h3>{menuOpCopy(locale, "מנה חדשה", "New dish", "Новое блюдо", "طبق جديد")}</h3>
       <div className="form-grid">
-        <Field label={menuOpCopy(locale, "קטגוריה", "Category", "Категория", "الفئة")}>
-          <select name="categoryId" required defaultValue={preferredCategoryId}>
-            {categories.map((category) => {
-              const parentName = category.parentCategoryId
-                ? categories.find((row) => row.id === category.parentCategoryId)?.name
-                : "";
-              return <option key={category.id} value={category.id}>{parentName ? `${parentName} / ${category.name}` : category.name}</option>;
-            })}
-          </select>
-        </Field>
         <Field label={menuOpCopy(locale, "שם למטבח (עברית)", "Kitchen name (Hebrew)", "Название для кухни (иврит)", "اسم المطبخ (بالعبرية)")}><input name="name" required /></Field>
         <GuestNameFields restaurant={restaurant} locale={locale} />
+        <DishFields locale={locale} categories={categories} preferredCategoryId={preferredCategoryId} />
         <Field label={menuOpCopy(locale, "תיאור", "Description", "Описание", "الوصف")}><input name="description" /></Field>
-        <Field label={menuOpCopy(locale, "מחיר", "Price", "Цена", "السعر")}><input name="price" type="number" min="0" step="0.01" required /></Field>
         <ImageUploadFields name="imageUrl" locale={locale} disabled={busy} />
-        <Field label={menuOpCopy(locale, "שמות חלופיים", "Aliases", "Псевдонимы", "الأسماء البديلة")}><input name="aliases" /></Field>
-        <Field label={menuOpCopy(locale, "מרכיבים", "Ingredients", "Ингредиенты", "المكوّنات")}><input name="ingredients" /></Field>
-        <Field label={menuOpCopy(locale, "אלרגנים", "Allergens", "Аллергены", "مسببات الحساسية")}><input name="allergens" /></Field>
-        <Field label={menuOpCopy(locale, "עלול להכיל", "May contain", "Может содержать", "قد يحتوي على")}><input name="mayContain" /></Field>
         <Field label={menuOpCopy(locale, "אימות נתוני מרכיבים", "Ingredient data verification", "Проверка данных об ингредиентах", "التحقق من بيانات المكوّنات")}><select name="ingredientDataStatus" defaultValue="UNKNOWN">{knowledgeStatusOptions(locale)}</select></Field>
         <Field label={menuOpCopy(locale, "אימות נתוני אלרגנים", "Allergen data verification", "Проверка данных об аллергенах", "التحقق من بيانات مسببات الحساسية")}><select name="allergenDataStatus" defaultValue="UNKNOWN">{knowledgeStatusOptions(locale)}</select></Field>
-        <Field label={menuOpCopy(locale, "תגיות תזונה", "Dietary tags", "Диетические теги", "وسوم النظام الغذائي")}><input name="dietary" placeholder="vegan, gluten-free" /></Field>
-        <Field label={menuOpCopy(locale, "טעמים", "Flavor tags", "Вкусовые теги", "وسوم النكهة")}><input name="flavors" /></Field>
-        <Field label={menuOpCopy(locale, "מתאים להמלצה", "Recommendation tags", "Теги рекомендаций", "وسوم التوصية")}><input name="recommendations" placeholder="kids, sharing, popular" /></Field>
-        <Field label={menuOpCopy(locale, "חריפות", "Spice", "Острота", "الحرارة")}><select name="spice"><option value="NONE">{menuOpCopy(locale, "ללא", "None", "Нет", "بدون")}</option><option value="MILD">{menuOpCopy(locale, "עדין", "Mild", "Слабая", "خفيف")}</option><option value="MEDIUM">{menuOpCopy(locale, "בינוני", "Medium", "Средняя", "متوسط")}</option><option value="HOT">{menuOpCopy(locale, "חריף", "Hot", "Острая", "حار")}</option><option value="VERY_HOT">{menuOpCopy(locale, "חריף מאוד", "Very hot", "Очень острая", "حار جداً")}</option></select></Field>
-        <Field label={menuOpCopy(locale, "תיאור מנה/גודל", "Portion", "Порция", "الحصة")}><input name="portion" /></Field>
         <label><input type="checkbox" name="isAlcohol" />{menuOpCopy(locale, "מכיל אלכוהול", "Contains alcohol", "Содержит алкоголь", "يحتوي على كحول")}</label>
-        <Field label={menuOpCopy(locale, "מספר סועדים", "Serves", "Порций", "عدد الأشخاص")}><input name="serves" type="number" min="1" defaultValue="1" /></Field>
-        <Field label={menuOpCopy(locale, "זמן הכנה מינימלי", "Prep min", "Мин. время готовки", "الحد الأدنى للتحضير")}><input name="prepMin" type="number" min="0" defaultValue="10" /></Field>
-        <Field label={menuOpCopy(locale, "זמן הכנה מקסימלי", "Prep max", "Макс. время готовки", "الحد الأقصى للتحضير")}><input name="prepMax" type="number" min="0" defaultValue="15" /></Field>
         <Field label={menuOpCopy(locale, "תחנת הכנה", "Preparation station", "Станция приготовления", "محطة التحضير")}>
           <select name="preparationStationId" required defaultValue="">
             <option value="">{menuOpCopy(locale, "בחירת תחנה", "Choose a station", "Выберите станцию", "اختر محطة")}</option>
@@ -2095,9 +2154,7 @@ function MenuItemForm({ restaurant, categories, stations, stationsReady, default
           </select>
         </Field>
         {stationsReady && stations.every((row) => row.status !== "ACTIVE") ? <p role="status">{menuOpCopy(locale, "אין תחנת הכנה פעילה. הוסיפו או הפעילו תחנה לפני יצירת מנה.", "No active preparation station. Add or resume a station before creating a dish.", "Нет активной станции приготовления. Добавьте или возобновите станцию перед созданием блюда.", "لا توجد محطة تحضير نشطة. أضيفوا محطة أو أعيدوا تشغيلها قبل إنشاء طبق.")}</p> : null}
-        <Field label={menuOpCopy(locale, "סוג מנה", "Course", "Тип блюда", "نوع الطبق")}><input name="course" placeholder="starter, main, dessert" /></Field>
       </div>
-      <label className="checkbox-field"><input name="quick" type="checkbox" />{menuOpCopy(locale, "הכנה מהירה", "Quick preparation", "Быстрое приготовление", "تحضير سريع")}</label>
       <button className="primary-action" disabled={busy || !categories.length || !stationsReady || stations.every((row) => row.status !== "ACTIVE")}>
         {menuOpCopy(locale, "הוספת מנה", "Add dish", "Добавить блюдо", "إضافة طبق")}
       </button>
@@ -2105,15 +2162,16 @@ function MenuItemForm({ restaurant, categories, stations, stationsReady, default
   );
 }
 
-function ModifierForm({ restaurantId, items, busy, locale, run, cacheTranslations }: {
+function ModifierForm({ restaurantId, items, busy, locale, run, cacheTranslations, group }: {
+  group?: ModifierGroup;
   restaurantId: string;
   items: MenuItem[];
   busy: boolean;
   locale: string;
   run: (action: () => Promise<unknown>, success: string) => Promise<boolean>;
-  cacheTranslations: (kind: "category" | "dish" | "option", id: string) => Promise<void>;
+  cacheTranslations: (kind: "category" | "dish" | "option", id: string, missingOnly?: boolean) => Promise<void>;
 }) {
-  const [optionRows, setOptionRows] = useState([0]);
+  const [optionRows, setOptionRows] = useState(() => group?.options.map(option => option.id) ?? ["0"]);
   const nextRow = useRef(1);
   return (
     <form
@@ -2121,42 +2179,57 @@ function ModifierForm({ restaurantId, items, busy, locale, run, cacheTranslation
       onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        const options = optionRows.map(row => ({
-          id: crypto.randomUUID(),
-          name: String(data.get("option-" + row)).trim(),
-          priceDelta: Number(data.get("price-" + row)),
-          available: true,
-        }));
-        void run(() => createModifierGroup(getDb(), {
-          restaurantId,
-          menuItemId: String(data.get("itemId")),
-          name: String(data.get("name")),
-          required: data.get("required") === "on",
+        const options = optionRows.map(row => {
+          const existing = group?.options.find(option => option.id === row);
+          const name = String(data.get("option-" + row)).trim();
+          return {
+            id: group ? row : crypto.randomUUID(),
+            name,
+            priceDelta: Number(data.get("price-" + row)),
+            available: existing?.available ?? true,
+            ...(existing?.name === name && existing.localizedNames ? { localizedNames: existing.localizedNames } : {}),
+          };
+        });
+        const details = {
+          name: String(data.get("name")).trim(),
+          required: data.has("required"),
           minSelections: Number(data.get("min")),
           maxSelections: Number(data.get("max")),
           options,
-        }).then((groupId) => cacheTranslations("option", groupId)), menuOpCopy(locale, "קבוצת השינויים נוצרה", "Modifier group created", "Группа модификаторов создана", "تم إنشاء مجموعة الإضافات"));
+        };
+        void run(async () => {
+          if (group) {
+            await updateModifierGroup(getDb(), group.id, details);
+            if (group.name !== details.name || options.some(option => !group.options.some(old => old.id === option.id && old.name === option.name))) {
+              await cacheTranslations("option", group.id, true);
+            }
+          } else {
+            const groupId = await createModifierGroup(getDb(), { restaurantId, menuItemId: String(data.get("itemId")), ...details });
+            await cacheTranslations("option", groupId);
+          }
+        }, group ? menuOpCopy(locale, "הקבוצה נשמרה", "Group saved", "Группа сохранена", "تم حفظ المجموعة")
+          : menuOpCopy(locale, "קבוצת השינויים נוצרה", "Modifier group created", "Группа модификаторов создана", "تم إنشاء مجموعة الإضافات"));
       }}
     >
       <h3>{menuOpCopy(locale, "תוספות ושינויים", "Modifiers", "Модификаторы", "الإضافات والتعديلات")}</h3>
       <div className="form-grid">
-        <Field label={menuOpCopy(locale, "מנה", "Dish", "Блюдо", "الطبق")}><select name="itemId" required>{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>
-        <Field label={menuOpCopy(locale, "שם הקבוצה", "Group name", "Название группы", "اسم المجموعة")}><input name="name" placeholder={menuOpCopy(locale, "בחירת תוספת", "Choose a side", "Выберите дополнение", "اختر إضافة")} required /></Field>
+        {!group && <Field label={menuOpCopy(locale, "מנה", "Dish", "Блюдо", "الطبق")}><select name="itemId" required>{items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></Field>}
+        <Field label={menuOpCopy(locale, "שם הקבוצה", "Group name", "Название группы", "اسم المجموعة")}><input name="name" defaultValue={group?.name} placeholder={menuOpCopy(locale, "בחירת תוספת", "Choose a side", "Выберите дополнение", "اختر إضافة")} required /></Field>
         {optionRows.map((row, index) => <fieldset key={row}>
           <legend>{menuOpCopy(locale, "אפשרות", "Option", "Вариант", "خيار")} {index + 1}</legend>
-          <Field label={menuOpCopy(locale, "שם התוספת", "Option name", "Название варианта", "اسم الخيار")}><input name={"option-" + row} required pattern=".*\S.*" /></Field>
-          <Field label={menuOpCopy(locale, "תוספת מחיר", "Extra price", "Доплата", "سعر إضافي")}><input name={"price-" + row} type="number" min="0" step="0.01" defaultValue="0" required /></Field>
+          <Field label={menuOpCopy(locale, "שם התוספת", "Option name", "Название варианта", "اسم الخيار")}><input name={"option-" + row} defaultValue={group?.options.find(option => option.id === row)?.name} required pattern=".*\S.*" /></Field>
+          <Field label={menuOpCopy(locale, "תוספת מחיר", "Extra price", "Доплата", "سعر إضافي")}><input name={"price-" + row} type="number" min="0" step="0.01" defaultValue={group?.options.find(option => option.id === row)?.priceDelta ?? 0} required /></Field>
           {optionRows.length > 1 && <button type="button" onClick={() => setOptionRows(rows => rows.filter(id => id !== row))}>{menuOpCopy(locale, "הסרה", "Remove", "Удалить", "إزالة")}</button>}
         </fieldset>)}
         <button type="button" onClick={() => {
-          const id = nextRow.current++;
+          const id = group ? crypto.randomUUID() : String(nextRow.current++);
           setOptionRows(rows => [...rows, id]);
         }}>{menuOpCopy(locale, "הוספת אפשרות", "Add option", "Добавить вариант", "إضافة خيار")}</button>
-        <Field label={menuOpCopy(locale, "מינימום בחירות", "Minimum", "Минимум", "الحد الأدنى")}><input name="min" type="number" min="0" defaultValue="0" /></Field>
-        <Field label={menuOpCopy(locale, "מקסימום בחירות", "Maximum", "Максимум", "الحد الأقصى")}><input name="max" type="number" min="1" defaultValue="1" /></Field>
+        <Field label={menuOpCopy(locale, "מינימום בחירות", "Minimum", "Минимум", "الحد الأدنى")}><input name="min" type="number" min="0" defaultValue={group?.minSelections ?? 0} /></Field>
+        <Field label={menuOpCopy(locale, "מקסימום בחירות", "Maximum", "Максимум", "الحد الأقصى")}><input name="max" type="number" min="1" defaultValue={group?.maxSelections ?? 1} /></Field>
       </div>
-      <label className="checkbox-field"><input name="required" type="checkbox" />{menuOpCopy(locale, "בחירה חובה", "Required", "Обязательно", "إلزامي")}</label>
-      <button className="primary-action" disabled={busy || !items.length}>{menuOpCopy(locale, "הוספת קבוצה", "Add group", "Добавить группу", "إضافة مجموعة")}</button>
+      <label className="checkbox-field"><input name="required" type="checkbox" defaultChecked={group?.required} />{menuOpCopy(locale, "בחירה חובה", "Required", "Обязательно", "إلزامي")}</label>
+      <button className="primary-action" disabled={busy || !items.length}>{group ? menuOpCopy(locale, "שמירת קבוצה", "Save group", "Сохранить группу", "حفظ المجموعة") : menuOpCopy(locale, "הוספת קבוצה", "Add group", "Добавить группу", "إضافة مجموعة")}</button>
     </form>
   );
 }

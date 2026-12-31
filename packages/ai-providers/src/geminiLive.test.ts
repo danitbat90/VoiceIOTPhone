@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   BROWSER_SILENCE_TIMER_MS,
   GEMINI_LIVE_VAD_PROFILE,
@@ -6,9 +6,9 @@ import {
   geminiLiveAutomaticActivityDetection,
 } from "../../../functions/providers/realtime/geminiLiveVad.js";
 import {
+  GeminiLiveVoiceProvider,
   approvedSpeechMatches,
   geminiLiveLockedClientSetup,
-  geminiLiveOpeningClientContent,
   geminiLiveSetup,
   geminiVoiceTurnStorageKey,
   parseGeminiLiveServerMessage,
@@ -17,6 +17,39 @@ import {
 } from "./geminiLive";
 
 describe("Gemini Live setup", () => {
+  test("microphone denial rejects startup without sending an opening turn", async () => {
+    const denied = new DOMException("Denied", "NotAllowedError");
+    const send = vi.fn();
+    const ready = vi.fn();
+    class Socket {
+      readyState = 1;
+      send = send;
+      close = vi.fn();
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      constructor() {
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+        });
+      }
+    }
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("WebSocket", Socket);
+    try {
+      const provider = new GeminiLiveVoiceProvider({
+        preparedAudio: { microphone: Promise.reject(denied) },
+        getClientSecret: async () => ({ provider: "GEMINI", clientSecret: "test", model: "test", voice: "test" }),
+      });
+      await expect(provider.start({ sessionId: "s1" }, { onTranscript: vi.fn(), onReady: ready })).rejects.toBe(denied);
+      expect(ready).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(send.mock.calls[0][0])).toHaveProperty("setup");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("locked Constrained client setup is model-only", () => {
     expect(geminiLiveLockedClientSetup("gemini-3.1-flash-live-preview")).toEqual({
       model: "models/gemini-3.1-flash-live-preview",
@@ -64,8 +97,8 @@ describe("Gemini Live setup", () => {
     expect(setup.systemInstruction.parts[0].text).toContain("LANGUAGE STICKINESS");
     expect(setup.systemInstruction.parts[0].text).toContain("Hebrew");
     expect(setup.systemInstruction.parts[0].text).toContain("ONLY when the guest explicitly asks");
-    expect(setup.systemInstruction.parts[0].text).toContain("[SESSION_START]");
-    expect(setup.systemInstruction.parts[0].text).toContain("speak first");
+    expect(setup.systemInstruction.parts[0].text).not.toContain("[SESSION_START]");
+    expect(setup.systemInstruction.parts[0].text).toContain("Wait for the guest to speak");
     expect(setup.systemInstruction.parts[0].text).not.toContain("Speak the guest's language");
     expect(setup.tools).toHaveLength(1);
     expect(setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name)).toContain("search_menu_with_details");
@@ -94,18 +127,6 @@ describe("Gemini Live setup", () => {
     expect(addOrder?.description).toContain("same functionCalls batch");
     expect(addOrder?.description).toContain("search_menu_with_details");
     expect(addOrder?.description).toContain("REQUIRED_MODIFIER");
-  });
-
-  test("opening client content asks the model to greet first", () => {
-    const opening = geminiLiveOpeningClientContent("Hebrew") as {
-      clientContent: { turns: Array<{ role: string; parts: Array<{ text: string }> }>; turnComplete: boolean };
-    };
-    expect(opening.clientContent.turnComplete).toBe(true);
-    expect(opening.clientContent.turns[0]?.role).toBe("user");
-    expect(opening.clientContent.turns[0]?.parts[0]?.text).toContain("[SESSION_START]");
-    expect(opening.clientContent.turns[0]?.parts[0]?.text).toContain("sticky start language");
-    expect(opening.clientContent.turns[0]?.parts[0]?.text).toContain("Greet the guest first");
-    expect(opening.clientContent.turns[0]?.parts[0]?.text).not.toContain("Hebrew");
   });
 
   test("starts in the requested session language", () => {

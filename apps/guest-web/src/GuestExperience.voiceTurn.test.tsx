@@ -58,6 +58,38 @@ describe("IMP-16 guest chat voice UI", () => {
     await act(async () => { input.form?.requestSubmit(); });
   }
 
+  it.each(["text", "voice"])("IMP-40 routes a complaint once on %s and skips disabled service", async channel => {
+    const requestComplaint = vi.fn<NonNullable<GuestServices["requestComplaint"]>>(async () => ({ requestId: "complaint" }));
+    const requestService = vi.fn(async () => undefined);
+    let handlers: import("./entryFlow").GuestVoiceHandlers = {};
+    await render("en", {
+      startVoice: async (_, __, next) => { handlers = next; },
+      requestComplaint, requestService,
+      loadBill: async () => ({ currency: "ILS", grossItemsMinor: 0, grossTotalMinor: 0, serviceChargeMinor: 0,
+        paidMinor: 0, outstandingMinor: 0, orders: [], serviceButtons: { NAPKINS: false } }),
+    });
+    const text = "It's really noisy here";
+    if (channel === "voice") {
+      await hold();
+      await act(async () => {
+        handlers.onGuestTranscript?.(text, false, "turn-1");
+        expect(requestComplaint).not.toHaveBeenCalled();
+        handlers.onGuestTranscript?.(text, true, "turn-1");
+        handlers.onGuestTranscript?.(text, true, "turn-1");
+      });
+    } else await send(text);
+    expect(requestComplaint).toHaveBeenCalledTimes(1);
+    expect(requestComplaint).toHaveBeenCalledWith("s1", { kind: "OTHER", note: text, remakeRequested: false }, expect.any(String));
+    expect(host.textContent).toContain("I've notified the staff and shift manager");
+    await send("Please help. ".repeat(25) + text);
+    const note = requestComplaint.mock.calls[1][1].note;
+    expect(note.length).toBeLessThanOrEqual(240);
+    expect(note).toContain(text);
+    await send("Could you bring us more napkins?");
+    expect(requestService).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("This request is not available");
+  });
+
   for (const locale of ["en", "he", "ru", "ar", "es", "fr"] as const) {
     it(`IMP-16 C4 shows the localized unavailable message when AI is disabled (${locale})`, async () => {
       let refuse!: () => void;
@@ -77,6 +109,17 @@ describe("IMP-16 guest chat voice UI", () => {
       expect(startVoice).toHaveBeenCalledTimes(2);
     });
   }
+
+  it("allows typing and another hold after microphone denial", async () => {
+    const startVoice = vi.fn(async () => { throw new DOMException("Denied", "NotAllowedError"); });
+    await render("he", { startVoice });
+    await hold();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(MESSAGES.he.guest.voiceFailed);
+    await send("מרק");
+    expect(host.textContent).toContain("Written reply.");
+    await hold();
+    expect(startVoice).toHaveBeenCalledTimes(2);
+  });
 
   it("IMP-16 C5 keeps the ordinary message for other voice failures", async () => {
     await render("en", { startVoice: async () => { throw new Error("Microphone is unavailable."); }, stopVoice: async () => undefined });

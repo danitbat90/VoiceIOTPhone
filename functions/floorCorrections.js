@@ -1,3 +1,5 @@
+import { resolveServiceRoute } from "./serviceRouting.js";
+import { reconcileLinkedDrinks } from "./courseLinks.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { orderGrossMinor, projectSession } from "./phoneOrdering.js";
 import { isHeld, lineHeld, sharesFor, syncShareCounters } from "./payments/allocations.js";
@@ -157,7 +159,32 @@ async function loadVisit(tx, db, sessionId) {
   };
 }
 
-function writeProjection(tx, visit) {
+export function undecidedRemake(task) {
+  return task?.remake === true && task.primaryComponent === true && !task.remakeCharge && task.status !== "CANCELLED";
+}
+
+// Run on both sides of the race: last payment and last service/adjustment.
+// Never close while a preparation still needs the open session for fulfilment.
+export function finishSettledVisit(tx, db, visit, projection, actorId, role, settledAccountId = null) {
+  if (projection.paidMinor <= 0 || projection.outstandingMinor !== 0 || projection.reservedMinor !== 0
+    || projection.activeTaskCount || visit.tasks.some(isHeld) || visit.tasks.some(undecidedRemake)
+    || visit.accounts.some((row) => row.status === "RESERVED" && row.id !== settledAccountId)
+    || visit.intents.some((row) => row.status === "OPEN" && (!settledAccountId || row.accountId !== settledAccountId))) return;
+  const { sessionRef, session, tableSnap } = visit;
+  const table = tableSnap.data();
+  if (!table || !sameVisit(table, session) || table.activeTableSessionId !== sessionRef.id) {
+    fail("failed-precondition", "This visit is no longer active at this table.");
+  }
+  const now = FieldValue.serverTimestamp();
+  tx.update(sessionRef, { status: "CLOSED", closureType: "NORMAL", closedByUid: actorId,
+    autoSettled: true, closedAt: now, outstandingAtCloseMinor: 0, updatedAt: now });
+  tx.update(tableSnap.ref, { seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionRef.id,
+    clearingOutstandingMinor: 0, activeTableSessionId: null, updatedAt: now });
+  audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId, role,
+    action: "TABLE_SESSION_CLOSED_NORMAL", detail: { sessionId: sessionRef.id, automatic: true, outstandingMinor: 0 } });
+}
+
+function writeProjection(tx, db, visit, actorId, role) {
   const paidMinor = Number(visit.session.paidMinor ?? 0);
   const reservedMinor = Number(visit.session.reservedMinor ?? 0);
   const projection = applyWriteOff(
@@ -169,6 +196,7 @@ function writeProjection(tx, visit) {
     fail("failed-precondition", "This change would drop the bill below money already taken.");
   }
   tx.set(visit.sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  finishSettledVisit(tx, db, visit, projection, actorId, role);
   return projection;
 }
 
@@ -279,8 +307,22 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
       if (!Number.isInteger(qty) || qty <= 0) fail("invalid-argument", "Void quantity is not valid.");
       if (qty > unpaidUnits(line)) fail("failed-precondition", "That quantity is no longer available to void.");
       cancelUnpaid(line, qty);
-      if (remainingUnits(line) === 0) cancelOpenTasks(tx, visit, orderId, lineId);
-      else syncLineTasks(tx, visit, orderId, line);
+      if (remainingUnits(line) === 0) {
+        const food = originalTask(visit, orderId, lineId);
+        cancelOpenTasks(tx, visit, orderId, lineId);
+        if (food) {
+          const { changed, affected } = reconcileLinkedDrinks(tx, visit, food, true);
+          for (const linked of affected) {
+            if (linked === order) continue;
+            tx.update(linked.ref, { lines: linked.lines, subtotalMinor: orderGrossMinor(linked), updatedAt: FieldValue.serverTimestamp() });
+            refreshOrderStatus(tx, linked, visit.tasks);
+          }
+          if (changed.length) audit(tx, db, {
+            restaurantId, branchId, actorId: uid, role: profile.role, action: "LINKED_COURSE_CANCELLED",
+            detail: { sessionId, orderId, course: food.course, cancelledTaskIds: changed },
+          });
+        }
+      } else syncLineTasks(tx, visit, orderId, line);
     } else {
       line.comped = true;
       cancelUnpaid(line, unpaidUnits(line));
@@ -288,7 +330,7 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
     const impactMinor = lineAmount(line) - before;
     tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
     refreshOrderStatus(tx, order, visit.tasks);
-    writeProjection(tx, visit);
+    writeProjection(tx, db, visit, uid, profile.role);
     const auditAction = action === "COMP" ? "ORDER_LINE_COMPED" : action === "VOID" ? "ORDER_LINE_VOIDED" : "ORDER_ADJUSTED";
     audit(tx, db, {
       restaurantId, branchId, actorId: uid, role: profile.role, actorName: profile.displayName ?? null,
@@ -460,7 +502,12 @@ export async function requestGuestComplaint(db, auth, data) {
       fail("failed-precondition", "This complaint already has a remake.");
     }
     const requestRef = existing?.ref ?? visit.sessionRef.collection("serviceRequests").doc();
+    const route = existing ? null : await resolveServiceRoute(tx, db, {
+      branch: { id: branchId },
+      restaurant: { ...((await tx.get(db.collection("restaurants").doc(restaurantId))).data()), id: restaurantId },
+    }, kind);
     if (!existing) tx.set(requestRef, {
+      ...route,
       restaurantId, branchId, tableId: visit.session.tableId, tableSessionId: sessionId,
       authUid: guestId, kind, note, status: "PENDING", complaint: true, managerStatus: "PENDING", remakeRequested,
       orderId: order?.id ?? null, lineId: line?.lineId ?? null, requestedAtMs: Date.now(),
@@ -481,7 +528,7 @@ export async function requestGuestComplaint(db, auth, data) {
       restaurantId, branchId, actorId, role, actorName, action: "GUEST_COMPLAINT_RECORDED",
       detail: { sessionId, requestId: requestRef.id, kind, remakeRequested, orderId: order?.id ?? null, lineId: line?.lineId ?? null },
     });
-    writeProjection(tx, visit);
+    writeProjection(tx, db, visit, actorId, role);
     const result = { ok: true, requestId: requestRef.id, remakeId: remake?.remakeId ?? null, taskId: remake?.taskId ?? null };
     event?.save(tx, { result });
     return { ...result, guestId };
@@ -553,6 +600,20 @@ function remakeLine(visit, order, line, extraId) {
   return extra;
 }
 
+export function remakePricing(visit, task) {
+  const order = visit.orders.find(entry => entry.id === task.orderId);
+  const line = order && componentOf(order, String(task.orderComponentId ?? "").split(":remake:")[0]);
+  if (!line) return {};
+  const closed = new Set(visit.participants.filter(person => person.unpaidClosed === true).map(person => person.id));
+  const payers = order.shared ? sharesFor(order, line, visit.participantIds).map(share => share.participantId) : [guestIdOf(order)];
+  return {
+    priceMinor: lineAmount(remakeLine(visit, order, line, "preview")),
+    currency: order.currency || "ILS",
+    canWaive: !lockedMoney(line),
+    canChargeTwice: !payers.some(id => closed.has(id)),
+  };
+}
+
 export async function priceRemake(db, uid, data) {
   const sessionId = requireId(data?.sessionId, "sessionId");
   const remakeId = requireId(data?.remakeId, "remakeId");
@@ -565,7 +626,6 @@ export async function priceRemake(db, uid, data) {
     const { restaurantId, branchId } = visit.session;
     const profile = staffProfileFor(callerProfile, restaurantId);
     if (!canCorrect(profile, restaurantId, branchId)) fail("permission-denied", "Only a shift manager or owner can price a remake.");
-    if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     const tasks = visit.tasks.filter((task) => task.remakeId === remakeId);
     const primary = tasks.find((task) => task.primaryComponent);
     if (!primary) fail("not-found", "The remake was not found.");
@@ -573,6 +633,7 @@ export async function priceRemake(db, uid, data) {
       if (primary.remakeCharge === charge) return { ok: true, remakeId, charge, alreadyPriced: true };
       fail("failed-precondition", "This remake was already priced.");
     }
+    if (visit.session.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
     const order = visit.orders.find((entry) => entry.id === primary.orderId);
     const lineId = String(primary.orderComponentId ?? "").split(":remake:")[0];
     const line = order && componentOf(order, lineId);
@@ -581,12 +642,7 @@ export async function priceRemake(db, uid, data) {
     const dishMinor = lineAmount(line);
     let chargeMinor = 0;
     if (charge === "TWICE") {
-      const closed = new Set(visit.participants.filter((person) => person.unpaidClosed === true).map((person) => person.id));
-      const payers = order.shared ? sharesFor(order, line, visit.participantIds).map((share) => share.participantId) : [guestIdOf(order)];
-      if (payers.some((id) => closed.has(id))) fail("failed-precondition", "A closed seat cannot be charged again.");
-      if (lockedMoney(line) && unpaidUnits(line) === 0) {
-        // Original already settled: still add a new unpaid remake line.
-      }
+      if (!remakePricing(visit, primary).canChargeTwice) fail("failed-precondition", "A closed seat cannot be charged again.");
       const extraId = `remake-${remakeId}`.slice(0, 80);
       // Only a new line is initialized. An existing remake line keeps its own payments and reservations.
       const existing = componentOf(order, extraId);
@@ -608,7 +664,7 @@ export async function priceRemake(db, uid, data) {
       tx.update(task.ref, { remakeCharge: charge, remakePricedReason: reason, updatedAt: FieldValue.serverTimestamp() });
     }
     tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
-    writeProjection(tx, visit);
+    writeProjection(tx, db, visit, uid, profile.role);
     audit(tx, db, {
       restaurantId, branchId, actorId: uid, role: profile.role, actorName: profile.displayName ?? null,
       action: "REMAKE_PRICED",
@@ -762,7 +818,7 @@ export async function closeUnpaidSeat(db, uid, data) {
       fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
     }
     recordSeatClosure(tx, db, visit, person, { uid, profile, reason, unpaidMinor, writtenOff });
-    writeProjection(tx, visit);
+    writeProjection(tx, db, visit, uid, profile.role);
     return { ok: true, participantId, unpaidMinor, alreadyClosed: false };
   });
   await touchGuestTableView(db, sessionId);

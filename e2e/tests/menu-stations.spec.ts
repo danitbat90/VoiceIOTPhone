@@ -15,6 +15,27 @@ async function expandDish(owner: import("@playwright/test").Page, hebrewName: st
 test.describe("owner menu archive, options and custom stations", () => {
   test.use({ dishes: ["starter", "main"] });
 
+  test("IMP-69 and IMP-70 owner edits a dish and its options", async ({ gaia }) => {
+    const owner = await gaia.staff("owner");
+    const row = await expandDish(owner, "פסטה");
+    const details = row.locator('form:has([name="course"])');
+    await details.locator('[name="price"]').fill("55");
+    await details.locator('[name="course"]').selectOption("starter");
+    await details.locator('[name="allergens"][value="soy"]').check();
+    await details.locator('[name="dietary"][value="vegan"]').check();
+    await details.getByRole("button", { name: "Save dish details" }).click();
+    const item = gaia.table.firestore.doc("menuItems/" + gaia.items.main);
+    await expect.poll(async () => (await item.get()).get("price")).toBe(55);
+    expect((await item.get()).data()).toMatchObject({ courseType: "starter", allergens: ["gluten", "soy"], dietaryTags: ["vegan"] });
+    const group = row.locator('form:has([name="price-cheese"])');
+    await group.locator('[name="price-cheese"]').fill("6");
+    await group.getByRole("button", { name: "Save group" }).click();
+    await expect.poll(async () => (await gaia.rows("modifierGroups").get()).docs[0].get("options")[0].priceDelta).toBe(6);
+    await owner.getByRole("button", { name: "עברית", exact: true }).first().click();
+    await expect(details.getByRole("button", { name: "שמירת פרטי המנה" })).toBeVisible();
+    await gaia.capture(owner, "edit-dish");
+  });
+
   test("67 R15 R65 archive hides a dish, rejects a stale cart, keeps history, then restore", async ({ gaia }) => {
     const manager = await gaia.staff();
     await gaia.openTable(manager);

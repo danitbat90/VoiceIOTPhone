@@ -115,8 +115,10 @@ describe("guest experience", () => {
   });
 
   it("refreshes a preloaded menu immediately when the guest switches languages", async () => {
+    const saved: string[] = [];
     await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
       ensureAnonymous: async () => undefined, join: async () => visit, ask: async () => { throw Error(); },
+      saveLanguage: async (id, language) => { saved.push(id, language); },
       loadMenu: async (_, language) => ({
         ...menu,
         items: [{ ...menu.items[0], description: language === "ar" ? "حمص طازج" : "Chickpeas" }],
@@ -124,6 +126,7 @@ describe("guest experience", () => {
     }} />);
     const arabic = [...host!.querySelectorAll<HTMLButtonElement>(".lang-btn")].find((button) => button.textContent === "العربية");
     await act(async () => { arabic!.click(); });
+    expect(saved).toEqual([visit.session.id, "ar"]);
     expect(host!.textContent).toContain("حمص طازج");
   });
 
@@ -212,54 +215,14 @@ describe("guest experience", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it("sends missing and return reports as complaints and keeps water on service requests", async () => {
-    const requested: string[] = [];
-    const complaints: GuestComplaintInput[] = [];
+  it("opens chat for complaints from the service sheet", async () => {
     await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
-      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu, ask: async () => { throw Error(); },
-      loadBill: async () => ({
-        currency: "ILS", grossItemsMinor: 3200, grossTotalMinor: 3200, serviceChargeMinor: 0,
-        outstandingMinor: 3200, paidMinor: 0,
-        orders: [{ orderId: "order-1", status: "SUBMITTED", subtotalMinor: 3200, lines: [{ lineId: "line-hummus", name: "Hummus", quantity: 1, modifiers: [] }] }],
-      }),
-      requestService: async (_, kind) => { requested.push(kind); },
-      requestComplaint: async (_, input) => { complaints.push(input); },
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); },
     }} />);
-    const service = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent === "Service requests");
-    await act(async () => { service?.click(); });
-    await click("Water");
-    expect(requested).toEqual(["WATER"]);
-    const missing = [...(host?.querySelectorAll("button") ?? [])].find((node) => node.textContent?.includes("Missing item"));
-    await act(async () => { missing?.click(); });
-    const reportDialog = host?.querySelector<HTMLDialogElement>(".guest-service-sheet");
-    expect(reportDialog?.hasAttribute("open")).toBe(true);
-    expect(document.activeElement?.id).toBe("guest-service-sheet-title");
-    await act(async () => {
-      reportDialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    });
-    expect(host?.querySelector(".guest-service-sheet")).toBeNull();
-    expect(document.activeElement).toBe(missing);
-    await act(async () => { missing?.click(); });
-    const note = host?.querySelector<HTMLTextAreaElement>("#guest-service-note");
-    await act(async () => {
-      if (note) {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set;
-        setter?.call(note, "no hummus");
-        note.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    });
-    await act(async () => { host?.querySelector<HTMLInputElement>(".guest-service-remake input")?.click(); });
-    const hummus = [...(host?.querySelectorAll("label") ?? [])].find((label) => label.textContent?.includes("Hummus"));
-    await act(async () => { hummus?.querySelector("input")?.click(); });
-    await click("Send request");
-    expect(complaints).toEqual([{
-      kind: "MISSING_ITEM",
-      note: "no hummus",
-      remakeRequested: true,
-      orderId: "order-1",
-      lineId: "line-hummus",
-    }]);
-    expect(requested).toEqual(["WATER"]);
+    await click("Service requests");
+    await click("Something else");
+    expect(host?.querySelector("#guest-question")).toBeTruthy();
   });
 
   it("routes explicit typed requests and records a complaint before asking about a remake", async () => {
@@ -752,10 +715,10 @@ describe("guest experience", () => {
     const service = chips().find((button) => button.textContent === "Service requests");
     await act(async () => { service?.click(); });
     expect(host?.textContent).toContain("How can we help?");
-    expect(host?.textContent).toContain("Request the bill");
-    expect(host?.textContent).toContain("Report to the team");
-    expect(host?.textContent).toContain("Missing item");
-    expect(host?.textContent).toContain("Return the dish");
+    expect(host?.textContent).not.toContain("Request the bill");
+    expect(host?.textContent).not.toContain("Report to the team");
+    expect(host?.textContent).not.toContain("Missing item");
+    expect(host?.textContent).not.toContain("Return the dish");
     expect(host?.textContent).toContain("Something else");
     expect(host?.querySelector(".guest-dish-list")).toBeNull();
   });
@@ -1228,6 +1191,7 @@ describe("guest experience", () => {
       { ...menu.items[0], id: "pasta", name: "Pasta", available: true, course: "main", modifierGroups: [] },
       { ...menu.items[0], id: "sorbet", name: "Sorbet", available: true, modifierGroups: [] },
       { ...menu.items[0], id: "lemonade", name: "Lemonade", available: true, isDrink: true, modifierGroups: [] },
+      { ...menu.items[0], id: "tea", name: "Tea", available: true, isDrink: true, modifierGroups: [] },
     ],
   };
   const timingBill = (activeFoodCourses: Array<"starter" | "main">): GuestTableBill => ({
@@ -1265,6 +1229,40 @@ describe("guest experience", () => {
     await renderTimingCart([...ids], { bill: () => timingBill([...active]) });
     expect(timingChips()).toEqual(expected);
   });
+
+  async function answerTiming(text: string) {
+    await click("Chat");
+    const input = host!.querySelector("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { input.form!.requestSubmit(); });
+  }
+
+  it("accepts a natural answer for a shared drink with a personal starter", async () => {
+    const state = await renderTimingCart(["salad", "lemonade"], {
+      drink: { shared: true, allocationMode: "ALL", allocationParticipantIds: [] },
+    });
+    expect(timingChips()).toEqual(["Now", "With starters"]);
+    await answerTiming("with the starters please");
+    expect(state.saved[1].drinkTiming).toBe("WITH_STARTERS");
+  });
+
+  it("asks which drink before changing either unresolved timing", async () => {
+    const state = await renderTimingCart(["pasta", "lemonade", "tea"]);
+    await answerTiming("with the mains please");
+    expect(host!.textContent).toContain("Which drink do you mean?");
+    expect(state.saved.every(line => !line.drinkTiming)).toBe(true);
+  });
+
+  it.each(["not with starters", "maybe with the starters", "with starters?", "with starters or now"])(
+    "does not choose a timing for %s", async text => {
+      const state = await renderTimingCart(["salad", "lemonade"]);
+      await answerTiming(text);
+      expect(state.saved[1].drinkTiming).toBeUndefined();
+    },
+  );
 
   it("explains a stale drink timing and keeps the cart until the guest chooses again", async () => {
     let active: Array<"starter" | "main"> = ["main"];
@@ -1650,8 +1648,8 @@ describe("guest experience", () => {
     expect(host?.textContent).not.toContain("Table bill");
   });
 
-  it("totals only the dishes marked for a separate bill", async () => {
-    const reserved: Array<{ orderId: string; lineId: string; quantity: number }> = [];
+  it("IMP-47 and IMP-50 select a whole diner and offer direct payment", async () => {
+    const paid: Array<{ orderId: string; lineId: string; quantity: number }> = [];
     const services = {
       ensureAnonymous: async () => "existing" as const,
       join: async () => visit,
@@ -1666,6 +1664,7 @@ describe("guest experience", () => {
         paidMinor: 0,
         outstandingMinor: 5000,
         orders: [{
+          guestId: "ben", guestName: "Ben",
           orderId: "order-1",
           status: "SUBMITTED",
           subtotalMinor: 5000,
@@ -1675,9 +1674,8 @@ describe("guest experience", () => {
           ],
         }],
       }),
-      reserveItems: async (_sessionId: string, selections: Array<{ orderId: string; lineId: string; quantity: number }>) => {
-        reserved.push(...selections);
-      },
+      viewerId: () => "ada",
+      requestPayment: async (_, __, ___, ____, selections) => { paid.push(...(selections ?? [])); },
     } satisfies GuestServices;
     await renderGuest(<GuestExperience joinedVisit={await services.join()} services={services} viewportWidth={390} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -1688,25 +1686,67 @@ describe("guest experience", () => {
     expect(host?.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
     const others = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Pay for others");
     await act(async () => { others?.click(); });
-    const boxes = [...(host?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
-    expect(boxes).toHaveLength(2);
-    await act(async () => { boxes[0]?.click(); boxes[1]?.click(); });
+    const diner = host!.querySelector<HTMLInputElement>("label.guest-pay-line input")!;
+    expect(diner.parentElement?.textContent).toContain("Ben");
+    await act(async () => { diner.click(); });
     expect(host?.textContent).toContain("Bill for the selected items");
-    expect(host?.textContent).toContain("1 × Hummus");
+    expect(host?.textContent).toContain("2 × Hummus");
     expect(host?.textContent).toContain("1 × Pepsi");
-    const qty = host?.querySelector<HTMLInputElement>(".guest-pay-qty");
-    await act(async () => {
-      if (!qty) return;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(qty, "2");
-      qty.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    const save = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "Save this separate bill");
-    await act(async () => { save?.click(); });
-    expect(reserved).toEqual([
+    expect(host?.textContent).not.toContain("Save this separate bill");
+    const amount = formatMenuPrice(50, "ILS", "en");
+    await click(`Pay ${amount}`);
+    expect(paid).toHaveLength(0);
+    await click(`Call runner for Cash (${amount})`);
+    expect(paid).toEqual([
       { orderId: "order-1", lineId: "hummus", quantity: 2 },
       { orderId: "order-1", lineId: "pepsi", quantity: 1 },
     ]);
+  });
+
+  it("IMP-47 cancels an existing separate-bill hold", async () => {
+    let cancelled = "";
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => "ada",
+      loadBill: async () => ({
+        currency: "ILS", grossItemsMinor: 1800, grossTotalMinor: 1800, serviceChargeMinor: 0,
+        paidMinor: 0, outstandingMinor: 1800, sharedPayableMinor: 0, orders: [{ orderId: "one", status: "SUBMITTED", subtotalMinor: 1800, guestId: "ada",
+          lines: [{ lineId: "soup", name: "Soup", quantity: 1, unitPriceMinor: 1800, modifiers: [], lock: "reserved" }] }],
+        accounts: [{ accountId: "legacy", participantAuthUid: "ada", billAmountMinor: 1800, fullSelectionPriceMinor: 1800, status: "RESERVED", lines: [] }],
+      }),
+      cancelReservation: async id => { cancelled = id; },
+    }} />);
+    await click("Review");
+    await click("Cancel this hold");
+    expect(cancelled).toBe("legacy");
+  });
+
+  it("IMP-50 replaces the share action with the receipt until another order arrives", async () => {
+    const bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 1800, grossTotalMinor: 1800, serviceChargeMinor: 0,
+      paidMinor: 1800, outstandingMinor: 0, sharedPayableMinor: 0,
+      orders: [{ orderId: "first", guestId: "ada", status: "SUBMITTED", subtotalMinor: 1800,
+        lines: [{ lineId: "soup", name: "Soup", quantity: 1, availableQuantity: 0, unitPriceMinor: 1800, modifiers: [], lock: "paid" }] }],
+      payments: [{ paymentId: "paid", method: "CASH", payerId: "ada", payerName: "Ada", amountMinor: 1800,
+        coverage: [{ orderId: "first", lineId: "soup", name: "Soup", quantity: 1, guestId: "ada", amountMinor: 1800 }] }],
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={{
+      ensureAnonymous: async () => undefined, join: async () => visit, loadMenu: async () => menu,
+      ask: async () => { throw Error(); }, viewerId: () => "ada", loadBill: async () => bill,
+      requestPayment: async () => undefined,
+    }} />);
+    await click("Review");
+    expect(host?.querySelector('[data-pay-action="receipt"]')?.textContent).toBe("View receipt");
+    await click("View receipt");
+    await click("Back to the bill");
+    bill.orders.push({ ...bill.orders[0], orderId: "next", lines: [{ ...bill.orders[0].lines[0], lock: "open", availableQuantity: 1 }] });
+    bill.grossItemsMinor = bill.grossTotalMinor = 3600;
+    bill.outstandingMinor = bill.sharedPayableMinor = 1800;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(host?.querySelector('[data-pay-action="receipt"]')).toBeNull();
+    expect(button("Pay my share")).toBeTruthy();
+    await click(`Pay remaining balance (${formatMenuPrice(18, "ILS", "en")})`);
+    expect(host?.querySelector(".guest-pay-method")).toBeTruthy();
   });
 
   it("shows open, reserved, paid, and runner locks and cancels a cash hold", async () => {
@@ -1806,7 +1846,7 @@ describe("guest experience", () => {
     expect(paid).toEqual([{ orderId: "shared", lineId: "bread", quantity: 1, shareParticipantId: "a" }]);
     await click("Back to the bill");
     await click("Pay for others");
-    const boxes = host!.querySelectorAll<HTMLInputElement>(".guest-pay-line input");
+    const boxes = host!.querySelectorAll<HTMLInputElement>("li.guest-pay-line input");
     expect(boxes).toHaveLength(2);
     expect(boxes[1].getAttribute("aria-label")).toContain("Ben");
     await act(async () => { boxes[1].click(); });
@@ -1858,11 +1898,11 @@ describe("guest experience", () => {
     }} />);
     if (channel === "voice") {
       await act(async () => { host?.querySelector(".guest-chat-mic")?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true })); });
-      await act(async () => { handlers.onGuestTranscript?.("Pay my share in cash."); });
+      await act(async () => { handlers.onGuestTranscript?.("I’d like to pay in cash."); });
     } else {
       const input = host?.querySelector("textarea");
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Pay my share in cash.");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input, "Could I pay in cash?");
         input?.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await act(async () => { input?.form?.requestSubmit(); });
@@ -1914,7 +1954,7 @@ describe("guest experience", () => {
     await act(async () => { review?.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host?.textContent).toContain("The bill could not be refreshed. Payment stays off until it loads.");
-    const cash = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Call runner for Cash"));
+    const cash = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Pay remaining balance"));
     expect(cash?.hasAttribute("disabled")).toBe(true);
     await act(async () => { cash?.click(); });
     expect(requested).toBe(false);
@@ -1923,7 +1963,7 @@ describe("guest experience", () => {
     await act(async () => { retry?.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(host?.textContent).not.toContain("The bill could not be refreshed. Payment stays off until it loads.");
-    const cashAfter = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Call runner for Cash"));
+    const cashAfter = [...(host?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.startsWith("Pay remaining balance"));
     expect(cashAfter?.hasAttribute("disabled")).toBe(false);
     await act(async () => { window.dispatchEvent(new Event("offline")); });
     expect(cashAfter?.hasAttribute("disabled")).toBe(true);
@@ -2207,7 +2247,7 @@ describe("guest experience", () => {
     expect(host?.textContent).not.toContain("Pay by card · PayPlus");
     expect(host?.textContent).not.toContain("Pay the remaining bill");
     const amount = formatMenuPrice(18, "ILS", "en") ?? "";
-    expect(button(`Call runner for Cash (${amount})`)).toBeTruthy();
+    expect(button(`Pay remaining balance (${amount})`)).toBeTruthy();
     await click("Check payment status · PayPlus");
     await click("Continue payment");
     await click("Request payment cancellation");

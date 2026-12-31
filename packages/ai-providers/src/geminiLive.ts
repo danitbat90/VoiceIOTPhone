@@ -246,7 +246,7 @@ export function geminiLiveSetup(
       "After an explicit language request, switch once and then stay sticky in the newly requested language until another explicit request.",
       "You may understand any language the guest uses, but your spoken replies must remain sticky.",
       "RESPOND UNMISTAKABLY IN THE CURRENT STICKY LANGUAGE.",
-      "SESSION OPENING: When you receive a [SESSION_START] cue, speak first immediately with a short warm welcome in the sticky language as their table waiter, then invite them to ask for anything. Do not wait silently for the guest to speak first at session start.",
+      "Wait for the guest to speak before responding. Never initiate a greeting.",
       "Keep replies concise, warm, and natural.",
       "Never claim an order change succeeded unless the matching order tool returned ok=true.",
     ].join(" ") }] },
@@ -256,24 +256,6 @@ export function geminiLiveSetup(
     // Not sent on the Constrained socket. The token locks the same object.
     realtimeInputConfig: {
       automaticActivityDetection: geminiLiveAutomaticActivityDetection(),
-    },
-  };
-}
-
-/** Client cue that makes Gemini Live greet before waiting for guest audio. */
-export function geminiLiveOpeningClientContent(_languageName?: string): Record<string, unknown> {
-  return {
-    clientContent: {
-      turns: [{
-        role: "user",
-        parts: [{
-          // Do not name a language here — the server-locked Live setup already sets
-          // the sticky start language (restaurant default / session). Naming the
-          // wrong client locale would fight that policy.
-          text: "[SESSION_START] Voice mode just opened. Greet the guest first now in your sticky start language from the system instructions: a short warm welcome as their table waiter, then invite them to ask for anything. Do not wait for the guest to speak first.",
-        }],
-      }],
-      turnComplete: true,
     },
   };
 }
@@ -386,7 +368,7 @@ const playbackKeepAlive = new WeakMap<AudioContext, { oscillator: OscillatorNode
 
 /**
  * Start an inaudible tone during the user gesture. Mobile browsers suspend an
- * idle playback AudioContext after the greeting, so later replies schedule
+ * idle playback AudioContext between replies, so later replies schedule
  * into a context that no longer reaches the speaker.
  */
 export function primeGeminiPlaybackContext(context: AudioContext): void {
@@ -479,6 +461,8 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
   async start(config: VoiceSessionConfig, handlers: VoiceProviderHandlers): Promise<void> {
     const earlyAudio = this.captureAudioInGesture();
+    // Permission can be denied before the server finishes setup.
+    void earlyAudio.microphone?.catch(() => undefined);
     await this.stop();
     this.micPromise = earlyAudio.microphone;
     if (earlyAudio.playback) this.outputContext = earlyAudio.playback;
@@ -507,6 +491,7 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
+        let startingMicrophone = false;
         let framesReceived = 0;
         const fail = (error: Error) => {
           if (settled) return;
@@ -535,21 +520,14 @@ export class GeminiLiveVoiceProvider implements VoiceProvider {
             if (!message) return;
             framesReceived += 1;
             if (message.setupComplete !== undefined) {
-              if (settled) return;
-              settled = true;
+              if (settled || startingMicrophone) return;
+              startingMicrophone = true;
               window.clearTimeout(timer);
               this.connected = true;
-              const languagePolicy = resolveLiveLanguagePolicy({
-                defaultLanguage: config.language,
-                startLanguage: config.responseLanguage ?? config.language,
-              });
               void this.startMicrophone().then(() => {
-                // Ask the model to greet immediately so voice mode talks first
-                // instead of waiting for the guest to speak.
-                if (ws.readyState === WebSocket.OPEN) {
-                  ws.send(JSON.stringify(geminiLiveOpeningClientContent(languagePolicy.startLanguageName)));
-                }
+                if (settled) return;
                 handlers.onReady?.();
+                settled = true;
                 resolve();
               }).catch(fail);
               return;

@@ -59,26 +59,38 @@ export function planLimitedStock(lines, items, settings) {
     const setting = settings.get(menuItemId);
     const item = items.get(menuItemId);
     assertBranchStock(item, setting, quantity);
+    const itemLeft = limitedStockLeft(item);
     const settingLeft = limitedStockLeft(setting);
-    if (settingLeft == null) continue;
-    if (quantity > settingLeft) fail("failed-precondition", `${itemName(item)} is unavailable.`);
-    writes.push({ menuItemId, nextLeft: settingLeft - quantity });
+    if (itemLeft == null && settingLeft == null) continue;
+    writes.push({
+      menuItemId,
+      itemLeft: itemLeft == null ? null : itemLeft - quantity,
+      branchLeft: settingLeft == null ? null : settingLeft - quantity,
+    });
   }
   return writes;
 }
 
+function stockUpdate(stockLeft) {
+  return {
+    stockLeft,
+    ...(stockLeft === 0 ? {
+      stockStatus: "OUT_OF_STOCK",
+      available: false,
+      stockOutAt: FieldValue.serverTimestamp(),
+    } : {}),
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+}
+
 export function applyLimitedStock(tx, db, branchId, writes) {
-  for (const write of writes) {
-    const ref = db.collection("menuItemBranchSettings").doc(`${branchId}_${write.menuItemId}`);
-    tx.set(ref, {
-      stockLeft: write.nextLeft,
-      ...(write.nextLeft === 0 ? {
-        stockStatus: "OUT_OF_STOCK",
-        available: false,
-        stockOutAt: FieldValue.serverTimestamp(),
-      } : {}),
-      updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+  for (const { menuItemId, itemLeft, branchLeft } of writes) {
+    if (itemLeft != null) {
+      tx.update(db.collection("menuItems").doc(menuItemId), stockUpdate(itemLeft));
+    }
+    if (branchLeft != null) {
+      tx.update(db.collection("menuItemBranchSettings").doc(`${branchId}_${menuItemId}`), stockUpdate(branchLeft));
+    }
   }
 }
 
@@ -91,7 +103,7 @@ export async function recordManualStockOut(db, before, after) {
   const { restaurantId, branchId, menuItemId } = current;
   if (!restaurantId) return;
   // Automatic depletion already writes an audit row in the order transaction.
-  if (menuItemId && current.stockOutAt?.isEqual(current.updatedAt)
+  if (current.stockOutAt?.isEqual(current.updatedAt)
     && !current.stockOutAt.isEqual(before.data()?.stockOutAt)) return;
   const item = menuItemId ? (await db.collection("menuItems").doc(menuItemId).get()).data() : current;
   if (!item || item.restaurantId !== restaurantId) return;

@@ -749,7 +749,7 @@ function readStockRecord(row: { stockStatus?: unknown; stockLeft?: unknown; avai
   return { stockStatus: "AVAILABLE", stockLeft: null, available: true, hidden: false };
 }
 
-/** Branch stock overrides the restaurant dish when the branch recorded a status. */
+/** Both stock limits apply to a branch order. */
 export function resolveMenuStock(
   item: { stockStatus?: unknown; stockLeft?: unknown; available?: unknown },
   setting?: { stockStatus?: unknown; stockLeft?: unknown; available?: unknown } | null,
@@ -763,8 +763,10 @@ export function resolveMenuStock(
   if (!itemStock.available || !branchStock.available) {
     return { stockStatus: "OUT_OF_STOCK", stockLeft: null, available: false, hidden: false };
   }
-  if (isMenuStockStatus(setting.stockStatus)) return branchStock;
-  return itemStock;
+  if (itemStock.stockLeft != null && branchStock.stockLeft != null) {
+    return { ...branchStock, stockLeft: Math.min(itemStock.stockLeft, branchStock.stockLeft) };
+  }
+  return itemStock.stockLeft != null ? itemStock : branchStock;
 }
 
 function stockWrite(input: { stockStatus: MenuStockStatus; stockLeft?: number | null }) {

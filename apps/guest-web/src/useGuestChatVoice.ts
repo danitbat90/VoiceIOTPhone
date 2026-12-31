@@ -7,7 +7,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   services: GuestServices;
   setOrderError: (error: string | null) => void;
   setChatOpen: (open: boolean) => void;
-  rememberLiveLine: (role: GuestChatMessage["role"], text: string, turn: number) => void;
+  rememberLiveLine: (role: GuestChatMessage["role"], text: string, turn: number, final?: boolean, turnId?: string | null) => void;
   refreshVisit: (sessionId: string) => Promise<unknown>;
   reviewSubmission: NonNullable<GuestVoiceHandlers["reviewSubmission"]>;
 }) {
@@ -33,6 +33,7 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
   }
 
   function voiceError(error: unknown) {
+    if (error instanceof Error && ["NotAllowedError", "PermissionDeniedError"].includes(error.name)) return t.guest.voiceFailed;
     const message = error instanceof Error ? error.message : "";
     if (message.startsWith("AI_DISABLED")) return t.guest.assistantUnavailable;
     return message || t.guest.voiceFailed;
@@ -99,8 +100,8 @@ export function useGuestChatVoice({ services, setOrderError, setChatOpen, rememb
           setVoiceCaption(text);
           if (text && epoch === voiceEpoch.current) latest.current.rememberLiveLine("ASSISTANT", text, voiceTurnRef.current);
         },
-        onGuestTranscript: (text) => {
-          if (epoch === voiceEpoch.current) latest.current.rememberLiveLine("GUEST", text, voiceTurnRef.current);
+        onGuestTranscript: (text, final, turnId) => {
+          if (epoch === voiceEpoch.current) latest.current.rememberLiveLine("GUEST", text, voiceTurnRef.current, final, turnId);
         },
         reviewSubmission: () => epoch === voiceEpoch.current ? latest.current.reviewSubmission() : { blocked: true },
         onOrderChanged: () => { void refreshVisit(visit.session.id); },

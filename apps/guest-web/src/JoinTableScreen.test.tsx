@@ -67,6 +67,35 @@ it("previews the table and only joins after a name is entered and submitted", as
   expect(onJoined).toHaveBeenCalledWith(visit);
 });
 
+it("resumes a returning guest in the saved language", async () => {
+  const saved = { ...visit, displayName: "Dana", language: "fr" };
+  const { onJoined, services } = await render(token, {
+    preview: async () => ({ ...table, ownDisplayName: "Dana" }),
+    resumeVisit: async () => saved,
+  });
+  expect(onJoined).toHaveBeenCalledWith(saved);
+  expect(services.join).not.toHaveBeenCalled();
+  expect(localStorage.getItem("voice-iot-locale")).toBe("fr");
+});
+
+it.each(["resource-exhausted", "failed-precondition"])("keeps the typed name after %s", async (code) => {
+  await render(token, {
+    join: async () => { throw { code: "functions/" + code }; },
+  });
+  const input = host.querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Dana");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+  if (code === "resource-exhausted") {
+    expect(host.textContent).toContain("This table is full");
+  } else {
+    await act(async () => { host.querySelector<HTMLButtonElement>(".guest-join-primary")!.click(); });
+  }
+  expect(host.querySelector("input")?.value).toBe("Dana");
+});
+
 it("prefills only the returning guest's own name", async () => {
   const { services } = await render(token, { preview: async () => ({ ...table, ownDisplayName: "Dana" }) });
   expect(host.querySelector("input")?.value).toBe("Dana");

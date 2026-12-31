@@ -52,11 +52,11 @@ describe("drink timing helpers", () => {
     assert.deepEqual(drinkTimingOptions([{ course: "main", alcohol: true }, drink], []), ["NOW"]);
   });
 
-  it("counts only food submitted in the same order as each drink", () => {
+  it("offers courses across personal and shared orders in one submission", () => {
     const shared = { shared: true, allocationMode: "ALL", allocationParticipantIds: [] };
-    assert.deepEqual(drinkTimingOptions([{ course: "main", ...shared }, { course: "drink" }], []), ["NOW"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main", ...shared }, { course: "drink" }], []), ["NOW", "WITH_MAINS"]);
     assert.deepEqual(drinkTimingOptions([{ course: "main", ...shared }, { course: "drink", ...shared }], []), ["NOW", "WITH_MAINS"]);
-    assert.deepEqual(drinkTimingOptions([{ course: "main" }, { course: "drink" }, { course: "drink", ...shared }], []), ["NOW"]);
+    assert.deepEqual(drinkTimingOptions([{ course: "main" }, { course: "drink" }, { course: "drink", ...shared }], []), ["NOW", "WITH_MAINS"]);
     const subset = (ids) => ({ shared: true, allocationMode: "SUBSET", allocationParticipantIds: ids });
     assert.deepEqual(drinkTimingOptions([{ course: "starter", ...subset(["b", "a"]) }, { course: "drink", ...subset(["a", "b"]) }], []),
       ["NOW", "WITH_STARTERS"]);

@@ -439,8 +439,8 @@ test("Gemini Live ephemeral token is constrained to one audio-only model session
     assert.match(instruction, /LANGUAGE STICKINESS/);
     assert.match(instruction, /Hebrew/);
     assert.match(instruction, /ONLY when the guest explicitly asks/);
-    assert.match(instruction, /\[SESSION_START\]/);
-    assert.match(instruction, /speak first/i);
+    assert.doesNotMatch(instruction, /\[SESSION_START\]/);
+    assert.match(instruction, /Wait for the guest to speak/);
     assert.match(instruction, /search_menu_with_details/);
     assert.doesNotMatch(instruction, /Speak the guest's language/);
     const liveToolNames = captured.body.bidiGenerateContentSetup.tools[0].functionDeclarations.map((tool) => tool.name);

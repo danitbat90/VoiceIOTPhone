@@ -1,3 +1,4 @@
+import { operatingAvailable } from "./orderingAvailability.js";
 import { FieldValue } from "firebase-admin/firestore";
 import { approvalReminderOrdinal } from "./branchIncidents.js";
 import { loadMenuCategories, menuItemIsAlcohol } from "./alcohol.js";
@@ -560,12 +561,9 @@ async function submitOrder(db, participantId, data, staff = null) {
       fail("failed-precondition", "The table hierarchy is inconsistent.");
     }
     const branch = branchSnap.data();
-    if (branch.active === false || branch.orderingEnabled === false || branch.kitchenStatus !== "OPEN") {
+    const restaurant = await tx.get(db.collection("restaurants").doc(session.restaurantId));
+    if (!restaurant.exists || !operatingAvailable(restaurant.data(), branch)) {
       fail("failed-precondition", "Ordering is not currently available.");
-    }
-    if (staff) {
-      const restaurant = await tx.get(db.collection("restaurants").doc(session.restaurantId));
-      if (!restaurant.exists || restaurant.data().active === false) fail("failed-precondition", "Ordering is not currently available.");
     }
 
     const itemIds = [...new Set(lines.map((line) => line.menuItemId))];
@@ -706,9 +704,12 @@ async function submitOrder(db, participantId, data, staff = null) {
     const guestDisplayName = String((participant?.displayName ?? staff?.displayName) ?? "").trim() || null;
     const createdOrders = [];
     const pendingWrites = [];
-    for (const group of submitGroups) {
-      const groupBuilt = group.lines.map((line) => builtById.get(line.lineId));
-      const orderRef = db.collection("orders").doc();
+    const round = submitGroups.map(group => ({
+      group,
+      groupBuilt: group.lines.map(line => builtById.get(line.lineId)),
+      orderRef: db.collection("orders").doc(),
+    }));
+    for (const { group, groupBuilt, orderRef } of round) {
       const links = new Map();
       for (const line of groupBuilt) {
         if (!isDrink(line)) continue;
@@ -716,8 +717,10 @@ async function submitOrder(db, participantId, data, staff = null) {
         const timing = source.drinkTiming ?? drinkTiming ?? (timingOptions.length === 1 ? "NOW" : null);
         if (timing && !timingOptions.includes(timing)) fail("failed-precondition", DRINK_COURSE_UNAVAILABLE);
         if (!timingOptions.includes(timing)) fail("failed-precondition", "Choose an available drink timing before sending.");
+        const course = timing === "WITH_MAINS" ? "main" : "starter";
+        const foodOrder = round.find(entry => entry.groupBuilt.some(item => !isDrink(item) && courseOf(item.course) === course));
         const link = linkDrink(timing, participantId, orderRef.id, groupBuilt, priorOrders, priorTasks,
-          source.serviceOrderId ?? data?.serviceOrderId);
+          source.serviceOrderId ?? data?.serviceOrderId, { lines: built, foodOrderId: foodOrder?.orderRef.id });
         links.set(line.lineId, link);
         line.drinkTiming = timing;
         if (link.serviceOrderId) {
@@ -849,8 +852,8 @@ async function submitOrder(db, participantId, data, staff = null) {
       }
     }
     applyLimitedStock(tx, db, session.branchId, stockWrites);
-    for (const { menuItemId, nextLeft } of stockWrites) {
-      if (nextLeft !== 0) continue;
+    for (const { menuItemId, itemLeft, branchLeft } of stockWrites) {
+      if (itemLeft !== 0 && branchLeft !== 0) continue;
       audit(tx, db, {
         restaurantId: session.restaurantId, branchId: session.branchId,
         actorId: staff?.uid ?? participantId, role: staff?.role ?? "GUEST", action: "STOCK_CHANGED",

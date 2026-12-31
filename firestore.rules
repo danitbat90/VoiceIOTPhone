@@ -510,7 +510,11 @@ service cloud.firestore {
           || validPublicRasterImage(request.resource.data.get('imageUrl', '')))
         && request.resource.data.restaurantId == resource.data.restaurantId
         && request.resource.data.menuId == resource.data.menuId
-        && request.resource.data.categoryId == resource.data.categoryId
+        && (request.resource.data.categoryId == resource.data.categoryId
+          || (get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.restaurantId
+            == resource.data.restaurantId
+            && get(/databases/$(database)/documents/menuCategories/$(request.resource.data.categoryId)).data.menuId
+            == resource.data.menuId))
         && request.resource.data.get('ingredientDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.get('allergenDataStatus', 'UNKNOWN') in ['UNKNOWN', 'PARTIAL', 'VERIFIED']
         && request.resource.data.get('price', 0) >= 0

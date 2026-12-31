@@ -192,9 +192,17 @@ emulatorTest("preview is read-only and two named phones join the same session", 
   assert.equal(JSON.stringify(returning).includes(sessionId), false);
   const member = participants.doc(first.uid);
   assert.equal((await member.get()).get("language"), "ar");
-  await assertRejects(performGuestJoin(db, first, { ...input, language: "unknown" }), "invalid-argument");
+  await assertRejects(performGuestJoin(db, first, { ...input, displayName: "Guest", language: "unknown" }), "invalid-argument");
   const again = await performGuestJoin(db, first, { ...input, displayName: "Changed", language: "fr" });
-  assert.equal((await member.get()).get("language"), "fr");
+  assert.equal((await member.get()).get("language"), "ar");
+  assert.equal(again.participant.language, "ar");
+  const { saveGuestLanguage } = await import("./guestExperience.js");
+  await saveGuestLanguage(db, first, { sessionId: again.session.id, language: "fr" });
+  const resumed = await performGuestJoin(db, first, { ...input, resumeVisit: true });
+  assert.equal(resumed.participant.displayName, "Dana");
+  assert.equal(resumed.participant.language, "fr");
+  await assertRejects(performGuestJoin(db, anonymous("new-phone"), { ...input, resumeVisit: true }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, first, input), "invalid-argument");
   assert.equal(again.participantCreated, false);
   assert.equal(again.participant.displayName, "Dana");
   assert.equal((await participants.get()).size, 2);
@@ -217,7 +225,7 @@ emulatorTest("rejects an unauthenticated join without creating a session", async
   const db = emulatorDb();
   const row = place();
   await seedPlace(db, row);
-  await assertRejects(performGuestJoin(db, null, { publicToken: row.publicToken }), "unauthenticated");
+  await assertRejects(performGuestJoin(db, null, { displayName: "Guest", publicToken: row.publicToken }), "unauthenticated");
   assert.equal((await openSessions(db, row.tableId)).length, 0);
 });
 
@@ -230,6 +238,7 @@ emulatorTest("a valid token resolves to the server table and ignores client tena
   const opened = await seat(db, row);
   const tableAfterOpen = (await db.collection("tables").doc(row.tableId).get()).data();
   const result = await performGuestJoin(db, anonymous("guest-real"), {
+    displayName: "Guest",
     publicToken: row.publicToken,
     restaurantId: other.restaurantId,
     branchId: other.branchId,
@@ -264,7 +273,7 @@ emulatorTest("a valid token resolves to the server table and ignores client tena
 emulatorTest("unknown, revoked, disabled, inactive, and ineligible destinations are rejected", async () => {
   const db = emulatorDb();
   const unknown = generateTableEntryToken();
-  await assertRejects(performGuestJoin(db, anonymous("guest-unknown"), { publicToken: unknown }), "not-found");
+  await assertRejects(performGuestJoin(db, anonymous("guest-unknown"), { displayName: "Guest", publicToken: unknown }), "not-found");
 
   const revoked = place({ publicTokenState: "REVOKED" });
   const disabled = place({ publicTokenState: "DISABLED" });
@@ -283,29 +292,29 @@ emulatorTest("unknown, revoked, disabled, inactive, and ineligible destinations 
     seedPlace(db, broken),
   ]);
 
-  await assertRejects(performGuestJoin(db, anonymous("g-revoked"), { publicToken: revoked.publicToken }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, anonymous("g-revoked"), { displayName: "Guest", publicToken: revoked.publicToken }), "failed-precondition");
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-disabled"), { publicToken: disabled.publicToken }),
+    performGuestJoin(db, anonymous("g-disabled"), { displayName: "Guest", publicToken: disabled.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("disabled"),
   );
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-table"), { publicToken: inactiveTable.publicToken }),
+    performGuestJoin(db, anonymous("g-table"), { displayName: "Guest", publicToken: inactiveTable.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("table"),
   );
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-branch"), { publicToken: inactiveBranch.publicToken }),
+    performGuestJoin(db, anonymous("g-branch"), { displayName: "Guest", publicToken: inactiveBranch.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("branch is not active"),
   );
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-order"), { publicToken: ineligibleBranch.publicToken }),
+    performGuestJoin(db, anonymous("g-order"), { displayName: "Guest", publicToken: ineligibleBranch.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("not eligible"),
   );
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-rest"), { publicToken: inactiveRestaurant.publicToken }),
+    performGuestJoin(db, anonymous("g-rest"), { displayName: "Guest", publicToken: inactiveRestaurant.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("restaurant"),
   );
   await assert.rejects(
-    performGuestJoin(db, anonymous("g-hierarchy"), { publicToken: broken.publicToken }),
+    performGuestJoin(db, anonymous("g-hierarchy"), { displayName: "Guest", publicToken: broken.publicToken }),
     (error) => error instanceof TableSessionError && error.message.includes("hierarchy"),
   );
 
@@ -342,7 +351,7 @@ emulatorTest("a pointer at another table does not open this table or move the po
   const parked = (await db.collection("tables").doc(row.tableId).get()).data();
 
   await assert.rejects(
-    performGuestJoin(db, anonymous(`${row.tableId}-guest`), { publicToken: row.publicToken }),
+    performGuestJoin(db, anonymous(`${row.tableId}-guest`), { displayName: "Guest", publicToken: row.publicToken }),
     (error) => error instanceof TableSessionError
       && error.code === "failed-precondition"
       && error.message === "Please ask staff to open the table.",
@@ -355,7 +364,7 @@ emulatorTest("a pointer at another table does not open this table or move the po
   const opened = await seat(db, row);
   await db.collection("tables").doc(row.tableId).update({ activeTableSessionId: foreign.id });
   const stillForeign = (await db.collection("tables").doc(row.tableId).get()).data();
-  const reused = await performGuestJoin(db, anonymous(`${row.tableId}-next`), { publicToken: row.publicToken });
+  const reused = await performGuestJoin(db, anonymous(`${row.tableId}-next`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(reused.session.id, opened.sessionId);
   assert.equal(reused.sessionCreated, false);
   assert.equal(reused.session.tableId, row.tableId);
@@ -371,9 +380,9 @@ emulatorTest("the second guest joins the open session and a retry keeps the same
   await seedPlace(db, row);
   const opened = await seat(db, row);
   const tableAfterOpen = (await db.collection("tables").doc(row.tableId).get()).data();
-  const first = await performGuestJoin(db, anonymous("guest-a"), { publicToken: row.publicToken });
-  const again = await performGuestJoin(db, anonymous("guest-a"), { publicToken: row.publicToken, participantId: "other" });
-  const second = await performGuestJoin(db, anonymous("guest-b"), { publicToken: row.publicToken });
+  const first = await performGuestJoin(db, anonymous("guest-a"), { displayName: "Guest", publicToken: row.publicToken });
+  const again = await performGuestJoin(db, anonymous("guest-a"), { displayName: "Guest", publicToken: row.publicToken, participantId: "other" });
+  const second = await performGuestJoin(db, anonymous("guest-b"), { displayName: "Guest", publicToken: row.publicToken });
 
   assert.equal(first.session.id, opened.sessionId);
   assert.equal(first.sessionCreated, false);
@@ -399,7 +408,7 @@ emulatorTest("a closed session stays closed until staff opens the next visit", a
   const row = place();
   await seedPlace(db, row);
   const opened = await seat(db, row);
-  const first = await performGuestJoin(db, anonymous("guest-old"), { publicToken: row.publicToken });
+  const first = await performGuestJoin(db, anonymous("guest-old"), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(first.session.id, opened.sessionId);
   await db.collection("tableSessions").doc(first.session.id).update({
     status: "CLOSED",
@@ -408,7 +417,7 @@ emulatorTest("a closed session stays closed until staff opens the next visit", a
   });
   const tableBefore = (await db.collection("tables").doc(row.tableId).get()).data();
   await assert.rejects(
-    performGuestJoin(db, anonymous("guest-new"), { publicToken: row.publicToken }),
+    performGuestJoin(db, anonymous("guest-new"), { displayName: "Guest", publicToken: row.publicToken }),
     (error) => error instanceof TableSessionError
       && error.code === "failed-precondition"
       && error.message === "Please ask staff to open the table.",
@@ -441,12 +450,12 @@ emulatorTest("a missing pointer reuses the existing open session", async () => {
   const row = place();
   await seedPlace(db, row);
   const opened = await seat(db, row);
-  const first = await performGuestJoin(db, anonymous(`${row.tableId}-first`), { publicToken: row.publicToken });
+  const first = await performGuestJoin(db, anonymous(`${row.tableId}-first`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(first.session.id, opened.sessionId);
   await db.collection("tables").doc(row.tableId).update({ activeTableSessionId: null });
   const parked = (await db.collection("tables").doc(row.tableId).get()).data();
 
-  const again = await performGuestJoin(db, anonymous(`${row.tableId}-second`), { publicToken: row.publicToken });
+  const again = await performGuestJoin(db, anonymous(`${row.tableId}-second`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(again.session.id, first.session.id);
   assert.equal(again.sessionCreated, false);
   assert.equal(again.participantCreated, true);
@@ -456,7 +465,7 @@ emulatorTest("a missing pointer reuses the existing open session", async () => {
   assert.equal(open[0].id, first.session.id);
   assert.deepEqual((await db.collection("tables").doc(row.tableId).get()).data(), parked);
   assert.equal(parked.activeTableSessionId, null);
-  const retry = await performGuestJoin(db, anonymous(`${row.tableId}-second`), { publicToken: row.publicToken });
+  const retry = await performGuestJoin(db, anonymous(`${row.tableId}-second`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(retry.participantCreated, false);
   assert.equal(retry.session.id, first.session.id);
 });
@@ -470,7 +479,7 @@ emulatorTest("a stale pointer reuses the existing open session", async () => {
   await db.collection("tables").doc(row.tableId).update({ activeTableSessionId: staleId });
   const parked = (await db.collection("tables").doc(row.tableId).get()).data();
 
-  const result = await performGuestJoin(db, anonymous(`${row.tableId}-stale`), { publicToken: row.publicToken });
+  const result = await performGuestJoin(db, anonymous(`${row.tableId}-stale`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(result.session.id, existing.id);
   assert.equal(result.sessionCreated, false);
   assert.equal(result.session.tableId, row.tableId);
@@ -496,7 +505,7 @@ emulatorTest("a closed pointer reuses a different open session for the same tabl
   await db.collection("tables").doc(row.tableId).update({ activeTableSessionId: closed.id });
   const parked = (await db.collection("tables").doc(row.tableId).get()).data();
 
-  const result = await performGuestJoin(db, anonymous(`${row.tableId}-closed-ptr`), { publicToken: row.publicToken });
+  const result = await performGuestJoin(db, anonymous(`${row.tableId}-closed-ptr`), { displayName: "Guest", publicToken: row.publicToken });
   assert.equal(result.session.id, open.id);
   assert.equal(result.sessionCreated, false);
   assert.equal(result.session.status, "OPEN");
@@ -525,7 +534,7 @@ emulatorTest("a guest join with no open session writes nothing", async () => {
   assert.equal((await openSessions(db, row.tableId)).length, 0);
 
   await assert.rejects(
-    performGuestJoin(db, anonymous(`${row.tableId}-new-visit`), { publicToken: row.publicToken }),
+    performGuestJoin(db, anonymous(`${row.tableId}-new-visit`), { displayName: "Guest", publicToken: row.publicToken }),
     (error) => error instanceof TableSessionError
       && error.code === "failed-precondition"
       && error.message === "Please ask staff to open the table.",
@@ -552,7 +561,7 @@ emulatorTest("multiple open sessions fail without a new session or any session w
   const tableBefore = (await db.collection("tables").doc(row.tableId).get()).data();
 
   await assert.rejects(
-    performGuestJoin(db, anonymous(`${row.tableId}-ambiguous`), { publicToken: row.publicToken }),
+    performGuestJoin(db, anonymous(`${row.tableId}-ambiguous`), { displayName: "Guest", publicToken: row.publicToken }),
     (error) => error instanceof TableSessionError
       && error.code === "internal"
       && error.message.includes("Multiple OPEN sessions")
@@ -575,7 +584,7 @@ emulatorTest("simultaneous guest joins share the staff-opened session and do not
   await seedPlace(db, row);
   const guests = ["g1", "g2", "g3", "g4", "g5", "g6"].map((suffix) => `${row.tableId}-${suffix}`);
   const closedBefore = (await db.collection("tables").doc(row.tableId).get()).data();
-  const blocked = await Promise.allSettled(guests.map((uid) => performGuestJoin(db, anonymous(uid), { publicToken: row.publicToken })));
+  const blocked = await Promise.allSettled(guests.map((uid) => performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: row.publicToken })));
   assert.equal(blocked.every((result) => result.status === "rejected" && result.reason.code === "failed-precondition"), true);
   assert.equal((await openSessions(db, row.tableId)).length, 0);
   assert.deepEqual((await db.collection("tables").doc(row.tableId).get()).data(), closedBefore);
@@ -583,6 +592,7 @@ emulatorTest("simultaneous guest joins share the staff-opened session and do not
   const opened = await seat(db, row);
   const tableAfterOpen = (await db.collection("tables").doc(row.tableId).get()).data();
   const results = await Promise.all(guests.map((uid) => performGuestJoin(db, anonymous(uid), {
+    displayName: "Guest",
     publicToken: row.publicToken,
     restaurantId: "client-restaurant",
     branchId: "client-branch",
@@ -617,7 +627,7 @@ emulatorTest("concurrent retries for one uid do not duplicate the participant", 
   await seedPlace(db, row);
   await seat(db, row);
   const uid = `${row.tableId}-same`;
-  const results = await Promise.all(Array.from({ length: 6 }, () => performGuestJoin(db, anonymous(uid), { publicToken: row.publicToken })));
+  const results = await Promise.all(Array.from({ length: 6 }, () => performGuestJoin(db, anonymous(uid), { displayName: "Guest", publicToken: row.publicToken })));
   assert.equal(new Set(results.map((result) => result.session.id)).size, 1);
   assert.equal(results.filter((result) => result.participantCreated).length, 1);
   const participants = await db.collection("tableSessions").doc(results[0].session.id).collection("participants").get();
@@ -635,8 +645,8 @@ emulatorTest("concurrent joins for different tables do not share a session", asy
   const leftOpen = await seat(db, first);
   const rightOpen = await seat(db, second);
   const [left, right] = await Promise.all([
-    Promise.all([1, 2, 3].map((n) => performGuestJoin(db, anonymous(`${first.tableId}-${n}`), { publicToken: first.publicToken }))),
-    Promise.all([1, 2, 3].map((n) => performGuestJoin(db, anonymous(`${second.tableId}-${n}`), { publicToken: second.publicToken }))),
+    Promise.all([1, 2, 3].map((n) => performGuestJoin(db, anonymous(`${first.tableId}-${n}`), { displayName: "Guest", publicToken: first.publicToken }))),
+    Promise.all([1, 2, 3].map((n) => performGuestJoin(db, anonymous(`${second.tableId}-${n}`), { displayName: "Guest", publicToken: second.publicToken }))),
   ]);
   const leftId = left[0].session.id;
   const rightId = right[0].session.id;
@@ -894,7 +904,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal(afterOpen.publicToken, issued.publicToken);
   assert.equal(afterOpen.publicTokenState, "ACTIVE");
   assert.equal(opened.sessionCreated, true);
-  const joined = await performGuestJoin(db, anonymous("guest-issued"), { publicToken: issued.publicToken });
+  const joined = await performGuestJoin(db, anonymous("guest-issued"), { displayName: "Guest", publicToken: issued.publicToken });
   assert.equal(joined.session.id, opened.sessionId);
   assert.equal(joined.sessionCreated, false);
   assert.equal(joined.session.tableId, tableId);
@@ -918,18 +928,18 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
     tableId,
     tableLabel: "4",
   }, issued.publicToken);
-  await assertRejects(performGuestJoin(db, anonymous("guest-issued"), { publicToken: issued.publicToken }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, anonymous("guest-issued"), { displayName: "Guest", publicToken: issued.publicToken }), "failed-precondition");
   const stillThere = await db.collection("tableSessions").doc(joined.session.id).collection("participants").doc("guest-issued").get();
   assert.equal(stillThere.exists, true);
 
   await performIssueTableEntryToken(db, "owner-a", { tableId, action: "enable" });
   assert.equal((await auditsFor(db, tableId)).some((row) => row.action === "TABLE_ENTRY_TOKEN_ENABLED" && row.actorId === "owner-a"), true);
-  const rejoined = await performGuestJoin(db, anonymous("guest-issued"), { publicToken: issued.publicToken });
+  const rejoined = await performGuestJoin(db, anonymous("guest-issued"), { displayName: "Guest", publicToken: issued.publicToken });
   assert.equal(rejoined.session.id, joined.session.id);
   assert.equal(rejoined.participantCreated, false);
 
   await performIssueTableEntryToken(db, "owner-a", { tableId, action: "revoke" });
-  await assertRejects(performGuestJoin(db, anonymous("guest-next"), { publicToken: issued.publicToken }), "failed-precondition");
+  await assertRejects(performGuestJoin(db, anonymous("guest-next"), { displayName: "Guest", publicToken: issued.publicToken }), "failed-precondition");
   const beforeFailedEnable = (await auditsFor(db, tableId)).length;
   await assertRejects(performIssueTableEntryToken(db, "owner-a", { tableId, action: "enable" }), "failed-precondition");
   assert.equal((await auditsFor(db, tableId)).length, beforeFailedEnable);
@@ -937,8 +947,8 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
 
   const rotated = await performIssueTableEntryToken(db, "owner-a", { tableId, action: "issue" });
   assert.notEqual(rotated.publicToken, issued.publicToken);
-  await assertRejects(performGuestJoin(db, anonymous("guest-old-token"), { publicToken: issued.publicToken }), "not-found");
-  const afterRotation = await performGuestJoin(db, anonymous("guest-rotated"), { publicToken: rotated.publicToken });
+  await assertRejects(performGuestJoin(db, anonymous("guest-old-token"), { displayName: "Guest", publicToken: issued.publicToken }), "not-found");
+  const afterRotation = await performGuestJoin(db, anonymous("guest-rotated"), { displayName: "Guest", publicToken: rotated.publicToken });
   assert.equal(afterRotation.session.id, joined.session.id);
   assert.equal((await openSessions(db, tableId)).length, 1);
   const replaced = (await auditsFor(db, tableId)).filter((row) => row.action === "TABLE_ENTRY_TOKEN_REPLACED");
@@ -956,7 +966,7 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   const otherIssued = await performIssueTableEntryToken(db, "owner-a", { tableId: otherTableId });
   const otherOpened = await performOpenTableSession(db, "admin-a", { tableId: otherTableId, guestLimit: 4 });
   assert.equal((await db.collection("tables").doc(otherTableId).get()).data().publicToken, otherIssued.publicToken);
-  const otherJoin = await performGuestJoin(db, anonymous("guest-other-table"), { publicToken: otherIssued.publicToken });
+  const otherJoin = await performGuestJoin(db, anonymous("guest-other-table"), { displayName: "Guest", publicToken: otherIssued.publicToken });
   assert.equal(otherJoin.session.id, otherOpened.sessionId);
   assert.equal(otherJoin.session.tableId, otherTableId);
   assert.notEqual(otherJoin.session.id, joined.session.id);
@@ -971,5 +981,5 @@ emulatorTest("staff issue, disable, revoke, and rotate tokens without splitting 
   assert.equal(replacements[0].branchId, otherBranchId);
   assert.equal(JSON.stringify(replacements[0]).includes(otherRotated.publicToken), false);
   assert.equal(adminLogs.some((row) => row.action === "TABLE_SESSION_OPENED"), true);
-  await assertRejects(performGuestJoin(db, anonymous("guest-other-old"), { publicToken: otherIssued.publicToken }), "not-found");
+  await assertRejects(performGuestJoin(db, anonymous("guest-other-old"), { displayName: "Guest", publicToken: otherIssued.publicToken }), "not-found");
 });

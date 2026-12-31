@@ -36,7 +36,7 @@ interface JoinWire {
     themeId?: unknown;
     status?: unknown;
   };
-  participant?: { displayName?: unknown };
+  participant?: { language?: unknown; displayName?: unknown };
   menu?: GuestMenuResult | null;
 }
 
@@ -64,6 +64,7 @@ function toJoinResult(data: JoinWire): GuestJoinResult {
       themeId: normalizePaletteId(session?.themeId),
       status,
     },
+    language: text(data.participant?.language) || undefined,
     displayName: text(data.participant?.displayName) || undefined,
     ...(menu ? { menu } : {}),
   };
@@ -216,6 +217,14 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
         ...(data?.movedVisit === true ? { movedVisit: true } : {}),
       };
     },
+    saveLanguage: async (sessionId, language) => {
+      const callable = httpsCallable(getFirebaseFunctions(), "setGuestLanguage");
+      await callable({ sessionId, language });
+    },
+    resumeVisit: async (publicToken) => {
+      const callable = httpsCallable<{ publicToken: string; resumeVisit: true }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
+      return toJoinResult((await callable({ publicToken, resumeVisit: true })).data);
+    },
     resumeMovedVisit: async (publicToken) => {
       const callable = httpsCallable<{ publicToken: string; resumeMovedVisit: true }, JoinWire>(getFirebaseFunctions(), "joinOrCreateTableSession");
       const result = await callable({ publicToken, resumeMovedVisit: true });
@@ -335,10 +344,6 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       await callable({ sessionId, orderId, mode, participantIds, ...(expectedVersion !== undefined && { expectedVersion }) });
     },
     viewerId: () => getFirebaseAuth().currentUser?.uid ?? null,
-    reserveItems: async (sessionId: string, selections, idempotencyKey: string) => {
-      const callable = httpsCallable(getFirebaseFunctions(), "createItemPaymentAccount");
-      await callable({ sessionId, idempotencyKey, selections });
-    },
     cancelReservation: async (accountId: string) => {
       const callable = httpsCallable(getFirebaseFunctions(), "cancelItemPaymentAccount");
       await callable({ accountId });
@@ -443,7 +448,7 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
           if (!text || event.provider !== "GEMINI") return;
           // Live owns this turn: it speaks and calls menu tools itself.
           // Typing uses askGuestMenuAssistant and the separate TTS callable.
-          handlers.onGuestTranscript?.(text);
+          handlers.onGuestTranscript?.(text, event.transcriptFinal !== false, event.voiceTurnId);
         },
       };
       await provider.start({ sessionId, language, responseLanguage: language, noiseReduction: "near_field" }, bridge);

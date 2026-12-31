@@ -138,7 +138,7 @@ export function totalCollectedMinor(billAmountMinor: number, tipAmountMinor: num
 
 /** New phone orders require an open branch kitchen and every required station active. */
 export function branchAllowsNewOrders(kitchenStatus: KitchenStatus, requiredStationsActive: boolean): boolean {
-  return kitchenStatus === "OPEN" && requiredStationsActive;
+  return ["OPEN", "BUSY"].includes(kitchenStatus) && requiredStationsActive;
 }
 
 export function shiftManagerMayAssignRole(_targetRole: UserRole): boolean {

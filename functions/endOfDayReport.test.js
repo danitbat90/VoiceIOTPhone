@@ -60,7 +60,7 @@ async function place(db) {
   await db.collection("users").doc(ownerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [restaurantId], displayName: "Owner" });
   await db.collection("users").doc(otherOwnerUid).set({ active: true, role: "RESTAURANT_OWNER", restaurantIds: [id("restaurant")] });
   await performOpenTableSession(db, managerUid, { tableId, guestLimit: 4 });
-  const joined = await performGuestJoin(db, guest, { publicToken: token });
+  const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   return { restaurantId, branchId, otherBranchId, tableId, itemId, guest, waiterUid, managerUid, ownerUid, otherOwnerUid, sessionId: joined.session.id };
 }
 

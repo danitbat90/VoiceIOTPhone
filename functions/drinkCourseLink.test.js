@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { courseState, linkDrink, reconcileLinkedDrinks, releaseReadyDrinks } from "./drinkCourseLink.js";
+import { courseState, linkDrink, reconcileLinkedDrinks, releaseReadyDrinks } from "./courseLinks.js";
 
 const guest = "guest-a";
 const other = "guest-b";

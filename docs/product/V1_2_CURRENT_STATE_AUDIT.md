@@ -1,5 +1,7 @@
 # GAIA V1.2 current-state audit — 2026-12-21
 
+> **30 December 2026** — The [audit summary](../audit/GAIA_V1.2_AUDIT_SUMMARY.md) and [story backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md) track the current local build based on `eeed675`. The baseline and counts below describe the earlier checkpoint.
+
 **Repository reported by audit:** `C:\Users\danic\Documents\Projects\VoiceIOTWaiter`  
 **Branch:** `main` tracking `origin/main`  
 **HEAD:** `dec9935c79588be19e8e1925a3666174f119a6aa`  

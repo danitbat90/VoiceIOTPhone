@@ -7,6 +7,7 @@ export type GuestNotice =
   | "ordering-disabled"
   | "table-unavailable"
   | "table-not-open"
+  | "table-full"
   | "network"
   | "auth"
   | "menu-failed"
@@ -31,6 +32,7 @@ export interface GuestEntryServices {
   ensureAnonymous: () => Promise<unknown>;
   preview: (publicToken: string) => Promise<GuestTablePreview>;
   join: (publicToken: string, displayName: string, language: string) => Promise<GuestJoinResult>;
+  resumeVisit?: (publicToken: string) => Promise<GuestJoinResult>;
   resumeMovedVisit?: (publicToken: string) => Promise<GuestJoinResult>;
   preparePlayback?: () => void;
 }
@@ -45,6 +47,7 @@ export interface GuestJoinResult {
     status: string;
   };
   displayName?: string;
+  language?: string;
   menu?: GuestMenuResult;
 }
 
@@ -342,7 +345,7 @@ export interface GuestVoiceHandlers {
   onSpeechStarted?: () => void;
   onSpeakingChanged?: (speaking: boolean) => void;
   onAssistantTranscript?: (text: string | null) => void;
-  onGuestTranscript?: (text: string) => void;
+  onGuestTranscript?: (text: string, final?: boolean, turnId?: string | null) => void;
   reviewSubmission?: () => { blocked: boolean; drinkTiming?: GuestDrinkTiming; quantityConfirmed?: boolean };
   onDishPreview?: (preview: { name: string; imageUrl: string } | null) => void;
   onOrderChanged?: () => void;
@@ -456,6 +459,7 @@ function isNetworkError(code: string, message: string): boolean {
 
 export function classifyGuestError(error: unknown, stage: "join" | "menu" | "assistant"): GuestNotice {
   const { code, message } = errorParts(error);
+  if (stage === "join" && code.endsWith("resource-exhausted")) return "table-full";
   if (isNetworkError(code, message)) return "network";
   if (message.includes("revoked")) return "revoked-token";
   if (message.includes("disabled") && message.toLowerCase().includes("token")) return "disabled-token";
@@ -497,6 +501,7 @@ export function guestShellCompact(viewportWidth: number): boolean {
 }
 
 export interface GuestServices {
+  saveLanguage?: (sessionId: string, language: string) => Promise<void>;
   ensureAnonymous: () => Promise<unknown>;
   join: (publicToken: string, displayName?: string, language?: string) => Promise<GuestJoinResult>;
   loadMenu: (sessionId: string, language?: string) => Promise<GuestMenuResult>;
@@ -516,11 +521,6 @@ export interface GuestServices {
   viewerId?: () => string | null;
   submitOrder?: (sessionId: string, idempotencyKey: string, drinkTiming?: GuestDrinkTiming, quantityConfirmed?: boolean) => Promise<{ orderId: string; grossTotalMinor: number }>;
   loadBill?: (sessionId: string) => Promise<GuestTableBill>;
-  reserveItems?: (
-    sessionId: string,
-    selections: PaySelection[],
-    idempotencyKey: string,
-  ) => Promise<void>;
   cancelReservation?: (accountId: string) => Promise<void>;
   requestPayment?: (
     sessionId: string,

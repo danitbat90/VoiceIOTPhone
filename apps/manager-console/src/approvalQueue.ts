@@ -70,7 +70,14 @@ export function pendingApprovals(tasks: ApprovalTask[], nowSeconds: number): Pen
     .sort((left, right) => right.ageSeconds - left.ageSeconds);
 }
 
-export interface RemakeIssue {
+export interface RemakePricing {
+  priceMinor?: number;
+  currency?: string;
+  canWaive?: boolean;
+  canChargeTwice?: boolean;
+}
+
+export interface RemakeIssue extends RemakePricing {
   remakeId: string;
   sessionId: string;
   tableLabel: string;

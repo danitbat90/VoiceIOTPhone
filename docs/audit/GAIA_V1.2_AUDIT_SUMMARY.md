@@ -3,7 +3,39 @@
 Audit date: 29 December 2026. Audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Local verification update: ZIP baseline `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+Local verification update (30 December 2026): ZIP baseline `eeed675` plus IMP-08 and IMP-15. Earlier local checks used `e1b303ce` plus working-tree fixes. Historical audit figures and earlier test runs retain their original scope. Current story status is tracked in the backlog.
+
+## Guest entry and voice on eeed675
+
+- **IMP-07** The server rejects missing and blank names. The join form retains the typed name on retry and displays a localized capacity message. JoinTableScreen, tableSession and seating tests cover capacity, retries and duplicate joins.
+- **IMP-08** A verified participant resumes the open visit with the saved name and language. Language selection writes immediately via setGuestLanguage. The next click primes playback. JoinTableScreen, GuestExperience and tableSession tests cover resumption and language changes. E2E 28 and 33–35 and physical-device playback remain open.
+- **IMP-15** Gemini waits for guest speech. Microphone denial rejects startup, restores typing and allows retry. geminiLive and GuestExperience.voiceTurn tests cover denial and recovery. Live first-hold and release behavior still require device checks.
+
+## Stock, ordering, drink timing and settlement on eeed675
+
+- **IMP-21** Orders decrement every applicable item and branch limit in one transaction. The lower limit governs availability. Depletion writes a timestamp and one branch audit event. Manual stock-out events use the source update time. Both last-unit races admitted one order.
+- **IMP-22** Guest, staff and Gaia paths accept BUSY and block PAUSED, CLOSED and disabled ordering. Staff entry and the live voice cart use the same availability check as submission.
+- **IMP-28** Personal and shared lines in one submission can link to the same course. A mixed card releases its linked drink regardless of task order. Voiding the only main cancels its unstarted drink and updates the bill. Another guest’s course leaves the drink held.
+- **IMP-29** A natural typed answer can set one drink’s timing. A bare choice with multiple unresolved drinks prompts for the drink. Negated and uncertain answers leave the timing unchanged.
+- **IMP-41** Approvals and Floor show the remake price including applicable options. Paid or reserved dishes cannot be waived. A closed seat cannot be charged twice. The visit stays open until pricing is decided.
+- **IMP-48** A paid visit moves to Needs clearing when a correction settles the balance and preparation has finished. An entirely comped visit with no payment remains eligible for manual closure.
+- **QA-08** Edge verified guest timing through the Bar in Hebrew and English, available choices, the stale-course message and cart retention. Screenshots use Playwright test output. Four cases passed in the initial run and the Bar case passed after correcting its language assertion.
+
+## Owner menu editing on eeed675
+
+- **IMP-69** Owners can edit dish details and modifier options. Category changes stay within the same restaurant and menu. Existing option IDs are preserved. The guest menu and new orders use the updated values, while submitted orders retain their original prices.
+- **IMP-70** Creation and editing use predefined allergen choices, dietary toggles and a fixed course list. Legacy values are visible and retained until explicitly corrected.
+
+## Guest service and complaints on eeed675
+
+- **IMP-40** Chat and finalized voice transcripts recognize tested service, complaint and cash phrases across six languages. Cash opens review of the guest share. Retries reuse the event key. Long complaint notes retain the beginning and end within 240 characters.
+- **IMP-42** The sheet offers enabled services and Something else. Complaints follow configured station routing and remain in Approvals after closure until acknowledged. Deployment requires the serviceRequests collection-group index in firestore.indexes.json.
+- **QA-12** Both Edge journeys passed locally. The guest saw Done after runner completion. A cold-dish complaint reached Runners, Approvals and Kitchen, and charging twice updated the guest bill to 64 ILS.
+
+## Payment selection on eeed675
+
+- **IMP-47** Selected items go directly to payment. The guest reservation action and public creation callable were removed. Existing holds can still be cancelled. Hosted payment reservations remain internal.
+- **IMP-50** Pay for others selects all available units and shares for a diner. Cash-only bills open the Pay step from Pay remaining balance. A paid share offers View receipt when payment details are available. A new payable order restores Pay my share.
 
 ## Overall assessment
 
@@ -48,8 +80,8 @@ Local unit and type checks passed. The IMP-02 integration run passed all 57 secu
 
 - Local batch on e1b303ce passed 257 manager tests, manager type checking and two targeted Firestore integration cases. All six Playwright cases in e2e/tests/qa-16.spec.ts passed in Edge against the local Auth, Firestore and Functions emulators and both Vite apps on e1b303ce with the working-tree changes. The cases cover two areas, guest stock, edit, void, comp and the closed seat report. The run took 1.3 minutes.
 - QA-09 passed locally. Five Edge Playwright cases passed against local Auth, Firestore and Functions and both apps. They cover Kitchen allergy identities, repeat alcohol rejection and visit reset, mixed quantities, safe Chat alternatives and reminders at 4, 5 and 10 minutes followed by resolution.
-- 26 of 82 implementation stories have code changes. All 26 passed focused checks. Full acceptance remains open.
-- 56 implementation stories remain open. No story is marked fully verified by this update. The full Definition of Done includes regression and browser checks.
+- 41 of 82 implementation stories have code changes. All 41 passed focused checks. Full acceptance remains open.
+- 41 implementation stories remain open. No story is marked fully verified by this update. The full Definition of Done includes regression and browser checks.
 - See QA coverage for the local run and outstanding evidence.
 
 ## Backlog size
@@ -59,7 +91,7 @@ Mandatory V1 stories:
 | Kind | Count |
 |---|---|
 | Implementation stories | 82 |
-| QA-only stories | 25 total, 2 passed locally and 23 open |
+| QA-only stories | 25 total, 4 passed locally and 21 open |
 | Blocked stories | 4 |
 | Clarification items | 6 |
 | Total | 117 |
@@ -94,16 +126,16 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 
 ## Recommended execution order
 
-1. **Implemented in the working tree, pending full acceptance:** IMP-02 (FOCUSED_QA_PASSED), IMP-77 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), IMP-83 (FOCUSED_QA_PASSED), IMP-01 (FOCUSED_QA_PASSED), IMP-03 (FOCUSED_QA_PASSED), IMP-05 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), IMP-38 (FOCUSED_QA_PASSED), IMP-39 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-16 (FOCUSED_QA_PASSED), IMP-17 (FOCUSED_QA_PASSED), IMP-66 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED), IMP-30 (FOCUSED_QA_PASSED), IMP-31 (FOCUSED_QA_PASSED), IMP-32 (FOCUSED_QA_PASSED).
+1. **Implemented in the working tree, pending full acceptance:** IMP-02 (FOCUSED_QA_PASSED), IMP-77 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), IMP-83 (FOCUSED_QA_PASSED), IMP-01 (FOCUSED_QA_PASSED), IMP-03 (FOCUSED_QA_PASSED), IMP-05 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-65 (FOCUSED_QA_PASSED), IMP-45 (FOCUSED_QA_PASSED), IMP-64 (FOCUSED_QA_PASSED), IMP-38 (FOCUSED_QA_PASSED), IMP-39 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-16 (FOCUSED_QA_PASSED), IMP-17 (FOCUSED_QA_PASSED), IMP-66 (FOCUSED_QA_PASSED), IMP-67 (FOCUSED_QA_PASSED), IMP-68 (FOCUSED_QA_PASSED), IMP-30 (FOCUSED_QA_PASSED), IMP-31 (FOCUSED_QA_PASSED), IMP-32 (FOCUSED_QA_PASSED), IMP-07 (FOCUSED_QA_PASSED), IMP-08 (FOCUSED_QA_PASSED), IMP-15 (FOCUSED_QA_PASSED), IMP-21 (FOCUSED_QA_PASSED), IMP-22 (FOCUSED_QA_PASSED), IMP-28 (FOCUSED_QA_PASSED), IMP-29 (FOCUSED_QA_PASSED), IMP-41 (FOCUSED_QA_PASSED), IMP-48 (FOCUSED_QA_PASSED), IMP-69 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED), IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), IMP-50 (FOCUSED_QA_PASSED).
 2. **Resolve product clarifications in parallel with the first fixes:** CLR-01, CLR-03, CLR-04, CLR-05, CLR-06, CLR-07.
 3. **Secure cross-restaurant isolation:** complete QA-01.
 4. **Fix P0 payment integrity and balance correctness:** complete full-system regression and the Definition of Done for IMP-43, IMP-44, IMP-65, IMP-45 and IMP-64.
 5. **Fix P0 allergy and remake correctness:** complete full-system regression and the Definition of Done for IMP-38 and IMP-39.
 6. **Fix P0 station routing and order visibility:** verify the rendered tablets in QA-15.
 7. **Bring the full test suite into CI:** QA-19.
-8. **Complete P1 implementation work and the prerequisites of P1 verification:** IMP-15, IMP-21, IMP-22, IMP-28, IMP-40, IMP-41, IMP-47, IMP-48, IMP-69, IMP-70, IMP-18, IMP-50, IMP-53.
+8. **Complete P1 implementation work and the prerequisites of P1 verification:** IMP-18, IMP-53.
 9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-23, QA-24, QA-14.
-10. **Deliver P2 implementation and verification:** IMP-04, IMP-06, QA-02, IMP-07, IMP-08, IMP-09, IMP-10, IMP-11, IMP-12, IMP-13, QA-03, QA-04, IMP-19, IMP-23, IMP-24, IMP-25, IMP-26, IMP-27, QA-07, IMP-29, QA-08, IMP-35, IMP-36, IMP-37, QA-10, QA-11, IMP-42, QA-12, IMP-51, IMP-52, IMP-58, IMP-59, IMP-60, IMP-61, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
+10. **Deliver P2 implementation and verification:** IMP-04, IMP-06, QA-02, IMP-09, IMP-10, IMP-11, IMP-12, IMP-13, QA-03, QA-04, IMP-19, IMP-23, IMP-24, IMP-25, IMP-26, IMP-27, QA-07, IMP-35, IMP-36, IMP-37, QA-10, QA-11, IMP-51, IMP-52, IMP-58, IMP-59, IMP-60, IMP-61, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
 11. **Finish P3 items:** IMP-14, IMP-20, IMP-33, IMP-34, IMP-54, IMP-63, QA-22.
 12. **Complete blocked work as each external dependency becomes available (start arranging these now):** BLK-01, BLK-02, BLK-04, BLK-05.
 13. **Before activating PayPlus (outside V1):** BLK-03, IMP-49.
@@ -169,7 +201,7 @@ FOCUSED_QA_PASSED means the focused tests for the story pass. No story is fully 
 | Item | Before | After | Reason |
 |---|---|---|---|
 | IMP-01 | P2 | P0 | The approved architecture is multi-restaurant within one Firebase project, and an owner of one restaurant can remove another restaurant's owner. |
-| R21 | NEEDS_PRODUCT_CLARIFICATION | IMPLEMENTED_TESTS_INCOMPLETE | The product owner approved filtering timing options by existing courses, and IMP-83 was implemented in the working tree. QA-08 remains. |
+| R21 | NEEDS_PRODUCT_CLARIFICATION | IMPLEMENTED_TESTS_INCOMPLETE | The product owner approved filtering timing options by existing courses, and IMP-83 was implemented in the working tree. QA-08 passed locally on the later eeed675 working tree. |
 | CLR-02 | P1, Open | Resolved and removed | Replaced by the approved R21 decision. |
 | IMP-83 | none | P1, implemented in working tree | Implements the approved R21 decision. |
 

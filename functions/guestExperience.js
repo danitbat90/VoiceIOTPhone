@@ -1,3 +1,4 @@
+import { operatingAvailable } from "./orderingAvailability.js";
 import { retainedGuestChatRows as storedThread } from "./guestChatRetention.js";
 import { publicRasterImage } from "./publicRasterImage.js";
 import { randomBytes } from "node:crypto";
@@ -292,6 +293,17 @@ export async function resolveGuestTableScope(db, auth, data) {
   };
 }
 
+export async function saveGuestLanguage(db, auth, data) {
+  if (!GUEST_LANGUAGES.has(data?.language)) fail("invalid-argument", "Choose a supported guest language.");
+  const { sessionId, authUid } = await resolveGuestTableScope(db, auth, data);
+  const session = db.collection("tableSessions").doc(sessionId);
+  await db.runTransaction(async (tx) => {
+    if ((await tx.get(session)).data()?.status !== "OPEN") fail("failed-precondition", "This table session is not open.");
+    tx.update(session.collection("participants").doc(authUid), { language: data.language });
+  });
+  return { language: data.language };
+}
+
 function menuAppliesToBranch(menu, branchId) {
   if (!menu || menu.active === false) return false;
   const branchIds = Array.isArray(menu.branchIds) ? menu.branchIds.map(String) : [];
@@ -584,8 +596,7 @@ export async function loadStaffOrderEntry(db, auth, data) {
       restaurant: { ...restaurant.data(), id: restaurant.id },
       branch: { ...branch.data(), id: branch.id },
     }, menus, categories, items, branchSettings, modifierGroups),
-    orderingAvailable: restaurant.data()?.active !== false && branch.data()?.active !== false
-      && table.data()?.active !== false && branch.data()?.orderingEnabled !== false && branch.data()?.kitchenStatus === "OPEN",
+    orderingAvailable: operatingAvailable(restaurant.data(), branch.data(), table.data()),
     participants: rows(participants).map((person) => {
       const courses = guestCourseTasks(orders, tasks, person.id);
       const starters = courses.filter((task) => ["starter", "starters"].includes(task.course));
@@ -943,9 +954,7 @@ async function answerGuestTurn(db, auth, data, deps, scope, question, language, 
     }
   }
 
-  const orderingBlocked = scope.restaurant.orderingEnabled === false
-    || scope.branch.orderingEnabled === false
-    || ["PAUSED", "CLOSED"].includes(String(scope.branch.kitchenStatus ?? "OPEN"));
+  const orderingBlocked = !operatingAvailable(scope.restaurant, scope.branch, scope.table);
   const wantsCartMutation = Array.isArray(result?.actions)
     && result.actions.some((action) => action && CART_MUTATING_ACTIONS.has(action.type));
   let applied = {
@@ -1163,10 +1172,7 @@ function requireOwnLine(items, lineId, authUid) {
 
 async function commitGuestOrder(db, scope, clientMutationId, mutate) {
   if (!MUTATION_ID.test(clientMutationId)) fail("invalid-argument", "clientMutationId is required.");
-  if (scope.restaurant.orderingEnabled === false || scope.branch.orderingEnabled === false) {
-    fail("failed-precondition", "Ordering is not currently available.");
-  }
-  if (["PAUSED", "CLOSED"].includes(String(scope.branch.kitchenStatus ?? "OPEN"))) {
+  if (!operatingAvailable(scope.restaurant, scope.branch, scope.table)) {
     fail("failed-precondition", "Ordering is not currently available.");
   }
   const sessionRef = db.collection("tableSessions").doc(scope.sessionId);
@@ -1430,6 +1436,10 @@ export async function executeGuestLiveVoiceTool(db, auth, data) {
     try {
       const prior = await event?.read();
       if (prior) throw new RepeatedGuestEvent(prior);
+      if (["add_order_item", "update_order_item_quantity", "submit_order"].includes(name)
+        && !operatingAvailable(scope.restaurant, scope.branch, scope.table)) {
+        fail("failed-precondition", "Ordering is not currently available.");
+      }
       const writer = guestMutationDb(db, event, name);
       if (name === "add_order_item") {
         const command = guestAddCommand(String(rawArgs.guestUtterance ?? ""));

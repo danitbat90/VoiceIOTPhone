@@ -18,7 +18,7 @@ import {
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
-import { unpaidSeatBalances, applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
+import { finishSettledVisit, undecidedRemake, remakePricing, unpaidSeatBalances, applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
 import { runnerCashIdentity } from "./runnerFloorIdentity.js";
 import { staffProfileFor } from "./staffMemberships.js";
 
@@ -259,27 +259,6 @@ async function loadVisit(tx, db, sessionId) {
     participantIds: members?.docs.map((doc) => doc.id) ?? [] };
 }
 
-// Run on both sides of the race: last payment and last service/adjustment.
-// Never close while a preparation still needs the open session for fulfilment.
-function finishSettledVisit(tx, db, visit, projection, actorId, role, settledAccountId = null) {
-  if (projection.paidMinor <= 0 || projection.outstandingMinor !== 0 || projection.reservedMinor !== 0
-    || projection.activeTaskCount || visit.tasks.some(isHeld)
-    || visit.accounts.some((row) => row.status === "RESERVED" && row.id !== settledAccountId)
-    || visit.intents.some((row) => row.status === "OPEN" && (!settledAccountId || row.accountId !== settledAccountId))) return;
-  const { sessionRef, session, tableSnap } = visit;
-  const table = tableSnap.data();
-  if (!table || !sameVisit(table, session) || table.activeTableSessionId !== sessionRef.id) {
-    fail("failed-precondition", "This visit is no longer active at this table.");
-  }
-  const now = FieldValue.serverTimestamp();
-  tx.update(sessionRef, { status: "CLOSED", closureType: "NORMAL", closedByUid: actorId,
-    autoSettled: true, closedAt: now, outstandingAtCloseMinor: 0, updatedAt: now });
-  tx.update(tableSnap.ref, { seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionRef.id,
-    clearingOutstandingMinor: 0, activeTableSessionId: null, updatedAt: now });
-  audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId, role,
-    action: "TABLE_SESSION_CLOSED_NORMAL", detail: { sessionId: sessionRef.id, automatic: true, outstandingMinor: 0 } });
-}
-
 function activeTaskCount(tasks) {
   return tasks.filter((task) => task.status === "HELD" || task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY").length;
 }
@@ -288,7 +267,7 @@ function activeTaskCount(tasks) {
 export function floorAlerts(tasks, cashOpen, complaintOpen = false, paymentFailed = false) {
   const alerts = new Set();
   for (const task of tasks) {
-    if (task?.remake === true && task?.primaryComponent === true && !task?.remakeCharge && task?.status !== "CANCELLED") {
+    if (undecidedRemake(task)) {
       alerts.add("remake");
     }
     if (task?.primaryComponent !== true || task?.approvalPending !== true) continue;
@@ -1034,6 +1013,7 @@ export async function getTableFloor(db, uid, data) {
   const billing = {
     orders: ordersSnap.docs.map(row).filter((order) => sameVisit(order, session)),
     tasks: tasksSnap.docs.map(row).filter((task) => sameVisit(task, session)),
+    participants: participantsSnap.docs.map(row),
     participantIds: participantsSnap.docs.map((doc) => doc.id),
   };
   let balances = new Map();
@@ -1172,6 +1152,7 @@ export async function getTableFloor(db, uid, data) {
       charge: task.remakeCharge ?? null,
       status: task.status,
       pinned: task.pinned === true,
+      ...(undecidedRemake(task) ? remakePricing(billing, task) : {}),
     })),
     complaints: requestsSnap.docs.map(row).filter((request) => request.complaint === true).map((request) => ({
       requestId: request.id,
@@ -2366,6 +2347,9 @@ export async function closeTableSession(db, uid, data) {
     if (visit.tasks.some(isHeld) || visit.accounts.some((account) => account.status === "RESERVED")
       || visit.intents.some((intent) => intent.status === "OPEN") || visit.session.reservedMinor > 0) {
       fail("failed-precondition", "Resolve outstanding holds and reservations before closing.");
+    }
+    if (visit.tasks.some(undecidedRemake)) {
+      fail("failed-precondition", "Decide the remake charge before closing.");
     }
     const ordersOpen = visit.orders.some((order) => order.status !== "SERVED" && order.status !== "CANCELLED");
     const tasksOpen = visit.tasks.some((task) => task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "READY");
