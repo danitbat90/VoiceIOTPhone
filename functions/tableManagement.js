@@ -50,7 +50,7 @@ export async function manageTable(db, uid, action, input) {
         fail("already-exists", "This table number is already used in the branch.");
       }
     }
-    tx.set(lockRef, { updatedAt: FieldValue.serverTimestamp() });
+    tx.set(lockRef, { restaurantId, branchId, updatedAt: FieldValue.serverTimestamp() });
     if (action === "create") {
       tx.create(tableRef, {
         restaurantId, branchId, ...settings, area: tableArea(input?.area), active: true,
@@ -64,7 +64,7 @@ export async function manageTable(db, uid, action, input) {
     tx.set(db.collection("auditLogs").doc(), {
       restaurantId, branchId, tableId: tableRef.id, tableLabel: settings?.label ?? current.label,
       action: `TABLE_${action === "create" ? "CREATED" : action === "update" ? "SETTINGS_UPDATED" : "DELETED"}`,
-      actorId: uid, actorRole: profile.role, at: FieldValue.serverTimestamp(),
+      actorId: uid, actorName: profile.displayName ?? null, actorRole: profile.role, at: FieldValue.serverTimestamp(),
       before: current?.label ?? null, after: settings?.label ?? null,
     });
     return { tableId: tableRef.id };

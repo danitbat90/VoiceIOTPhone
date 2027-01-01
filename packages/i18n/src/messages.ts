@@ -190,7 +190,7 @@ export interface Messages {
     hideAllergens: string;
     allergenPickerTitle: string;
     allergenPickerNote: string;
-    allergenPickerEmpty: string;
+    allergenFilterHint: string;
     allergensUnverified: string;
     allergensPartial: string;
     dishAllergens: (names: string) => string;
@@ -546,7 +546,7 @@ const en: Messages = {
     hideAllergens: "Hide my allergens",
     allergenPickerTitle: "Allergens to hide",
     allergenPickerNote: "This choice stays on this visit only and is not saved. Remaining unverified dishes are not proven safe.",
-    allergenPickerEmpty: "This menu has no verified allergen list yet. Dishes stay marked as not verified.",
+    allergenFilterHint: "Separate allergens with commas. Only listed matches are hidden. Check with staff before ordering.",
     allergensUnverified: "Allergens not verified — check with staff",
     allergensPartial: "Allergen list may be incomplete — check with staff",
     dishAllergens: (names) => `Dish allergens: ${names}`,
@@ -902,7 +902,7 @@ const he: Messages = {
     hideAllergens: "הסתרת האלרגנים שלי",
     allergenPickerTitle: "אלרגנים להסתרה",
     allergenPickerNote: "הבחירה נשארת בביקור הזה בלבד ולא נשמרת. מנות לא מאומתות אינן מוכחות כבטוחות.",
-    allergenPickerEmpty: "בתפריט הזה אין עדיין רשימת אלרגנים מאומתת. המנות מסומנות כלא מאומתות.",
+    allergenFilterHint: "יש להפריד בין אלרגנים בפסיקים. רק התאמות לרשימה מוסתרות. יש לבדוק עם הצוות לפני ההזמנה.",
     allergensUnverified: "נתוני אלרגנים לא אומתו — בדקו עם הצוות",
     dishAllergens: (names) => `אלרגנים במנה: ${names}`,
     hideAllergensUnsafe: "מנות שנותרו לא מאומתות או בלי רשימת אלרגנים אינן מוכחות כבטוחות.",
@@ -1258,7 +1258,7 @@ const ru: Messages = {
     hideAllergens: "Скрыть мои аллергены",
     allergenPickerTitle: "Аллергены, которые скрыть",
     allergenPickerNote: "Выбор остаётся только на этот визит и не сохраняется. Непроверенные блюда не доказаны как безопасные.",
-    allergenPickerEmpty: "В этом меню пока нет проверенного списка аллергенов. Блюда отмечены как непроверенные.",
+    allergenFilterHint: "Разделяйте аллергены запятыми. Скрываются только совпадения со списком. Уточните у персонала перед заказом.",
     allergensUnverified: "Аллергены не проверены — уточните у персонала",
     dishAllergens: (names) => `Аллергены блюда: ${names}`,
     hideAllergensUnsafe: "Оставшиеся блюда без подтверждённого списка аллергенов не доказаны как безопасные.",
@@ -1523,7 +1523,7 @@ function guestMessages(locale: "ar" | "es" | "fr"): Messages {
       hideAllergens: l("إخفاء مسببات الحساسية", "Ocultar mis alérgenos", "Masquer mes allergènes"),
       allergenPickerTitle: l("مسببات الحساسية لإخفائها", "Alérgenos a ocultar", "Allergènes à masquer"),
       allergenPickerNote: l("يظل هذا الاختيار في هذه الزيارة فقط ولا يُحفظ. الأطباق غير المؤكدة ليست مثبتة كآمنة.", "Esta elección solo dura esta visita y no se guarda. Los platos sin verificar no están demostrados como seguros.", "Ce choix dure uniquement cette visite et n’est pas enregistré. Les plats non vérifiés ne sont pas prouvés sûrs."),
-      allergenPickerEmpty: l("لا توجد قائمة مسببات حساسية مؤكدة لهذه القائمة. تظل الأطباق معلّمة كغير مؤكدة.", "El menú aún no tiene una lista de alérgenos verificada. Los platos siguen marcados como no verificados.", "Le menu n’a pas encore de liste d’allergènes vérifiée. Les plats restent signalés comme non vérifiés."),
+      allergenFilterHint: l("افصل مسببات الحساسية بفواصل. تُخفى المطابقات في القائمة فقط. اسأل الطاقم قبل الطلب.", "Separa los alérgenos con comas. Solo se ocultan las coincidencias de la lista. Consulta al personal antes de pedir.", "Séparez les allergènes par des virgules. Seules les correspondances avec la liste sont masquées. Vérifiez auprès du personnel avant de commander."),
       allergensUnverified: l("الحساسية غير مؤكدة — اسأل الطاقم", "Alérgenos sin verificar. Consulta al personal.", "Allergènes non vérifiés. Consultez le personnel."),
       allergensPartial: l("القائمة غير مكتملة — اسأل الطاقم", "Lista incompleta. Consulta al personal.", "Liste incomplète. Consultez le personnel."),
       dishAllergens: (names) => l(`مسببات الحساسية في الطبق: ${names}`, `Alérgenos del plato: ${names}`, `Allergènes du plat : ${names}`),

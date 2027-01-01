@@ -3,11 +3,11 @@
 Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
-Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
 
 ## Package changes on 136027f
 
@@ -47,9 +47,9 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-02 | P1 | Implementation | Security, Access and Audit | R02, R61, R67 | Give the Owner the five-tab Shift Manager console (FOCUSED_QA_PASSED) |
 | IMP-03 | P1 | Implementation | Security, Access and Audit | R02, R03, R48 | Restrict Shift Manager writes and direct user-account writes (FOCUSED_QA_PASSED) |
 | QA-01 | P1 | QA-only | Security, Access and Audit | R01 | Extend tenant-isolation coverage to untested collections and App Check |
-| IMP-04 | P2 | Implementation | Security, Access and Audit | R01, R81 | Store tenant fields on payment-page and table-lock documents |
+| IMP-04 | P2 | Implementation | Security, Access and Audit | R01, R81 | Store tenant fields on payment-page and table-lock documents (FOCUSED_QA_PASSED) |
 | IMP-05 | P2 | Implementation | Security, Access and Audit | R02, R74 | Sign out staff whose access changes mid-session (FOCUSED_QA_PASSED) |
-| IMP-06 | P2 | Implementation | Security, Access and Audit | R04 | Complete audit-log attribution, labels and history paging |
+| IMP-06 | P2 | Implementation | Security, Access and Audit | R04 | Complete audit-log attribution, labels and history paging (FOCUSED_QA_PASSED) |
 | BLK-01 | P2 | Blocked | Security, Access and Audit | R03 | Send staff invitations by email |
 | QA-02 | P2 | QA-only | Security, Access and Audit | R03, R02 | Verify the staff-account lifecycle in the browser |
 | IMP-07 | P2 | Implementation | Guest Entry, Chat and Localization | R07 | Handle Join failures precisely and keep the typed name (FOCUSED_QA_PASSED) |
@@ -75,8 +75,8 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-21 | P1 | Implementation | Menu and Ordering | R18, R65 | Decrement every limited-stock count and record stock-out times (FOCUSED_QA_PASSED) |
 | IMP-22 | P1 | Implementation | Menu and Ordering | R24 | Keep accepting orders when the kitchen is marked Busy (FOCUSED_QA_PASSED) |
 | IMP-23 | P2 | Implementation | Menu and Ordering | R15 | Search the whole menu and show only the unsent cart in the cart bar (FOCUSED_QA_PASSED) |
-| IMP-24 | P2 | Implementation | Menu and Ordering | R15, R38, R41 | Push stock and bill changes to open guest screens |
-| IMP-25 | P2 | Implementation | Menu and Ordering | R17 | Complete the Hide my allergens picker and keep allergen filters in voice |
+| IMP-24 | P2 | Implementation | Menu and Ordering | R15, R38, R41 | Push stock and bill changes to open guest screens (FOCUSED_QA_PASSED) |
+| IMP-25 | P2 | Implementation | Menu and Ordering | R17 | Complete the Hide my allergens picker and keep allergen filters in voice (FOCUSED_QA_PASSED) |
 | IMP-26 | P2 | Implementation | Menu and Ordering | R19 | Provide a distinct My order view with sent and unsent markers (FOCUSED_QA_PASSED) |
 | IMP-27 | P2 | Implementation | Menu and Ordering | R20, R24 | Explain why an order could not be sent (FOCUSED_QA_PASSED) |
 | QA-07 | P2 | QA-only | Menu and Ordering | R15, R18, R19, R20 | Verify menu, stock and order submission through the guest UI |
@@ -112,7 +112,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend (FOCUSED_QA_PASSED) |
 | QA-13 | P1 | QA-only | Bills and Payments | R38, R39, R40, R41, R42, R43, R45, R46, R47 | Verify the shared bill, cash and clearing flows in the browser |
 | QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments |
-| QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices |
+| QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices (FOCUSED_QA_PASSED) |
 | IMP-50 | P2 | Implementation | Bills and Payments | R39 | Complete the payment selection actions (FOCUSED_QA_PASSED) |
 | IMP-51 | P2 | Implementation | Bills and Payments | R41 | Allow collection of open cash requests after cash is disabled (FOCUSED_QA_PASSED) |
 | IMP-52 | P2 | Implementation | Bills and Payments | R43 | Provide an audited correction for earlier cash payments (FOCUSED_QA_PASSED) |
@@ -126,9 +126,9 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-57 | P1 | Implementation | Station Screens | R60, R56, R08 | Keep moved guests connected and badge all moved runner jobs (FOCUSED_QA_PASSED) |
 | QA-14 | P1 | QA-only | Station Screens | R49, R51, R52 | Verify kiosk behavior, outages and timers on station tablets |
 | IMP-58 | P2 | Implementation | Station Screens | R50 | Align guest-note translation and preserve station state on language change |
-| IMP-59 | P2 | Implementation | Station Screens | R55 | Allow Ready undo when a linked drink is already claimed |
-| IMP-60 | P2 | Implementation | Station Screens | R56 | Stop sending payment-failure incidents to runner devices |
-| IMP-61 | P2 | Implementation | Station Screens | R57 | Allow undo of the pickup that closed a visit |
+| IMP-59 | P2 | Implementation | Station Screens | R55 | Allow Ready undo when a linked drink is already claimed (FOCUSED_QA_PASSED) |
+| IMP-60 | P2 | Implementation | Station Screens | R56 | Stop sending payment-failure incidents to runner devices (FOCUSED_QA_PASSED) |
+| IMP-61 | P2 | Implementation | Station Screens | R57 | Allow undo of the pickup that closed a visit (FOCUSED_QA_PASSED) |
 | IMP-62 | P2 | Implementation | Station Screens | R59 | Seat a waitlist party from a free table |
 | QA-15 | P2 | QA-only | Station Screens | R48, R50, R53, R54, R55, R56, R57, R58, R59, R60 | Verify station workflows through the rendered tablets |
 | QA-25 | P2 | QA-only | Station Screens | R57 | Verify the bounded table-clearing Undo in the browser |
@@ -379,7 +379,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Four focused emulator checks passed for tenant fields on PayPlus pages and table locks, reconciliation of a legacy page and client read denials.
 
 **User Story:**
 
@@ -387,10 +389,10 @@ As a platform operator,
 I want every restaurant-owned server document to carry its restaurant and branch,
 So that tenant ownership is explicit on all stored data.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:1690` creates `payplusPages` with only `state` and `createdAt`. `functions/tableManagement.js:51` writes `tableStructureLocks` without tenant fields. Both are denied to clients by the catch-all rule.
 
-**Gap:**
+**Original gap:**
 These documents lack `restaurantId` and `branchId`, contrary to the repository's tenant-field rule.
 
 **Acceptance Criteria:**
@@ -474,7 +476,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** 12 focused tests passed across callable, Firestore rules, data mapping and manager console. Verified named corrections and cancellations, branch-scoped approval access, localized labels in four languages and 125 mixed timestamp events across three pages. Manager console and firebase-data type checks passed. Deployment requires the new callable and updated rules.
 
 **User Story:**
 
@@ -482,10 +486,10 @@ As a restaurant owner,
 I want a readable and complete audit log,
 So that I can see who did what and what changed.
 
-**Current State:**
+**Original audit finding:**
 `apps/manager-console/src/AuditHistory.tsx:139` renders several actions as unknown and line 178 falls back to raw uids. `packages/firebase-data/src/management.ts:636` caps history at 50. `functions/floorCorrections.js:260` stores no before/after values.
 
-**Gap:**
+**Original gap:**
 Missing actor names, before/after values, action labels and access to older entries.
 
 **Acceptance Criteria:**
@@ -1684,7 +1688,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Six guest component checks, two Firestore emulator checks and a two-browser guest journey passed. Session-scoped Firestore signals refresh stock, payment methods and bills. Reconnect blocks payment until a fresh bill loads. Live voice uses order-change callbacks. Deployment requires the new Firestore triggers and rules.
 
 **User Story:**
 
@@ -1692,10 +1698,10 @@ As a guest,
 I want stock and bill changes to appear immediately,
 So that I act on current information.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.tsx:599` and `apps/guest-web/src/useGuestBill.ts:86` poll every 5 seconds. Refresh errors are silent at `apps/guest-web/src/GuestExperience.tsx:596`.
 
-**Gap:**
+**Original gap:**
 Menu stock, bill and payment-method changes can lag by up to 5 seconds.
 
 **Acceptance Criteria:**
@@ -1728,7 +1734,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Eleven guest component and menu checks, one provider test, one Firestore emulator test and one English and Hebrew Edge journey passed. Verified the 17 localized allergens, visit-only free text, unverified warnings and allergen and dietary filtering on both live search tools. Guest web type check passed.
 
 **User Story:**
 
@@ -1736,10 +1744,10 @@ As a guest with allergies,
 I want to pick from the full allergen list and add a free-text allergy in the filter,
 So that my concerns are captured wherever I declare them.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/guestMenuBrowse.ts` `allergenPickerOptions` (191) lists only allergens present on the menu. `functions/guestExperience.js` `liveToolArgs` (1310) drops allergen and dietary filters.
 
-**Gap:**
+**Original gap:**
 The picker is incomplete, has no free-text entry, and voice ignores allergen filters.
 
 **Acceptance Criteria:**
@@ -3162,7 +3170,7 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Status:** FOCUSED_QA_PASSED
 
-**Local verification:** 93 focused guest tests and 11 related emulator tests passed. Edge checks in English and Hebrew used a local GuestExperience fixture with simulated bills. Verified notices for two payments, per-line attribution, staff cash, written-off shares, split amount and count, and expansion and collapse. Full multi-device acceptance is tracked under QA-24.
+**Local verification:** 93 focused guest tests and 11 related emulator tests passed. Edge checks in English and Hebrew used a local GuestExperience fixture with simulated bills. Verified notices for two payments, per-line attribution, staff cash, written-off shares, split amount and count, and expansion and collapse. QA-24 passed locally with four browser contexts.
 
 **Implementation notes:**
 - `WRITTEN_OFF` shares get their own `written_off` state. They are labelled "Written off", cannot be selected and are excluded from the diner card's total and outstanding amounts. The table view's shared-dish breakdown uses the same label.
@@ -3409,16 +3417,18 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Status:** Open
 
+**Local verification:** Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`.
+
 **User Story:**
 
 As a QA engineer,
 I want evidence that cash works with PayPlus off and that enabling PayPlus restores the existing checkout,
 So that the optional capability cannot disrupt V1 payments.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.test.js:613` covers the owner flag at the backend level. `apps/guest-web/src/GuestExperience.test.tsx:2064` covers an existing reservation after checkout is hidden.
 
-**Gap:**
+**Original gap:**
 No rendered journey covers the default-OFF toggle, a cash-only flow without PayPlus configuration, or switching the toggle ON.
 
 **Acceptance Criteria:**
@@ -3434,7 +3444,7 @@ No rendered journey covers the default-OFF toggle, a cash-only flow without PayP
 
 **Testing Requirements:**
 - Implementation under test: `apps/guest-web/src/GuestExperience.tsx`; `apps/manager-console/src/AdminSettings.tsx`; `functions/payments/payplus.js`; `functions/phoneFloor.js`
-- Uncovered scenarios: No rendered journey covers the default-OFF toggle, a cash-only flow without PayPlus configuration, or switching the toggle ON.
+- Original coverage gap: No rendered journey covers the default-OFF toggle, a cash-only flow without PayPlus configuration, or switching the toggle ON.
 - Required testing: UI e2e and integration tests using synthetic PayPlus responses. No provider credentials are required.
 - Expected results: every acceptance criterion above holds.
 - Evidence: committed tests and a passing run on the audited commit or later.
@@ -3455,7 +3465,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification:** Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. Four isolated browser contexts in `e2e/tests/qa-24.spec.ts` verified one cash payment from Dana covering Ben. Dana, Ben after reconnect and Cara on Menu each received one notice. A separate table received none. Refresh produced no duplicate. Hebrew and Arabic notices were localized and right-to-left. Six related guest component checks passed. Commit verification remains pending.
 
 **User Story:**
 
@@ -3463,10 +3475,10 @@ As a QA engineer,
 I want proof that every participant at a table is notified of each payment,
 So that the approved payment notification decision is verified independently of the bill cards.
 
-**Current State:**
+**Original audit finding:**
 `apps/guest-web/src/GuestExperience.test.tsx:3063` checks one uninvolved participant with mocked data, and line 3123 checks that another table is not notified.
 
-**Gap:**
+**Original gap:**
 No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
 
 **Acceptance Criteria:**
@@ -3483,7 +3495,7 @@ No multi-device journey checks that the payer, the covered diner and an uninvolv
 
 **Testing Requirements:**
 - Implementation under test: `apps/guest-web/src/GuestExperience.tsx:370-392,1403-1409`; `apps/guest-web/src/guestBillCards.ts` `paymentCoveredNames`; `apps/guest-web/src/useGuestBill.ts`; `functions/phoneOrdering.js:348`
-- Uncovered scenarios: No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
+- Original coverage gap: No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
 - Required testing: UI e2e with three guest browser contexts and one context at another table.
 - Expected results: every acceptance criterion above holds.
 - Evidence: committed tests and a passing run on the audited commit or later.
@@ -4119,7 +4131,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Seven emulator checks, six drink linkage tests and fourteen runner job tests passed. Ready undo returns pending drinks to held, preserves paid, reserved and in-preparation drinks, and restores a recalled batch on reload without duplicating it. Manager console type check passed.
 
 **User Story:**
 
@@ -4127,10 +4141,10 @@ As a cook,
 I want to undo a mistaken Ready tap,
 So that the card returns to preparation.
 
-**Current State:**
+**Original audit finding:**
 `functions/courseLinks.js:77-79` aborts the undo if a linked drink was paid or prepared. `apps/manager-console/src/usePreparationFeed.ts` `readTask` (15) drops `lastCardAction`.
 
-**Gap:**
+**Original gap:**
 Undo can be blocked by an unrelated drink state.
 
 **Acceptance Criteria:**
@@ -4161,7 +4175,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Five focused Firestore emulator tests passed. Runner devices skip payment failure reads and receive an empty incident list. Managers still see the alert and the runner still receives cash requests.
 
 **User Story:**
 
@@ -4169,10 +4185,10 @@ As a restaurant owner,
 I want runner tablets to receive only runner work,
 So that manager-only payment issues stay with managers.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:776` returns `paymentFailures` to station devices.
 
-**Gap:**
+**Original gap:**
 Runner devices receive manager-only incident data.
 
 **Acceptance Criteria:**
@@ -4202,7 +4218,9 @@ All acceptance criteria pass; the listed tests are added or updated and pass; `n
 
 **Priority:** P2
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
+
+**Local verification on fe30210 plus changes:** Thirteen emulator checks and twenty-six runner board and job checks passed. The pickup that auto-closed the paid visit can reopen it only before clearing. Concurrent undo requests have one audited effect. Cleared or replaced visits and closures triggered by later payment reject pickup undo. Clearing Undo and manager correction checks passed. The runner refreshes the clearing list immediately. Manager console type check passed.
 
 **User Story:**
 
@@ -4210,10 +4228,10 @@ As a runner,
 I want to undo an accidental Done on the last pickup,
 So that I can correct mistakes on any job.
 
-**Current State:**
+**Original audit finding:**
 `functions/phoneFloor.js:312` may auto-close the visit after the last pickup, and `functions/preparationCard.js:50` then rejects undo.
 
-**Gap:**
+**Original gap:**
 The final pickup cannot be undone. This story concerns pickup undo only and leaves the approved table-clearing Undo boundary unchanged.
 
 **Acceptance Criteria:**

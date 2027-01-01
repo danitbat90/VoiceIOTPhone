@@ -2123,6 +2123,59 @@ describe("guest experience", () => {
     expect(requests).toEqual([{ amount: 1800, selections: [{ lineId: "soup", orderId: "order", quantity: 1 }] }]);
   });
 
+  it("IMP-24 pushes stock and bill changes and keeps payment off until reconnected", async () => {
+    let push!: Parameters<NonNullable<GuestServices["subscribeGuestUpdates"]>>[1];
+    let available = true;
+    let bill: GuestTableBill = {
+      currency: "ILS", grossItemsMinor: 1800, serviceChargeMinor: 0, grossTotalMinor: 1800,
+      paidMinor: 0, outstandingMinor: 1800, sharedPayableMinor: 1800, cashEnabled: true,
+      orders: [{ orderId: "order-1", status: "SUBMITTED", subtotalMinor: 1800, lines: [
+        { lineId: "hummus", name: "Hummus", quantity: 1, availableQuantity: 1, unitPriceMinor: 1800,
+          extrasMinor: 0, modifiers: [], lock: "open" },
+      ] }],
+    };
+    const initial = { ...menu, items: [{ ...menu.items[0], available: true }] };
+    let pending: Promise<GuestTableBill> | undefined;
+    const services: GuestServices = {
+      ensureAnonymous: async () => "existing", join: async () => visit,
+      ask: async () => { throw new Error("no"); },
+      loadMenu: async () => ({ ...initial, items: [{ ...initial.items[0], available }] }),
+      saveDraftCart: async () => undefined,
+      loadBill: async () => pending ?? bill, requestPayment: async () => undefined,
+      subscribeGuestUpdates: (_session, callback) => {
+        push = callback;
+        return () => undefined;
+      },
+    };
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu: initial }} services={services} viewportWidth={390} />);
+    await act(async () => push("sync"));
+    expect(host?.querySelector(".guest-add")).not.toBeNull();
+    available = false;
+    await act(async () => push("menu"));
+    expect(host?.querySelector('.guest-item[data-stock="out"]')).not.toBeNull();
+    await act(async () => host!.querySelector<HTMLButtonElement>(".guest-order-toggle")!.click());
+    const pay = () => host!.querySelector<HTMLButtonElement>('[data-pay-action="remainder"]');
+    expect(pay()?.disabled).toBe(false);
+    const stale = deferred<GuestTableBill>();
+    pending = stale.promise;
+    await act(async () => push("bill"));
+    await act(async () => push("offline"));
+    await act(async () => stale.resolve(bill));
+    expect(pay()?.disabled).toBe(true);
+    const fresh = deferred<GuestTableBill>();
+    pending = fresh.promise;
+    await act(async () => push("sync"));
+    expect(pay()?.disabled).toBe(true);
+    await act(async () => fresh.resolve(bill));
+    expect(pay()?.disabled).toBe(false);
+    await act(async () => pay()!.click());
+    bill = { ...bill, cashEnabled: false };
+    pending = undefined;
+    await act(async () => push("bill"));
+    expect(host?.textContent).not.toContain("Pay cash");
+    expect(host?.textContent).toContain(guestFlowLabels("en").noMethods);
+  });
+
   it("turns payment off when a later bill refresh fails", async () => {
     let opened = false;
     let requested = false;
@@ -2893,6 +2946,33 @@ describe("guest experience", () => {
     expect(card?.textContent).toContain("Allergy items go to the manager for approval");
     expect(card?.textContent).not.toContain("sesame oil");
     expect(card?.textContent).not.toContain("Sesame");
+  });
+
+  it("IMP-25 remembers custom allergies only for the current visit", async () => {
+    const services: GuestServices = {
+      ensureAnonymous: async () => "existing", join: async () => visit,
+      loadMenu: async () => menu, ask: async () => { throw Error(); },
+    };
+    const open = async () => click("Hide my allergens");
+    const input = () => host!.querySelector<HTMLInputElement>(".guest-other-allergy input")!;
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, menu }} services={services} viewportWidth={390} />);
+    await open();
+    expect(host!.querySelectorAll("#guest-allergen-options input[type=checkbox]")).toHaveLength(17);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), "kiwi, mango");
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await open();
+    await open();
+    expect(input().value).toBe("kiwi, mango");
+    expect(host!.textContent).toContain(MESSAGES.en.guest.allergenFilterHint);
+    expect(host!.textContent).toContain("Allergens not verified");
+    expect(JSON.stringify([sessionStorage, localStorage])).not.toContain("kiwi");
+    act(() => root!.unmount());
+    host!.remove();
+    await renderGuest(<GuestExperience joinedVisit={{ ...visit, session: { ...visit.session, id: "new" }, menu }} services={services} />);
+    await open();
+    expect(input().value).toBe("");
   });
 
   it("resets hide-my-allergens when the visit changes", async () => {

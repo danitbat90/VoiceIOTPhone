@@ -66,9 +66,12 @@ const categoryCopy = {
 export type Dish = keyof typeof menu;
 const defaultDishes: Dish[] = ["starter", "main", "steak", "shared", "dessert", "drink", "alcohol"];
 
-export async function createVenue(dishes: Dish[] = defaultDishes, extraTable = false) {
+export async function createVenue(dishes: Dish[] = defaultDishes, extraTable = false, syntheticPayPlus = false) {
   await checkLocalStack();
-  const restaurantId = `qa-q-${randomUUID()}`;
+  const restaurantId = syntheticPayPlus ? process.env.PAYPLUS_RESTAURANT_ID : `qa-q-${randomUUID()}`;
+  if (!restaurantId || !/^qa-q-[0-9a-f-]{36}$/.test(restaurantId)) {
+    throw new Error("QA-23 requires an isolated qa-q-<uuid> sandbox restaurant ID.");
+  }
   const id = (suffix: string) => `${restaurantId}-${suffix}`;
   const branchId = id("branch");
   const tableId = id("table");
@@ -82,6 +85,10 @@ export async function createVenue(dishes: Dish[] = defaultDishes, extraTable = f
   const app = initializeApp({ projectId }, restaurantId);
   const db = getFirestore(app);
   const auth = getAuth(app);
+  if (syntheticPayPlus && (await db.doc(`restaurants/${restaurantId}`).get()).exists) {
+    await deleteApp(app);
+    throw new Error("Refusing to reuse a pre-existing PayPlus test restaurant.");
+  }
   const accounts = new Set<string>();
   const ownerIds: string[] = [];
   const credentials = {} as Record<Staff, { email: string; password: string }>;

@@ -37,8 +37,11 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
   const scope = snapshot?.sessionId === sessionId ? snapshot : null;
   const version = useRef(0);
   const pending = useRef(false);
+  const connected = useRef(!services.subscribeGuestUpdates);
+  const [menuRevision, setMenuRevision] = useState(0);
+  const [disconnected, setDisconnected] = useState(false);
   const refreshBill = useCallback(async () => {
-    if (!services.loadBill || !navigator.onLine) return null;
+    if (!services.loadBill || !navigator.onLine || !connected.current) return null;
     const sequence = ++version.current;
     pending.current = true;
     try {
@@ -58,28 +61,60 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
 
   useEffect(() => {
     const generation = version;
-    if (!services.loadBill) return;
+    if (!services.loadBill && !services.subscribeGuestUpdates) return;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
     const offline = () => {
+      connected.current = false;
+      setDisconnected(true);
       generation.current++;
       pending.current = false;
       setSnapshot(previous => ({
         sessionId, bill: previous?.sessionId === sessionId ? previous.bill : null, unavailable: true,
       }));
     };
-    const reconnect = () => { offline(); void refreshBill(); };
-    window.addEventListener("offline", offline);
+    const reconnect = () => {
+      unsubscribe?.();
+      if (!navigator.onLine) return offline();
+      if (services.subscribeGuestUpdates) offline();
+      if (!services.subscribeGuestUpdates) {
+        connected.current = true;
+        setDisconnected(false);
+        void refreshBill();
+        return;
+      }
+      unsubscribe = services.subscribeGuestUpdates(sessionId, change => {
+        if (!active || !navigator.onLine) return;
+        if (change === "offline") return offline();
+        if (change === "sync") {
+          connected.current = true;
+          setDisconnected(false);
+        }
+        if (!connected.current) return;
+        if (change !== "bill") setMenuRevision(value => value + 1);
+        if (change !== "menu") void refreshBill();
+      });
+    };
+    const disconnect = () => {
+      unsubscribe?.();
+      unsubscribe = undefined;
+      offline();
+    };
+    window.addEventListener("offline", disconnect);
     window.addEventListener("online", reconnect);
-    if (navigator.onLine) void refreshBill(); else offline();
+    reconnect();
     return () => {
+      active = false;
+      unsubscribe?.();
       generation.current++;
       pending.current = false;
-      window.removeEventListener("offline", offline);
+      window.removeEventListener("offline", disconnect);
       window.removeEventListener("online", reconnect);
     };
-  }, [refreshBill, services.loadBill, sessionId]);
+  }, [refreshBill, services.loadBill, services.subscribeGuestUpdates, sessionId]);
 
   useEffect(() => {
-    if (!services.loadBill || !polling) return;
+    if (!services.loadBill || !polling || services.subscribeGuestUpdates) return;
     const refresh = () => {
       if (!pending.current && !document.hidden) void refreshBill();
     };
@@ -90,5 +125,5 @@ export function useGuestBill(services: GuestServices, sessionId: string, polling
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [services, polling, refreshBill]);
-  return { bill: scope?.bill ?? null, billUnavailable: scope?.unavailable ?? false, refreshBill };
+  return { bill: scope?.bill ?? null, billUnavailable: scope?.unavailable ?? false, refreshBill, menuRevision, disconnected };
 }

@@ -3,11 +3,11 @@
 Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
-Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
 
 ## How to read this matrix
 
@@ -27,10 +27,10 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 
 | ID | Requirement | Classification | Stories |
 |---|---|---|---|
-| R01 | All roles — platform boundaries | PARTIALLY_IMPLEMENTED | IMP-01 (FOCUSED_QA_PASSED), QA-01, IMP-04, BLK-05, QA-19 |
+| R01 | All roles — platform boundaries | PARTIALLY_IMPLEMENTED | IMP-01 (FOCUSED_QA_PASSED), QA-01, IMP-04 (FOCUSED_QA_PASSED), BLK-05, QA-19 |
 | R02 | Owner and Shift Manager — sign-in and permissions | PARTIALLY_IMPLEMENTED | IMP-02 (FOCUSED_QA_PASSED), IMP-03 (FOCUSED_QA_PASSED), IMP-05 (FOCUSED_QA_PASSED), QA-02 |
 | R03 | Owner — Staff accounts | PARTIALLY_IMPLEMENTED | IMP-01 (FOCUSED_QA_PASSED), IMP-03 (FOCUSED_QA_PASSED), BLK-01, QA-02, CLR-04 |
-| R04 | Owner and Shift Manager — audit history | PARTIALLY_IMPLEMENTED | IMP-06 |
+| R04 | Owner and Shift Manager — audit history | PARTIALLY_IMPLEMENTED | IMP-06 (FOCUSED_QA_PASSED) |
 | R05 | Authorized staff — open table | IMPLEMENTED_AND_VERIFIED | - |
 | R06 | Guest — QR/NFC entry | PARTIALLY_IMPLEMENTED | QA-04, IMP-14 (FOCUSED_QA_PASSED) |
 | R07 | Guest — Join table | PARTIALLY_IMPLEMENTED | IMP-07 (FOCUSED_QA_PASSED), QA-04 |
@@ -41,9 +41,9 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 | R12 | Guest and Owner — privacy and retention | PARTIALLY_IMPLEMENTED | IMP-16 (FOCUSED_QA_PASSED), BLK-02, CLR-01, IMP-20 (FOCUSED_QA_PASSED) |
 | R13 | Guest — Gaia ordering and recommendations | PARTIALLY_IMPLEMENTED | IMP-11 (FOCUSED_QA_PASSED), IMP-17 (FOCUSED_QA_PASSED), QA-06, IMP-18 (FOCUSED_QA_PASSED) |
 | R14 | Owner and Guest — restaurant information | PARTIALLY_IMPLEMENTED | QA-06, IMP-19 (FOCUSED_QA_PASSED) |
-| R15 | Guest — Menu | PARTIALLY_IMPLEMENTED | IMP-23 (FOCUSED_QA_PASSED), IMP-24, QA-07 |
+| R15 | Guest — Menu | PARTIALLY_IMPLEMENTED | IMP-23 (FOCUSED_QA_PASSED), IMP-24 (FOCUSED_QA_PASSED), QA-07 |
 | R16 | Guest — Dish details and modifiers | IMPLEMENTED_AND_VERIFIED | - |
-| R17 | Guest — allergen selection and safety | PARTIALLY_IMPLEMENTED | IMP-25, IMP-70 (FOCUSED_QA_PASSED) |
+| R17 | Guest — allergen selection and safety | PARTIALLY_IMPLEMENTED | IMP-25 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED) |
 | R18 | Owner and Shift Manager — availability | PARTIALLY_IMPLEMENTED | IMP-21 (FOCUSED_QA_PASSED), QA-07, IMP-77 (FOCUSED_QA_PASSED) |
 | R19 | Guest — My order | PARTIALLY_IMPLEMENTED | IMP-26 (FOCUSED_QA_PASSED), QA-07 |
 | R20 | Guest and authorized staff — Confirm and send | PARTIALLY_IMPLEMENTED | IMP-27 (FOCUSED_QA_PASSED), QA-07 |
@@ -64,10 +64,10 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 | R35 | Guest, Runners and Shift Manager — complaints | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
 | R36 | Guest, Kitchen and Bar — remake preparation | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
 | R37 | Shift Manager — remake pricing | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-41 (FOCUSED_QA_PASSED), QA-12 (FOCUSED_QA_PASSED) |
-| R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24, IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24 |
+| R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24 (FOCUSED_QA_PASSED) |
 | R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 (FOCUSED_QA_PASSED) |
 | R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), QA-13 |
-| R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24, IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED) |
+| R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED) |
 | R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23 |
 | R43 | Runners — cash correction | PARTIALLY_IMPLEMENTED | QA-13, IMP-52 (FOCUSED_QA_PASSED) |
 | R44 | Guest — Demo Card checkout | IMPLEMENTED_AND_VERIFIED | - |
@@ -81,9 +81,9 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 | R52 | Owner, stations and Shift Manager — timers | IMPLEMENTED_TESTS_INCOMPLETE | QA-14 |
 | R53 | Kitchen — preparation board | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-55 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED), QA-15 |
 | R54 | Bar — preparation board | PARTIALLY_IMPLEMENTED | IMP-55 (FOCUSED_QA_PASSED), QA-15 |
-| R55 | Kitchen, Bar and Runners — Ready and recall | PARTIALLY_IMPLEMENTED | IMP-59, QA-15 |
-| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-60, QA-15 |
-| R57 | Runners — Done and undo | PARTIALLY_IMPLEMENTED | IMP-61, QA-15, QA-25 |
+| R55 | Kitchen, Bar and Runners — Ready and recall | PARTIALLY_IMPLEMENTED | IMP-59 (FOCUSED_QA_PASSED), QA-15 |
+| R56 | Runners — shared job list | PARTIALLY_IMPLEMENTED | IMP-38 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-60 (FOCUSED_QA_PASSED), QA-15 |
+| R57 | Runners — Done and undo | PARTIALLY_IMPLEMENTED | IMP-61 (FOCUSED_QA_PASSED), QA-15, QA-25 |
 | R58 | Hostess — floor map | IMPLEMENTED_TESTS_INCOMPLETE | QA-15, CLR-06 |
 | R59 | Hostess — waitlist and seating | PARTIALLY_IMPLEMENTED | IMP-62, QA-15 |
 | R60 | Hostess — Move table | PARTIALLY_IMPLEMENTED | IMP-57 (FOCUSED_QA_PASSED), QA-15, IMP-74 |
@@ -106,7 +106,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 | R77 | Shift Manager — cash reconciliation | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
 | R78 | Owner and Shift Manager — report exceptions | PARTIALLY_IMPLEMENTED | IMP-77 (FOCUSED_QA_PASSED), QA-18 |
 | R80 | All roles — active-scope cleanup | PARTIALLY_IMPLEMENTED | IMP-47 (FOCUSED_QA_PASSED), IMP-81, CLR-07 |
-| R81 | Guest and Owner — PayPlus card payments | OPTIONAL_DEFERRED | IMP-04, IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred) |
+| R81 | Guest and Owner — PayPlus card payments | OPTIONAL_DEFERRED | IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred) |
 
 ## Requirements
 
@@ -118,7 +118,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `firestore.rules` `ownsRestaurant`, `managesBranch`, `canOperate` (37-70), catch-all deny (1527); `functions/index.js` `enforceAppCheck` (126); `functions/appCheck.js`; `functions/phoneFloor.js:1690`; `functions/tableManagement.js:51`
 - **Existing automated tests:** `tests/firebase/firestore.rules.test.ts:151,157,1151`; `functions/appCheck.test.js:10`; E2E 39, 40 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify tenant isolation in QA-01; add tenant fields to `payplusPages` and `tableStructureLocks`; extend security tests to untested collections and App Check coverage; add cross-restaurant negative tests across rules, callables and queries. Stories: IMP-01 (FOCUSED_QA_PASSED), QA-01, IMP-04, BLK-05, QA-19.
+- **Remaining work:** Verify tenant isolation in QA-01; extend security tests to untested collections and App Check coverage; add cross-restaurant negative tests across rules, callables and queries. Stories: IMP-01 (FOCUSED_QA_PASSED), QA-01, IMP-04 (FOCUSED_QA_PASSED), BLK-05, QA-19.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R02 – Owner and Shift Manager — sign-in and permissions
@@ -151,7 +151,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `packages/firebase-data/src/management.ts` `getAuditHistory` (636); `auditHistory.ts` `mapAuditHistoryEntry` (40); `AuditHistory.tsx`; `functions/floorCorrections.js:257-263`; `firestore.rules:1516-1525`
 - **Existing automated tests:** `AuditHistory.test.tsx:34,54`; `auditHistory.test.ts:5`; `firestore.rules.test.ts:1064,1093`; `shiftManagerQueue.test.tsx:134`
 - **Manual evidence:** None documented.
-- **Remaining work:** Complete actor names, before/after values and action labels; allow viewing older history. Stories: IMP-06.
+- **Remaining work:** Review the deployed audit callable and rules during release verification. Stories: IMP-06 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R05 – Authorized staff — open table
@@ -288,7 +288,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Focused tests on 136027f:** IMP-23 in guestMenuBrowse.test.ts, GuestExperience.test.tsx.
 - **Existing automated tests:** `GuestExperience.test.tsx:704,2464,3021`; `guestMenuBrowse.test.ts:111`; E2E 67 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify menu journeys and complete live stock updates in IMP-24. Stories: IMP-23 (FOCUSED_QA_PASSED), IMP-24, QA-07.
+- **Remaining work:** Verify menu journeys in QA-07. Stories: IMP-23 (FOCUSED_QA_PASSED), IMP-24 (FOCUSED_QA_PASSED), QA-07.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R16 – Guest — Dish details and modifiers
@@ -310,7 +310,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `GuestDishDetailsSheet.tsx:192-242`; `functions/guestAllergens.js` `guestAllergenSelection` (29); `guestMenuBrowse.ts` `matchesAllergenFilter` (156), `allergenPickerOptions` (191); `functions/agent/safety.js` `allergyDisclosureResult` (591); `functions/guestExperience.js` `liveToolArgs` (1310)
 - **Existing automated tests:** `functions/guestAllergens.test.js:41`; `GuestExperience.test.tsx:2443`; `functions/agent/safety.test.js:123`; E2E 59 (UI); E2E 12 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Complete the guest allergen picker and preserve allergen filters in live voice. Stories: IMP-25, IMP-70 (FOCUSED_QA_PASSED).
+- **Remaining work:** Verify the guest allergen journey in QA-06. Stories: IMP-25 (FOCUSED_QA_PASSED), IMP-70 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R18 – Owner and Shift Manager — availability
@@ -553,7 +553,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `functions/phoneOrdering.js` `getGuestTableBill` (238), `bill.payments` (348); `useGuestBill.ts`; `GuestDinerBill.tsx`; `guestBillCards.ts` `dinerBillCards` (63), `paymentCoveredNames` (114); `guestBillSummary.ts:29`; `GuestExperience.tsx:370-392,1403-1409,1905`
 - **Existing automated tests:** `GuestExperience.test.tsx:1793,3147; guestBillSummary.test.ts; guestBillCards.test.ts`; `functions/phoneFloor.test.js:221`; E2E 50 (callable)
 - **Browser evidence:** Local Edge fixture in English and Hebrew with simulated bills. Multi-device verification is pending.
-- **Remaining work:** Add live updates; verify table-wide notifications across devices. Stories: IMP-24, IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24.
+- **Remaining work:** Verify shared bill, cash and clearing flows in QA-13. Table-wide payment notifications passed local browser checks. Stories: IMP-24 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R39 – Guest — payment selection and Pay
@@ -588,7 +588,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Focused tests on 136027f:** IMP-51 in functions/phoneFloor.test.js.
 - **Existing automated tests:** `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86`
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify the cash and PayPlus toggles and live updates. Stories: IMP-24, IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED).
+- **Remaining work:** Verify the cash and PayPlus toggles in QA-13 and QA-23. Stories: IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R42 – Guest and Runners — cash collection
@@ -750,7 +750,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `KitchenBoard.tsx:75,88,150-168`; `functions/phoneFloor.js` `advanceCard` (275); `functions/preparationCard.js`; `runnerJobs.ts` `nextRecalledPickups` (387); `usePreparationFeed.ts` `readTask` (15)
 - **Existing automated tests:** `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI)
 - **Manual evidence:** None documented.
-- **Remaining work:** Allow undo without disturbing an already claimed or prepared drink. Stories: IMP-59, QA-15.
+- **Remaining work:** Verify the linked drink and pickup recall workflow on tablets. Stories: IMP-59 (FOCUSED_QA_PASSED), QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R56 – Runners — shared job list
@@ -761,7 +761,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `RunnersBoard.tsx` `RunnerQueue` (23); `runnerJobs.ts` `buildRunnerJobs` (269); `functions/phoneFloor.js` `getBranchFloor` (692)
 - **Existing automated tests:** `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Stop sending manager-only payment incidents to runner devices. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-60, QA-15.
+- **Remaining work:** Verify manager-only payment incidents on the rendered screens. Moved badges and remake rendering are covered under R60 and R36. Stories: IMP-38 (FOCUSED_QA_PASSED), IMP-57 (FOCUSED_QA_PASSED), IMP-60 (FOCUSED_QA_PASSED), QA-15.
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R57 – Runners — Done and undo
@@ -772,7 +772,7 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `RunnersBoard.tsx` `complete` (161), Done strip (318-358); `functions/seating.js` `performClearTable` (150), manager correction (161-184), Runner undo (185-207), `cleared` list (530-535); `functions/tableSession.js:474`; `SeatingBoard.tsx:838`; `functions/phoneFloor.js:312,799,828`; `functions/preparationCard.js:50`
 - **Existing automated tests:** `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable)
 - **Manual evidence:** None documented.
-- **Remaining work:** Allow undo of the pickup that triggered auto-settlement before clearing, without changing the clearing Undo boundary; verify the clearing Undo boundary in the browser. Stories: IMP-61, QA-15, QA-25.
+- **Remaining work:** Verify pickup undo and the separate clearing Undo boundary in the browser. Stories: IMP-61 (FOCUSED_QA_PASSED), QA-15, QA-25.
 - **Classification:** PARTIALLY_IMPLEMENTED
 - **Clearing Undo boundary:**
   - Before a new session: the latest clearing of a table can be undone while the table is still Free, has no active session, and the cleared visit is closed with no outstanding balance. Undo returns the table to Needs clearing for that same closed visit. It does not reopen the visit.
@@ -1031,10 +1031,10 @@ Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner
 - **Source:** `functions/payments/webhook.js` `receivePayplus` (16); `functions/phoneFloor.js` `hostedCheckout` (1645), `reconcilePayplus` (1760); `functions/index.js:1895-1920`; `GuestExperience.tsx` `payplus` (466); `functions/payments/payplus.js` `payplusEnabled` (40), `payplusRestaurantEnabled` (46); `functions/index.js` `getPaymentCapabilities` (1533); `AdminSettings.tsx:187-230,288`; `management.ts:134`; `firestore.rules:208,340`
 - **Existing automated tests:** `functions/phoneFloor.test.js:436,576,613`; `functions/payments/payplus.test.js:15,48`; `GuestExperience.test.tsx:1936,2064`; `AdminSettings.test.tsx:86`; `management.paymentProvider.test.ts:109`. `e2e/staging/payplus.spec.ts` is a placeholder.
 - **Manual evidence:** None documented.
-- **Remaining work:** Mandatory for V1: verify the default-OFF toggle in QA-23. Deferred until activation: sandbox validation, safe release of unpaid reservations and return navigation. Missing PayPlus credentials or sandbox access do not block V1. Stories: IMP-04, IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred).
+- **Remaining work:** Mandatory for V1: verify the default-OFF toggle in QA-23. Deferred until activation: sandbox validation, safe release of unpaid reservations and return navigation. Missing PayPlus credentials or sandbox access do not block V1. Stories: IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred).
 - **Classification:** OPTIONAL_DEFERRED
 - **Preserved implementation status:** PARTIALLY_IMPLEMENTED. The existing code, configuration and tests are retained. Provider verification has not been done.
-- **V1 scope:** Excluded from mandatory V1 readiness. IMP-82 and QA-23 are mandatory V1 work for the toggle. IMP-04 is mandatory tenant-field work that uses fixtures. BLK-03 and IMP-49 are deferred until activation.
+- **V1 scope:** Excluded from mandatory V1 readiness. IMP-82 and QA-23 are mandatory V1 work for the toggle. IMP-04 (FOCUSED_QA_PASSED) is mandatory tenant-field work that uses fixtures. BLK-03 and IMP-49 are deferred until activation.
 
 ## Multi-restaurant architecture
 

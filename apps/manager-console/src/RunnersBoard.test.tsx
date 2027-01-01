@@ -97,6 +97,37 @@ it("blocks unpaid clearing and does not reverse the same cash payment twice", as
   }
 });
 
+it("IMP-61 refreshes the clearing list immediately after undoing the closing pickup", async () => {
+  api.floor.mockResolvedValue({ data: {} });
+  api.advance.mockResolvedValue({ data: { unchanged: false } });
+  api.stations.mockReturnValueOnce([{ id: "k", name: "Kitchen" }]);
+  api.seating.mockReturnValueOnce([{
+    id: "t", label: "12", seatingStatus: "NEEDS_CLEARING", clearingSessionId: "s", clearingOutstandingMinor: 0,
+  }]).mockReturnValue([]);
+  api.snapshot.mockReturnValueOnce({ metadata: { fromCache: false }, docs: [{
+    id: "dish", data: () => ({
+      status: "SERVED", tableSessionId: "s", tableLabel: "12", orderId: "order", course: "main",
+      nameSnapshot: "Fish", quantity: 1, preparationVersion: 2, servedBatchId: "served",
+      servedAt: { seconds: Math.floor(Date.now() / 1000) },
+    }),
+  }] });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<RunnersBoard restaurantId="r" branchId="b" he={false} />));
+    expect(host.querySelector(".station-job")?.textContent).toContain("Needs clearing");
+    await act(async () => host.querySelector<HTMLButtonElement>(".station-done button")!.click());
+    expect(api.advance).toHaveBeenCalledWith({
+      sessionId: "s", action: "UNDO_SERVED", batchId: "served", tasks: [{ taskId: "dish", version: 2 }],
+    });
+    expect(host.querySelector(".station-job")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    api.seating.mockReset();
+    api.advance.mockClear();
+  }
+});
+
 it("never clears a table by ID alone and forwards the exact settled visit", async () => {
   const row = { id: "t", label: "7", seatingStatus: "NEEDS_CLEARING", clearingOutstandingMinor: 0 };
   api.floor.mockResolvedValue({ data: {} });

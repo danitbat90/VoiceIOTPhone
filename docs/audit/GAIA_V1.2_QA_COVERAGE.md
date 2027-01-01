@@ -3,11 +3,25 @@
 Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
-Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+
+## Focused checks on fe30210 plus local changes
+
+| Story | Local evidence |
+|---|---|
+| IMP-04 | Four focused emulator checks covered tenant IDs, legacy payment reconciliation and client read denials. |
+| IMP-06 | Twelve focused checks covered named corrections, branch-scoped approvals, localized audit actions and 125 events across three pages. |
+| IMP-24 | Six guest checks, two emulator checks and the Edge journey in `e2e/tests/imp-24.spec.ts` passed. Verified stock, cash availability and bill updates across guest screens, and payment blocking until resync. |
+| IMP-25 | Eleven guest checks, a provider test, an emulator test and the English and Hebrew Edge journey in `e2e/tests/imp-25.spec.ts` passed. Verified 17 translated allergens, visit-only free text and filter enforcement in both live search tools. |
+| QA-24 | Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. Four isolated browser contexts in `e2e/tests/qa-24.spec.ts` verified one cash payment from Dana covering Ben. Dana, Ben after reconnect and Cara on Menu each received one notice. A separate table received none. Refresh produced no duplicate. Hebrew and Arabic notices were localized and right-to-left. Six related guest component checks passed. Commit verification remains pending. |
+| QA-23 | Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`. |
+| IMP-60 | Five emulator tests covered manager payment alerts, runner exclusion and cash requests. |
+| IMP-59 | Seven emulator, six course linkage and fourteen runner job checks passed. Claimed drinks remain untouched and runner reloads restore recalls. |
+| IMP-61 | Thirteen emulator and twenty-six runner checks passed for closing pickup undo, idempotency, stale visit rejection and clearing behavior. |
 
 ## Focused checks on 136027f plus local changes
 
@@ -122,7 +136,7 @@ The full local integration run passed all 717 checks. The browser checks below u
 
 - 93 tests passed across GuestExperience, guestBillCards and guestBillSummary, including a regression that previously kept only the last payment notice. Tests cover mixed payers, staff cash, missing coverage, reversals, partial payments and written-off shares.
 - 11 related Firestore emulator cases passed. A local Edge fixture rendered GuestExperience in English and Hebrew with simulated bills. Both runs checked two notices, the amount and split count, the written-off label, payment attribution and diner-card expansion and collapse.
-- This browser check did not use the full Firebase browser stack. QA-13 and QA-24 remain open for the complete flows and multiple devices.
+- This browser check did not use the full Firebase browser stack. QA-24 subsequently passed locally. QA-13 remains open for the complete flows.
 
 ## Test execution in this audit
 
@@ -300,7 +314,7 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R01 | PARTIALLY_IMPLEMENTED | `tests/firebase/firestore.rules.test.ts:151,157,1151`; `functions/appCheck.test.js:10`; E2E 39, 40 (callable) | Extend tenant-isolation coverage to untested collections and App Check; Execute the staging acceptance journeys; Run the full test suite in CI. Plus tests for the implementation changes in IMP-01, IMP-04. | QA-01, BLK-05, QA-19 |
 | R02 | PARTIALLY_IMPLEMENTED | `App.access.test.tsx; profileRouting.test.ts:14,31`; `shiftManagerQueue.test.tsx`; `firestore.rules.test.ts:436`; `e2e/tests/entry-regressions.spec.ts:3` (UI) | Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-02 (FOCUSED_QA_PASSED), IMP-03, IMP-05 (FOCUSED_QA_PASSED). | QA-02 |
 | R03 | PARTIALLY_IMPLEMENTED | `functions/staffAccounts.test.js:66,109,144`; `navigationGuard.test.tsx:496` | Send staff invitations by email; Verify the staff-account lifecycle in the browser. Plus tests for the implementation changes in IMP-01, IMP-03. | BLK-01, QA-02 |
-| R04 | PARTIALLY_IMPLEMENTED | `AuditHistory.test.tsx:34,54`; `auditHistory.test.ts:5`; `firestore.rules.test.ts:1064,1093`; `shiftManagerQueue.test.tsx:134` | Tests for the implementation change, listed in IMP-06. | - |
+| R04 | PARTIALLY_IMPLEMENTED | `AuditHistory.test.tsx:34,54`; `auditHistory.test.ts:5`; `firestore.rules.test.ts:1064,1093`; `shiftManagerQueue.test.tsx:134` | IMP-06 passed focused checks for audit attribution, labels, pagination and access. | - |
 | R05 | IMPLEMENTED_AND_VERIFIED | `functions/tableSession.test.js:658,725,794`; E2E 03, 36 (callable); `walking-skeleton.spec.ts:3` (UI) | None required. | - |
 | R06 | PARTIALLY_IMPLEMENTED | IMP-14 in JoinTableScreen.test.tsx; historical: `functions/tableSession.test.js:121,166,264`; `JoinTableScreen.test.tsx:92`; E2E 02 (callable) | Verify QR and NFC on physical devices. | QA-04 |
 | R07 | PARTIALLY_IMPLEMENTED | `JoinTableScreen.test.tsx:48,76`; E2E 04 (callable); `entry-regressions.spec.ts:14` (UI); E2E 33-35 (UI) | Verify QR, NFC and iOS audio unlock on real phones. Focused checks passed for IMP-07. | QA-04 |
@@ -311,9 +325,9 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R12 | PARTIALLY_IMPLEMENTED | IMP-20 in GuestExperience.test.tsx, functions/guestExperience.test.js; historical: `functions/guestExperience.test.js:1482,1658,1700`; `functions/guestChatRows.test.js:12`; `firestore.rules.test.ts:679`; `IMP-16` tests in `functions/guestExperience.test.js` | Verify scheduled cleanup and clarify staff access and approved allergy text retention. | BLK-02 |
 | R13 | PARTIALLY_IMPLEMENTED | IMP-11 in functions/agent/menuNames.test.js; IMP-18 in functions/agent/conversationEvalMatrix.test.js; historical: `functions/agent/conversationEvalMatrix.test.js:161,392`; `functions/guestExperience.test.js:952,1737`; E2E 43 (UI, mocked); `IMP-17` tests in `functions/guestExperience.test.js` | Evaluate the live model and verify voice routing in a browser. | QA-06 |
 | R14 | PARTIALLY_IMPLEMENTED | IMP-19 in functions/agent/restaurantInfo.test.js; historical: `functions/guestExperience.test.js:915`; `functions/agent/knowledgeSearch.test.js:11` | Validate the translation provider and restaurant information in live conversations. | QA-06 |
-| R15 | PARTIALLY_IMPLEMENTED | IMP-23 in guestMenuBrowse.test.ts, GuestExperience.test.tsx; historical: `GuestExperience.test.tsx:704,2464,3021`; `guestMenuBrowse.test.ts:111`; E2E 67 (UI) | Verify menu journeys and complete live stock updates in IMP-24. | QA-07 |
+| R15 | PARTIALLY_IMPLEMENTED | IMP-23 in guestMenuBrowse.test.ts, GuestExperience.test.tsx; historical: `GuestExperience.test.tsx:704,2464,3021`; `guestMenuBrowse.test.ts:111`; E2E 67 (UI) | IMP-24 passed focused checks for live stock updates. Verify menu journeys in QA-07. | QA-07 |
 | R16 | IMPLEMENTED_AND_VERIFIED | `GuestExperience.test.tsx:670,2506,2655,2684,2769,2841,2893,2959`; `functions/phoneOrdering.test.js:858,1086`; `functions/agent/canonicalOrder.test.js:23`; E2E 68 (UI) | None required. | - |
-| R17 | PARTIALLY_IMPLEMENTED | `functions/guestAllergens.test.js:41`; `GuestExperience.test.tsx:2443`; `functions/agent/safety.test.js:123`; E2E 59 (UI); E2E 12 (callable) | Owner controls passed focused checks. Guest filtering and live voice remain under IMP-25 and QA-06. | - |
+| R17 | PARTIALLY_IMPLEMENTED | `functions/guestAllergens.test.js:41`; `GuestExperience.test.tsx:2443`; `functions/agent/safety.test.js:123`; E2E 59 (UI); E2E 12 (callable) | Owner controls, guest filtering and live voice passed focused checks. QA-06 remains open. | - |
 | R18 | PARTIALLY_IMPLEMENTED | `functions/phoneOrdering.test.js:936,1008`; `functions/guestExperience.test.js:1611`; `management.stock.test.ts:5`; `firestore.rules.test.ts:473` | Verify menu, stock and order submission through the guest UI. Related stories include IMP-21 (FOCUSED_QA_PASSED), IMP-77. | QA-07 |
 | R19 | PARTIALLY_IMPLEMENTED | IMP-26 in GuestExperience.test.tsx; historical: `GuestExperience.test.tsx:763,1281,2769`; E2E 10 (callable); E2E 28 (UI) | Run the revised Review and Bill browser journeys. | QA-07 |
 | R20 | PARTIALLY_IMPLEMENTED | IMP-27 in GuestExperience.test.tsx, functions/phoneOrdering.test.js; historical: `GuestExperience.test.tsx:824`; E2E 09, 41 (callable); E2E 42 (UI) | Verify stock and submission failures in the browser. | QA-07 |
@@ -334,10 +348,10 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R35 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:215,265`; `tests/standalone/chatServiceIntent.test.mjs:16`; `functions/phoneFloor.test.js:2215`; E2E 51 (callable) | Edge journeys passed. Focused coverage includes IMP-40 (FOCUSED_QA_PASSED), IMP-42 (FOCUSED_QA_PASSED). | QA-12 (FOCUSED_QA_PASSED) |
 | R36 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1728`; `stationTickets.test.ts:126`; `KitchenBoard.test.tsx:45`; E2E 51 (callable); IMP-38 tests | Edge journeys passed. IMP-38 has focused coverage; full regression is pending. | QA-12 (FOCUSED_QA_PASSED) |
 | R37 | PARTIALLY_IMPLEMENTED | `ApprovalsBoard.test.tsx:191`; `functions/phoneFloor.test.js:1728`; E2E 51-53 (callable); IMP-39 tests | Edge journeys passed. Related stories include IMP-41 (FOCUSED_QA_PASSED). IMP-39 has focused coverage. | QA-12 (FOCUSED_QA_PASSED) |
-| R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3147; guestBillSummary.test.ts; guestBillCards.test.ts`; `functions/phoneFloor.test.js:221`; E2E 50 (callable) | Verify the shared bill, cash and clearing flows in the browser; Verify table-wide payment notifications across guest devices. Plus tests for the implementation changes in IMP-24, IMP-46 (FOCUSED_QA_PASSED). | QA-13, QA-24 |
+| R38 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1793,3147; guestBillSummary.test.ts; guestBillCards.test.ts`; `functions/phoneFloor.test.js:221`; E2E 50 (callable) | Verify shared bill, cash and clearing flows in QA-13. IMP-24, IMP-46 and QA-24 passed focused checks. | QA-13, QA-24 (FOCUSED_QA_PASSED) |
 | R39 | PARTIALLY_IMPLEMENTED | `GuestExperience.test.tsx:1571,2235`; `guestBillSummary.test.ts:58`; E2E 19 (UI) | Verify the shared bill, cash and clearing flows in the browser. Whole-diner selection, cash-only payment and receipt transitions passed focused checks in IMP-50 (FOCUSED_QA_PASSED). | QA-13 |
 | R40 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:1137,1214`; E2E 24, 26, 27 (callable); IMP-39 tests | Verify the shared bill, cash and clearing flows in the browser. Focused checks cover IMP-43, IMP-44 and IMP-47 (FOCUSED_QA_PASSED). IMP-39 has focused coverage. | QA-13 |
-| R41 | PARTIALLY_IMPLEMENTED | IMP-51 in functions/phoneFloor.test.js; historical: `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86` | Verify the cash and PayPlus toggles and live updates. | QA-13, QA-23 |
+| R41 | PARTIALLY_IMPLEMENTED | IMP-51 in functions/phoneFloor.test.js; historical: `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86` | IMP-24 passed focused checks for live updates. Verify cash and PayPlus toggles in QA-13 and QA-23. | QA-13, QA-23 |
 | R42 | PARTIALLY_IMPLEMENTED | `functions/phoneFloor.test.js:993,1045`; `GuestExperience.test.tsx:1755`; `RunnersBoard.test.tsx:33`; E2E 25 (callable); E2E 61 (UI request only) | Verify the shared bill, cash and clearing flows in the browser; Verify the PayPlus toggle and independent cash payments. Natural cash requests passed focused checks in IMP-40 (FOCUSED_QA_PASSED). | QA-13, QA-23 |
 | R43 | PARTIALLY_IMPLEMENTED | IMP-52 in functions/phoneFloor.test.js, FloorPanel.test.tsx, RunnersBoard.test.tsx; historical: `functions/phoneFloor.test.js:1571`; `RunnersBoard.test.tsx:33,62`; E2E 49 (callable) | Verify cash corrections in the runner and manager browser flows. | QA-13 |
 | R44 | IMPLEMENTED_AND_VERIFIED | `functions/demoCheckout.test.js:6` (integration only); `functions/phoneFloor.test.js:693,740`; E2E 19-22 (UI) | None required. | - |
@@ -351,9 +365,9 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 | R52 | IMPLEMENTED_TESTS_INCOMPLETE | `gaiaSettings.test.ts:5`; `stationTickets.test.ts:45,79`; `functions/branchIncidents.test.js:43,85` | Verify kiosk behavior, outages and timers on station tablets. | QA-14 |
 | R53 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:45,117`; `stationTickets.test.ts:20,108`; E2E 69 (UI); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (FOCUSED_QA_PASSED), IMP-56 (FOCUSED_QA_PASSED). IMP-38 has focused coverage. | QA-15 |
 | R54 | PARTIALLY_IMPLEMENTED | `KitchenBoard.test.tsx:80`; `stationTickets.test.ts:45,146` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-55 (FOCUSED_QA_PASSED). | QA-15 |
-| R55 | PARTIALLY_IMPLEMENTED | `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-59. | QA-15 |
-| R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57 (FOCUSED_QA_PASSED), IMP-60. IMP-38 has focused coverage. | QA-15 |
-| R57 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable) | Verify station workflows through the rendered tablets; Verify the bounded table-clearing Undo in the browser. Plus tests for the implementation changes in IMP-61. | QA-15, QA-25 |
+| R55 | PARTIALLY_IMPLEMENTED | `RunnersBoard.test.tsx:106`; `functions/phoneFloor.test.js:793,873`; `runnerJobs.test.ts:117`; E2E 17 (UI) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-59 (FOCUSED_QA_PASSED). | QA-15 |
+| R56 | PARTIALLY_IMPLEMENTED | `runnerJobs.test.ts:7,36,82,101`; E2E 17 (UI); E2E 18 (callable); IMP-38 tests | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57 (FOCUSED_QA_PASSED), IMP-60 (FOCUSED_QA_PASSED). IMP-38 has focused coverage. | QA-15 |
+| R57 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:314,350`; `RunnersBoard.test.tsx:33,89,106`; E2E 15, 49 (callable) | Verify station workflows through the rendered tablets; Verify the bounded table-clearing Undo in the browser. Plus tests for the implementation changes in IMP-61 (FOCUSED_QA_PASSED). | QA-15, QA-25 |
 | R58 | IMPLEMENTED_TESTS_INCOMPLETE | `SeatingBoard.test.tsx:98,312,527`; `functions/seating.test.js:94`; `walking-skeleton.spec.ts:67` (UI) | Verify station workflows through the rendered tablets. | QA-15 |
 | R59 | PARTIALLY_IMPLEMENTED | `SeatingBoard.test.tsx:106,164,181,296`; `functions/seating.test.js:292,562,736` | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-62. | QA-15 |
 | R60 | PARTIALLY_IMPLEMENTED | `functions/seating.test.js:397,447`; `SeatingBoard.test.tsx:251`; E2E 54, 55 (callable) | Verify station workflows through the rendered tablets. Plus tests for the implementation changes in IMP-57 (FOCUSED_QA_PASSED), IMP-74. | QA-15 |
@@ -575,6 +589,8 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 
 ### QA-23 – Verify the PayPlus toggle and independent cash payments
 
+- **Local result:** Open. Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`.
+
 - **Requirements:** R41, R42, R81
 - **Implementation under test:** `apps/guest-web/src/GuestExperience.tsx`; `apps/manager-console/src/AdminSettings.tsx`; `functions/payments/payplus.js`; `functions/phoneFloor.js`
 - **Existing coverage:** `functions/phoneFloor.test.js:613` covers the owner flag at the backend level. `apps/guest-web/src/GuestExperience.test.tsx:2064` covers an existing reservation after checkout is hidden.
@@ -591,10 +607,12 @@ Mandatory V1 payment verification: QA-13 (shared bill, cash, clearing), QA-23 (P
 
 ### QA-24 – Verify table-wide payment notifications across guest devices
 
+- **Local result:** FOCUSED_QA_PASSED. Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. Four isolated browser contexts in `e2e/tests/qa-24.spec.ts` verified one cash payment from Dana covering Ben. Dana, Ben after reconnect and Cara on Menu each received one notice. A separate table received none. Refresh produced no duplicate. Hebrew and Arabic notices were localized and right-to-left. Six related guest component checks passed. Commit verification remains pending.
+
 - **Requirements:** R38
 - **Implementation under test:** `apps/guest-web/src/GuestExperience.tsx:370-392,1403-1409`; `apps/guest-web/src/guestBillCards.ts` `paymentCoveredNames`; `apps/guest-web/src/useGuestBill.ts`; `functions/phoneOrdering.js:348`
 - **Existing coverage:** `apps/guest-web/src/GuestExperience.test.tsx:3063` checks one uninvolved participant with mocked data, and line 3123 checks that another table is not notified.
-- **Uncovered scenarios:** No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
+- **Original coverage gap:** No multi-device journey checks that the payer, the covered diner and an uninvolved participant each receive the notice, on screens other than Bill, or after reconnecting.
 - **Required test type:** UI e2e with three guest browser contexts and one context at another table.
 - **Evidence:** committed tests and a passing run on the audited commit or later.
 - **Expected results:**

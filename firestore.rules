@@ -1468,11 +1468,7 @@ service cloud.firestore {
     }
 
     function canReadAudit(data) {
-      return (data.get('branchId', '') is string
-          && data.get('branchId', '').size() > 0
-          && canReadBranchMoney(data.restaurantId, data.branchId))
-        || ((data.get('branchId', null) == null || data.get('branchId', '') == '')
-          && (isAdmin() || ownsRestaurant(data.restaurantId)));
+      return isAdmin() || ownsRestaurant(data.restaurantId);
     }
 
     match /tableSessions/{sessionId} {
@@ -1493,6 +1489,11 @@ service cloud.firestore {
               && request.resource.data.displayName.size() > 0
               && request.resource.data.displayName.size() <= 40));
         allow list, create, delete: if false;
+      }
+
+      match /guestUpdates/{updateId} {
+        allow get: if updateId == 'current' && isSessionParticipant(sessionId);
+        allow list, create, update, delete: if false;
       }
 
       match /guestView/{viewId} {
@@ -1610,7 +1611,7 @@ service cloud.firestore {
 
     match /auditLogs/{logId} {
       allow get: if canReadAudit(resource.data);
-      // Owners and shift managers list recent attributable events in their scope.
+      // Managers receive only branch approval decisions through the callable.
       allow list: if request.query.limit <= 50 && canReadAudit(resource.data);
       allow create, update, delete: if false;
     }

@@ -58,12 +58,13 @@ async function requireStaff(db, uid, restaurantId, branchId) {
   return profile;
 }
 
-function audit(tx, db, { restaurantId, branchId, actorId, role, action, detail }) {
+function audit(tx, db, { restaurantId, branchId, actorId, actorName, role, action, detail }) {
   const ref = db.collection("auditLogs").doc();
   tx.set(ref, {
     restaurantId,
     branchId,
     actorId,
+    actorName: actorName ?? null,
     role: role ?? null,
     action,
     detail,
@@ -829,7 +830,7 @@ async function submitOrder(db, participantId, data, staff = null) {
         });
       }
       audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId: staff.uid,
-        role: staffProfile.role, action: "STAFF_ORDER_SUBMITTED", detail: { sessionId, orderId: createdOrders[0].id, participantId } });
+        actorName: staffProfile.displayName ?? null, role: staffProfile.role, action: "STAFF_ORDER_SUBMITTED", detail: { sessionId, orderId: createdOrders[0].id, participantId } });
     }
     for (const created of createdOrders) {
       tx.set(created.ref, created.order);
@@ -862,7 +863,7 @@ async function submitOrder(db, participantId, data, staff = null) {
       if (itemLeft !== 0 && branchLeft !== 0) continue;
       audit(tx, db, {
         restaurantId: session.restaurantId, branchId: session.branchId,
-        actorId: staff?.uid ?? participantId, role: staff?.role ?? "GUEST", action: "STOCK_CHANGED",
+        actorId: staff?.uid ?? participantId, actorName: staffProfile?.displayName ?? null, role: staffProfile?.role ?? "GUEST", action: "STOCK_CHANGED",
         detail: { menuItemId, nameSnapshot: items.get(menuItemId)?.name ?? null, status: "OUT_OF_STOCK" },
       });
     }
@@ -918,7 +919,7 @@ export async function upsertPreparationStation(db, uid, data) {
         if (!storedStationType(duplicate.data().stationType)) {
           tx.update(duplicate.ref, { stationType: current, updatedAt: FieldValue.serverTimestamp() });
           audit(tx, db, {
-            restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED",
+            restaurantId, branchId, actorId: uid, actorName: profile.displayName ?? null, role: profile.role, action: "STATION_UPDATED",
             detail: { stationId: duplicate.id, name: duplicate.data().name, stationType: current },
           });
         }
@@ -943,12 +944,12 @@ export async function upsertPreparationStation(db, uid, data) {
         updatedAt: now,
       });
       audit(tx, db, {
-        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_CREATED", detail: { stationId: ref.id, name, stationType },
+        restaurantId, branchId, actorId: uid, actorName: profile.displayName ?? null, role: profile.role, action: "STATION_CREATED", detail: { stationId: ref.id, name, stationType },
       });
     } else {
       tx.update(ref, { name, stationType, updatedAt: now });
       audit(tx, db, {
-        restaurantId, branchId, actorId: uid, role: profile.role, action: "STATION_UPDATED", detail: { stationId: ref.id, name, stationType },
+        restaurantId, branchId, actorId: uid, actorName: profile.displayName ?? null, role: profile.role, action: "STATION_UPDATED", detail: { stationId: ref.id, name, stationType },
       });
     }
     return { stationId: ref.id, name, stationType, status: existing?.exists ? existing.data().status : "ACTIVE" };
@@ -972,6 +973,7 @@ export async function setPreparationStationStatus(db, uid, data) {
       restaurantId: station.restaurantId,
       branchId: station.branchId,
       actorId: uid,
+      actorName: profile.displayName ?? null,
       role: profile.role,
       action: status === "PAUSED" ? "STATION_PAUSED" : "STATION_RESUMED",
       detail: { stationId },
@@ -1025,6 +1027,7 @@ export async function setMenuItemPreparationStation(db, uid, data) {
       restaurantId: station.restaurantId,
       branchId: station.branchId,
       actorId: uid,
+      actorName: profile.displayName ?? null,
       role: profile.role,
       action: "STATION_ASSIGNMENT_CHANGED",
       detail: { menuItemId, stationId },

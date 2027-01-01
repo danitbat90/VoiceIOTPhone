@@ -4,8 +4,8 @@ import { clientPool } from "./client";
 
 export { expect };
 
-async function setup(browser: Browser, info: TestInfo, dishes?: Dish[], extraTable = false) {
-  const tenant = await createVenue(dishes, extraTable);
+async function setup(browser: Browser, info: TestInfo, dishes?: Dish[], extraTable = false, syntheticPayPlus = false) {
+  const tenant = await createVenue(dishes, extraTable, syntheticPayPlus);
   const clients = clientPool(tenant);
   const { accounts, credentials, cleanup, ...venue } = tenant;
   const pages = new Map<Page, string>();
@@ -166,11 +166,12 @@ async function setup(browser: Browser, info: TestInfo, dishes?: Dish[], extraTab
 }
 
 export type Gaia = Awaited<ReturnType<typeof setup>>["gaia"];
-export const test = base.extend<{ gaia: Gaia; dishes: Dish[] | undefined; extraTable: boolean }>({
+export const test = base.extend<{ gaia: Gaia; dishes: Dish[] | undefined; extraTable: boolean; syntheticPayPlus: boolean }>({
   dishes: [undefined, { option: true }],
   extraTable: [false, { option: true }],
-  gaia: async ({ browser, dishes, extraTable }, use, info) => {
-    const { gaia, dispose } = await setup(browser, info, dishes, extraTable);
+  syntheticPayPlus: [false, { option: true }],
+  gaia: async ({ browser, dishes, extraTable, syntheticPayPlus }, use, info) => {
+    const { gaia, dispose } = await setup(browser, info, dishes, extraTable, syntheticPayPlus);
     try {
       await use(gaia);
     } finally {

@@ -531,6 +531,8 @@ export function createAgentToolRuntime(db, context, { apiKey = "" } = {}) {
       const search = await execute("search_menu", {
         ...DEFAULT_SEARCH_MENU_ARGS,
         query: String(args.query ?? ""),
+        dietaryTags: args.dietaryTags,
+        excludeAllergens: args.excludeAllergens,
         maxResults,
       });
       const details = [];

@@ -5,6 +5,17 @@ import { GEMINI_LIVE_VAD_PROFILE, geminiLiveAutomaticActivityDetection } from ".
 export const GEMINI_LIVE_DEFAULT_MODEL = "gemini-3.1-flash-live-preview";
 export const GEMINI_LIVE_DEFAULT_VOICE = "Aoede";
 
+const menuSearchFilters = {
+  excludeAllergens: {
+    type: "ARRAY", items: { type: "STRING" },
+    description: "Allergens the guest wants to avoid, using menu IDs such as sesame, milk or gluten. Include every requested exclusion.",
+  },
+  dietaryTags: {
+    type: "ARRAY", items: { type: "STRING" },
+    description: "Required menu dietary tags, such as vegan or vegetarian.",
+  },
+};
+
 // Read-only tools only. Live voice may retrieve facts, but all order mutations
 // remain on the existing authenticated Agent Gateway path.
 export const GEMINI_LIVE_VOICE_TOOLS = [{
@@ -16,6 +27,7 @@ export const GEMINI_LIVE_VOICE_TOOLS = [{
         type: "OBJECT",
         properties: {
           query: { type: "STRING", description: "The guest's question or search terms, in their language." },
+          ...menuSearchFilters,
           maxResults: { type: "INTEGER", description: "Number of detailed results, from 1 to 5." },
         },
         required: ["query"],
@@ -28,6 +40,7 @@ export const GEMINI_LIVE_VOICE_TOOLS = [{
         type: "OBJECT",
         properties: {
           query: { type: "STRING", description: "The guest's question or search terms, in their language." },
+          ...menuSearchFilters,
           maxResults: { type: "INTEGER", description: "Number of results, from 1 to 8." },
         },
         required: ["query"],

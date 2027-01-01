@@ -24,6 +24,7 @@ export function readTask(id: string, data: DocumentData, station: string): Stati
     preparationVersion: Number(data.preparationVersion ?? 0),
     isDrink: typeof data.isDrink === "boolean" ? data.isDrink : undefined,
     readyBatchId: text("readyBatchId"), servedBatchId: text("servedBatchId"),
+    lastCardAction: text("lastCardAction"), lastCardSource: text("lastCardSource"),
     course: text("course"), releaseAt: text("releaseAt"), serviceTiming: text("serviceTiming"),
     originalTiming: text("originalTiming"),
     serviceOrderId: text("serviceOrderId"), serviceCourse: text("serviceCourse"), serviceParticipantId: text("serviceParticipantId"),

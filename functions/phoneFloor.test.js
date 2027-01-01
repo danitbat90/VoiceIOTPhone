@@ -4,6 +4,7 @@ import { receivePayplus } from "./payments/webhook.js";
 import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
 import { getApps, initializeApp } from "firebase-admin/app";
+import { notifyGuestUpdates } from "./guestUpdates.js";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { performClearTable, performMoveTable } from "./seating.js";
 import { sendGuestServiceRequest } from "./guestExperience.js";
@@ -17,6 +18,7 @@ import {
   cancelGuestPaymentRequest,
   createGuestPaymentRequest,
   getBranchFloor,
+  getBranchApprovalHistory,
   getStationServiceQueue,
   closeItemPaymentAccount,
   closeTableSession,
@@ -158,6 +160,26 @@ async function place(db, { price = 100, serviceCharge = { enabled: false, rateBp
   const joined = await performGuestJoin(db, guest, { displayName: "Guest", publicToken: token });
   return { restaurantId, branchId, tableId, stationId, itemId, guest, waiterUid, kitchenUid, managerUid, ownerUid, sessionId: joined.session.id };
 }
+
+emulatorTest("IMP-24 signals only the affected visit, branch or restaurant", async () => {
+  const db = getFirestore();
+  const visit = await place(db);
+  const other = await place(db);
+  const updates = sessionId => db.doc("tableSessions/" + sessionId + "/guestUpdates/current").get();
+  const branch = { restaurantId: visit.restaurantId, branchId: visit.branchId };
+  await notifyGuestUpdates(db, "menuItemBranchSettings", null, { ...branch, branchId: "other" });
+  assert.equal((await updates(visit.sessionId)).exists, false);
+  await notifyGuestUpdates(db, "menuItemBranchSettings", null, branch);
+  assert.ok((await updates(visit.sessionId)).data().menu);
+  await notifyGuestUpdates(db, "restaurants", null, { id: visit.restaurantId, cashPaymentsEnabled: false });
+  const settings = (await updates(visit.sessionId)).data();
+  assert.deepEqual(Object.keys(settings).sort(), ["bill", "menu"]);
+  await notifyGuestUpdates(db, "payments", null, { tableSessionId: visit.sessionId, payerName: "Dana" });
+  const paid = (await updates(visit.sessionId)).data();
+  assert.ok(paid.bill.toMillis() > settings.bill.toMillis());
+  assert.deepEqual(paid.menu, settings.menu);
+  assert.equal((await updates(other.sessionId)).exists, false);
+});
 
 emulatorTest("owner creates a custom station once and can route a dish to it", async () => {
   const db = getFirestore();
@@ -477,7 +499,7 @@ emulatorTest("a platform admin can view every station and run kitchen and floor 
   assert.equal(closed.status, "CLOSED");
 });
 
-for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "backfills scheduled receipt" : "settles without browser"), async () => {
+for (const late of [false, true]) emulatorTest("IMP-04 PayPlus webhook " + (late ? "backfills scheduled receipt" : "settles without browser"), async () => {
   const db = getFirestore();
   const table = await place(db);
   await db.collection("restaurants").doc(table.restaurantId).update({ payplusPaymentsEnabled: true });
@@ -495,6 +517,10 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
     verify: async () => ({ providerId: "payplus", providerReference: reference }) };
   try {
     await hostedCheckout(db, table.guest, input, api);
+    const page = db.collection("payplusPages").doc(accountId);
+    const stored = (await page.get()).data();
+    assert.equal(stored.restaurantId, table.restaurantId);
+    assert.equal(stored.branchId, table.branchId);
     const receipt = db.collection("payplusReceipts").doc(reference);
     function notify(patch = {}, secret = values.PAYPLUS_SECRET_KEY, transaction_type = "Charge") {
       const body = { transaction_type, transaction: { uid: reference, more_info: accountId, status_code: "000",
@@ -521,6 +547,8 @@ for (const late of [false, true]) emulatorTest("PayPlus webhook " + (late ? "bac
     assert.equal(await notify({}, undefined, "Refund"), 204);
     assert.equal((await receipt.get()).exists, false);
     if (late) {
+      // Legacy pages must still reconcile through the authoritative payment account.
+      await page.set({ state: stored.state, uid: stored.uid });
       await reconcilePayplus(db, api);
       assert.equal((await receipt.get()).data().approvalNumber, undefined);
     }
@@ -841,6 +869,88 @@ emulatorTest("guest checkout fails closed unless demo is explicit and does not c
   await expectBlocked();
 });
 
+async function closingPickup(db, payFirst = true) {
+  const v = await integrityVisit(db);
+  const runner = id("runner");
+  await db.collection("stationDevices").doc(runner).set({
+    restaurantId: v.restaurantId, branchId: v.branchId, active: true, mode: "RUNNERS",
+  });
+  const dish = await v.round();
+  const [task] = await v.tasks(dish.orderId);
+  const taskRef = db.collection("preparationTasks").doc(task.id);
+  const tableRef = db.collection("tables").doc(v.tableId);
+  const request = async (action, batchId = "") => ({
+    sessionId: v.sessionId, action, batchId, tasks: [{ taskId: task.id, version: (await taskRef.get()).get("preparationVersion") }],
+  });
+  const ready = await advancePreparationTask(db, v.kitchenUid, await request("READY"));
+  if (payFirst) await v.cash(2000);
+  const served = await advancePreparationTask(db, runner, await request("SERVED", ready.batchId));
+  if (!payFirst) await v.cash(2000);
+  assert.equal((await v.session()).status, "CLOSED");
+  assert.equal((await tableRef.get()).get("seatingStatus"), "NEEDS_CLEARING");
+  const undo = await request("UNDO_SERVED", served.batchId);
+  return { v, runner, dish, taskRef, tableRef, undo, request, ready, served };
+}
+
+emulatorTest("IMP-61 undo reopens only the paid visit closed by this pickup and is idempotent", async () => {
+  const db = getFirestore();
+  const { v, runner, dish, taskRef, tableRef, undo, request, ready } = await closingPickup(db);
+  const payments = await v.payments();
+  await assert.rejects(advancePreparationTask(db, v.kitchenUid, undo), { code: "permission-denied" });
+  const results = await Promise.all([advancePreparationTask(db, runner, undo), advancePreparationTask(db, runner, undo)]);
+  assert.deepEqual(results.map(r => r.unchanged).sort(), [false, true]);
+  assert.equal(results[0].batchId, results[1].batchId);
+  const session = await v.session();
+  assert.equal(session.status, "OPEN");
+  assert.equal(session.autoSettled, false);
+  assert.equal(session.closedAt, null);
+  assert.equal(session.outstandingMinor, 0);
+  assert.equal(session.paidMinor, 2000);
+  assert.equal(session.activeTaskCount, 1);
+  assert.deepEqual(await v.payments(), payments);
+  const table = (await tableRef.get()).data();
+  assert.equal(table.seatingStatus, "SEATED");
+  assert.equal(table.activeTableSessionId, v.sessionId);
+  assert.equal(table.clearingSessionId, null);
+  assert.equal((await v.order(dish.orderId)).status, "SUBMITTED");
+  const task = (await taskRef.get()).data();
+  assert.equal(task.status, "READY");
+  assert.equal(task.readyBatchId, ready.batchId);
+  assert.equal(task.servedAt, undefined);
+  assert.equal(task.preparationVersion, undo.tasks[0].version + 1);
+  const logs = await v.audits("PREPARATION_CARD_UNDO_SERVED");
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].detail.reopened, true);
+  assert.equal(logs[0].detail.sourceBatchId, undo.batchId);
+  await advancePreparationTask(db, runner, await request("SERVED", ready.batchId));
+  assert.equal((await v.session()).status, "CLOSED");
+  await assert.rejects(advancePreparationTask(db, runner, undo), { code: "failed-precondition" });
+});
+
+emulatorTest("IMP-61 clearing and a new visit both reject the old pickup undo", async () => {
+  const db = getFirestore();
+  const { v, runner, tableRef, taskRef, undo } = await closingPickup(db);
+  const original = (await taskRef.get()).data();
+  await v.clear();
+  await assert.rejects(advancePreparationTask(db, runner, undo), { code: "failed-precondition" });
+  const { sessionId } = await performOpenTableSession(db, v.managerUid, { tableId: v.tableId, guestLimit: 4 });
+  const current = db.collection("tableSessions").doc(sessionId);
+  const before = (await current.get()).data();
+  await assert.rejects(advancePreparationTask(db, runner, undo), { code: "failed-precondition" });
+  assert.deepEqual((await current.get()).data(), before);
+  assert.equal((await tableRef.get()).get("activeTableSessionId"), sessionId);
+  assert.equal((await v.session()).status, "CLOSED");
+  assert.deepEqual((await taskRef.get()).data(), original);
+  assert.equal((await v.audits("PREPARATION_CARD_UNDO_SERVED")).length, 0);
+});
+
+emulatorTest("IMP-61 a payment after service cannot authorize pickup undo", async () => {
+  const db = getFirestore();
+  const { v, runner, undo } = await closingPickup(db, false);
+  await assert.rejects(advancePreparationTask(db, runner, undo), { code: "failed-precondition" });
+  assert.equal((await v.session()).status, "CLOSED");
+});
+
 emulatorTest("whole cards have exact cross-device history, retry boundaries and atomic pickup vs undo", async () => {
   const db = getFirestore();
   const table = await place(db);
@@ -931,6 +1041,51 @@ emulatorTest("legacy waiter cannot act, stale service recall cannot undo a later
   await assert.rejects(recordStaffPayment(db, managerUid, cash), /simulated/);
   assert.equal((await getGuestTableBill(db, guest, { sessionId })).paidMinor, 0);
 });
+
+for (const state of ["pending", "in preparation", "paid", "reserved"]) {
+  emulatorTest(`IMP-59 Ready undo handles a linked drink that is ${state}`, async () => {
+    const db = getFirestore();
+    const { sessionId, guest, itemId, kitchenUid, managerUid } = await place(db, { price: 20 });
+    const item = db.collection("menuItems").doc(itemId);
+    await item.update({ courseType: "main" });
+    const drink = await db.collection("menuItems").add({ ...(await item.get()).data(), courseType: "drink" });
+    await saveGuestDraftCart(db, guest, { sessionId, lines: [
+      { lineId: "main", menuItemId: itemId, quantity: 1 },
+      { lineId: "juice", menuItemId: drink.id, quantity: 1, drinkTiming: "WITH_MAINS" },
+    ] });
+    const { orderId } = await submitGuestOrder(db, guest, { sessionId, idempotencyKey: key("linked") });
+    const tasks = (await db.collection("preparationTasks").where("orderId", "==", orderId).get()).docs;
+    const food = tasks.find(task => !task.get("isDrink")).ref;
+    const juice = tasks.find(task => task.get("isDrink")).ref;
+    const card = async (action, batchId = "") => advancePreparationTask(db, kitchenUid, {
+      sessionId, action, batchId, tasks: [{ taskId: food.id, version: (await food.get()).get("preparationVersion") }],
+    });
+    await advancePreparationTask(db, kitchenUid, { taskId: food.id, status: "IN_PROGRESS" });
+    const ready = await card("READY");
+    assert.equal((await juice.get()).get("status"), "PENDING");
+    if (state === "in preparation") await advancePreparationTask(db, kitchenUid, { taskId: juice.id, status: "IN_PROGRESS" });
+    const selection = {
+      sessionId, billAmountMinor: 2000, tipAmountMinor: 0, idempotencyKey: key("drink"),
+      selections: [{ orderId, lineId: "juice", quantity: 1 }],
+    };
+    if (state === "paid") await recordStaffPayment(db, managerUid, { ...selection, method: "CASH" });
+    if (state === "reserved") await createGuestPaymentRequest(db, guest, selection);
+    const before = (await juice.get()).data();
+    await card("UNDO_READY", ready.batchId);
+    const recalled = (await food.get()).data();
+    assert.equal(recalled.status, "IN_PROGRESS");
+    assert.equal(recalled.lastCardAction, "UNDO_READY");
+    assert.equal(recalled.lastCardSource, ready.batchId);
+    const after = (await juice.get()).data();
+    if (state === "pending") {
+      assert.equal(after.status, "HELD");
+      assert.equal(after.releaseAt, "WITH_MAINS");
+      assert.equal(after.eligibleAt, undefined);
+    } else {
+      assert.deepEqual(after, before);
+    }
+  });
+}
 
 emulatorTest("IMP-28 a mixed mains card releases its drink even when the unclassified item is first", async () => {
   const db = getFirestore();
@@ -2196,6 +2351,31 @@ emulatorTest("IMP-53 cash from a different guest clears only the matching failed
   assert.equal((await v.session()).outstandingMinor, 2000);
 });
 
+emulatorTest("IMP-60 runner floor omits payment failures while managers receive the incident", async () => {
+  const db = getFirestore();
+  const table = await place(db, { price: 20 });
+  const { restaurantId, branchId, sessionId, managerUid, guest } = table;
+  const scope = { restaurantId, branchId };
+  const runner = id("runner");
+  await db.collection("stationDevices").doc(runner).set({ ...scope, mode: "RUNNERS", active: true });
+  await db.collection("restaurants").doc(restaurantId).update({ paymentProviderId: "demo" });
+  await send(db, table);
+  await assert.rejects(completeGuestCheckout(db, guest, {
+    sessionId, providerId: "demo", billAmountMinor: 2000, simulateFailure: true, idempotencyKey: key("decline"),
+  }), /declined/);
+  const manager = await getBranchFloor(db, managerUid, scope);
+  assert.equal(manager.paymentFailures.length, 1);
+  assert.equal(manager.paymentFailures[0].sessionId, sessionId);
+  assert.ok(manager.tables[0].alerts.includes("payment"));
+  const floor = await getBranchFloor(db, runner, scope);
+  assert.deepEqual(floor.paymentFailures, []);
+  assert.deepEqual(floor.tables, []);
+  const { intentId } = await createGuestPaymentRequest(db, guest, { sessionId, billAmountMinor: 2000, tipAmountMinor: 0, idempotencyKey: key("cash") });
+  const cash = await getBranchFloor(db, runner, scope);
+  assert.equal(cash.cashRequests[0].intentId, intentId);
+  assert.deepEqual(cash.paymentFailures, []);
+});
+
 emulatorTest("simulated demo failure alerts once, keeps the bill, and retry settles once", async () => {
   const db = getFirestore();
   const table = await place(db, { price: 20 });
@@ -2254,6 +2434,37 @@ emulatorTest("simulated demo failure alerts once, keeps the bill, and retry sett
   assert.equal(incident.status, "RESOLVED");
   const cleared = await getBranchFloor(db, table.managerUid, { restaurantId: table.restaurantId, branchId: table.branchId });
   assert.equal((cleared.paymentFailures ?? []).some((row) => row.sessionId === table.sessionId), false);
+});
+
+emulatorTest("IMP-06 records named corrections and limits approval history to the manager's branch", async () => {
+  const db = getFirestore();
+  const v = await integrityVisit(db);
+  await db.collection("users").doc(v.managerUid).update({ displayName: "Dana" });
+  const dish = await v.round(v.guest, 3);
+  await v.correct(dish, "EDIT", { quantity: 2, notes: "No salt" });
+  await v.correct(dish, "VOID", { quantity: 1 });
+  await v.correct(dish, "COMP");
+  for (const [action, before, after] of [["ORDER_ADJUSTED", 3, 2], ["ORDER_LINE_VOIDED", 2, 1], ["ORDER_LINE_COMPED", 1, 0]]) {
+    const [entry] = await v.audits(action);
+    assert.equal(entry.actorName, "Dana");
+    assert.deepEqual(entry.detail.before, { quantity: before, notes: before === 3 ? "" : "No salt", amountMinor: before * 2000 });
+    assert.deepEqual(entry.detail.after, { quantity: after, notes: "No salt", amountMinor: after * 2000 });
+  }
+  const cancelled = await v.round();
+  const [task] = await v.tasks(cancelled.orderId);
+  await advancePreparationTask(db, v.managerUid, { taskId: task.id, status: "CANCELLED", reason: "Unavailable" });
+  const cancellation = (await v.audits("ORDER_ADJUSTED")).find(row => row.detail.taskId === task.id);
+  assert.equal(cancellation.detail.before.amountMinor, 2000);
+  assert.equal(cancellation.detail.after.amountMinor, 0);
+  await db.collection("auditLogs").add({
+    restaurantId: v.restaurantId, branchId: v.branchId, actorName: "Dana", action: "ORDER_LINE_REJECTED",
+    detail: { reason: "ID required", privateNote: "Internal" }, createdAt: Timestamp.now(),
+  });
+  const { rows } = await getBranchApprovalHistory(db, v.managerUid, v);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].reason, "ID required");
+  assert.equal(rows[0].detail, undefined);
+  await assert.rejects(getBranchApprovalHistory(db, v.managerUid, { ...v, branchId: "other" }), { code: "permission-denied" });
 });
 
 async function integrityVisit(db, options = { price: 20 }) {

@@ -31,6 +31,49 @@ describe("audit history", () => {
     host.remove();
   });
 
+  it("IMP-06 localizes audit actions and appends the next page", async () => {
+    const actions = [
+      "CASH_COLLECTION_REVERSED", "CASH_COUNT_RECORDED", "COMPLAINT_ACKNOWLEDGED",
+      "EXCEPTIONAL_CLOSURE_RECOVERED", "FLOOR_PLAN_SAVED", "GUEST_COMPLAINT_RECORDED",
+      "GUEST_LIMIT_UPDATED", "GUEST_PAYMENT_REQUEST_CANCELLED", "ITEM_PAYMENT_ACCOUNT_CANCELLED",
+      "ITEM_PAYMENT_ACCOUNT_CLOSED", "ITEM_PAYMENT_ACCOUNT_PAID", "ITEM_PAYMENT_ACCOUNT_RESERVED",
+      "LINKED_COURSE_CANCELLED", "ORDER_ADJUSTED", "ORDER_LINE_APPROVED",
+      "ORDER_LINE_COMPED", "ORDER_LINE_REJECTED", "ORDER_LINE_VOIDED",
+      "PAYMENT_FAILED", "PAYMENT_RECORDED", "PREPARATION_CARD_READY",
+      "PREPARATION_CARD_SERVED", "PREPARATION_CARD_UNDO_READY", "PREPARATION_CARD_UNDO_SERVED",
+      "PREPARATION_RECALLED", "PREPARATION_RETURNED", "REMAKE_PRICED",
+      "REMAKE_REQUESTED", "SCRUB_RETAINED_VOICE", "SERVICE_REQUEST_COMPLETED",
+      "SERVICE_REQUEST_RECALLED", "STAFF_DEACTIVATED", "STAFF_INVITED",
+      "STAFF_INVITE_CANCELLED", "STAFF_INVITE_REDEEMED", "STAFF_INVITE_RESENT",
+      "STAFF_ORDER_SUBMITTED", "STAFF_REACTIVATED", "STAFF_ROLE_CHANGED",
+      "STATION_ASSIGNMENT_CHANGED", "STATION_CREATED", "STATION_PAUSED",
+      "STATION_RESUMED", "STATION_UPDATED", "STOCK_CHANGED",
+      "TABLE_CLEARED", "TABLE_CLEARING_CORRECTED", "TABLE_CLEARING_UNDONE",
+      "TABLE_CREATED", "TABLE_DELETED", "TABLE_ENTRY_TOKEN_DISABLED",
+      "TABLE_ENTRY_TOKEN_ISSUED", "TABLE_ENTRY_TOKEN_REPLACED", "TABLE_ENTRY_TOKEN_REVOKED",
+      "TABLE_MOVED", "TABLE_SESSION_CLOSED_EXCEPTIONAL", "TABLE_SESSION_CLOSED_NORMAL",
+      "TABLE_SESSION_OPENED", "TABLE_SETTINGS_UPDATED", "UNPAID_SEAT_CLOSED",
+      "WAITLIST_ADDED", "WAITLIST_REMOVED", "WAITLIST_SEATED",
+    ];
+    const rows = actions.map(action => ({
+      id: action, action, actorName: "Dana", role: "SHIFT_MANAGER", affected: [], at: null,
+    }));
+    for (const locale of ["en", "he", "ru", "ar"]) {
+      load.mockResolvedValue({ rows });
+      await act(async () => root.render(<AuditHistory restaurantId="restaurant-a" locale={locale} />));
+      expect(host.querySelectorAll("li")).toHaveLength(actions.length);
+      expect(host.querySelector("details")).toBeNull();
+      expect(host.textContent).toContain("Dana");
+    }
+    load.mockResolvedValueOnce({ rows: rows.slice(0, 1), next: {} })
+      .mockResolvedValueOnce({ rows: [{ ...rows[1], before: { amountMinor: 2000 }, after: { amountMinor: 1000 } }] });
+    await act(async () => root.render(<AuditHistory restaurantId="restaurant-a" branchId="branch-a" locale="en" />));
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelectorAll("li")).toHaveLength(2);
+    expect(host.textContent).toContain("Amount: 20.00");
+    expect(host.textContent).toContain("Amount: 10.00");
+  });
+
   it("shows actor, role, time, action, records, reason, and stored before/after", async () => {
     load.mockResolvedValue({
       rows: [{

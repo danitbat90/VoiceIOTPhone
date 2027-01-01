@@ -105,6 +105,43 @@ afterAll(async () => {
 });
 
 describe("multi-restaurant isolation", () => {
+  test("IMP-06 pages mixed timestamps in order without duplicates", async () => {
+    await environment.withSecurityRulesDisabled(async context => {
+      const db = context.firestore();
+      const batch = writeBatch(db);
+      for (let i = 0; i < 125; i++) {
+        const timestamp = new Date(1700000000000 + i * 1000);
+        batch.set(doc(db, "auditLogs/page-" + i), {
+          restaurantId: "restaurant-a", branchId: "branch-a", action: "ORDER_ADJUSTED",
+          ...(i < 25 ? { at: timestamp } : { createdAt: timestamp, at: timestamp }),
+        });
+      }
+      await batch.commit();
+    });
+    const db = environment.authenticatedContext("owner-a").firestore() as unknown as Firestore;
+    const first = await getAuditHistory(db, "restaurant-a", "branch-a");
+    const second = await getAuditHistory(db, "restaurant-a", "branch-a", first.next);
+    const third = await getAuditHistory(db, "restaurant-a", "branch-a", second.next);
+    expect([first.rows.length, second.rows.length, third.rows.length]).toEqual([50, 50, 25]);
+    expect([...first.rows, ...second.rows, ...third.rows].map(row => row.id))
+      .toEqual(Array.from({ length: 125 }, (_, i) => "page-" + (124 - i)));
+    expect(third.next).toBeUndefined();
+  });
+
+  test("IMP-04 payment pages and table locks are server-only", async () => {
+    const paths = ["payplusPages/page-a", "tableStructureLocks/branch-a"];
+    await environment.withSecurityRulesDisabled(async context => {
+      for (const path of paths) await setDoc(doc(context.firestore(), path), { restaurantId: "restaurant-a", branchId: "branch-a" });
+    });
+    for (const context of [environment.unauthenticatedContext(), ...["admin", "owner-a", "owner-b", "manager-a", "guest-a"]
+      .map(uid => environment.authenticatedContext(uid))]) {
+      const db = context.firestore();
+      for (const path of paths) {
+        await assertFails(getDoc(doc(db, path)));
+        await assertFails(getDocs(query(collection(db, path.split("/")[0]), where("restaurantId", "==", "restaurant-a"))));
+      }
+    }
+  });
   test("fresh owner dashboard subscribes only to profile restaurants, even with stale backlinks", async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
@@ -1035,6 +1072,20 @@ describe("phone waiter phase 1 access", () => {
     });
   });
 
+  test("IMP-24 only participants can get their own visit update signal", async () => {
+    const path = "tableSessions/session-a/guestUpdates/current";
+    await environment.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), path), { bill: serverTimestamp() });
+    });
+    const guest = environment.authenticatedContext("guest-a").firestore();
+    await assertSucceeds(getDoc(doc(guest, path)));
+    await assertSucceeds(getDoc(doc(environment.authenticatedContext("guest-c").firestore(), path)));
+    await assertFails(getDoc(doc(environment.authenticatedContext("guest-b").firestore(), path)));
+    await assertFails(getDoc(doc(environment.unauthenticatedContext().firestore(), path)));
+    await assertFails(getDocs(collection(guest, "tableSessions/session-a/guestUpdates")));
+    await assertFails(setDoc(doc(guest, path), { menu: serverTimestamp() }));
+  });
+
   test("keeps money documents inside the branch and away from the kitchen", async () => {
     const waiter = environment.authenticatedContext("waiter-a").firestore();
     const otherWaiter = environment.authenticatedContext("waiter-b").firestore();
@@ -1064,11 +1115,11 @@ describe("phone waiter phase 1 access", () => {
     await assertFails(updateDoc(doc(kitchen, "preparationTasks/task-a"), { status: "SERVED" }));
     await assertSucceeds(getDoc(doc(guest, "orders/order-a")));
     await assertFails(getDoc(doc(stranger, "orders/order-a")));
-    await assertSucceeds(getDoc(doc(manager, "auditLogs/audit-a")));
+    await assertFails(getDoc(doc(manager, "auditLogs/audit-a")));
     await assertFails(getDoc(doc(waiter, "auditLogs/audit-a")));
   });
 
-  test("manager history keeps stored attribution after deactivation and never lists unrelated logs", async () => {
+  test("IMP-06 manager history keeps stored attribution after deactivation and never lists unrelated logs", async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, "users/former-manager"), { role: "SHIFT_MANAGER", active: false, restaurantId: "restaurant-a", branchId: "branch-a" });
@@ -1079,7 +1130,7 @@ describe("phone waiter phase 1 access", () => {
       });
     });
     const dbFor = (uid: string) => environment.authenticatedContext(uid).firestore() as unknown as Firestore;
-    for (const uid of ["manager-a", "owner-a", "admin"]) {
+    for (const uid of ["owner-a", "admin"]) {
       const db = dbFor(uid);
       const history = await assertSucceeds(getApprovalHistory(db, "restaurant-a", "branch-a"));
       expect(history.rows).toEqual([expect.objectContaining({
@@ -1090,14 +1141,14 @@ describe("phone waiter phase 1 access", () => {
       await assertFails(updateDoc(doc(db, "auditLogs/approval"), { actorName: "Changed" }));
       await assertFails(deleteDoc(doc(db, "auditLogs/approval")));
     }
-    for (const uid of ["former-manager", "owner-b", "kitchen-device", "waiter-a", "guest-a"]) {
+    for (const uid of ["manager-a", "former-manager", "owner-b", "kitchen-device", "waiter-a", "guest-a"]) {
       await assertFails(getApprovalHistory(dbFor(uid), "restaurant-a", "branch-a"));
     }
     await assertFails(getApprovalHistory(dbFor("manager-a"), "restaurant-a", "branch-b"));
     await assertFails(getApprovalHistory(dbFor("owner-a"), "restaurant-b", "branch-b"));
   });
 
-  test("owners and shift managers can list recent audit events only inside their tenant", async () => {
+  test("IMP-06 only owners and platform admins can read the audit log in scope", async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, "auditLogs/void-a"), {
@@ -1114,8 +1165,9 @@ describe("phone waiter phase 1 access", () => {
       });
     });
     const dbFor = (uid: string) => environment.authenticatedContext(uid).firestore() as unknown as Firestore;
-    const managerHistory = await assertSucceeds(getAuditHistory(dbFor("manager-a"), "restaurant-a", "branch-a"));
-    expect(managerHistory.rows.some((row) => row.action === "ORDER_LINE_VOIDED" && row.reason === "wrong dish")).toBe(true);
+    await assertFails(getAuditHistory(dbFor("manager-a"), "restaurant-a", "branch-a"));
+    await assertFails(getDoc(doc(dbFor("manager-a"), "auditLogs/void-a")));
+    await assertFails(getDoc(doc(dbFor("owner-b"), "auditLogs/void-a")));
     const ownerHistory = await assertSucceeds(getAuditHistory(dbFor("owner-a"), "restaurant-a"));
     expect(ownerHistory.rows.some((row) => row.actorName === "Noa")).toBe(true);
     await assertFails(getAuditHistory(dbFor("manager-a"), "restaurant-a", "branch-b"));

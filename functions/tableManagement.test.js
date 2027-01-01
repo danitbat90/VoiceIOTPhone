@@ -20,7 +20,7 @@ test("table structure validates input and never changes an occupied or unsettled
   }
 });
 
-test("managed table transactions reject concurrent duplicates, cross-tenant writes and occupied mutation", {
+test("IMP-04 managed table transactions reject concurrent duplicates, cross-tenant writes and occupied mutation", {
   skip: !process.env.FIRESTORE_EMULATOR_HOST && "Firestore emulator required",
 }, async () => {
   const { initializeApp, getApps } = await import("firebase-admin/app");
@@ -49,6 +49,13 @@ test("managed table transactions reject concurrent duplicates, cross-tenant writ
   assert.equal(race.find((result) => result.status === "rejected").reason.code, "already-exists");
   const tableId = race.find((result) => result.status === "fulfilled").value.tableId;
   const table = db.collection("tables").doc(tableId);
+  const lock = db.collection("tableStructureLocks").doc(branchId);
+  const verifyScope = async () => {
+    const data = (await lock.get()).data();
+    assert.equal(data.restaurantId, restaurantId);
+    assert.equal(data.branchId, branchId);
+  };
+  await verifyScope();
   const second = await manageTable(db, owner, "create", { ...command, branchId: otherBranchId });
   assert.ok(second.tableId);
   await assert.rejects(manageTable(db, owner, "update", { tableId, ...settings, label: "a 1" }), { code: "already-exists" });
@@ -56,7 +63,9 @@ test("managed table transactions reject concurrent duplicates, cross-tenant writ
   await assert.rejects(manageTable(db, owner, "delete", { tableId }), { code: "failed-precondition" });
   await assert.rejects(manageTable(db, owner, "update", { tableId, ...settings }), { code: "failed-precondition" });
   await table.update({ activeTableSessionId: null, clearingSessionId: null, seatingStatus: "FREE" });
+  await lock.set({});
   await manageTable(db, owner, "update", { tableId, ...settings, label: "8" });
+  await verifyScope();
   assert.equal((await table.get()).data().label, "8");
   await manageTable(db, owner, "delete", { tableId });
   assert.equal((await table.get()).exists, false);

@@ -54,3 +54,20 @@ export function mapAuditHistoryEntry(id: string, record: Record<string, unknown>
     at: millis(record.createdAt) ?? millis(record.at),
   };
 }
+
+
+/** Merge two independently ordered Firestore streams. Only consumed rows advance a cursor. */
+export function mergeAuditPage(created: AuditHistoryEntry[], legacy: AuditHistoryEntry[], size: number) {
+  const rows: AuditHistoryEntry[] = [];
+  let createdCount = 0;
+  let legacyCount = 0;
+  while (rows.length < size && (createdCount < created.length || legacyCount < legacy.length)) {
+    const first = created[createdCount];
+    const second = legacy[legacyCount];
+    const takeCreated = !second || (first && ((first.at ?? 0) > (second.at ?? 0)
+      || (first.at === second.at && first.id >= second.id)));
+    const row = takeCreated ? created[createdCount++] : legacy[legacyCount++];
+    if (rows.at(-1)?.id !== row.id) rows.push(row);
+  }
+  return { rows, createdCount, legacyCount };
+}

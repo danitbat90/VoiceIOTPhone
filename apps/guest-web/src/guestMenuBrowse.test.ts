@@ -1,3 +1,4 @@
+import { MESSAGES } from "@voice-iot-waiter/i18n";
 import { describe, expect, it } from "vitest";
 import type { GuestCartLine, GuestMenuCategory, GuestMenuItem } from "./entryFlow";
 import {
@@ -95,6 +96,15 @@ describe("guest menu browse", () => {
     expect(rows.map((row) => row.id)).toEqual(["hummus"]);
   });
 
+  it("IMP-25 offers the complete translated list even without menu data", () => {
+    const ids = allergenPickerOptions([]);
+    expect(ids).toEqual(Object.keys(MESSAGES.en.guest.allergenLabels).sort());
+    for (const locale of Object.values(MESSAGES)) {
+      expect(Object.keys(locale.guest.allergenLabels).sort()).toEqual(ids);
+    }
+    expect(allergenPickerOptions([{ ...hummus, allergens: ["kiwi"] }])).toContain("kiwi");
+  });
+
   it("hides listed allergens and never treats missing allergen data as safe", () => {
     const hiddenSesame = visibleMenuItems(menu, { query: "", categoryId: "starters", vegOnly: false, hiddenAllergens: ["sesame"] });
     expect(hiddenSesame.map((row) => row.id)).not.toContain("hummus");
@@ -104,7 +114,7 @@ describe("guest menu browse", () => {
     expect(allergenNotice(hummus)).toBeNull();
     expect(displayedAllergenTags(hummus)).toEqual(["sesame"]);
     expect(displayedAllergenTags(shakshuka)).toEqual([]);
-    expect(allergenPickerOptions(menu.items)).toEqual(["fish", "sesame"]);
+    expect(allergenPickerOptions(menu.items)).toContain("sesame");
     const partial = visibleMenuItems(menu, { query: "", categoryId: null, vegOnly: false, hiddenAllergens: ["fish"] });
     expect(partial.map((row) => row.id)).not.toContain("salmon");
   });

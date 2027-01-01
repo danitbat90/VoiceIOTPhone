@@ -311,6 +311,25 @@ export function createGuestServices(): GuestServices & GuestEntryServices {
       const result = await callable({ sessionId });
       return result.data;
     },
+    subscribeGuestUpdates: (sessionId, onChange) => {
+      const ref = doc(getFirebaseFirestore(), "tableSessions", sessionId, "guestUpdates", "current");
+      let previous: { menu?: string; bill?: string } | undefined;
+      return onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
+        if (snapshot.metadata.fromCache) {
+          previous = undefined;
+          onChange("offline");
+          return;
+        }
+        const data = snapshot.data();
+        const next = { menu: data?.menu?.valueOf(), bill: data?.bill?.valueOf() };
+        if (!previous) onChange("sync");
+        else {
+          if (previous.menu !== next.menu) onChange("menu");
+          if (previous.bill !== next.bill) onChange("bill");
+        }
+        previous = next;
+      }, () => onChange("offline"));
+    },
     subscribeTableView: (sessionId, onView, onError) => {
       let disposed = false;
       let retried = false;

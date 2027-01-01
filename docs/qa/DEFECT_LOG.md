@@ -1,5 +1,16 @@
 # V1.2 defect log — 2026-12-19
 
+## QA-23 · P1 · R41/R42/R81 · Owner cannot save the PayPlus toggle
+
+[Standalone defect report](QA-23-owner-settings-defect.md) · [Cursor fix prompt](QA-23-Cursor-prompt.md)
+
+**Status:** Open. Local Edge Playwright against demo Auth, Firestore and Functions on `fe30210` plus local changes.
+
+- **Reproduction:** Run `e2e/tests/qa-23.spec.ts` with a unique synthetic sandbox restaurant. As the owner, open Settings, select PayPlus card and press Save.
+- **Expected:** The owner flag becomes true, the guest sees the sandbox card method, and cash stays available.
+- **Observed:** The settings form returned `PERMISSION_DENIED` after Firestore reached its 1,000-expression limit for the restaurant update at `firestore.rules:374`. The flag remained unset. The cash-only journey passed.
+- **Scope:** The failure occurred on the full Settings form. The isolated toggle checks in `functions/phoneFloor.test.js` passed. Keep the owner UI regression open until the complete save succeeds.
+
 ## QA-06 · P1 · R25/R28 · Table view hides a rejected-only order
 
 **Status:** closed. Independent rendered Playwright 2026-12-19 passed scenario **58**. Not VERIFIED.

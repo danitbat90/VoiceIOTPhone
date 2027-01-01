@@ -118,6 +118,22 @@ describe("runner jobs", () => {
     expect(jobs.find((job) => job.kind === "service")).toMatchObject({ guestName: "Mia" });
   });
 
+  it("IMP-59 restores the original recalled batch on reload without duplicating a live recall", () => {
+    const tasks = ["first", "second"].map((id, index) => readTask(id, {
+      tableSessionId: "s1", orderId: id, preparationStationId: "grill", course: "main",
+      status: index ? "PENDING" : "IN_PROGRESS", lastCardAction: "UNDO_READY", lastCardSource: "batch-1",
+      nameSnapshot: id, quantity: 1, createdAt: { seconds: now - 100 },
+    }, "Grill"));
+    const input = { previousReady: [], currentReady: [], previousRecalled: [], tasks, nowSeconds: now };
+    const reloaded = nextRecalledPickups(input);
+    expect(reloaded).toHaveLength(1);
+    expect(reloaded[0]).toMatchObject({ recalled: true, batchId: "batch-1" });
+    expect(reloaded[0].items.map(item => item.taskId)).toEqual(["first", "second"]);
+    const previousReady = [{ ...reloaded[0], id: reloaded[0].id.replace("recalled:", ""), recalled: false }];
+    expect(nextRecalledPickups({ ...input, previousReady })).toEqual(reloaded);
+    expect(nextRecalledPickups({ ...input, tasks: tasks.map(task => ({ ...task, status: "READY", lastCardAction: "READY" })) })).toEqual([]);
+  });
+
   it("keeps a kitchen undo visible as Recalled until the pickup is ready again", () => {
     const ready = buildRunnerJobs({
       nowSeconds: now,

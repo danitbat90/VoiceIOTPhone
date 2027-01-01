@@ -1,4 +1,4 @@
-import { getAuditHistory, type AuditHistoryEntry } from "@voice-iot-waiter/firebase-data";
+import { getAuditHistory, type AuditHistoryEntry, type AuditHistoryCursor } from "@voice-iot-waiter/firebase-data";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getDb } from "./firebase";
 
@@ -18,6 +18,9 @@ const fieldLabels: Record<string, Label> = {
   active: ["פעיל", "Active", "Активен", "نشط"],
   branchId: ["סניף", "Branch", "Филиал", "الفرع"],
   restaurantIds: ["מסעדות", "Restaurants", "Рестораны", "المطاعم"],
+  quantity: ["כמות", "Quantity", "Количество", "الكمية"],
+  notes: ["הערות", "Notes", "Примечания", "ملاحظات"],
+  amountMinor: ["סכום", "Amount", "Сумма", "المبلغ"],
   status: ["מצב", "Status", "Статус", "الحالة"],
 };
 const stateLabels: Record<string, Label> = {
@@ -44,6 +47,7 @@ export function AuditHistory({
   locale: string;
 }) {
   const [rows, setRows] = useState<AuditHistoryEntry[] | null>(null);
+  const [cursor, setCursor] = useState<AuditHistoryCursor>();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const tr = (he: string, en: string, ru: string, ar: string) => locale === "he" ? he : locale === "ru" ? ru : locale === "ar" ? ar : en;
@@ -73,6 +77,7 @@ export function AuditHistory({
     if (typeof value === "object") {
       return Object.entries(value).map(([key, part]) => `${fieldLabel(key)}: ${formatValue(part, key)}`).join(" · ");
     }
+    if (field === "amountMinor" && typeof value === "number") return (value / 100).toLocaleString(locale, { minimumFractionDigits: 2 });
     if (field === "role") return roleLabel(String(value));
     if ((!field || field === "status") && typeof value === "string" && Object.hasOwn(stateLabels, value)) {
       return tr(...stateLabels[value]);
@@ -92,6 +97,16 @@ export function AuditHistory({
       TABLE_ENTRY_TOKEN_ISSUED: ["קישור כניסה לשולחן הונפק", "Table entry link issued", "Ссылка входа к столу выдана", "تم إصدار رابط دخول الطاولة"],
       TABLE_ENTRY_TOKEN_DISABLED: ["קישור כניסה לשולחן בוטל", "Table entry link disabled", "Ссылка входа к столу отключена", "تم تعطيل رابط دخول الطاولة"],
       TABLE_ENTRY_TOKEN_REPLACED: ["קישור כניסה לשולחן הוחלף", "Table entry link replaced", "Ссылка входа к столу заменена", "تم استبدال رابط دخول الطاولة"],
+      ORDER_LINE_APPROVED: ["שורת הזמנה אושרה", "Order line approved", "Строка заказа одобрена", "تمت الموافقة على سطر الطلب"],
+      STATION_PAUSED: ["תחנה הושהתה", "Station paused", "Станция приостановлена", "تم إيقاف المحطة مؤقتًا"],
+      STATION_RESUMED: ["תחנה חזרה לפעילות", "Station resumed", "Станция возобновила работу", "استأنفت المحطة العمل"],
+      TABLE_CREATED: ["שולחן נוצר", "Table created", "Стол создан", "تم إنشاء الطاولة"],
+      TABLE_SETTINGS_UPDATED: ["הגדרות שולחן עודכנו", "Table settings updated", "Настройки стола обновлены", "تم تحديث إعدادات الطاولة"],
+      TABLE_DELETED: ["שולחן נמחק", "Table deleted", "Стол удалён", "تم حذف الطاولة"],
+      PREPARATION_CARD_READY: ["כרטיס הכנה מוכן", "Preparation card ready", "Карточка готова", "بطاقة التحضير جاهزة"],
+      PREPARATION_CARD_SERVED: ["כרטיס הכנה הוגש", "Preparation card served", "Карточка подана", "تم تقديم بطاقة التحضير"],
+      PREPARATION_CARD_UNDO_READY: ["סימון מוכנות בוטל", "Ready status undone", "Готовность отменена", "تم التراجع عن الجاهزية"],
+      PREPARATION_CARD_UNDO_SERVED: ["סימון הגשה בוטל", "Serving status undone", "Подача отменена", "تم التراجع عن التقديم"],
       ORDER_LINE_REJECTED: ["שורת הזמנה נדחתה", "Order line rejected", "Строка заказа отклонена", "تم رفض سطر الطلب"],
       ORDER_LINE_VOIDED: ["שורת הזמנה בוטלה", "Order line voided", "Строка заказа аннулирована", "تم إلغاء سطر الطلب"],
       ORDER_LINE_COMPED: ["שורת הזמנה זוכתה", "Order line comped", "Строка заказа списана как комплимент", "تم إعفاء سطر الطلب"],
@@ -144,13 +159,17 @@ export function AuditHistory({
   };
 
   const sequence = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (after?: AuditHistoryCursor) => {
     const version = ++sequence.current;
     setLoading(true);
     setFailed(false);
     try {
-      const page = await getAuditHistory(getDb(), restaurantId, branchId);
-      if (sequence.current === version) setRows(page.rows);
+      const page = after ? await getAuditHistory(getDb(), restaurantId, branchId, after)
+        : await getAuditHistory(getDb(), restaurantId, branchId);
+      if (sequence.current === version) {
+        setRows(previous => after ? [...(previous ?? []), ...page.rows] : page.rows);
+        setCursor(page.next);
+      }
     } catch {
       if (sequence.current === version) setFailed(true);
     } finally {
@@ -161,6 +180,7 @@ export function AuditHistory({
   useEffect(() => {
     const guard = sequence;
     setRows(null);
+    setCursor(undefined);
     void load();
     return () => { guard.current++; };
   }, [load]);
@@ -176,7 +196,7 @@ export function AuditHistory({
             <li key={row.id}>
               <strong>{actionLabel(row.action)}</strong>
               <span>
-                <bdi>{row.actorName || row.actorId || tr("לא ידוע", "Unknown", "Неизвестно", "غير معروف")}</bdi>
+                <bdi>{row.actorName || tr("לא ידוע", "Unknown", "Неизвестно", "غير معروف")}</bdi>
                 {" · "}
                 {roleLabel(row.role)}
                 {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
@@ -189,6 +209,9 @@ export function AuditHistory({
           ))}
         </ul>
       )}
+      {cursor && <button type="button" className="secondary-action" disabled={loading} onClick={() => void load(cursor)}>
+        {tr("טעינת אירועים נוספים", "Load more", "Загрузить ещё", "تحميل المزيد")}
+      </button>}
       <button type="button" className="secondary-action" disabled={loading} onClick={() => void load()}>
         {loading ? "…" : failed ? tr("ניסיון חוזר", "Retry", "Повторить", "إعادة المحاولة") : rows ? tr("רענון", "Refresh", "Обновить", "تحديث") : title}
       </button>

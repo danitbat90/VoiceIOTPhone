@@ -3,11 +3,23 @@
 Original audit date: 29 December 2026. Original audited commit: `10af1f0` (27 December 2026), clean working tree.
 Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December 2026).
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
-Package baseline: GitHub commit `136027f4dde750f546681485c2cb45777ecbc06d` plus local changes through IMP-54. The original audit and earlier test runs below retain their historical scope.
+Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 60 of 82 implementation stories passed focused checks (73.2%); 22 remain open. Four of 25 QA-only stories passed locally; 21 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
-Package verification: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
+
+## Local changes on fe30210
+
+- IMP-04 and IMP-06 passed focused checks for tenant identifiers and owner audit history.
+- IMP-24 passed focused checks for live menu and bill updates, including payment blocking on reconnect.
+- IMP-25 passed focused checks for localized allergen selection, visit-only free text and voice search filters.
+
+- QA-24 passed locally. Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. Four isolated browser contexts in `e2e/tests/qa-24.spec.ts` verified one cash payment from Dana covering Ben. Dana, Ben after reconnect and Cara on Menu each received one notice. A separate table received none. Refresh produced no duplicate. Hebrew and Arabic notices were localized and right-to-left. Six related guest component checks passed. Commit verification remains pending.
+
+- QA-23 remains open. Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`.
+
+- IMP-60, IMP-59 and IMP-61 passed focused checks for manager-only payment incidents, linked drink handling, recalled pickups and reopening paid visits before clearing. QA-15 and QA-25 remain open.
 
 ## Changes on 136027f
 
@@ -148,8 +160,8 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 6. **Fix P0 station routing and order visibility:** verify the rendered tablets in QA-15.
 7. **Bring the full test suite into CI:** QA-19.
 8. **P1 implementation prerequisites:** IMP-18 and IMP-53 passed focused checks. Continue with the related verification.
-9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-23, QA-24, QA-14.
-10. **Deliver P2 implementation and verification:** IMP-04, IMP-06, QA-02, QA-03, QA-04, IMP-24, IMP-25, QA-07, IMP-36, IMP-37, QA-10, QA-11, IMP-58, IMP-59, IMP-60, IMP-61, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
+9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-23, QA-14.
+10. **Deliver P2 implementation and verification:** QA-02, QA-03, QA-04, QA-07, IMP-36, IMP-37, QA-10, QA-11, IMP-58, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
 11. **Finish P3 items:** IMP-63, QA-22.
 12. **Complete blocked work as each external dependency becomes available (start arranging these now):** BLK-01, BLK-02, BLK-04, BLK-05.
 13. **Before activating PayPlus (outside V1):** BLK-03, IMP-49.
@@ -166,7 +178,7 @@ Within each phase, follow the dependencies listed on each story. V1 is completed
 - IMP-03 is FOCUSED_QA_PASSED. Firestore rules tests cover owner write denials, weekly hours, valid stock changes, extra field rejection and inherited preparation times. Station link replacement is owner-only. Corrected the stock field allowlist in firestore.rules.
 - IMP-05 is FOCUSED_QA_PASSED. The console waits for server-confirmed staff access, reacts to role, branch and membership changes and clears push registrations on revocation. A listener failure or initial timeout pauses the console and offers recovery. Nine component tests and local Edge checks in Hebrew and English passed. Platform Admin sessions remain outside this listener. Real staff lifecycle acceptance remains in QA-02.
 - IMP-55 is FOCUSED_QA_PASSED. Custom Kitchen and Bar drink routing and Ready passed in phoneFloor.test.js. StationPairing and usePreparationFeed tests cover type selection and displayed routing. Tablet acceptance remains in QA-15.
-- IMP-46 is FOCUSED_QA_PASSED. Payment notifications persist across refreshes and disappear on reversal. Unattributed paid rows show unavailable details. Partial payments use the server paid quantity. English and Hebrew Edge checks with simulated data passed. QA-24 remains open for multiple devices.
+- IMP-46 is FOCUSED_QA_PASSED. Payment notifications persist across refreshes and disappear on reversal. Unattributed paid rows show unavailable details. Partial payments use the server paid quantity. English and Hebrew Edge checks with simulated data passed. QA-24 passed locally with four browser contexts.
 - IMP-56 is FOCUSED_QA_PASSED. All three previous handoff failures now pass as ordinary assertions. The feed retains the newest version for up to one second, expires cancellations and suppresses stale history. The allergy disclosure subscription and deployed indexes still need verification.
 - IMP-57 is FOCUSED_QA_PASSED. A seated guest who reloads the original URL resumes the moved visit, and open service and cash runner jobs show the Moved badge. No index or rules changes. Modified files: `functions/seating.js`, `functions/tableSession.js`, `functions/phoneFloor.js`, `apps/guest-web/src/entryFlow.ts`, `apps/guest-web/src/firebaseGuest.ts`, `apps/guest-web/src/JoinTableScreen.tsx` and `apps/manager-console/src/runnerJobs.ts`. Focused QA: 17 new tests passed, including one Hebrew and English browser test, and 37 related existing tests passed. Privacy checks found no exposure of another guest's visit. Performance risk: each preview and each resume from an unseated phone reads every open visit in the branch.
 - IMP-16 is FOCUSED_QA_PASSED. Gaia replies carry an HMAC proof bound to the guest and visit, so speech works without stored transcripts. Live voice is refused when restaurant AI is off and receives this guest's earlier typed turns. No new transcript is stored. Modified files: `functions/guestVoiceTurn.js`, `functions/guestExperience.js`, `functions/providers/realtime/gemini.js`, `apps/guest-web/src/firebaseGuest.ts` and `apps/guest-web/src/useGuestChatVoice.ts`. Focused QA retest of `7e1ebea`: 26 acceptance tests, 2 shared IMP-16/17 tests, 3 related live-tool tests and E2E 44 and 45 passed. `executeGuestLiveVoiceTool` rechecks the restaurant's `aiConfig.enabled` on every tool call and refuses with `AI_DISABLED` when it is off, and transcript privacy held with storage off. Known limitations: the same guest can replay a proof for 5 minutes, a reload drops the context with retention off, and an open live session stays connected after AI is disabled.
@@ -231,7 +243,7 @@ QA-01 now includes cross-restaurant negative tests for rules, callables and quer
 | IMP-01 | P0 | P2 | The scenario requires several restaurants in one Firebase project, which the approved one-project-per-restaurant model excludes. Retained as a defensive guard. |
 | IMP-82 | none | P1, Open | Mandatory default-OFF PayPlus toggle with backend enforcement. |
 | QA-23 | none | P1, Open | Mandatory verification of the toggle and cash independence. |
-| QA-24 | none | P1, Open | Dedicated verification of the approved R38 table-wide payment notifications. |
+| QA-24 | none | P1, FOCUSED_QA_PASSED | Dedicated verification of the approved R38 table-wide payment notifications. |
 | QA-25 | none | P2, Open | Rendered verification of the approved R57 clearing Undo boundary. |
 
 R38, R57 and R21 keep their classifications. QA-02 no longer depends on IMP-01. R38 now states the expandable cards and the table-wide notification decision separately. R57 records the approved clearing Undo boundary. R21 states the exact unresolved drink-timing decision.

@@ -417,6 +417,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .guest-allergen-picker p { margin: 0; }
 .guest-allergen-picker ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+.guest-allergen-picker .guest-other-allergy { flex-direction: column; align-items: stretch; }
+.guest-other-allergy input {
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: 0.5rem;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  font: inherit;
+}
 .guest-allergen-picker label { display: flex; align-items: center; gap: 0.55rem; min-height: 2.75rem; }
 .guest-dish-list {
   list-style: none;

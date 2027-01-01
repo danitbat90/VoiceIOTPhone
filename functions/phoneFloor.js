@@ -19,7 +19,7 @@ import {
 import { touchGuestTableView } from "./guestTablePublish.js";
 import { mirrorGuestServiceRequests } from "./guestExperience.js";
 import { TableSessionError } from "./tableSession.js";
-import { finishSettledVisit, undecidedRemake, remakePricing, unpaidSeatBalances, applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
+import { auditLineSnapshot, finishSettledVisit, undecidedRemake, remakePricing, unpaidSeatBalances, applyWriteOff, canRecoverExceptionalClosure, recoverExceptionalClosure } from "./floorCorrections.js";
 import { runnerCashIdentity } from "./runnerFloorIdentity.js";
 import { staffProfileFor } from "./staffMemberships.js";
 
@@ -311,7 +311,7 @@ export async function listKitchenStations(db, uid, data) {
   };
 }
 
-function cancelOrphanDrinks(tx, db, visit, food, actorId, role) {
+function cancelOrphanDrinks(tx, db, visit, food, actorId, profile) {
   const { changed, affected } = reconcileLinkedDrinks(tx, visit, food, true);
   if (!changed.length) return;
   for (const order of affected) {
@@ -323,7 +323,7 @@ function cancelOrphanDrinks(tx, db, visit, food, actorId, role) {
   if (projection.grossTotalMinor < Number(paidMinor ?? 0) + Number(reservedMinor ?? 0)) {
     fail("failed-precondition", "Cancellation conflicts with existing payments.");
   }
-  audit(tx, db, { restaurantId, branchId, actorId, role, action: "LINKED_COURSE_CANCELLED",
+  audit(tx, db, { restaurantId, branchId, actorId, role: profile.role, actorName: profile.displayName ?? null, action: "LINKED_COURSE_CANCELLED",
     detail: { sessionId: visit.sessionRef.id, orderId: food.orderId, course: food.course, cancelledTaskIds: changed } });
 }
 
@@ -345,13 +345,27 @@ async function advanceCard(db, uid, data) {
     const stationId = card.runner ? "" : String(visit.tasks.find((task) => task.id === card.tasks[0].taskId)?.preparationStationId ?? "");
     const stationSnap = stationId && !stationId.includes("/") ? await tx.get(db.collection("preparationStations").doc(stationId)) : null;
     const station = stationSnap?.exists && sameBranch(stationSnap.data(), restaurantId, branchId) ? stationSnap.data() : null;
-    const { rows, replay } = resolveCard(visit, card, device, station);
-    if (replay) return { batchId: rows[0].lastCardId, unchanged: true };
+    const { rows, replay, reopening } = resolveCard(visit, card, device, station);
     const table = visit.tableSnap.data();
-    if (!table || !sameVisit(table, visit.session) || table.activeTableSessionId !== card.sessionId) {
+    const active = table?.activeTableSessionId === card.sessionId && visit.session.status === "OPEN";
+    const awaitingClear = table?.seatingStatus === "NEEDS_CLEARING" && table.clearingSessionId === card.sessionId
+      && !table.activeTableSessionId && table.clearingOutstandingMinor === 0
+      && table.lastClearing?.sessionId !== card.sessionId;
+    if (replay && (card.action !== "UNDO_SERVED" || active)) return { batchId: rows[0].lastCardId, unchanged: true };
+    if (!table || !sameVisit(table, visit.session) || !(reopening ? awaitingClear : active)) {
       fail("failed-precondition", "This visit is no longer active.");
     }
     const now = FieldValue.serverTimestamp();
+    if (reopening) {
+      tx.update(visit.sessionRef, {
+        status: "OPEN", closedAt: null, closedByUid: null, closureType: null,
+        autoSettled: false, outstandingAtCloseMinor: null, updatedAt: now,
+      });
+      tx.update(visit.tableSnap.ref, {
+        activeTableSessionId: card.sessionId, seatingStatus: "SEATED",
+        clearingSessionId: null, clearingOutstandingMinor: 0, updatedAt: now,
+      });
+    }
     const role = manager ? staffProfile.role : "STATION_DEVICE";
     const before = rows.map((task) => task.status);
     applyCard(tx, rows, card, log.id, now);
@@ -375,10 +389,11 @@ async function advanceCard(db, uid, data) {
     }
     const projection = applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,
       Number(visit.session.paidMinor ?? 0), Number(visit.session.reservedMinor ?? 0), activeTaskCount(visit.tasks));
-    finishSettledVisit(tx, db, visit, projection, uid, role);
+    finishSettledVisit(tx, db, visit, projection, uid, role, null, staffProfile?.displayName ?? device?.mode ?? null);
     tx.create(log, { restaurantId, branchId, actorId: uid, role, actorName: staff.data()?.displayName ?? device?.mode ?? null,
       action: `PREPARATION_CARD_${card.action}`, createdAt: now, detail: { sessionId: card.sessionId,
-        sourceBatchId: card.batchId, changes: rows.map((task, i) => ({ taskId: task.id, before: before[i], after: task.status })) } });
+        sourceBatchId: card.batchId, ...(reopening ? { reopened: true } : {}),
+        changes: rows.map((task, i) => ({ taskId: task.id, before: before[i], after: task.status })) } });
     return { batchId: log.id, unchanged: false };
   });
   if (!result.unchanged) await touchGuestTableView(db, card.sessionId);
@@ -463,6 +478,7 @@ export async function advancePreparationTask(db, uid, data) {
       if (line.shares?.length || targets.some((entry) => Number(entry.quantityReserved ?? 0) > 0 || Number(entry.quantityPaid ?? 0) > 0)) {
         fail("failed-precondition", "Reserved or paid quantity cannot be cancelled.");
       }
+      const before = auditLineSnapshot(line);
       const beforeGross = orderGrossMinor(order);
       for (const entry of targets) entry.quantityCancelled = Number(entry.quantity ?? 0);
       if (!optionId) {
@@ -498,9 +514,13 @@ export async function advancePreparationTask(db, uid, data) {
         restaurantId,
         branchId,
         actorId: uid,
+        actorName: profile.displayName ?? profile.mode ?? null,
         role: profile.role,
         action: "ORDER_ADJUSTED",
-        detail: { taskId, orderId: order.id, cancelledAmountMinor: cancellingAmount, reason },
+        detail: {
+          taskId, orderId: order.id, lineId, cancelledAmountMinor: cancellingAmount, reason,
+          before, after: auditLineSnapshot(line),
+        },
       });
     }
     if (recalling && order.status === "SERVED") {
@@ -522,6 +542,7 @@ export async function advancePreparationTask(db, uid, data) {
         restaurantId,
         branchId,
         actorId: uid,
+        actorName: profile.displayName ?? profile.mode ?? null,
         role: profile.role,
         action: "PREPARATION_RETURNED",
         detail: { taskId, status },
@@ -532,6 +553,7 @@ export async function advancePreparationTask(db, uid, data) {
         restaurantId,
         branchId,
         actorId: uid,
+        actorName: profile.displayName ?? profile.mode ?? null,
         role: profile.role,
         action: "PREPARATION_RECALLED",
         detail: { taskId },
@@ -540,7 +562,7 @@ export async function advancePreparationTask(db, uid, data) {
     task.status = status;
     const tasks = visit.tasks;
     tasks.find((entry) => entry.id === taskId).status = status;
-    if (cancelling) cancelOrphanDrinks(tx, db, visit, task, uid, profile.role);
+    if (cancelling) cancelOrphanDrinks(tx, db, visit, task, uid, profile);
     if (unready) reconcileLinkedDrinks(tx, visit, task, false);
     if (markingReady || cancelling) releaseReadyDrinks(tx, visit, task, FieldValue.serverTimestamp());
     refreshOrderStatus(tx, order, tasks);
@@ -554,7 +576,7 @@ export async function advancePreparationTask(db, uid, data) {
       Number(visit.session.reservedMinor ?? 0),
       activeTaskCount(tasks),
     );
-    finishSettledVisit(tx, db, visit, projection, uid, profile.role);
+    finishSettledVisit(tx, db, visit, projection, uid, profile.role, null, profile.displayName ?? profile.mode ?? null);
     return { taskId, status, sessionId: String(task.tableSessionId ?? "") };
   });
   await touchGuestTableView(db, moved.sessionId);
@@ -674,12 +696,12 @@ export async function approveGuestOrderLine(db, uid, data) {
       }
     }
     if (rejected) {
-      cancelOrphanDrinks(tx, db, visit, selected, uid, profile.role);
+      cancelOrphanDrinks(tx, db, visit, selected, uid, profile);
       releaseReadyDrinks(tx, visit, selected, FieldValue.serverTimestamp());
       refreshOrderStatus(tx, order, visit.tasks);
       const projection = applyProjection(tx, visit.sessionRef, visit.orders, visit.branch, visit.session,
         Number(visit.session.paidMinor ?? 0), Number(visit.session.reservedMinor ?? 0), activeTaskCount(visit.tasks));
-      finishSettledVisit(tx, db, visit, projection, uid, profile.role);
+      finishSettledVisit(tx, db, visit, projection, uid, profile.role, null, profile.displayName ?? profile.mode ?? null);
     }
     audit(tx, db, {
       restaurantId,
@@ -814,6 +836,35 @@ function movedJobFields(move, job, createdAtMs) {
   return move.at && createdAtMs && createdAtMs <= move.at ? move.fields : {};
 }
 
+// The shift console needs approval decisions, not direct access to the audit log.
+export async function getBranchApprovalHistory(db, uid, data) {
+  const restaurantId = String(data?.restaurantId ?? "").trim();
+  const branchId = String(data?.branchId ?? "").trim();
+  const cursor = String(data?.cursor ?? "");
+  if (!restaurantId || !branchId || [restaurantId, branchId, cursor].some(value => value.includes("/"))) {
+    fail("invalid-argument", "Invalid approval history scope.");
+  }
+  const profile = staffProfileFor(await profileOf(db, uid), restaurantId);
+  if (profile?.role !== "SHIFT_MANAGER" || !sameBranch(profile, restaurantId, branchId)) {
+    fail("permission-denied", "Only this branch's manager can read these decisions.");
+  }
+  let query = db.collection("auditLogs").where("restaurantId", "==", restaurantId)
+    .where("branchId", "==", branchId).where("action", "in", ["ORDER_LINE_APPROVED", "ORDER_LINE_REJECTED"])
+    .orderBy("__name__");
+  if (cursor) query = query.startAfter(cursor);
+  const snapshot = await query.limit(50).get();
+  const rows = snapshot.docs.map(doc => {
+    const record = doc.data();
+    return {
+      id: doc.id, actorName: String(record.actorName ?? ""), actorId: String(record.actorId ?? ""),
+      role: String(record.role ?? record.actorRole ?? ""), approved: record.action === "ORDER_LINE_APPROVED",
+      orderId: String(record.detail?.orderId ?? ""), taskId: String(record.detail?.taskId ?? ""),
+      reason: String(record.detail?.reason ?? ""), at: (record.createdAt ?? record.at)?.toMillis?.() ?? null,
+    };
+  });
+  return { rows, ...(rows.length === 50 ? { next: rows.at(-1).id } : {}) };
+}
+
 export async function getBranchFloor(db, uid, data) {
   const restaurantId = String(data?.restaurantId ?? "").trim();
   const branchId = String(data?.branchId ?? "").trim();
@@ -829,7 +880,7 @@ export async function getBranchFloor(db, uid, data) {
       session.ref.collection("serviceRequests").get(),
       db.collection("paymentIntents").where("tableSessionId", "==", session.id).get(),
       db.collection("preparationTasks").where("tableSessionId", "==", session.id).get(),
-      loadSessionPaymentFailures(null, db, session.id),
+      profile.role === "STATION_DEVICE" ? [] : loadSessionPaymentFailures(null, db, session.id),
     ]);
     const tableLabel = String(session.data().tableLabel ?? "");
     const visit = { ...session.data(), id: session.id };
@@ -959,7 +1010,7 @@ export async function completeGuestServiceRequest(db, uid, data) {
     if (status === "COMPLETED") return { ok: true };
     if (data.requestVersion != null && data.requestVersion !== requestVersion) fail("failed-precondition", "The request changed.");
     tx.update(request, { status: "COMPLETED", requestVersion: requestVersion + 1, completedAt: FieldValue.serverTimestamp() });
-    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, role: profile.role,
+    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, actorName: profile.displayName ?? profile.mode ?? null, role: profile.role,
       action: "SERVICE_REQUEST_COMPLETED", detail: { sessionId, requestId, requestVersion } });
     return { ok: true };
   });
@@ -992,7 +1043,7 @@ export async function recallGuestServiceRequest(db, uid, data) {
     }
     authUid = String(requestSnap.data().authUid ?? "");
     tx.update(request, { status: "PENDING", requestVersion: requestVersion + 1, completedAt: null, updatedAt: FieldValue.serverTimestamp() });
-    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, role: profile.role,
+    audit(tx, db, { restaurantId: row.restaurantId, branchId: row.branchId, actorId: uid, actorName: profile.displayName ?? profile.mode ?? null, role: profile.role,
       action: "SERVICE_REQUEST_RECALLED", detail: { sessionId, requestId, requestVersion } });
     return { ok: true };
   });
@@ -1562,6 +1613,7 @@ export async function recordStaffPayment(db, uid, data) {
         restaurantId: visit.session.restaurantId,
         branchId: visit.session.branchId,
         actorId: uid,
+        actorName: profile.displayName ?? profile.mode ?? null,
         role: profile.role,
         action: "ITEM_PAYMENT_ACCOUNT_PAID",
         detail: { accountId: settledAccountId, billAmountMinor },
@@ -1601,7 +1653,7 @@ export async function recordStaffPayment(db, uid, data) {
     const recordedIntent = intentSnap?.ref ?? linkedIntentRef;
     if (recordedIntent) tx.update(recordedIntent, { status: "RECORDED", paymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() });
     tx.set(sessionRef, { ...projection, lastPaymentId: paymentRef.id, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    finishSettledVisit(tx, db, visit, projection, uid, profile.role, settledAccountId);
+    finishSettledVisit(tx, db, visit, projection, uid, profile.role, settledAccountId, profile.displayName ?? profile.mode ?? null);
     resolvePaymentFailures(tx, failureRows, {
       visit,
       accountId: settledAccountId || null,
@@ -1611,6 +1663,7 @@ export async function recordStaffPayment(db, uid, data) {
       restaurantId: visit.session.restaurantId,
       branchId: visit.session.branchId,
       actorId: uid,
+      actorName: profile.displayName ?? profile.mode ?? null,
       role: profile.role,
       action: "PAYMENT_RECORDED",
       detail: { paymentId: paymentRef.id, billAmountMinor, tipAmountMinor, method },
@@ -1713,7 +1766,7 @@ export async function reverseRunnerCashPayment(db, uid, data) {
     });
     if (canReopen) tx.update(tableSnap.ref, { activeTableSessionId: sessionId, seatingStatus: "SEATED",
       clearingSessionId: null, clearingOutstandingMinor: 0, updatedAt: now });
-    audit(tx, db, { restaurantId, branchId, actorId: uid, role: runner ? "STATION_DEVICE" : profile.role,
+    audit(tx, db, { restaurantId, branchId, actorId: uid, actorName: runner ? "RUNNERS" : profile.displayName ?? null, role: runner ? "STATION_DEVICE" : profile.role,
       action: "CASH_COLLECTION_REVERSED", detail: { sessionId, paymentId, amount, intentId: replacement?.id ?? null,
         reopened: Boolean(canReopen), ...(managerCorrection ? { reason } : {}) } });
     return { paymentId, intentId: replacement?.id ?? null, alreadyReversed: false };
@@ -1913,7 +1966,10 @@ export async function hostedCheckout(db, auth, data, api = payplusClient()) {
       return { state: "CANCELLED" };
     }
     tx.update(ref, { payplusGenerationStarted: true, updatedAt: FieldValue.serverTimestamp() });
-    tx.create(page, { state: "CREATING", createdAt: FieldValue.serverTimestamp() });
+    tx.create(page, {
+      restaurantId: current.restaurantId, branchId: current.branchId,
+      state: "CREATING", createdAt: FieldValue.serverTimestamp(),
+    });
     return null;
   });
   if (claim?.state === "CANCELLED") return { released: true };
@@ -2232,11 +2288,11 @@ export async function cancelItemPaymentAccount(db, actor, data) {
       role = staffProfileFor(profile, account.restaurantId).role;
       actorId = actor.uid;
     }
-    return releaseReservedAccount(tx, db, accountRef, account, actorId, role);
+    return releaseReservedAccount(tx, db, accountRef, account, actorId, role, profile?.displayName ?? null);
   });
 }
 
-async function releaseReservedAccount(tx, db, accountRef, account, actorId, role) {
+async function releaseReservedAccount(tx, db, accountRef, account, actorId, role, actorName = null) {
     const accountId = accountRef.id;
     const guest = role === "GUEST";
     const visit = await loadVisit(tx, db, account.tableSessionId);
@@ -2264,6 +2320,7 @@ async function releaseReservedAccount(tx, db, accountRef, account, actorId, role
       restaurantId: account.restaurantId,
       branchId: account.branchId,
       actorId,
+      actorName,
       role,
       action: "ITEM_PAYMENT_ACCOUNT_CANCELLED",
       detail: {
@@ -2324,6 +2381,7 @@ export async function cancelGuestPaymentRequest(db, actor, data) {
       restaurantId: intent.restaurantId,
       branchId: intent.branchId,
       actorId,
+      actorName: profile?.displayName ?? null,
       role,
       action: "GUEST_PAYMENT_REQUEST_CANCELLED",
       detail: { intentId },
@@ -2355,6 +2413,7 @@ export async function closeItemPaymentAccount(db, uid, data) {
       restaurantId: account.restaurantId,
       branchId: account.branchId,
       actorId: uid,
+      actorName: profile.displayName ?? null,
       role: staffProfileFor(profile, account.restaurantId).role,
       action: "ITEM_PAYMENT_ACCOUNT_CLOSED",
       detail: { accountId },
@@ -2423,6 +2482,7 @@ export async function closeTableSession(db, uid, data) {
       restaurantId: visit.session.restaurantId,
       branchId: visit.session.branchId,
       actorId: uid,
+      actorName: profile.displayName ?? profile.mode ?? null,
       role: profile.role,
       action: "TABLE_SESSION_CLOSED_NORMAL",
       detail: { sessionId, outstandingMinor },

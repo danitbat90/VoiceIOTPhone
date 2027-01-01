@@ -402,8 +402,8 @@ function BranchQueue({ profile, restaurantId, branchId, initialTab, initialSessi
       ) : tab === "report" ? (
         <>
           <EndOfDayReport restaurantId={restaurantId} branchId={branchId} locale={locale} />
-          <ApprovalHistory restaurantId={restaurantId} branchId={branchId} locale={locale} />
-          <AuditHistory restaurantId={restaurantId} branchId={branchId} locale={locale} />
+          <ApprovalHistory restaurantId={restaurantId} branchId={branchId} locale={locale} manager={profile.role === "SHIFT_MANAGER"} />
+          {profile.role !== "SHIFT_MANAGER" && <AuditHistory restaurantId={restaurantId} branchId={branchId} locale={locale} />}
         </>
       ) : tab === "stations" && shiftConsole ? (
         <>
@@ -684,7 +684,7 @@ function shiftCopy(locale: string): ShiftCopy {
   };
 }
 
-function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: string; branchId: string; locale: string }) {
+function ApprovalHistory({ restaurantId, branchId, locale, manager }: { restaurantId: string; branchId: string; locale: string; manager: boolean }) {
   const [rows, setRows] = useState<ApprovalHistoryEntry[] | null>(null);
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -698,7 +698,12 @@ function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: str
     setLoading(true);
     setFailed(false);
     try {
-      const page = await getApprovalHistory(getDb(), restaurantId, branchId, cursor);
+      const page = manager
+        ? (await httpsCallable<{ restaurantId: string; branchId: string; cursor?: string },
+          { rows: ApprovalHistoryEntry[]; next?: string }>(getFirebaseFunctions(), "getBranchApprovalHistory")({
+          restaurantId, branchId, ...(cursor ? { cursor } : {}),
+        })).data
+        : await getApprovalHistory(getDb(), restaurantId, branchId, cursor);
       setRows((previous) => [...(previous ?? []), ...page.rows].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)));
       setCursor(page.next);
     } catch {
@@ -717,7 +722,7 @@ function ApprovalHistory({ restaurantId, branchId, locale }: { restaurantId: str
         {rows.map((row) => <li key={row.id}>
           <strong>{row.approved ? tr("אושר", "Approved", "Одобрено", "موافق عليه") : tr("נדחה", "Rejected", "Отклонено", "مرفوض")}</strong>
           <span>
-            <bdi>{row.actorName || row.actorId}</bdi> · {row.role === "SHIFT_MANAGER" ? tr("מנהל משמרת", "Shift manager", "Менеджер смены", "مدير الوردية") : row.role === "RESTAURANT_OWNER" ? tr("בעל המסעדה", "Restaurant owner", "Владелец ресторана", "صاحب المطعم") : row.role === "PLATFORM_ADMIN" ? tr("מנהל פלטפורמה", "Platform admin", "Администратор платформы", "مسؤول المنصة") : row.role.replaceAll("_", " ")}
+            <bdi>{row.actorName || tr("לא ידוע", "Unknown", "Неизвестно", "غير معروف")}</bdi> · {row.role === "SHIFT_MANAGER" ? tr("מנהל משמרת", "Shift manager", "Менеджер смены", "مدير الوردية") : row.role === "RESTAURANT_OWNER" ? tr("בעל המסעדה", "Restaurant owner", "Владелец ресторана", "صاحب المطعم") : row.role === "PLATFORM_ADMIN" ? tr("מנהל פלטפורמה", "Platform admin", "Администратор платформы", "مسؤول المنصة") : row.role.replaceAll("_", " ")}
             {row.at !== null && <> · <time>{new Date(row.at).toLocaleString(locale)}</time></>}
             <small>{tr("הזמנה", "Order", "Заказ", "طلب")} <bdi>{row.orderId}</bdi> · {tr("פריט", "Item", "Позиция", "صنف")} <bdi>{row.taskId}</bdi></small>
             {row.reason && <small dir="auto">{row.reason}</small>}

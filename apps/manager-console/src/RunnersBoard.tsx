@@ -213,6 +213,8 @@ function RunnerQueue({ restaurantId, branchId, he, locale, deviceTimers, onChime
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : failed);
     } finally {
+      // A closing pickup can change the seating state in the same transaction.
+      refreshFloor();
       setBusyId(null);
     }
   }

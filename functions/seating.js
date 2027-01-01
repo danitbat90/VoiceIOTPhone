@@ -128,6 +128,7 @@ export async function performUpdateGuestLimit(db, staffUid, data) {
       action: "GUEST_LIMIT_UPDATED",
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
+      actorName: profile.displayName ?? profile.mode ?? null,
       guestLimit,
       participantCount: members.size,
     });
@@ -182,7 +183,7 @@ export async function performClearTable(db, staffUid, data) {
       tx.update(old.ref, { clearingCorrection: { eventId, actorId: staffUid, at: Timestamp.now() } });
       tx.update(tableRef, { "previousClearing.corrected": true });
       audit(tx, db, { restaurantId: table.restaurantId, branchId: table.branchId, tableId, sessionId,
-        action: "TABLE_CLEARING_CORRECTED", actorId: staffUid, actorRole: profile.role, eventId, currentId, reason });
+        action: "TABLE_CLEARING_CORRECTED", actorId: staffUid, actorName: profile.displayName ?? null, actorRole: profile.role, eventId, currentId, reason });
       return result;
     }
     if (data.undoId !== undefined) {
@@ -205,7 +206,7 @@ export async function performClearTable(db, staffUid, data) {
       tx.update(tableRef, { seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId,
         clearingOutstandingMinor: 0, lastClearing: { ...last, undone: true }, updatedAt: Timestamp.now() });
       audit(tx, db, { restaurantId: table.restaurantId, branchId: table.branchId, tableId, sessionId,
-        action: "TABLE_CLEARING_UNDONE", actorId: staffUid, actorRole: profile.role ?? "STATION_DEVICE", undoId });
+        action: "TABLE_CLEARING_UNDONE", actorId: staffUid, actorName: profile.displayName ?? profile.mode ?? null, actorRole: profile.role ?? "STATION_DEVICE", undoId });
       return { tableId, seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionId };
     }
     if (table.seatingStatus !== "NEEDS_CLEARING" || table.clearingSessionId !== sessionId || table.activeTableSessionId) {
@@ -304,6 +305,7 @@ export async function performAddWaitlistEntry(db, staffUid, data) {
       action: "WAITLIST_ADDED",
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
+      actorName: profile.displayName ?? profile.mode ?? null,
       entryId: ref.id,
       partySize,
     });
@@ -332,6 +334,7 @@ export async function performRemoveWaitlistEntry(db, staffUid, data) {
       action: "WAITLIST_REMOVED",
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
+      actorName: profile.displayName ?? profile.mode ?? null,
       entryId,
     });
   });
@@ -399,6 +402,7 @@ export async function performSeatWaitlistParty(db, staffUid, data) {
       action: "WAITLIST_SEATED",
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
+      actorName: profile.displayName ?? profile.mode ?? null,
       entryId,
       sessionId: opened.sessionId,
       guestLimit,
@@ -772,6 +776,7 @@ export async function performSaveFloorPlan(db, staffUid, data) {
       action: "FLOOR_PLAN_SAVED",
       actorId: staffUid,
       actorRole: String(profile.role ?? ""),
+      actorName: profile.displayName ?? profile.mode ?? null,
       tableIds: rows.map((row) => row.placement.tableId),
     });
     return { updated: rows.length };

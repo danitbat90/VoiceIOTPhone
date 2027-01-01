@@ -83,8 +83,13 @@ export function reconcileLinkedDrinks(tx, visit, foodTask, cancelling) {
     const order = visit.orders.find((entry) => entry.id === task.orderId);
     if (!order || diner(order) !== diner(food)) continue;
     const line = order.lines.find((entry) => entry.lineId === task.orderComponentId.split(":")[0]);
-    if (!line || !["PENDING", "HELD"].includes(task.status) || line.shares?.length
-      || [line, ...(line.modifiers ?? [])].some((entry) => entry.quantityReserved || entry.quantityPaid)) {
+    if (!line) throw new TableSessionError("failed-precondition", "The linked drink is missing its order line.");
+    const claimed = !["PENDING", "HELD"].includes(task.status)
+      || line.shares?.some(share => share.status !== "OPEN")
+      || [line, ...(line.modifiers ?? [])].some(entry => entry.quantityReserved || entry.quantityPaid);
+    // Undoing a food pickup must not roll back work or money on an independent drink.
+    if (claimed && !cancelling) continue;
+    if (claimed || (cancelling && line.shares?.length)) {
       throw new TableSessionError("failed-precondition", "The linked drink has already been claimed or prepared.");
     }
     task.status = cancelling ? "CANCELLED" : "HELD";

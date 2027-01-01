@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { mapAuditHistoryEntry } from "./auditHistory";
+import { mergeAuditPage, mapAuditHistoryEntry } from "./auditHistory";
 
 describe("audit history mapping", () => {
+  it("IMP-06 breaks timestamp ties by descending document ID and advances only consumed rows", () => {
+    const entry = (id: string) => mapAuditHistoryEntry(id, { at: { toMillis: () => 100 } });
+    const page = mergeAuditPage([entry("b")], [entry("c"), entry("a")], 2);
+    expect(page.rows.map(row => row.id)).toEqual(["c", "b"]);
+    expect([page.createdCount, page.legacyCount]).toEqual([1, 1]);
+  });
+
   it("keeps stored actor, reason, records, and before/after after deactivation", () => {
     const entry = mapAuditHistoryEntry("log-1", {
       restaurantId: "restaurant-a",

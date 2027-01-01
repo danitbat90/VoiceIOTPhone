@@ -1,11 +1,8 @@
-import { MESSAGES, type Messages } from "@voice-iot-waiter/i18n";
+import type { Messages } from "@voice-iot-waiter/i18n";
 import type { GuestCartLine, GuestMenuItem, GuestMenuModifierGroup } from "./entryFlow";
-import { dishStockState } from "./guestMenuBrowse";
+import { dishStockState, GUEST_ALLERGEN_IDS } from "./guestMenuBrowse";
 
-/** Same ids as guest.allergenLabels. The server allow-list in functions/guestAllergens.js must stay in this order. */
-export const GUEST_ALLERGEN_IDS: Array<keyof Messages["guest"]["allergenLabels"]> = Object.keys(
-  MESSAGES.en.guest.allergenLabels,
-) as Array<keyof Messages["guest"]["allergenLabels"]>;
+export { GUEST_ALLERGEN_IDS };
 
 /** Kitchen notes are stored on the cart line and trimmed to the server limit. */
 export const DISH_NOTE_LIMIT = 500;

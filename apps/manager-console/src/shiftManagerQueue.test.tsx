@@ -17,6 +17,14 @@ vi.mock("./firebase", () => ({
 vi.mock("firebase/functions", () => ({
   httpsCallable: (_functions: unknown, name: string) => async (data?: { stationId?: string; status?: string }) => {
     calls.push(name);
+    if (name === "getBranchApprovalHistory") {
+      const scope = data as { restaurantId: string; branchId: string };
+      calls.push(`history:${scope.restaurantId}:${scope.branchId}`);
+      return { data: { rows: [{
+        id: "log", actorId: "former-manager", actorName: "Dana", role: "SHIFT_MANAGER", approved: false,
+        orderId: "order-a", taskId: "task-a", reason: "ID required", at: 12345,
+      }] } };
+    }
     if (name === "listStationDevices") return { data: { devices: [
       { id: "k", stationId: "station-1", mode: "KITCHEN", online: true, lastSeenMs: 1 },
       { id: "h", stationId: null, mode: "HOSTESS", online: false, lastSeenMs: 1 },
@@ -169,7 +177,7 @@ describe("shift manager console", () => {
     expect(host.textContent).toContain("Report panel");
   });
 
-  it("loads named decision history on demand for the current branch", async () => {
+  it("IMP-06 loads named decision history on demand for the current branch", async () => {
     await render();
     const button = (name: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === name);
     await act(async () => { button("Report")?.click(); });
@@ -180,11 +188,8 @@ describe("shift manager console", () => {
       expect(host.textContent).toContain(value);
     }
     expect(host.textContent).not.toContain("SHIFT MANAGER");
-    await act(async () => { button("Audit history")?.click(); });
-    expect(calls).toContain("audit:restaurant-a:branch-a");
-    expect(host.textContent).toContain("Order line voided");
-    expect(host.textContent).not.toContain("ORDER LINE VOIDED");
-    expect(host.textContent).toContain("wrong dish");
+    expect(button("Audit history")).toBeUndefined();
+    expect(calls).not.toContain("audit:restaurant-a:branch-a");
   });
 
   it("uses the five spec tabs and opens a station from the stations list", async () => {

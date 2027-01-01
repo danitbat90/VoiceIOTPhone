@@ -97,6 +97,10 @@ function unpaidUnits(component) {
     - Number(component.quantityPaid ?? 0));
 }
 
+export function auditLineSnapshot(line) {
+  return { quantity: remainingUnits(line), notes: String(line.notes ?? ""), amountMinor: lineAmount(line) };
+}
+
 function lineAmount(line) {
   return [line, ...asArray(line.modifiers)].reduce((sum, item) =>
     sum + Number(item.unitPriceMinor ?? 0) * remainingUnits(item), 0);
@@ -165,7 +169,7 @@ export function undecidedRemake(task) {
 
 // Run on both sides of the race: last payment and last service/adjustment.
 // Never close while a preparation still needs the open session for fulfilment.
-export function finishSettledVisit(tx, db, visit, projection, actorId, role, settledAccountId = null) {
+export function finishSettledVisit(tx, db, visit, projection, actorId, role, settledAccountId = null, actorName = null) {
   if (projection.paidMinor <= 0 || projection.outstandingMinor !== 0 || projection.reservedMinor !== 0
     || projection.activeTaskCount || visit.tasks.some(isHeld) || visit.tasks.some(undecidedRemake)
     || visit.accounts.some((row) => row.status === "RESERVED" && row.id !== settledAccountId)
@@ -180,11 +184,11 @@ export function finishSettledVisit(tx, db, visit, projection, actorId, role, set
     autoSettled: true, closedAt: now, outstandingAtCloseMinor: 0, updatedAt: now });
   tx.update(tableSnap.ref, { seatingStatus: "NEEDS_CLEARING", clearingSessionId: sessionRef.id,
     clearingOutstandingMinor: 0, activeTableSessionId: null, updatedAt: now });
-  audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId, role,
+  audit(tx, db, { restaurantId: session.restaurantId, branchId: session.branchId, actorId, role, actorName,
     action: "TABLE_SESSION_CLOSED_NORMAL", detail: { sessionId: sessionRef.id, automatic: true, outstandingMinor: 0 } });
 }
 
-function writeProjection(tx, db, visit, actorId, role) {
+function writeProjection(tx, db, visit, actorId, role, actorName) {
   const paidMinor = Number(visit.session.paidMinor ?? 0);
   const reservedMinor = Number(visit.session.reservedMinor ?? 0);
   const projection = applyWriteOff(
@@ -196,7 +200,7 @@ function writeProjection(tx, db, visit, actorId, role) {
     fail("failed-precondition", "This change would drop the bill below money already taken.");
   }
   tx.set(visit.sessionRef, { ...projection, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-  finishSettledVisit(tx, db, visit, projection, actorId, role);
+  finishSettledVisit(tx, db, visit, projection, actorId, role, null, actorName);
   return projection;
 }
 
@@ -291,6 +295,7 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
     if (lockedMoney(line)) fail("failed-precondition", "Reserved or paid quantity cannot be changed.");
     const before = lineAmount(line);
     const quantityBefore = remainingUnits(line);
+    const notesBefore = String(line.notes ?? "");
     if (action === "EDIT") {
       if (data.notes != null) line.notes = String(data.notes).trim().slice(0, 240);
       if (data.quantity != null) {
@@ -318,7 +323,7 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
             refreshOrderStatus(tx, linked, visit.tasks);
           }
           if (changed.length) audit(tx, db, {
-            restaurantId, branchId, actorId: uid, role: profile.role, action: "LINKED_COURSE_CANCELLED",
+            restaurantId, branchId, actorId: uid, actorName: profile.displayName ?? null, role: profile.role, action: "LINKED_COURSE_CANCELLED",
             detail: { sessionId, orderId, course: food.course, cancelledTaskIds: changed },
           });
         }
@@ -330,7 +335,7 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
     const impactMinor = lineAmount(line) - before;
     tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
     refreshOrderStatus(tx, order, visit.tasks);
-    writeProjection(tx, db, visit, uid, profile.role);
+    writeProjection(tx, db, visit, uid, profile.role, profile.displayName ?? null);
     const auditAction = action === "COMP" ? "ORDER_LINE_COMPED" : action === "VOID" ? "ORDER_LINE_VOIDED" : "ORDER_ADJUSTED";
     audit(tx, db, {
       restaurantId, branchId, actorId: uid, role: profile.role, actorName: profile.displayName ?? null,
@@ -339,6 +344,8 @@ export async function adjustSubmittedOrderLine(db, uid, data) {
         sessionId, orderId, lineId, reason, nameSnapshot: line.nameSnapshot ?? null,
         cancelledAmountMinor: Math.abs(Math.min(0, impactMinor)), impactMinor, quantity: Number(line.quantity ?? 0),
         quantityBefore, quantityAfter: remainingUnits(line),
+        before: { quantity: quantityBefore, notes: notesBefore, amountMinor: before },
+        after: auditLineSnapshot(line),
       },
     });
     const correction = { ok: true, action, impactMinor };
@@ -528,7 +535,7 @@ export async function requestGuestComplaint(db, auth, data) {
       restaurantId, branchId, actorId, role, actorName, action: "GUEST_COMPLAINT_RECORDED",
       detail: { sessionId, requestId: requestRef.id, kind, remakeRequested, orderId: order?.id ?? null, lineId: line?.lineId ?? null },
     });
-    writeProjection(tx, db, visit, actorId, role);
+    writeProjection(tx, db, visit, actorId, role, actorName);
     const result = { ok: true, requestId: requestRef.id, remakeId: remake?.remakeId ?? null, taskId: remake?.taskId ?? null };
     event?.save(tx, { result });
     return { ...result, guestId };
@@ -553,7 +560,7 @@ export async function acknowledgeGuestComplaint(db, uid, data) {
       fail("failed-precondition", "Complaint unavailable.");
     if (row.managerStatus === "ACKNOWLEDGED") return { ok: true };
     tx.update(request, { managerStatus: "ACKNOWLEDGED", managerAcknowledgedAt: FieldValue.serverTimestamp(), managerAcknowledgedBy: uid });
-    audit(tx, db, { restaurantId: scope.restaurantId, branchId: scope.branchId, actorId: uid, role: staffProfileFor(profile, scope.restaurantId).role,
+    audit(tx, db, { restaurantId: scope.restaurantId, branchId: scope.branchId, actorId: uid, actorName: profile.displayName ?? null, role: staffProfileFor(profile, scope.restaurantId).role,
       action: "COMPLAINT_ACKNOWLEDGED", detail: { sessionId, requestId } });
     return { ok: true };
   });
@@ -664,7 +671,7 @@ export async function priceRemake(db, uid, data) {
       tx.update(task.ref, { remakeCharge: charge, remakePricedReason: reason, updatedAt: FieldValue.serverTimestamp() });
     }
     tx.update(order.ref, { lines: order.lines, subtotalMinor: orderGrossMinor(order), updatedAt: FieldValue.serverTimestamp() });
-    writeProjection(tx, db, visit, uid, profile.role);
+    writeProjection(tx, db, visit, uid, profile.role, profile.displayName ?? null);
     audit(tx, db, {
       restaurantId, branchId, actorId: uid, role: profile.role, actorName: profile.displayName ?? null,
       action: "REMAKE_PRICED",
@@ -818,7 +825,7 @@ export async function closeUnpaidSeat(db, uid, data) {
       fail("failed-precondition", "The amount changed. Refresh the bill and try again.");
     }
     recordSeatClosure(tx, db, visit, person, { uid, profile, reason, unpaidMinor, writtenOff });
-    writeProjection(tx, db, visit, uid, profile.role);
+    writeProjection(tx, db, visit, uid, profile.role, profile.displayName ?? null);
     return { ok: true, participantId, unpaidMinor, alreadyClosed: false };
   });
   await touchGuestTableView(db, sessionId);

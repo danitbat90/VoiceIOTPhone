@@ -1391,6 +1391,15 @@ export async function updateGuestOrderQuantity(db, auth, data) {
   });
 }
 
+function liveMenuFilters(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || raw.length > 32 || raw.some(tag =>
+    typeof tag !== "string" || !tag.trim() || tag.length > 160)) {
+    fail("invalid-argument", "Menu filters must be a list of nonempty tags.");
+  }
+  return [...new Set(raw.map(tag => tag.trim().toLowerCase()))];
+}
+
 function liveToolArgs(name, rawArgs) {
   if (name === "search_menu" || name === "search_menu_with_details") {
     const query = String(rawArgs.query ?? "").trim().slice(0, 500);
@@ -1400,8 +1409,8 @@ function liveToolArgs(name, rawArgs) {
     return {
       query,
       categoryId: null,
-      dietaryTags: [],
-      excludeAllergens: [],
+      dietaryTags: liveMenuFilters(rawArgs.dietaryTags),
+      excludeAllergens: liveMenuFilters(rawArgs.excludeAllergens),
       spiceLevels: [],
       maxPrice: null,
       quickOnly: false,

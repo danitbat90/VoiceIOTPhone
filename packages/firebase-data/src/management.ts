@@ -17,6 +17,7 @@ import {
   where,
   writeBatch,
   type Firestore,
+  type QueryDocumentSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
 import { httpsCallable, type Functions } from "firebase/functions";
@@ -30,7 +31,7 @@ import { normalizeTranscriptRetentionDays } from "./transcriptPrivacy";
 import { assertGaiaSettingsPatch, readDayCutoff, readRestaurantInfo, readServiceButtons, readShiftHours, readStationTimers } from "./gaiaSettings";
 import { tableShapeOf, tableSizeOf, tableSeatsOf, validateTableSettings, normalizeTableArea } from "./tableSettings";
 import { mapTableEntryFields } from "./tableEntry";
-import { mapAuditHistoryEntry, type AuditHistoryEntry } from "./auditHistory";
+import { mapAuditHistoryEntry, mergeAuditPage, type AuditHistoryEntry } from "./auditHistory";
 import type {
   AccountRole,
   BranchProfile,
@@ -689,26 +690,47 @@ export async function getApprovalHistory(
 
 export type { AuditHistoryEntry };
 
-/** Recent attributable events for the caller's restaurant or branch. */
+export interface AuditHistoryCursor {
+  createdAt?: QueryDocumentSnapshot;
+  at?: QueryDocumentSnapshot;
+}
+
+/** Read both timestamp formats without skipping unconsumed rows from either query. */
 export async function getAuditHistory(
   db: Firestore,
   restaurantId: string,
   branchId?: string | null,
-): Promise<{ rows: AuditHistoryEntry[] }> {
+  cursor?: AuditHistoryCursor,
+): Promise<{ rows: AuditHistoryEntry[]; next?: AuditHistoryCursor }> {
   const pageSize = 50;
   const scoped = branchId
     ? [where("restaurantId", "==", restaurantId), where("branchId", "==", branchId)]
     : [where("restaurantId", "==", restaurantId)];
-  const [created, timed] = await Promise.all([
-    getDocs(query(collection(db, "auditLogs"), ...scoped, orderBy("createdAt", "desc"), limit(pageSize))),
-    getDocs(query(collection(db, "auditLogs"), ...scoped, orderBy("at", "desc"), limit(pageSize))),
-  ]);
-  const byId = new Map<string, AuditHistoryEntry>();
-  for (const snapshot of [...created.docs, ...timed.docs]) {
-    byId.set(snapshot.id, mapAuditHistoryEntry(snapshot.id, snapshot.data() as Record<string, unknown>));
+  const read = (field: "createdAt" | "at", after = cursor?.[field]) =>
+    getDocs(query(collection(db, "auditLogs"), ...scoped, orderBy(field, "desc"),
+      ...(after ? [startAfter(after)] : []), limit(pageSize)));
+  const [created, firstTimed] = await Promise.all([read("createdAt"), read("at")]);
+  const map = (snapshot: QueryDocumentSnapshot) => mapAuditHistoryEntry(snapshot.id, snapshot.data());
+  // Documents with both fields belong to the createdAt stream only.
+  const legacy: QueryDocumentSnapshot[] = [];
+  let timed = firstTimed;
+  let lastTimed = cursor?.at;
+  while (true) {
+    legacy.push(...timed.docs.filter(snapshot => snapshot.data().createdAt == null));
+    lastTimed = timed.docs.at(-1) ?? lastTimed;
+    if (legacy.length >= pageSize || timed.size < pageSize) break;
+    timed = await read("at", lastTimed);
   }
-  const rows = [...byId.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, pageSize);
-  return { rows };
+  const page = mergeAuditPage(created.docs.map(map), legacy.map(map), pageSize);
+  const more = page.createdCount < created.size || page.legacyCount < legacy.length
+    || created.size === pageSize || timed.size === pageSize;
+  return {
+    rows: page.rows,
+    next: more ? {
+      createdAt: created.docs[page.createdCount - 1] ?? cursor?.createdAt,
+      at: page.legacyCount === legacy.length ? lastTimed : legacy[page.legacyCount - 1] ?? cursor?.at,
+    } : undefined,
+  };
 }
 
 const MENU_STOCK_STATUSES: readonly MenuStockStatus[] = ["AVAILABLE", "LIMITED", "OUT_OF_STOCK", "HIDDEN"];

@@ -523,6 +523,7 @@ export interface GuestServices {
   loadOrder?: (sessionId: string) => Promise<GuestOrder>;
   saveDraftCart?: (sessionId: string, lines: GuestCartLine[]) => Promise<void>;
   loadTableView?: (sessionId: string) => Promise<GuestTableView>;
+  subscribeGuestUpdates?: (sessionId: string, onChange: (change: "sync" | "offline" | "menu" | "bill") => void) => () => void;
   subscribeTableView?: (sessionId: string, onView: (view: GuestTableView) => void, onError?: () => void) => () => void;
   setSharedAllocation?: (
     sessionId: string,

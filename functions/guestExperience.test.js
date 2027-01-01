@@ -2405,6 +2405,30 @@ emulatorTest("IMP-16 C2 live tools follow the restaurant's current AI enablement
   await assert.rejects(never.tool("get_order_draft"), disabled);
 });
 
+emulatorTest("IMP-25 live menu searches preserve allergy and dietary filters including details", async () => {
+  const db = emulatorDb();
+  const v = await qaVisit(db);
+  const item = { ...v.place, menuId: id("menu"), categoryId: id("category"), name: "Hummus" };
+  const safeId = id("plain");
+  for (const [itemId, fields] of [
+    [safeId, { allergens: [], dietaryTags: ["vegan"] }],
+    [id("sesame"), { allergens: ["sesame"], dietaryTags: ["vegan"] }],
+    [id("trace"), { mayContain: ["sesame"], dietaryTags: ["vegan"] }],
+    [id("dairy"), { allergens: ["milk"], dietaryTags: ["vegetarian"] }],
+    [id("unknown"), { allergenDataStatus: "UNKNOWN", dietaryTags: ["vegan"] }],
+  ]) {
+    await seedItem(db, { ...item, id: itemId });
+    await db.collection("menuItems").doc(itemId).update({ allergenDataStatus: "VERIFIED", ...fields });
+  }
+  const args = { query: "Hummus", excludeAllergens: [" Sesame "], dietaryTags: ["VEGAN"] };
+  for (const name of ["search_menu", "search_menu_with_details"]) {
+    const result = await v.tool(name, args);
+    assert.deepEqual(result.results.map(row => row.menuItemId), [safeId]);
+    if (result.details) assert.equal(result.details.length, 1);
+    await assert.rejects(v.tool(name, { ...args, excludeAllergens: "sesame" }), { code: "invalid-argument" });
+  }
+});
+
 emulatorTest("IMP-16 C6 every live tool call rereads this restaurant's AI configuration before running", async () => {
   const db = emulatorDb();
   const v = await qaVisit(db);

@@ -1,4 +1,5 @@
 import { menuDisplayName } from "@voice-iot-waiter/firebase-data";
+import { MESSAGES, type Messages } from "@voice-iot-waiter/i18n";
 import type { GuestCartLine, GuestMenuCategory, GuestMenuItem, GuestTableView } from "./entryFlow";
 
 export type DishStockState = "hidden" | "out" | "limited" | "available";
@@ -9,6 +10,11 @@ export interface MenuBrowseFilters {
   vegOnly: boolean;
   hiddenAllergens: string[];
 }
+
+/** Same ids as guest.allergenLabels. The server allow-list in functions/guestAllergens.js must stay in this order. */
+export const GUEST_ALLERGEN_IDS: Array<keyof Messages["guest"]["allergenLabels"]> = Object.keys(
+  MESSAGES.en.guest.allergenLabels,
+) as Array<keyof Messages["guest"]["allergenLabels"]>;
 
 const DIETARY_TAGS = ["vegan", "vegetarian", "gluten-free", "dairy", "fish", "pescatarian"] as const;
 
@@ -189,7 +195,7 @@ export function displayedAllergenTags(item: GuestMenuItem): string[] {
 }
 
 export function allergenPickerOptions(items: GuestMenuItem[]): string[] {
-  const values = new Set<string>();
+  const values = new Set<string>(GUEST_ALLERGEN_IDS);
   for (const item of items) {
     if (item.hidden || dishStockState(item) === "hidden") continue;
     const status = item.allergenDataStatus ?? "UNKNOWN";

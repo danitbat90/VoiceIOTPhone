@@ -8,6 +8,7 @@ import { getMessaging } from "firebase-admin/messaging";
 import * as stationDevices from "./stationDevices.js";
 import * as staffAccounts from "./staffAccounts.js";
 import { getAuth } from "firebase-admin/auth";
+import { notifyGuestUpdates } from "./guestUpdates.js";
 import { initializeApp } from "firebase-admin/app";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions";
@@ -104,6 +105,7 @@ import {
   createGuestPaymentRequest as askGuestPayment,
   cancelGuestPaymentRequest as releaseGuestPaymentRequest,
   getBranchFloor as readBranchFloor,
+  getBranchApprovalHistory as readBranchApprovalHistory,
   getTableFloor as readTableFloor,
   listKitchenStations as readKitchenStations,
   recordStaffPayment as writeStaffPayment,
@@ -706,6 +708,23 @@ async function processAgentTurn(sessionId, run, latencyTracker = createTurnLaten
     }
   }
 }
+
+function guestUpdateTrigger(collection) {
+  return onDocumentWritten({ document: collection + "/{id}", region: "europe-west1", retry: true }, async event => {
+    if (!event.data) return;
+    const record = snapshot => snapshot.exists ? { ...snapshot.data(), id: snapshot.id } : null;
+    await notifyGuestUpdates(db, collection, record(event.data.before), record(event.data.after));
+  });
+}
+
+export const onGuestMenuStockChanged = guestUpdateTrigger("menuItems");
+export const onGuestBranchStockChanged = guestUpdateTrigger("menuItemBranchSettings");
+export const onGuestPaymentSettingsChanged = guestUpdateTrigger("restaurants");
+export const onGuestOrderChanged = guestUpdateTrigger("orders");
+export const onGuestTaskChanged = guestUpdateTrigger("preparationTasks");
+export const onGuestAccountChanged = guestUpdateTrigger("itemPaymentAccounts");
+export const onGuestPaymentIntentChanged = guestUpdateTrigger("paymentIntents");
+export const onGuestPaymentChanged = guestUpdateTrigger("payments");
 
 function menuCatalogInvalidationTrigger(collectionName, document) {
   return onDocumentWritten(
@@ -1823,6 +1842,17 @@ export const recordEndOfDayCashCount = onCall(
   async (request) => {
     try {
       return await writeEndOfDayCashCount(db, request.auth?.uid, request.data ?? {});
+    } catch (error) {
+      mapTableSessionError(error);
+    }
+  },
+);
+
+export const getBranchApprovalHistory = onCall(
+  { region: "europe-west1", enforceAppCheck },
+  async request => {
+    try {
+      return await readBranchApprovalHistory(db, request.auth?.uid, request.data ?? {});
     } catch (error) {
       mapTableSessionError(error);
     }

@@ -41,6 +41,7 @@ export interface RunnerTask {
   remakeId?: string;
   remakeReason?: string;
   lastCardAction?: string;
+  lastCardSource?: string;
 }
 
 export interface RunnerServiceRequest {
@@ -429,7 +430,9 @@ function recalledFromUndoReady(tasks: RunnerTask[], nowSeconds: number, orangeSe
   const recalledTasks = tasks.filter((task) => task.lastCardAction === "UNDO_READY"
     && (task.status === "PENDING" || task.status === "IN_PROGRESS" || task.status === "HELD"));
   if (recalledTasks.length === 0) return [];
-  return pickupJobs(recalledTasks.map((task) => ({ ...task, status: "READY" })), "READY", nowSeconds, orangeSeconds, redSeconds)
+  // UNDO_READY clears readyBatchId and stores the recalled batch in lastCardSource.
+  const recalled = recalledTasks.map(task => ({ ...task, status: "READY", readyBatchId: task.lastCardSource }));
+  return pickupJobs(recalled, "READY", nowSeconds, orangeSeconds, redSeconds)
     .map((job) => ({ ...job, recalled: true, id: recalledId(job) }));
 }
 

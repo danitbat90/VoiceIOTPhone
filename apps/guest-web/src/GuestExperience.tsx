@@ -296,7 +296,7 @@ export function GuestExperience({
   const [orderPage, setOrderPage] = useState<"review" | "bill" | null>(null);
   const orderOpen = orderPage !== null;
   const [orderError, setOrderError] = useState<string | null>(null);
-  const { bill, billUnavailable, refreshBill } = useGuestBill(services, sessionId, flow.step === "ready" && !submitting);
+  const { bill, billUnavailable, refreshBill, menuRevision, disconnected } = useGuestBill(services, sessionId, flow.step === "ready" && !submitting);
   const canDraftShared = Boolean(services.saveDraftCart && (!services.loadBill || (bill && !billUnavailable && bill.sharedDraftsEnabled !== false)));
   const [billPayMode, setBillPayMode] = useState<null | "others">(null);
   const [splitQty, setSplitQty] = useState<Record<string, number>>({});
@@ -328,6 +328,7 @@ export function GuestExperience({
   const [menuQuery, setMenuQuery] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [hiddenAllergens, setHiddenAllergens] = useState<string[]>([]);
+  const [otherAllergens, setOtherAllergens] = useState("");
   const [allergenPickerOpen, setAllergenPickerOpen] = useState(false);
   const allergenButton = useRef<HTMLButtonElement>(null);
   const allergenPanel = useRef<HTMLDivElement>(null);
@@ -620,6 +621,8 @@ export function GuestExperience({
 
   const readySessionId = flow.step === "ready" ? flow.visit.session.id : null;
   const previousMenuLocale = useRef(locale);
+  const [menuRefreshFailed, setMenuRefreshFailed] = useState(false);
+  const [menuRetry, setMenuRetry] = useState(0);
   const languageWrite = useRef(Promise.resolve());
   useEffect(() => {
     if (previousMenuLocale.current === locale || !services.saveLanguage) return;
@@ -632,18 +635,23 @@ export function GuestExperience({
     if (!readySessionId) return undefined;
     const sessionId = readySessionId;
     let cancelled = false;
+    let sequence = 0;
     const refreshAvailability = () => {
-      if (cancelled || document.hidden) return;
+      if (cancelled || document.hidden || disconnected) return;
+      const currentRequest = ++sequence;
       void services.loadMenu(sessionId, locale).then((menu) => {
-        if (cancelled) return;
+        if (cancelled || currentRequest !== sequence) return;
+        setMenuRefreshFailed(false);
         setFlow((current) => {
           if (current.step !== "ready" || current.visit.session.id !== sessionId) return current;
           return { ...current, menu: { ...menu, messages: current.menu.messages } };
         });
-      }).catch(() => undefined);
+      }).catch(() => {
+        if (!cancelled && currentRequest === sequence) setMenuRefreshFailed(true);
+      });
     };
-    if (languageChanged) refreshAvailability();
-    const timer = window.setInterval(refreshAvailability, 5000);
+    if (languageChanged || menuRevision || menuRetry) refreshAvailability();
+    const timer = services.subscribeGuestUpdates ? undefined : window.setInterval(refreshAvailability, 5000);
     document.addEventListener("visibilitychange", refreshAvailability);
     window.addEventListener("online", refreshAvailability);
     return () => {
@@ -652,7 +660,7 @@ export function GuestExperience({
       document.removeEventListener("visibilitychange", refreshAvailability);
       window.removeEventListener("online", refreshAvailability);
     };
-  }, [locale, readySessionId, services]);
+  }, [locale, readySessionId, services, menuRevision, disconnected, menuRetry]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -686,7 +694,8 @@ export function GuestExperience({
   }, [services, refreshBill]);
 
   useEffect(() => {
-    if (mode !== "voice" || savingTiming || submitting || flow.step !== "ready" || !services.loadOrder) return undefined;
+    if (services.subscribeGuestUpdates || mode !== "voice" || savingTiming || submitting
+      || flow.step !== "ready" || !services.loadOrder) return undefined;
     const sessionId = flow.visit.session.id;
     const timer = window.setInterval(() => {
       void refreshVisit(sessionId);
@@ -1332,6 +1341,7 @@ export function GuestExperience({
 
   useEffect(() => {
     setHiddenAllergens([]);
+    setOtherAllergens("");
     setAllergenPickerOpen(false);
   }, [sessionId]);
 
@@ -1410,7 +1420,7 @@ export function GuestExperience({
     query: menuQuery,
     categoryId: resolvedCategoryId,
     vegOnly: viewingService ? false : vegOnly,
-    hiddenAllergens,
+    hiddenAllergens: [...hiddenAllergens, ...otherAllergens.split(",")],
   };
   const listedDishes = menu ? visibleMenuItems(menu, browseFilters) : [];
   const activeTopId = menu ? topLevelIdFor(menu.categories, resolvedCategoryId) : null;
@@ -1555,6 +1565,10 @@ export function GuestExperience({
             : payment.payerId || payment.payerName ? labels.paymentWithoutCoverage(payer, amount) : labels.paymentUpdated;
         return <p className="guest-note" role="status" key={id}>{notice}</p>;
       }) : null}
+      {menu && (menuRefreshFailed || disconnected) && <div role="alert" className="guest-error-inline">
+        <p>{disconnected ? t.guest.network : t.guest.menuFailed}</p>
+        <button type="button" onClick={() => setMenuRetry(value => value + 1)}>{t.guest.retry}</button>
+      </div>}
       {flow.step === "menu" ? <p className="guest-status" role="status">{t.guest.loadingMenu}</p> : null}
 
       {flow.step === "menu-error" ? (
@@ -1744,7 +1758,7 @@ export function GuestExperience({
                 <LeafMark className="is-inline" />
                 {t.guest.vegVegan}
               </button>
-              <button type="button" ref={allergenButton} className="guest-chip is-alert" aria-expanded={allergenPickerOpen} aria-controls={allergenPickerOpen ? "guest-allergen-options" : undefined} aria-pressed={hiddenAllergens.length > 0} onClick={() => setAllergenPickerOpen((open) => !open)}>
+              <button type="button" ref={allergenButton} className="guest-chip is-alert" aria-expanded={allergenPickerOpen} aria-controls={allergenPickerOpen ? "guest-allergen-options" : undefined} aria-pressed={hiddenAllergens.length > 0 || Boolean(otherAllergens.trim())} onClick={() => setAllergenPickerOpen((open) => !open)}>
                 <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                   <path fill="currentColor" d="M12 3.2 2.8 20h18.4L12 3.2Zm0 6.2a1 1 0 0 1 1 1v4.2a1 1 0 0 1-2 0v-4.2a1 1 0 0 1 1-1Zm0 8.1a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3Z" />
                 </svg>
@@ -1763,28 +1777,33 @@ export function GuestExperience({
                 <p>{t.guest.allergenPickerTitle}</p>
                 <p className="guest-note">{t.guest.allergenPickerNote}</p>
                 <p className="guest-note">{t.guest.hideAllergensUnsafe}</p>
-                {allergenOptions.length === 0 ? <p>{t.guest.allergenPickerEmpty}</p> : (
-                  <ul>
-                    {allergenOptions.map((allergen) => (
-                      <li key={allergen}>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={hiddenAllergens.includes(allergen)}
-                            onChange={(event) => {
-                              setHiddenAllergens((current) => (
-                                event.target.checked
-                                  ? [...current, allergen]
-                                  : current.filter((value) => value !== allergen)
-                              ));
-                            }}
-                          />
-                          <span>{t.guest.allergenLabels[allergen as keyof typeof t.guest.allergenLabels] ?? allergen}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <label className="guest-other-allergy">
+                  {t.guest.allergyTextLabel}
+                  <input type="text" value={otherAllergens} maxLength={160} autoComplete="off"
+                    aria-describedby="guest-other-allergy-note"
+                    onChange={event => setOtherAllergens(event.target.value)} />
+                </label>
+                <p id="guest-other-allergy-note" className="guest-note">{t.guest.allergenFilterHint}</p>
+                <ul>
+                  {allergenOptions.map((allergen) => (
+                    <li key={allergen}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={hiddenAllergens.includes(allergen)}
+                          onChange={(event) => {
+                            setHiddenAllergens((current) => (
+                              event.target.checked
+                                ? [...current, allergen]
+                                : current.filter((value) => value !== allergen)
+                            ));
+                          }}
+                        />
+                        <span>{t.guest.allergenLabels[allergen as keyof typeof t.guest.allergenLabels] ?? allergen}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
                 <button type="button" onClick={() => setAllergenPickerOpen(false)}>{t.guest.closeChat}</button>
               </div>
             ) : null}

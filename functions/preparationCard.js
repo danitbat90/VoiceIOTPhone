@@ -81,7 +81,15 @@ export function resolveCard(visit, card, device, station = null) {
     && row.lastCardAction === action && row.lastCardId === first.lastCardId
     && row.lastCardSize === rows.length && row.lastCardSource === batchId);
   if (replay) return { rows, replay: true };
-  if (visit.session.status !== "OPEN" || rows.some((row, index) =>
+  // Both server timestamps come from the same transaction only when this pickup
+  // settled the visit. A later payment or another pickup cannot authorize undo.
+  const session = visit.session;
+  const reopening = action === "UNDO_SERVED" && Boolean(batchId)
+    && session.status === "CLOSED" && session.autoSettled === true && session.closureType === "NORMAL"
+    && session.paidMinor > 0 && session.outstandingMinor === 0 && session.reservedMinor === 0
+    && rows.every(row => row.lastCardAction === "SERVED" && row.lastCardId === batchId
+      && session.closedAt?.isEqual?.(row.servedAt) === true);
+  if ((!reopening && session.status !== "OPEN") || rows.some((row, index) =>
     (row.preparationVersion ?? 0) !== tasks[index].version)) stale();
   const expected = visit.tasks.filter((task) => {
     if (task.approvalPending || task.approvalRejected || groupOf(task) !== group) return false;
@@ -96,7 +104,7 @@ export function resolveCard(visit, card, device, station = null) {
   });
   const ids = new Set(expected.map((task) => task.id));
   if (rows.length !== ids.size || rows.some((task) => !ids.has(task.id))) stale();
-  return { rows, replay: false };
+  return { rows, replay: false, reopening };
 }
 
 export function applyCard(tx, rows, card, id, now) {
