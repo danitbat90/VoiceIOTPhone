@@ -276,6 +276,101 @@ service cloud.firestore {
         ];
     }
 
+    // Updates re-check only changed fields and their dependents so a full
+    // owner Settings save stays inside the 1,000-expression budget.
+    function validRestaurantUpdate(data, changed) {
+      return (!changed.hasAny(['active']) || data.get('active', true) is bool)
+        && (!changed.hasAny(['orderingEnabled']) || data.get('orderingEnabled', true) is bool)
+        && (!changed.hasAny(['voiceEnabled']) || data.get('voiceEnabled', true) is bool)
+        && (!changed.hasAny(['priceLevel']) || (data.get('priceLevel', 2) >= 1 && data.get('priceLevel', 2) <= 4))
+        && (!changed.hasAny(['storeTranscripts']) || data.get('storeTranscripts', true) is bool)
+        && (!changed.hasAny(['transcriptRetentionDays']) || (
+          data.get('transcriptRetentionDays', 30) is int
+          && data.get('transcriptRetentionDays', 30) >= 1
+          && data.get('transcriptRetentionDays', 30) <= 365))
+        && (!changed.hasAny(['operatingMode']) || data.get('operatingMode', 'PILOT') in ['SIMULATION', 'PILOT', 'PRODUCTION'])
+        && (!changed.hasAny(['paymentProviderId']) || data.get('paymentProviderId', 'demo') in ['none', 'demo'])
+        && (!changed.hasAny(['stationDisplayLanguage']) || data.get('stationDisplayLanguage', 'he') in ['he', 'en', 'ar'])
+        && (!changed.hasAny(['defaultLanguage', 'voiceStartLanguage', 'supportedLanguages']) || (
+          data.get('defaultLanguage', 'he') is string
+          && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he')) is string
+          && data.get('supportedLanguages', ['he']) is list
+          && data.get('supportedLanguages', ['he']).size() > 0
+          && data.get('defaultLanguage', 'he') in data.get('supportedLanguages', ['he'])
+          && data.get('voiceStartLanguage', data.get('defaultLanguage', 'he'))
+            in data.get('supportedLanguages', ['he'])))
+        && (!changed.hasAny(['cashPaymentsEnabled']) || !data.keys().hasAny(['cashPaymentsEnabled']) || data.cashPaymentsEnabled is bool)
+        && (!changed.hasAny(['payplusPaymentsEnabled']) || !data.keys().hasAny(['payplusPaymentsEnabled']) || data.payplusPaymentsEnabled is bool)
+        && (!changed.hasAny(['approvalReminderMinutes']) || !data.keys().hasAny(['approvalReminderMinutes'])
+          || (data.approvalReminderMinutes is int && data.approvalReminderMinutes >= 1 && data.approvalReminderMinutes <= 180))
+        && (!changed.hasAny(['shiftHours']) || !data.keys().hasAny(['shiftHours']) || validShiftHours(data.shiftHours))
+        && (!changed.hasAny(['dayCutoff']) || !data.keys().hasAny(['dayCutoff']) || validClock(data.dayCutoff))
+        && (!changed.hasAny(['stationTimers']) || !data.keys().hasAny(['stationTimers']) || validStationTimers(data.stationTimers))
+        && (!changed.hasAny(['serviceRoutes']) || !data.keys().hasAny(['serviceRoutes']) || (data.serviceRoutes is map
+          && data.serviceRoutes.keys().hasOnly(['WATER', 'NAPKINS', 'CUTLERY', 'HIGH_CHAIR', 'TAKEAWAY', 'STAFF', 'BILL', 'MISSING_ITEM', 'RETURN_DISH', 'COLD', 'WRONG', 'OTHER'])
+          && data.serviceRoutes.values().hasOnly(['RUNNERS','BAR','KITCHEN','HOSTESS'])))
+        && (!changed.hasAny(['serviceButtons']) || !data.keys().hasAny(['serviceButtons']) || validServiceButtons(data.serviceButtons))
+        && (!changed.hasAny(['restaurantInfo']) || !data.keys().hasAny(['restaurantInfo']) || validRestaurantInfo(data.restaurantInfo))
+        && (!changed.hasAny(['timezone']) || !data.keys().hasAny(['timezone'])
+          || (data.timezone is string && data.timezone.size() > 0 && data.timezone.size() < 80 && data.timezone.matches('^[A-Za-z0-9_/+-]{1,64}$')))
+        && (!changed.hasAny(['themeId']) || data.get('themeId', 'gaia-bronze') in [
+          'gaia-bronze',
+          'navy-champagne',
+          'mocha-luxury',
+          'forest-gold',
+          'burgundy-elegance',
+          'black-silver',
+          'sage-sand',
+          'midnight-plum',
+          'terracotta-caramel',
+          'petrol-copper',
+          'midnight-pearl',
+          'olive-limestone',
+          'aubergine-rose',
+          'cobalt-porcelain',
+          'noir-bronze',
+          'blue-mist',
+          'champagne-blush'
+        ]);
+    }
+
+    function restaurantOwnerFields() {
+      return ['name', 'timezone', 'contactEmail', 'phone', 'active', 'conceptDescription',
+        'cuisineTypes', 'serviceStyle', 'priceLevel', 'targetAudience', 'atmosphereTags',
+        'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'stationDisplayLanguage', 'voiceStartLanguage',
+        'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
+        'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
+        'payplusPaymentsEnabled',
+        'approvalReminderMinutes', 'shiftHours', 'dayCutoff',
+        'stationTimers', 'serviceRoutes', 'serviceButtons', 'restaurantInfo', 'updatedAt'];
+    }
+
+    function validRestaurantOwnerUpdate(restaurantId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let user = profile();
+      let admin = signedIn() && user.active == true && validRole(user.role) && user.role == 'PLATFORM_ADMIN';
+      return validRestaurantUpdate(request.resource.data, changed)
+        && (!changed.hasAny(['logoUrl'])
+          || validPublicRasterImage(request.resource.data.get('logoUrl', '')))
+        && !changed.hasAny(['guestMemoryEnabled', 'autoOpenOnScan'])
+        && (admin
+          || (signedIn()
+            && user.active == true
+            && validRole(user.role)
+            && restaurantId is string
+            && restaurantOwnerFromProfile(user, restaurantId)
+            && changed.hasOnly(restaurantOwnerFields())));
+    }
+
+    function restaurantOwnerFromProfile(user, restaurantId) {
+      return user.get('memberships', null) is map
+        ? (user.get('memberships', {}).get(restaurantId, {}).get('role', '') == 'RESTAURANT_OWNER'
+          && user.get('memberships', {}).get(restaurantId, {}).get('active', false) == true)
+        : (user.role == 'RESTAURANT_OWNER'
+          && user.get('restaurantIds', []) is list
+          && restaurantId in user.get('restaurantIds', []));
+    }
+
     function validClock(value) {
       return value is string && (value == '' || value.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'));
     }
@@ -371,21 +466,7 @@ service cloud.firestore {
         && request.resource.data.ownerIds is list
         && validRestaurantData(request.resource.data)
         && validPublicRasterImage(request.resource.data.get('logoUrl', ''));
-      allow update: if validRestaurantData(request.resource.data)
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['logoUrl'])
-          || validPublicRasterImage(request.resource.data.get('logoUrl', '')))
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['guestMemoryEnabled', 'autoOpenOnScan'])
-        && (isAdmin()
-          || (ownsRestaurant(restaurantId)
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['name', 'timezone', 'contactEmail', 'phone', 'active', 'conceptDescription',
-                'cuisineTypes', 'serviceStyle', 'priceLevel', 'targetAudience', 'atmosphereTags',
-                'website', 'logoUrl', 'primaryColor', 'themeId', 'defaultLanguage', 'stationDisplayLanguage', 'voiceStartLanguage',
-                'supportedLanguages', 'currency', 'orderingEnabled', 'voiceEnabled', 'operatingMode',
-                'paymentProviderId', 'storeTranscripts', 'transcriptRetentionDays', 'cashPaymentsEnabled',
-                'payplusPaymentsEnabled',
-                'approvalReminderMinutes', 'shiftHours', 'dayCutoff',
-                'stationTimers', 'serviceRoutes', 'serviceButtons', 'restaurantInfo', 'updatedAt'])));
+      allow update: if validRestaurantOwnerUpdate(restaurantId);
       allow delete: if isAdmin();
     }
 

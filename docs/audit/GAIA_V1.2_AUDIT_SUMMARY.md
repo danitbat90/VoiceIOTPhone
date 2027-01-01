@@ -5,7 +5,7 @@ Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
 Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Six of 25 QA-only stories passed locally; 19 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
 Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
 
@@ -17,7 +17,7 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 
 - QA-24 passed locally. Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. Four isolated browser contexts in `e2e/tests/qa-24.spec.ts` verified one cash payment from Dana covering Ben. Dana, Ben after reconnect and Cara on Menu each received one notice. A separate table received none. Refresh produced no duplicate. Hebrew and Arabic notices were localized and right-to-left. Six related guest component checks passed. Commit verification remains pending.
 
-- QA-23 remains open. Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`.
+- QA-23 passed locally. Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. All three journeys in `e2e/tests/qa-23.spec.ts` passed. Cash settled with no configuration. The owner Settings form saved PayPlus ON and OFF. The guest saw the sandbox card only when enabled, cash remained available, and the backend rejected direct checkout when disabled. Focused Firestore rules covered the full Settings payload, malformed values and unauthorized writes. Synthetic PayPlus integration checks passed. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md). Commit verification remains pending.
 
 - IMP-60, IMP-59 and IMP-61 passed focused checks for manager-only payment incidents, linked drink handling, recalled pickups and reopening paid visits before clearing. QA-15 and QA-25 remain open.
 
@@ -117,7 +117,7 @@ Mandatory V1 stories:
 | Kind | Count |
 |---|---|
 | Implementation stories | 82 |
-| QA-only stories | 25 total, 4 passed locally and 21 open |
+| QA-only stories | 25 total, 6 passed locally and 19 open |
 | Blocked stories | 4 |
 | Clarification items | 6 |
 | Total | 117 |
@@ -160,7 +160,7 @@ Deferred until PayPlus activation: BLK-03 (Blocked, P0 at activation) and IMP-49
 6. **Fix P0 station routing and order visibility:** verify the rendered tablets in QA-15.
 7. **Bring the full test suite into CI:** QA-19.
 8. **P1 implementation prerequisites:** IMP-18 and IMP-53 passed focused checks. Continue with the related verification.
-9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-23, QA-14.
+9. **Run P1 verification:** QA-05, QA-06, QA-13, QA-14.
 10. **Deliver P2 implementation and verification:** QA-02, QA-03, QA-04, QA-07, IMP-36, IMP-37, QA-10, QA-11, IMP-58, IMP-62, QA-15, QA-25, IMP-71, IMP-72, IMP-73, IMP-74, IMP-75, IMP-76, QA-17, IMP-78, QA-18, IMP-79, IMP-80, IMP-81, QA-20, QA-21.
 11. **Finish P3 items:** IMP-63, QA-22.
 12. **Complete blocked work as each external dependency becomes available (start arranging these now):** BLK-01, BLK-02, BLK-04, BLK-05.
@@ -242,7 +242,7 @@ QA-01 now includes cross-restaurant negative tests for rules, callables and quer
 | IMP-49 | P1, Open | Deferred, P1 at activation | PayPlus return navigation is needed only before PayPlus activation. |
 | IMP-01 | P0 | P2 | The scenario requires several restaurants in one Firebase project, which the approved one-project-per-restaurant model excludes. Retained as a defensive guard. |
 | IMP-82 | none | P1, Open | Mandatory default-OFF PayPlus toggle with backend enforcement. |
-| QA-23 | none | P1, Open | Mandatory verification of the toggle and cash independence. |
+| QA-23 | none | P1, FOCUSED_QA_PASSED | Mandatory verification of the toggle and cash independence. Local owner save, guest methods and cash independence passed. |
 | QA-24 | none | P1, FOCUSED_QA_PASSED | Dedicated verification of the approved R38 table-wide payment notifications. |
 | QA-25 | none | P2, Open | Rendered verification of the approved R57 clearing Undo boundary. |
 

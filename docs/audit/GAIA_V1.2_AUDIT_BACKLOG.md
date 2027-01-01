@@ -5,7 +5,7 @@ Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
 Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Six of 25 QA-only stories passed locally; 19 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
 Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
 
@@ -111,7 +111,7 @@ Implementation stories include the unit or integration tests for their own chang
 | IMP-48 | P1 | Implementation | Bills and Payments | R47, R63, R64 | Move a table to Needs clearing when a correction settles it (FOCUSED_QA_PASSED) |
 | IMP-82 | P1 | Implementation | Bills and Payments | R41, R81 | Default the PayPlus feature toggle to OFF and enforce it on the backend (FOCUSED_QA_PASSED) |
 | QA-13 | P1 | QA-only | Bills and Payments | R38, R39, R40, R41, R42, R43, R45, R46, R47 | Verify the shared bill, cash and clearing flows in the browser |
-| QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments |
+| QA-23 | P1 | QA-only | Bills and Payments | R41, R42, R81 | Verify the PayPlus toggle and independent cash payments (FOCUSED_QA_PASSED) |
 | QA-24 | P1 | QA-only | Bills and Payments | R38 | Verify table-wide payment notifications across guest devices (FOCUSED_QA_PASSED) |
 | IMP-50 | P2 | Implementation | Bills and Payments | R39 | Complete the payment selection actions (FOCUSED_QA_PASSED) |
 | IMP-51 | P2 | Implementation | Bills and Payments | R41 | Allow collection of open cash requests after cash is disabled (FOCUSED_QA_PASSED) |
@@ -3415,9 +3415,9 @@ The listed tests exist and pass on the current build, or the manual results are 
 
 **Priority:** P1
 
-**Status:** Open
+**Status:** FOCUSED_QA_PASSED
 
-**Local verification:** Two Edge journeys and three synthetic integration checks passed. Cash settled with no configuration and after controlled toggle changes. The guest saw the sandbox card only when enabled, and the backend rejected direct checkout when disabled. The owner Settings save failed at the Firestore expression limit, leaving the flag unset. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md) and `e2e/tests/qa-23.spec.ts`.
+**Local verification:** Edge Playwright passed against local Auth, Firestore and Functions on fe30210 plus local changes. All three journeys in `e2e/tests/qa-23.spec.ts` passed. Cash settled with no configuration. The owner Settings form saved PayPlus ON and OFF. The guest saw the sandbox card only when enabled, cash remained available, and the backend rejected direct checkout when disabled. Focused Firestore rules covered the full Settings payload, malformed values and unauthorized writes. Synthetic PayPlus integration checks passed. See [QA-23 defect](../qa/QA-23-owner-settings-defect.md). Commit verification remains pending.
 
 **User Story:**
 

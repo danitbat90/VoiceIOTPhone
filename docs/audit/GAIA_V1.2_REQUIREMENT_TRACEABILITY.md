@@ -5,7 +5,7 @@ Specification: `docs/blueprint/GAIA_Simple_Spec_v1.2.pdf` (61 pages, 14 December
 Revision: updated 29 December 2026 for the approved multi-restaurant architecture, the R21 drink timing decision and optional PayPlus.
 Working baseline: GitHub commit `fe3021020c71ccab5ab5487baf29e9fc8e75727a` plus local changes through IMP-61. Earlier package verification and audit evidence retain their historical scope.
 
-V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Five of 25 QA-only stories passed locally; 20 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
+V1 status: 67 of 82 implementation stories passed focused checks (81.7%); 15 remain open. Six of 25 QA-only stories passed locally; 19 remain open. IMP-49 and BLK-03 are deferred until PayPlus activation and excluded from V1 totals.
 
 Earlier package verification through IMP-54: 67 focused tests passed (41 guest UI, 2 manager and runner UI, 18 standalone server and 6 Firestore emulator). Guest-web and manager-console TypeScript checks passed. Full regression, browser acceptance, physical-device checks and deployment remain pending.
 
@@ -67,8 +67,8 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 | R38 | Guest — shared Bill | PARTIALLY_IMPLEMENTED | IMP-24 (FOCUSED_QA_PASSED), IMP-46 (FOCUSED_QA_PASSED), QA-13, QA-24 (FOCUSED_QA_PASSED) |
 | R39 | Guest — payment selection and Pay | PARTIALLY_IMPLEMENTED | QA-13, IMP-50 (FOCUSED_QA_PASSED) |
 | R40 | Guest and backend — payment locks | PARTIALLY_IMPLEMENTED | IMP-39 (FOCUSED_QA_PASSED), IMP-43 (FOCUSED_QA_PASSED), IMP-44 (FOCUSED_QA_PASSED), IMP-47 (FOCUSED_QA_PASSED), QA-13 |
-| R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED) |
-| R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23 |
+| R41 | Owner and Guest — payment configuration | PARTIALLY_IMPLEMENTED | IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23 (FOCUSED_QA_PASSED), IMP-51 (FOCUSED_QA_PASSED) |
+| R42 | Guest and Runners — cash collection | PARTIALLY_IMPLEMENTED | IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23 (FOCUSED_QA_PASSED) |
 | R43 | Runners — cash correction | PARTIALLY_IMPLEMENTED | QA-13, IMP-52 (FOCUSED_QA_PASSED) |
 | R44 | Guest — Demo Card checkout | IMPLEMENTED_AND_VERIFIED | - |
 | R45 | Guest and Shift Manager — payment recovery | PARTIALLY_IMPLEMENTED | QA-13, IMP-53 (FOCUSED_QA_PASSED), BLK-03 (deferred), IMP-49 (deferred), QA-19 |
@@ -106,7 +106,7 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 | R77 | Shift Manager — cash reconciliation | IMPLEMENTED_TESTS_INCOMPLETE | QA-18 |
 | R78 | Owner and Shift Manager — report exceptions | PARTIALLY_IMPLEMENTED | IMP-77 (FOCUSED_QA_PASSED), QA-18 |
 | R80 | All roles — active-scope cleanup | PARTIALLY_IMPLEMENTED | IMP-47 (FOCUSED_QA_PASSED), IMP-81, CLR-07 |
-| R81 | Guest and Owner — PayPlus card payments | OPTIONAL_DEFERRED | IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred) |
+| R81 | Guest and Owner — PayPlus card payments | OPTIONAL_DEFERRED | IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23 (FOCUSED_QA_PASSED), BLK-03 (deferred), IMP-49 (deferred) |
 
 ## Requirements
 
@@ -588,7 +588,7 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 - **Focused tests on 136027f:** IMP-51 in functions/phoneFloor.test.js.
 - **Existing automated tests:** `functions/phoneFloor.test.js:1538`; `AdminSettings.test.tsx:16`; `GuestExperience.test.tsx:2191`; `firestore.rules.test.ts:696`; E2E 23 (callable); `functions/phoneFloor.test.js:613`; `AdminSettings.test.tsx:86`
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify the cash and PayPlus toggles in QA-13 and QA-23. Stories: IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23, IMP-51 (FOCUSED_QA_PASSED).
+- **Remaining work:** Verify the cash and remaining payment configuration in QA-13. QA-23 passed local owner-toggle checks. Stories: IMP-24 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-13, QA-23 (FOCUSED_QA_PASSED), IMP-51 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R42 – Guest and Runners — cash collection
@@ -599,7 +599,7 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 - **Source:** `functions/phoneFloor.js` `createGuestPaymentRequest` (1106), `recordStaffPayment` (1285), `cancelGuestPaymentRequest` (2052); `functions/runnerFloorIdentity.js`; `RunnersBoard.tsx` `complete` (161); `cashPaymentIntent.ts`
 - **Existing automated tests:** `functions/phoneFloor.test.js:993,1045`; `GuestExperience.test.tsx:1755`; `RunnersBoard.test.tsx:33`; E2E 25 (callable); E2E 61 (UI request only)
 - **Manual evidence:** None documented.
-- **Remaining work:** Verify the rendered runner collection. Stories: IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23.
+- **Remaining work:** Verify the rendered runner collection. QA-23 passed local cash independence checks with the PayPlus toggle. Stories: IMP-40 (FOCUSED_QA_PASSED), QA-13, QA-23 (FOCUSED_QA_PASSED).
 - **Classification:** PARTIALLY_IMPLEMENTED
 
 ### R43 – Runners — cash correction
@@ -1031,7 +1031,7 @@ Earlier package verification through IMP-54: 67 focused tests passed (41 guest U
 - **Source:** `functions/payments/webhook.js` `receivePayplus` (16); `functions/phoneFloor.js` `hostedCheckout` (1645), `reconcilePayplus` (1760); `functions/index.js:1895-1920`; `GuestExperience.tsx` `payplus` (466); `functions/payments/payplus.js` `payplusEnabled` (40), `payplusRestaurantEnabled` (46); `functions/index.js` `getPaymentCapabilities` (1533); `AdminSettings.tsx:187-230,288`; `management.ts:134`; `firestore.rules:208,340`
 - **Existing automated tests:** `functions/phoneFloor.test.js:436,576,613`; `functions/payments/payplus.test.js:15,48`; `GuestExperience.test.tsx:1936,2064`; `AdminSettings.test.tsx:86`; `management.paymentProvider.test.ts:109`. `e2e/staging/payplus.spec.ts` is a placeholder.
 - **Manual evidence:** None documented.
-- **Remaining work:** Mandatory for V1: verify the default-OFF toggle in QA-23. Deferred until activation: sandbox validation, safe release of unpaid reservations and return navigation. Missing PayPlus credentials or sandbox access do not block V1. Stories: IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23, BLK-03 (deferred), IMP-49 (deferred).
+- **Remaining work:** QA-23 passed local default-OFF toggle checks. Deferred until activation: sandbox validation, safe release of unpaid reservations and return navigation. Missing PayPlus credentials or sandbox access do not block V1. Stories: IMP-04 (FOCUSED_QA_PASSED), IMP-82 (FOCUSED_QA_PASSED), QA-23 (FOCUSED_QA_PASSED), BLK-03 (deferred), IMP-49 (deferred).
 - **Classification:** OPTIONAL_DEFERRED
 - **Preserved implementation status:** PARTIALLY_IMPLEMENTED. The existing code, configuration and tests are retained. Provider verification has not been done.
 - **V1 scope:** Excluded from mandatory V1 readiness. IMP-82 and QA-23 are mandatory V1 work for the toggle. IMP-04 (FOCUSED_QA_PASSED) is mandatory tenant-field work that uses fixtures. BLK-03 and IMP-49 are deferred until activation.

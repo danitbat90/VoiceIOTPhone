@@ -1,8 +1,8 @@
 # QA-23 · Owner cannot save the PayPlus toggle
 
-**Status** Open · **Priority** P1 · **Requirements** R41, R42, R81
+**Status** Closed · **Priority** P1 · **Requirements** R41, R42, R81
 
-The owner can select **PayPlus card** in Settings, but saving fails. The guest never sees the enabled payment option because the restaurant flag remains unset.
+The owner can select **PayPlus card** in Settings and save. The guest sees the enabled payment option after the restaurant flag is stored.
 
 ## Reproduction
 
@@ -14,21 +14,27 @@ Local Edge Playwright on `fe30210` plus local changes, using the demo Firebase A
 
 ## Expected and observed
 
-| Expected | Observed |
+| Expected | Observed after the fix |
 |---|---|
-| The owner saves the flag and the guest sees the sandbox card option alongside cash. | Firestore rejects the restaurant update with `PERMISSION_DENIED`. The flag remains unset. |
-| The full settings form completes within the Firestore rules evaluation budget. | The error reports the 1,000-expression limit at [firestore.rules](../../firestore.rules) near line 374. |
+| The owner saves the flag and the guest sees the sandbox card option alongside cash. | The owner Settings form saved ON and OFF. The guest saw the sandbox card only while the flag was true. |
+| The full settings form completes within the Firestore rules evaluation budget. | The full owner save stayed inside the 1,000-expression limit. |
 
-The failure occurs on the full form submitted by [AdminSettings.tsx](../../apps/manager-console/src/AdminSettings.tsx) through [updateRestaurantProfile](../../packages/firebase-data/src/management.ts). The exact expression or combination of validators responsible remains to be isolated.
+The original failure occurred on the full form submitted by [AdminSettings.tsx](../../apps/manager-console/src/AdminSettings.tsx) through [updateRestaurantProfile](../../packages/firebase-data/src/management.ts). Restaurant updates revalidated every field on the merged document, then repeated profile reads for authorization. That combination exhausted the Firestore 1,000-expression budget at the restaurant update rule.
+
+## Cause and fix
+
+`validRestaurantData` ran on every restaurant update, including nested timers, shift hours, service routes, buttons and restaurant information. After that succeeded, `isAdmin()` and `ownsRestaurant()` each loaded the caller profile again, and `diff().affectedKeys()` ran three times. The full Settings payload pushed evaluation over 1,000 expressions, so Firestore returned `PERMISSION_DENIED` and left `payplusPaymentsEnabled` unset.
+
+Updates now validate only changed fields and their dependents, compute affected keys once, and authorize the writer from a single profile read. Creates still use full `validRestaurantData`. Tenant isolation, owner authorization, the field allowlist, type checks and protected-field restrictions remain in place.
 
 ## Verification evidence
 
-- Two Edge journeys passed. Cash settled without PayPlus configuration. With controlled flag changes, the sandbox card appeared when enabled, disappeared when disabled, and cash still settled. Direct checkout was rejected while disabled.
-- Three synthetic backend checks passed in [phoneFloor.test.js](../../functions/phoneFloor.test.js).
-- The owner Settings journey failed. Controlled flag changes establish guest behavior independently of the failing owner save.
+- Focused Firestore rules: 62 passed, including the full owner Settings payload, ON and OFF, malformed nested values, protected `ownerIds`, shift-manager writes and cross-tenant writes.
+- Synthetic PayPlus backend checks: 11 passed in `functions/phoneFloor.test.js` and `functions/payments/payplus.test.js`.
+- Edge Playwright `e2e/tests/qa-23.spec.ts`: 3 passed. Cash settled with no PayPlus configuration. The owner form saved ON and OFF. The guest saw the sandbox card only when enabled. Direct checkout was rejected while disabled. Cash remained available and settled.
 
 ## Closure criteria
 
-The owner must be able to save both ON and OFF through the actual Settings form. Verify the saved flags, guest payment options, independent cash settlement and direct checkout rejection while OFF. Run focused rules tests covering the full settings payload, invalid fields and unauthorized writes. Record the passing owner browser run before marking QA-23 passed.
+The owner saved both ON and OFF through the actual Settings form. Saved flags, guest payment options, independent cash settlement and direct checkout rejection while OFF were verified. Focused rules tests covered the full settings payload, invalid fields and unauthorized writes. The passing owner browser run is recorded above.
 
 [Defect log](DEFECT_LOG.md) · [Cursor fix prompt](QA-23-Cursor-prompt.md) · [Audit backlog](../audit/GAIA_V1.2_AUDIT_BACKLOG.md)

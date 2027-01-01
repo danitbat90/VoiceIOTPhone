@@ -4,12 +4,15 @@
 
 [Standalone defect report](QA-23-owner-settings-defect.md) · [Cursor fix prompt](QA-23-Cursor-prompt.md)
 
-**Status:** Open. Local Edge Playwright against demo Auth, Firestore and Functions on `fe30210` plus local changes.
+**Status:** Closed. Local Edge Playwright against demo Auth, Firestore and Functions on `fe30210` plus local changes. Not VERIFIED.
 
 - **Reproduction:** Run `e2e/tests/qa-23.spec.ts` with a unique synthetic sandbox restaurant. As the owner, open Settings, select PayPlus card and press Save.
 - **Expected:** The owner flag becomes true, the guest sees the sandbox card method, and cash stays available.
-- **Observed:** The settings form returned `PERMISSION_DENIED` after Firestore reached its 1,000-expression limit for the restaurant update at `firestore.rules:374`. The flag remained unset. The cash-only journey passed.
-- **Scope:** The failure occurred on the full Settings form. The isolated toggle checks in `functions/phoneFloor.test.js` passed. Keep the owner UI regression open until the complete save succeeds.
+- **Original actual:** The settings form returned `PERMISSION_DENIED` after Firestore reached its 1,000-expression limit for the restaurant update. The flag remained unset. The cash-only journey passed.
+- **Cause:** Restaurant updates revalidated the full merged document, then repeated profile reads and affected-key diffs. The full Settings payload exhausted the 1,000-expression budget.
+- **Fix:** Updates validate changed fields and dependents, reuse one affected-key set and one profile read. Creates still use full restaurant validation. Allowlist, types, tenant isolation and protected fields stay enforced.
+- **Retest 2027-01-01:** Focused Firestore rules **62 passed**. Synthetic PayPlus backend checks **11 passed**. `$env:PW_CHANNEL='msedge'; npm test --prefix e2e -- qa-23.spec.ts --workers=1 --reporter=list --output=test-results/qa-23-fix` — exit **0**, **3 passed**. The owner form saved ON and OFF. The guest saw the sandbox card only when enabled. Direct checkout was rejected while OFF. Cash remained available and settled.
+- **Retest status:** Closed on this local evidence. R41/R42/R81 are not marked VERIFIED.
 
 ## QA-06 · P1 · R25/R28 · Table view hides a rejected-only order
 

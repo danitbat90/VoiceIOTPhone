@@ -791,6 +791,97 @@ describe("voice transcript privacy rules", () => {
     expect(saved.data()?.cashPaymentsEnabled).toBe(true);
   });
 
+  test("QA-23 owner saves the full Settings form including nested fields and the PayPlus flag", async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "restaurants/restaurant-a"), {
+        name: "Harbor Kitchen",
+        ownerIds: ["owner-a"],
+        active: true,
+        currency: "ILS",
+        defaultLanguage: "he",
+        paymentProviderId: "none",
+        cashPaymentsEnabled: true,
+        timezone: "Asia/Jerusalem",
+        shiftHours: { morningStart: "06:00", morningEnd: "16:00", dinnerStart: "16:00", dinnerEnd: "23:00" },
+      });
+    });
+    const owner = environment.authenticatedContext("owner-a").firestore();
+    const manager = environment.authenticatedContext("manager-a").firestore();
+    const otherOwner = environment.authenticatedContext("owner-b").firestore();
+    const fullSettings = {
+      name: "Harbor Kitchen",
+      logoUrl: "",
+      paymentProviderId: "none",
+      cashPaymentsEnabled: true,
+      payplusPaymentsEnabled: true,
+      voiceEnabled: true,
+      storeTranscripts: true,
+      transcriptRetentionDays: 30,
+      defaultLanguage: "he",
+      stationDisplayLanguage: "he",
+      supportedLanguages: ["he"],
+      timezone: "Asia/Jerusalem",
+      approvalReminderMinutes: 3,
+      shiftHours: { morningStart: "06:00", morningEnd: "16:00", dinnerStart: "16:00", dinnerEnd: "23:00" },
+      dayCutoff: "",
+      stationTimers: { kitchenOrange: 10, kitchenRed: 15, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+      serviceRoutes: {
+        WATER: "RUNNERS", NAPKINS: "RUNNERS", CUTLERY: "RUNNERS", HIGH_CHAIR: "RUNNERS", TAKEAWAY: "RUNNERS",
+        STAFF: "RUNNERS", BILL: "RUNNERS", MISSING_ITEM: "RUNNERS", RETURN_DISH: "RUNNERS", COLD: "RUNNERS",
+        WRONG: "RUNNERS", OTHER: "RUNNERS",
+      },
+      serviceButtons: { WATER: true, NAPKINS: true, CUTLERY: true, HIGH_CHAIR: true, TAKEAWAY: true, STAFF: true },
+      restaurantInfo: { wifi: "", toilets: "", openingHours: "", kosher: "", parking: "" },
+      updatedAt: serverTimestamp(),
+    };
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), fullSettings));
+    expect((await getDoc(doc(owner, "restaurants/restaurant-a"))).data()?.payplusPaymentsEnabled).toBe(true);
+    await assertSucceeds(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      payplusPaymentsEnabled: false,
+      updatedAt: serverTimestamp(),
+    }));
+    expect((await getDoc(doc(owner, "restaurants/restaurant-a"))).data()?.payplusPaymentsEnabled).toBe(false);
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      payplusPaymentsEnabled: "yes",
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      stationTimers: { kitchenOrange: 20, kitchenRed: 10, barOrange: 4, barRed: 7, runnersOrange: 2, runnersRed: 5 },
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      restaurantInfo: { wifi: "x".repeat(201), toilets: "", openingHours: "", kosher: "", parking: "" },
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      ownerIds: ["owner-b"],
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(manager, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      payplusPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(otherOwner, "restaurants/restaurant-a"), {
+      ...fullSettings,
+      payplusPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(owner, "restaurants/restaurant-b"), {
+      ...fullSettings,
+      payplusPaymentsEnabled: true,
+      updatedAt: serverTimestamp(),
+    }));
+    const saved = await getDoc(doc(owner, "restaurants/restaurant-a"));
+    expect(saved.data()?.payplusPaymentsEnabled).toBe(false);
+    expect(saved.data()?.ownerIds).toEqual(["owner-a"]);
+  });
+
   test("owners save their own restaurant theme and other roles cannot", async () => {
     const owner = environment.authenticatedContext("owner-a").firestore();
     const manager = environment.authenticatedContext("manager-a").firestore();
